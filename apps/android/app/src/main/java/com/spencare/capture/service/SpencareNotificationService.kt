@@ -189,8 +189,11 @@ class SpencareNotificationService : NotificationListenerService() {
      * Phase 3: move to the AuthManager-managed CaptureDeviceRegistry.
      */
     private fun getDeviceFingerprint(): String {
+        // Must match MainActivity.getDeviceFingerprint() — both must use the
+        // same prefs file ("spencare_device") so registration and event upload
+        // carry the same fingerprint UUID.
         val prefs = applicationContext.getSharedPreferences(
-            "capture_device",
+            "spencare_device",
             android.content.Context.MODE_PRIVATE
         )
         return prefs.getString("fingerprint", null) ?: run {

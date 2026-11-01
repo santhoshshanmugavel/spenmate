@@ -132,23 +132,34 @@ class CaptureApiClientTest {
     }
 
     // ──────────────────────────────────────────────────────────────────────────
-    // Device registration deferral — Change 2
+    // Device registration — server endpoint is now implemented (Phase 2)
     // ──────────────────────────────────────────────────────────────────────────
 
     @Test
-    fun `postCaptureEvent path does not reference registerDevice`() {
-        // Structural verification: EventUploadWorker only calls postCaptureEvent.
-        // The registerDevice method exists in CaptureApiClient but has no caller
-        // in the upload path — its endpoint (/api/capture/device) is not yet
-        // implemented on the server and must not be invoked until Phase 3.
-        //
-        // This is verified by code inspection: EventUploadWorker.doWork()
-        // calls only apiClient.postCaptureEvent(payload) and nothing else.
-        // If registerDevice were introduced into the upload path, this comment
-        // would need to be updated alongside a corresponding server-side route.
-        assertTrue(
-            "registerDevice is deferred; postCaptureEvent is the only upload path",
-            true
+    fun `buildRequestBody sends deviceFingerprint as deviceRegistrationId field`() {
+        // The server-side /api/capture/device endpoint accepts the device fingerprint
+        // under the key "deviceRegistrationId" (legacy field name retained for
+        // wire compatibility). The old key "deviceFingerprint" must not appear.
+        val payload = makePayload(deviceFingerprint = "fp-unique-9876")
+        val body = CaptureApiClient.buildRequestBody(payload)
+        assertEquals(
+            "fingerprint must be sent under deviceRegistrationId for server wire compat",
+            "fp-unique-9876",
+            body["deviceRegistrationId"],
+        )
+        assertFalse(
+            "legacy deviceFingerprint key must not be present",
+            body.containsKey("deviceFingerprint"),
+        )
+    }
+
+    @Test
+    fun `buildRequestBody omits deviceRegistrationId when fingerprint is null`() {
+        val payload = makePayload(deviceFingerprint = null)
+        val body = CaptureApiClient.buildRequestBody(payload)
+        assertFalse(
+            "null fingerprint must produce no deviceRegistrationId key",
+            body.containsKey("deviceRegistrationId"),
         )
     }
 

@@ -52,6 +52,15 @@ class CaptureOutbox(private val prefs: SharedPreferences) {
     }
 
     /**
+     * Clears all pending outbox entries. Call on sign-out or user-ID change to
+     * prevent events queued for user A from being uploaded under user B's token.
+     *
+     * Uses commit() (synchronous) so the clear is durable before the caller
+     * proceeds with the new session.
+     */
+    fun clearAll(): Boolean = prefs.edit().clear().commit()
+
+    /**
      * Returns all pending entries for re-enqueue after process restart.
      * Each entry carries only non-sensitive metadata; title/body are absent.
      */

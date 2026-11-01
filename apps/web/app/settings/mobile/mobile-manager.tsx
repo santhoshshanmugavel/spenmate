@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Smartphone, Wifi, WifiOff, Trash2 } from "lucide-react";
-import type { DeviceRegistrationRow } from "@spencare/domain-application";
+import type { DeviceRegistrationSummaryRow } from "@spencare/domain-application";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,7 @@ import { toastConfirmed, toastError } from "@/lib/toast";
 import { revokeDeviceRegistrationAction } from "../actions";
 
 interface Props {
-  initialDevices: DeviceRegistrationRow[];
+  initialDevices: DeviceRegistrationSummaryRow[];
 }
 
 function formatDate(iso: string | null): string {
@@ -25,8 +25,8 @@ function isRecentlyActive(lastSeenAt: string | null): boolean {
 }
 
 export function MobileManager({ initialDevices }: Props) {
-  const [devices, setDevices] = useState<DeviceRegistrationRow[]>(initialDevices);
-  const [revokeTarget, setRevokeTarget] = useState<DeviceRegistrationRow | null>(null);
+  const [devices, setDevices] = useState<DeviceRegistrationSummaryRow[]>(initialDevices);
+  const [revokeTarget, setRevokeTarget] = useState<DeviceRegistrationSummaryRow | null>(null);
   const [revoking, setRevoking] = useState(false);
 
   async function handleRevoke() {

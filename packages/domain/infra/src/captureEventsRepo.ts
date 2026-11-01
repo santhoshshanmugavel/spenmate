@@ -77,6 +77,24 @@ export interface DeviceRegistrationRow {
   updated_at: string;
 }
 
+/**
+ * Browser-safe projection of device_registrations: excludes device_fingerprint.
+ * Use this type (and the corresponding SELECT) whenever the result may be sent
+ * to the browser. The fingerprint is a persistent device identifier that must
+ * not be exposed in the web UI or API responses.
+ */
+export interface DeviceRegistrationSummaryRow {
+  id: string;
+  user_id: string;
+  device_name: string;
+  notification_access_granted: boolean;
+  sms_permission_granted: boolean;
+  revoked_at: string | null;
+  last_seen_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 // ============================================================
 // Insert types
 // ============================================================
@@ -234,6 +252,10 @@ export async function upsertDeviceRegistration(
         notification_access_granted: input.notificationAccessGranted ?? false,
         sms_permission_granted: input.smsPermissionGranted ?? false,
         last_seen_at: new Date().toISOString(),
+        // Explicitly clear revoked_at so a previously revoked device that
+        // re-registers (same fingerprint) becomes visible again. Without this,
+        // ON CONFLICT DO UPDATE preserves the existing revoked_at value.
+        revoked_at: null,
       },
       { onConflict: "user_id,device_fingerprint" },
     )
@@ -270,20 +292,27 @@ export async function getActiveDeviceRegistration(
 
 /**
  * Lists all non-revoked device registrations for a user.
+ *
+ * Returns DeviceRegistrationSummaryRow — device_fingerprint is intentionally
+ * excluded from the projection because this result is forwarded to the browser.
+ * The fingerprint is a persistent device identifier that must not be exposed in
+ * the Settings UI or any API response that could reach the client.
  */
 export async function listDeviceRegistrations(
   serviceRoleClient: TypedSupabaseClient,
   userId: string,
-): Promise<DeviceRegistrationRow[]> {
+): Promise<DeviceRegistrationSummaryRow[]> {
   const { data, error } = await serviceRoleClient
     .from("device_registrations")
-    .select("*")
+    .select(
+      "id, user_id, device_name, notification_access_granted, sms_permission_granted, revoked_at, last_seen_at, created_at, updated_at",
+    )
     .eq("user_id", userId)
     .is("revoked_at", null)
     .order("created_at", { ascending: true });
 
   if (error) throw error;
-  return (data ?? []) as DeviceRegistrationRow[];
+  return (data ?? []) as DeviceRegistrationSummaryRow[];
 }
 
 /**

@@ -44,6 +44,20 @@ class AuthManager(
         }
     }
 
+    /**
+     * Returns the authenticated user's UUID, or null if there is no session.
+     * Use this to detect account switches: if the stored user ID differs from
+     * the one returned here, the signed-in account has changed and the outbox
+     * must be cleared before queuing new events.
+     */
+    suspend fun getCurrentUserId(): String? = withContext(Dispatchers.IO) {
+        try {
+            supabaseClient.auth.currentSessionOrNull()?.user?.id
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     /** Returns the current access token or null if not signed in. */
     suspend fun getAccessToken(): String? = withContext(Dispatchers.IO) {
         try {

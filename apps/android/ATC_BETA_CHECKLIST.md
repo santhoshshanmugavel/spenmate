@@ -1,8 +1,8 @@
 # ATC Internal Beta Acceptance Checklist
 
-**Prepared:** 2026-10-31  
-**Branch:** `mobile-foundation`  
-**HEAD:** `dc61846 docs(atc): release-readiness review — all checks pass, beta-ready`  
+**Prepared:** 2026-10-31 · **Updated:** 2026-11-01  
+**Branch:** `claude/spencare-release-checklist-fnt3we`  
+**HEAD:** `737b460`  
 **Spec:** Internal Beta Preparation — 7-phase beta readiness audit  
 **Status definitions:** PASS = executed and confirmed · FAIL = executed and failed ·
 NOT TESTED = not yet executed on hardware/production · BLOCKED = cannot test without
@@ -71,14 +71,15 @@ a prerequisite (named in evidence column)
 | # | Item | Test method | Expected | Actual | Evidence source | Status |
 |---|------|-------------|----------|--------|-----------------|--------|
 | DP-1 | Migration file `20261026000001_atc_recovered_status.sql` exists and is additive | File inspection | `ALTER TYPE ... ADD VALUE IF NOT EXISTS 'recovered'` only; no DROP/TRUNCATE | Confirmed | `supabase/migrations/20261026000001_atc_recovered_status.sql` | **PASS** |
-| DP-2 | Migration is last in chronological order | Directory listing | No newer migration exists | Confirmed | `ls supabase/migrations/` — `20261026000001` is last | **PASS** |
+| DP-2 | All ATC migrations present and in chronological order | Directory listing | `20261011000002_atc_foundation.sql`, `20261026000001_atc_recovered_status.sql`, `20261031000001_capture_candidates.sql` all exist and are ordered | Confirmed | `ls supabase/migrations/` — `20261031000001_capture_candidates.sql` is newest | **PASS** |
 | DP-3 | `database.types.ts` contains `"recovered"` in union and runtime array | File inspection | Both type union (line 3825) and array (line 4103) include `"recovered"` | Confirmed | `packages/domain/infra/src/generated/database.types.ts` (regenerated in `7422fce`) | **PASS** |
 | DP-4 | TypeScript 0 errors — `@spencare/domain-application` | `tsc --noEmit` | Exit 0 | 0 errors | Executed this session | **PASS** |
 | DP-5 | TypeScript 0 errors — `@spencare/domain-infra` | `tsc --noEmit` | Exit 0 | 0 errors | Executed this session | **PASS** |
 | DP-6 | 550 domain-application tests pass | `pnpm test` | 0 failures | 550 pass, 0 fail, 37 files | Executed this session | **PASS** |
 | DP-7 | 1199 web tests pass | `pnpm test` | 0 failures | 1199 pass, 0 fail, 105 files | Executed this session | **PASS** |
 | DP-8 | 95 Android unit tests pass; debug APK builds | `./gradlew :app:testDebugUnitTest :app:assembleDebug` | 0 failures, BUILD SUCCESSFUL | BUILD SUCCESSFUL in 3s | Executed this session | **PASS** |
-| DP-9 | Migration applied to production Supabase | Supabase dashboard or `supabase db push --project-ref` | `\dT+ capture_processing_status` shows 8 values including `"recovered"` | Not executed — **must precede Vercel deploy** | Blocked: requires DB password + production access. Local `supabase migration list` fails with `LegacyProjectNotLinkedError` | **BLOCKED** |
+| DP-9 | Migration `20261026000001_atc_recovered_status.sql` applied to production | Supabase dashboard or `supabase db push --project-ref` | `\dT+ capture_processing_status` shows 8 values including `"recovered"` | Not executed — **must precede Vercel deploy** | Blocked: requires DB password + production access | **BLOCKED** |
+| DP-12 | Migration `20261031000001_capture_candidates.sql` applied to production | Supabase dashboard SQL editor | `capture_candidates` table exists; `capture_events` has `promoted_candidate_fk` FK | Not executed — **must precede Vercel deploy** | Must be applied after DP-9 (depends on `capture_events` table existing); required for Phase 3 `promoteCaptureEvent()` | **BLOCKED** |
 | DP-10 | Server code deployed to Vercel production | `npx vercel deploy --prod` | Vercel shows new deployment; `/api/capture/event` returns 200 for recovery events | Not executed | Blocked on DP-9; deploy not yet authorized | **NOT TESTED** |
 | DP-11 | Release APK distributed to beta testers | Manual | APK installed, notification access granted, first capture succeeds | Not executed | Blocked on DP-9 + DP-10 | **NOT TESTED** |
 
@@ -104,13 +105,19 @@ Expected output: 8 rows including `recovered`.
 
 ### Production deployment order (mandatory sequence)
 
-1. Apply migration to Supabase production (DP-9)
-2. Verify enum: 8 values present
-3. Deploy Vercel: `npx vercel deploy --prod --yes --scope spencare --project spencare`
-4. Smoke-test recovery path: POST `/api/capture/event` with absent `notificationBody` → `{ok:true,recovered:true}`
-5. Distribute APK to beta testers
+1. Apply `20261026000001_atc_recovered_status.sql` (DP-9):
+   ```sql
+   ALTER TYPE capture_processing_status ADD VALUE IF NOT EXISTS 'recovered';
+   ```
+2. Verify enum: `SELECT unnest(enum_range(NULL::capture_processing_status));` → 8 rows including `recovered`
+3. Apply `20261031000001_capture_candidates.sql` (DP-12) — creates `capture_candidates` table and FK:
+   Apply via Supabase dashboard SQL editor or `supabase db push`.
+4. Verify `capture_candidates` table exists and `capture_events` has the FK column.
+5. Deploy Vercel: `npx vercel deploy --prod --yes --scope spencare --project spencare`
+6. Smoke-test recovery path: POST `/api/capture/event` with absent `notificationBody` → `{ok:true,recovered:true}`
+7. Distribute APK to beta testers
 
-**Do not reverse steps 2 and 3.** Deploying server code before the ENUM exists will cause `"recovered"` inserts to fail with a PostgreSQL type-check error.
+**Do not reverse steps 1–5.** Deploying server code before both migrations are applied will cause `"recovered"` inserts and candidate-promotion calls to fail with PostgreSQL type / relation errors.
 
 ### Known blocker: shadow DB
 
@@ -260,6 +267,55 @@ To remove a tester from beta:
 
 ---
 
+## Phase 7 — Device Revocation Enforcement Boundaries
+
+### What revocation does
+
+Revoking a device via **Settings → Mobile → Disconnect** sets `revoked_at` on the
+`device_registrations` row. The web application enforces revocation at two points:
+
+1. **Settings UI** — `listDeviceRegistrations` filters `revoked_at IS NULL`, so revoked
+   devices disappear from the Connected Devices list immediately.
+2. **Event ingestion route** (`/api/capture/event`) — `getActiveDeviceRegistration` checks
+   `revoked_at IS NULL`. A request from a revoked device is rejected with HTTP 403
+   (`"device_revoked"`).
+
+### What revocation does NOT do
+
+Revocation is a **soft-revoke**. It does not:
+
+- Stop the Android notification listener service on the device — `SpencareNotificationService`
+  continues to run and intercept notifications until the user revokes Notification Access in
+  Android System Settings.
+- Cancel WorkManager jobs already enqueued — jobs already in the WorkManager queue before
+  revocation will attempt to upload and receive HTTP 403. WorkManager treats 403 as a
+  permanent failure (`Result.failure()`) so the events are dropped after one attempt.
+- Prevent the device from calling `/api/capture/device` to re-register — **registration
+  explicitly clears `revoked_at`** (fixed in this session). A device that re-registers after
+  being revoked becomes active again. This is intentional: the user can reconnect their
+  device by opening the app and signing in.
+
+### Re-registration clears revocation
+
+Prior to this session's fix, `upsertDeviceRegistration` did not include `revoked_at: null`
+in the upsert payload. PostgreSQL `INSERT ... ON CONFLICT DO UPDATE SET` only updates
+explicitly-listed columns, so `revoked_at` was preserved on conflict — a revoked device
+could register again but would remain invisible in the UI (still filtered out by
+`revoked_at IS NULL`). **This has been corrected**: `revoked_at: null` is now explicit in
+the upsert, so re-registration properly reactivates the device.
+
+### Summary table
+
+| Boundary | Enforced? | Notes |
+|----------|-----------|-------|
+| Revoked device hidden from Settings UI | Yes | `listDeviceRegistrations` → `revoked_at IS NULL` |
+| Revoked device blocked at event ingestion | Yes | `/api/capture/event` checks `getActiveDeviceRegistration` |
+| Re-registration reactivates device | Yes (after this fix) | `upsertDeviceRegistration` sets `revoked_at: null` |
+| Notification listener stopped on device | No | Android OS permission; user must revoke manually |
+| In-flight WorkManager jobs cancelled | No | Jobs 403, treated as terminal failure, dropped |
+
+---
+
 ## Summary
 
 | Section | PASS | FAIL | NOT TESTED | BLOCKED |
@@ -268,7 +324,7 @@ To remove a tester from beta:
 | RL — Reliability | 8 | 0 | 3 | 0 |
 | DI — Data Integrity | 5 | 0 | 0 | 0 |
 | PR — Privacy / Security | 8 | 0 | 0 | 0 |
-| DP — Deployment Prerequisites | 8 | 0 | 2 | 1 |
-| **Total** | **37** | **0** | **7** | **1** |
+| DP — Deployment Prerequisites | 8 | 0 | 2 | 2 |
+| **Total** | **37** | **0** | **7** | **2** |
 
-**Beta gate verdict:** All tested items pass. One blocker (DP-9, production migration) must be resolved before APK distribution. Seven items remain untested and require a physical device or production deployment to validate.
+**Beta gate verdict:** All tested items pass. Two blockers (DP-9 and DP-12, both production migrations) must be resolved before APK distribution. Seven items remain untested and require a physical device or production deployment to validate.

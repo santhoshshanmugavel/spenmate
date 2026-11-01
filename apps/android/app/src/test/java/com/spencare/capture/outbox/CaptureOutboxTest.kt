@@ -140,6 +140,45 @@ class CaptureOutboxTest {
         assertEquals(null, entry.deviceName)
     }
 
+    // ── Account-switching isolation ──────────────────────────────────────────
+
+    // Regression guard: events queued for user A must be purged when user B
+    // signs in, so they are not uploaded under B's JWT.
+
+    @Test
+    fun `clearAll removes all pending entries`() {
+        outbox.save("ref-001", "com.a", "2026-10-26T10:00:00Z", "fp-001", "Device")
+        outbox.save("ref-002", "com.b", "2026-10-26T10:01:00Z", "fp-001", "Device")
+        outbox.clearAll()
+        assertTrue(outbox.pendingEntries().isEmpty())
+    }
+
+    @Test
+    fun `clearAll returns true on successful commit`() {
+        outbox.save("ref-001", "com.test", "2026-10-26T10:00:00Z", "fp-001", "Device")
+        val result = outbox.clearAll()
+        assertTrue(result)
+    }
+
+    @Test
+    fun `clearAll returns false when commit fails`() {
+        val failingOutbox = CaptureOutbox(FakeSharedPreferences(commitResult = false))
+        failingOutbox.save("ref-001", "com.test", "2026-10-26T10:00:00Z", "fp-001", "Device")
+        assertFalse(failingOutbox.clearAll())
+    }
+
+    @Test
+    fun `clearAll does not affect a fresh outbox backed by different prefs instance`() {
+        // Clearing one outbox instance must not affect a separate prefs-backed instance.
+        val prefs2 = FakeSharedPreferences()
+        val outbox2 = CaptureOutbox(prefs2)
+        outbox2.save("ref-999", "com.test", "2026-10-26T10:00:00Z", "fp-002", "Device")
+
+        outbox.clearAll() // clears the test-class outbox, not outbox2
+
+        assertEquals(1, outbox2.pendingEntries().size)
+    }
+
     // ── Phase 3 review: new integrity tests ──────────────────────────────────
 
     // Phase 2 finding #1: save() must return the commit() Boolean so callers

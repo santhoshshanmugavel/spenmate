@@ -15,6 +15,7 @@ import com.google.android.material.button.MaterialButton
 import com.spencare.capture.R
 import com.spencare.capture.api.CaptureApiClient
 import com.spencare.capture.auth.AuthManager
+import com.spencare.capture.outbox.CaptureOutbox
 import com.spencare.capture.service.SpencareNotificationService
 import kotlinx.coroutines.launch
 
@@ -68,6 +69,22 @@ class MainActivity : AppCompatActivity() {
         val hasAccess = isNotificationAccessGranted()
         val token = authManager.getRefreshedToken()
         val isSignedIn = token != null
+
+        // Account-switch guard: if the authenticated user has changed since the
+        // last resume, events queued in the outbox belong to the previous user and
+        // must be discarded before any new events are queued under the new token.
+        if (isSignedIn) {
+            val currentUserId = authManager.getCurrentUserId()
+            val storedUserId = getSharedPreferences("spencare_device", Context.MODE_PRIVATE)
+                .getString("last_user_id", null)
+            if (currentUserId != null && storedUserId != null && currentUserId != storedUserId) {
+                CaptureOutbox.from(this).clearAll()
+            }
+            if (currentUserId != null) {
+                getSharedPreferences("spencare_device", Context.MODE_PRIVATE)
+                    .edit().putString("last_user_id", currentUserId).apply()
+            }
+        }
 
         when {
             !isSignedIn -> {

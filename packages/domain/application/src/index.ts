@@ -655,6 +655,7 @@ export type {
   CaptureCandidateRow,
   CaptureCandidateReviewStatus,
   DeviceRegistrationRow,
+  DeviceRegistrationSummaryRow,
 } from "@spencare/domain-infra";
 
 export {
