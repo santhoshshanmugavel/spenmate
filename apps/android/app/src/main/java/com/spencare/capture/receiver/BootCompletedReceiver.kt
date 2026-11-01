@@ -38,6 +38,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
                 deviceReceivedAt = entry.deviceReceivedAt,
                 deviceFingerprint = entry.deviceFingerprint,
                 deviceName = entry.deviceName,
+                userId = entry.userId,
             )
             Log.d(TAG, "Boot recovery: re-enqueued (ref=${entry.sourceRefId})")
         }

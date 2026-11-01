@@ -179,6 +179,22 @@ class CaptureOutboxTest {
         assertEquals(1, outbox2.pendingEntries().size)
     }
 
+    // ── userId binding (account-switch isolation) ────────────────────────────
+
+    @Test
+    fun `save stores userId and pendingEntries returns it`() {
+        outbox.save("ref-uid", "com.test", "2026-10-26T10:00:00Z", "fp-001", "Device", "user-abc")
+        val entry = outbox.pendingEntries().single()
+        assertEquals("user-abc", entry.userId)
+    }
+
+    @Test
+    fun `save without userId stores null userId`() {
+        outbox.save("ref-noid", "com.test", "2026-10-26T10:00:00Z", "fp-001", "Device")
+        val entry = outbox.pendingEntries().single()
+        assertEquals(null, entry.userId)
+    }
+
     // ── Phase 3 review: new integrity tests ──────────────────────────────────
 
     // Phase 2 finding #1: save() must return the commit() Boolean so callers

@@ -28,6 +28,8 @@ import kotlinx.coroutines.withContext
  *  - KEY_PACKAGE_NAME, KEY_TITLE, KEY_BODY
  *  - KEY_DEVICE_RECEIVED_AT: ISO timestamp
  *  - KEY_DEVICE_FINGERPRINT, KEY_DEVICE_NAME
+ *  - KEY_USER_ID: user ID that owned the session at capture time (required; absent in
+ *    entries from older app versions — events without it are dropped)
  */
 class EventUploadWorker(
     context: Context,
@@ -42,6 +44,7 @@ class EventUploadWorker(
         const val KEY_DEVICE_RECEIVED_AT = "deviceReceivedAt"
         const val KEY_DEVICE_FINGERPRINT = "deviceFingerprint"
         const val KEY_DEVICE_NAME = "deviceName"
+        const val KEY_USER_ID = "userId"
         private const val TAG = "EventUploadWorker"
 
         /**
@@ -66,6 +69,44 @@ class EventUploadWorker(
             ?: return@withContext Result.failure()
 
         val authManager = AuthManager(applicationContext)
+
+        // ── Fail-closed ownership check ──────────────────────────────────────
+        // Upload is permitted only when the expected userId is present in the job
+        // data AND matches the currently authenticated user. This closes the race
+        // where SpencareNotificationService.onCreate() or BootCompletedReceiver
+        // re-enqueues outbox entries before MainActivity's clearAll() guard fires.
+        //
+        // Three rejection cases:
+        //   A. expectedUserId absent: event from an older app version; ownership
+        //      cannot be verified — drop permanently.
+        //   B. currentUserId null: no authenticated session yet (process restart,
+        //      session restoring) — retry with the same 3-attempt cap applied to
+        //      other transient failures; drop after the cap.
+        //   C. userId mismatch: account switched — drop permanently.
+        val expectedUserId = inputData.getString(KEY_USER_ID)
+            ?: run {
+                Log.w(TAG, "No expected userId — dropping event (ref=$sourceRefId)")
+                CaptureOutbox.from(applicationContext).markDone(sourceRefId)
+                return@withContext Result.failure()
+            }
+
+        val currentUserId = authManager.getCurrentUserId()
+        if (currentUserId == null) {
+            Log.w(TAG, "No authenticated session — will retry (ref=$sourceRefId, attempt=${runAttemptCount + 1})")
+            return@withContext if (runAttemptCount < 3) {
+                Result.retry()
+            } else {
+                CaptureOutbox.from(applicationContext).markDone(sourceRefId)
+                Result.failure()
+            }
+        }
+
+        if (currentUserId != expectedUserId) {
+            Log.w(TAG, "User mismatch — dropping stale event (ref=$sourceRefId)")
+            CaptureOutbox.from(applicationContext).markDone(sourceRefId)
+            return@withContext Result.failure()
+        }
+
         val apiClient = CaptureApiClient(getToken = { authManager.getRefreshedToken() })
 
         val payload = CaptureEventPayload(

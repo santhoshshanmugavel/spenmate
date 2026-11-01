@@ -131,28 +131,6 @@ class CaptureApiClientTest {
         assertFalse("old key must not appear", body.containsKey("deviceFingerprint"))
     }
 
-    // ──────────────────────────────────────────────────────────────────────────
-    // Device registration — server endpoint is now implemented (Phase 2)
-    // ──────────────────────────────────────────────────────────────────────────
-
-    @Test
-    fun `buildRequestBody sends deviceFingerprint as deviceRegistrationId field`() {
-        // The server-side /api/capture/device endpoint accepts the device fingerprint
-        // under the key "deviceRegistrationId" (legacy field name retained for
-        // wire compatibility). The old key "deviceFingerprint" must not appear.
-        val payload = makePayload(deviceFingerprint = "fp-unique-9876")
-        val body = CaptureApiClient.buildRequestBody(payload)
-        assertEquals(
-            "fingerprint must be sent under deviceRegistrationId for server wire compat",
-            "fp-unique-9876",
-            body["deviceRegistrationId"],
-        )
-        assertFalse(
-            "legacy deviceFingerprint key must not be present",
-            body.containsKey("deviceFingerprint"),
-        )
-    }
-
     @Test
     fun `buildRequestBody omits deviceRegistrationId when fingerprint is null`() {
         val payload = makePayload(deviceFingerprint = null)

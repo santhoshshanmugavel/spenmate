@@ -29,8 +29,9 @@ import org.junit.Test
  * instances without a WorkerFactory or Robolectric. WorkerParameters is
  * mocked directly; doWork() is called as a suspend function.
  *
- * Covers: success, duplicate, terminal error (400), retryable error (429),
- * and missing-auth failure path.
+ * Covers: ownership check (matching/missing/mismatched userId, missing session),
+ * success, duplicate, terminal error (400), retryable error (429), outbox lifecycle,
+ * and retry-cap exhaustion.
  */
 class EventUploadWorkerIntegrationTest {
 
@@ -38,11 +39,15 @@ class EventUploadWorkerIntegrationTest {
         every { applicationContext } returns this@mockk
     }
 
+    // Default userId "user-test" is non-null so that the fail-closed ownership check
+    // passes in all happy-path tests. Pass userId = null explicitly to test the
+    // "no expected userId" rejection case.
     private fun makeWorker(
         sourceRefId: String? = "ref-001",
+        userId: String? = "user-test",
         runAttemptCount: Int = 0,
     ): EventUploadWorker {
-        val data = workDataOf(
+        val pairs = mutableListOf(
             EventUploadWorker.KEY_SOURCE_REF_ID to sourceRefId,
             EventUploadWorker.KEY_PACKAGE_NAME to "com.test",
             EventUploadWorker.KEY_TITLE to "Alert",
@@ -51,6 +56,8 @@ class EventUploadWorkerIntegrationTest {
             EventUploadWorker.KEY_DEVICE_FINGERPRINT to "fp-001",
             EventUploadWorker.KEY_DEVICE_NAME to "Test Device",
         )
+        if (userId != null) pairs.add(EventUploadWorker.KEY_USER_ID to userId)
+        val data = workDataOf(*pairs.toTypedArray())
         val params = mockk<WorkerParameters>(relaxed = true) {
             every { inputData } returns data
             every { this@mockk.runAttemptCount } returns runAttemptCount
@@ -58,8 +65,13 @@ class EventUploadWorkerIntegrationTest {
         return EventUploadWorker(mockContext, params)
     }
 
+    // stubClient also mocks getCurrentUserId() to return the same userId that makeWorker
+    // uses by default. This is required because the fail-closed ownership check calls
+    // getCurrentUserId() before postCaptureEvent, and an unstubbed MockK suspend function
+    // returns null — which would short-circuit all happy-path tests with Result.retry().
     private fun stubClient(clientResult: kotlin.Result<CaptureEventResponse>) {
         mockkConstructor(AuthManager::class)
+        coEvery { anyConstructed<AuthManager>().getCurrentUserId() } returns "user-test"
         coEvery { anyConstructed<AuthManager>().getRefreshedToken() } returns "fake-token"
         mockkConstructor(CaptureApiClient::class)
         coEvery { anyConstructed<CaptureApiClient>().postCaptureEvent(any()) } returns clientResult
@@ -163,6 +175,84 @@ class EventUploadWorkerIntegrationTest {
         stubOutbox()
         makeWorker().doWork()
         verify(exactly = 0) { anyConstructed<CaptureOutbox>().markDone(any()) }
+    }
+
+    // ── Ownership check regression tests ─────────────────────────────────────
+    //
+    // The worker uses a fail-closed guard: an event is uploaded only when
+    // KEY_USER_ID is present in the job data AND matches getCurrentUserId().
+    // Four cases are tested explicitly.
+
+    // Case 1: matching userId — upload is permitted.
+    @Test
+    fun `matching userId permits upload`() = runTest {
+        stubClient(
+            kotlin.Result.success(
+                CaptureEventResponse(
+                    ok = true, eventId = "evt-match", status = "accepted",
+                    duplicate = false, ignored = false, error = null,
+                )
+            )
+        )
+        // makeWorker default userId = "user-test"; stubClient mocks getCurrentUserId = "user-test"
+        val result = makeWorker(sourceRefId = "ref-match").doWork()
+        assertEquals(ListenableWorker.Result.success(), result)
+    }
+
+    // Case 2: different userId — upload is prevented; event is dropped permanently.
+    @Test
+    fun `different userId drops event without uploading`() = runTest {
+        mockkConstructor(AuthManager::class)
+        coEvery { anyConstructed<AuthManager>().getCurrentUserId() } returns "user-b"
+        stubOutbox()
+
+        val result = makeWorker(sourceRefId = "ref-stale", userId = "user-a").doWork()
+
+        assertEquals(ListenableWorker.Result.failure(), result)
+        verify { anyConstructed<CaptureOutbox>().markDone("ref-stale") }
+        // CaptureApiClient is never constructed — no upload
+    }
+
+    // Case 3: missing expected userId (old app version, no KEY_USER_ID in job data).
+    // Ownership cannot be verified — drop permanently without uploading.
+    @Test
+    fun `missing expected userId drops event without uploading`() = runTest {
+        mockkConstructor(AuthManager::class)
+        stubOutbox()
+
+        // userId = null means KEY_USER_ID is absent from WorkManager input data
+        val result = makeWorker(sourceRefId = "ref-nouid", userId = null).doWork()
+
+        assertEquals(ListenableWorker.Result.failure(), result)
+        verify { anyConstructed<CaptureOutbox>().markDone("ref-nouid") }
+        // CaptureApiClient is never constructed — no upload
+    }
+
+    // Case 4a: missing authenticated session on early attempts — retry, do not upload.
+    @Test
+    fun `missing authenticated session retries on early attempts`() = runTest {
+        mockkConstructor(AuthManager::class)
+        coEvery { anyConstructed<AuthManager>().getCurrentUserId() } returns null
+        stubOutbox()
+
+        val result = makeWorker(sourceRefId = "ref-nosession", userId = "user-x", runAttemptCount = 0).doWork()
+
+        assertEquals(ListenableWorker.Result.retry(), result)
+        // markDone must NOT be called — entry must survive for when session restores
+        verify(exactly = 0) { anyConstructed<CaptureOutbox>().markDone(any()) }
+    }
+
+    // Case 4b: missing authenticated session after retry cap — drop permanently.
+    @Test
+    fun `missing authenticated session drops event after retry cap`() = runTest {
+        mockkConstructor(AuthManager::class)
+        coEvery { anyConstructed<AuthManager>().getCurrentUserId() } returns null
+        stubOutbox()
+
+        val result = makeWorker(sourceRefId = "ref-nosession", userId = "user-x", runAttemptCount = 3).doWork()
+
+        assertEquals(ListenableWorker.Result.failure(), result)
+        verify { anyConstructed<CaptureOutbox>().markDone("ref-nosession") }
     }
 
     // Phase 3 review: 401 after retry cap is exhausted must call markDone

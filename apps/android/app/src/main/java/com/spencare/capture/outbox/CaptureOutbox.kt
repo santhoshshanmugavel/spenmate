@@ -31,11 +31,12 @@ class CaptureOutbox(private val prefs: SharedPreferences) {
         deviceReceivedAt: String,
         deviceFingerprint: String?,
         deviceName: String?,
+        userId: String? = null,
     ): Boolean =
         prefs.edit()
             .putString(
                 prefKey(sourceRefId),
-                "$packageName$SEP$deviceReceivedAt$SEP$deviceFingerprint$SEP$deviceName",
+                "$packageName$SEP$deviceReceivedAt$SEP$deviceFingerprint$SEP$deviceName$SEP$userId",
             )
             .commit()
 
@@ -79,6 +80,7 @@ class CaptureOutbox(private val prefs: SharedPreferences) {
                 deviceReceivedAt = deviceReceivedAt,
                 deviceFingerprint = parts[2].takeIf { it != "null" },
                 deviceName = parts[3].takeIf { it != "null" },
+                userId = if (parts.size >= 5) parts[4].takeIf { it != "null" } else null,
             )
         }
 
@@ -88,6 +90,7 @@ class CaptureOutbox(private val prefs: SharedPreferences) {
         val deviceReceivedAt: String,
         val deviceFingerprint: String?,
         val deviceName: String?,
+        val userId: String? = null,
     )
 
     private fun prefKey(sourceRefId: String) = "$PREFIX$sourceRefId"

@@ -59,8 +59,9 @@ class SpencareNotificationService : NotificationListenerService() {
             deviceReceivedAt: String,
             deviceFingerprint: String?,
             deviceName: String?,
+            userId: String? = null,
         ) {
-            val inputData = Data.Builder()
+            val builder = Data.Builder()
                 .putString(EventUploadWorker.KEY_SOURCE_REF_ID, sourceRefId)
                 .putString(EventUploadWorker.KEY_PACKAGE_NAME, packageName)
                 .putString(EventUploadWorker.KEY_TITLE, title)
@@ -68,7 +69,8 @@ class SpencareNotificationService : NotificationListenerService() {
                 .putString(EventUploadWorker.KEY_DEVICE_RECEIVED_AT, deviceReceivedAt)
                 .putString(EventUploadWorker.KEY_DEVICE_FINGERPRINT, deviceFingerprint)
                 .putString(EventUploadWorker.KEY_DEVICE_NAME, deviceName)
-                .build()
+            userId?.let { builder.putString(EventUploadWorker.KEY_USER_ID, it) }
+            val inputData = builder.build()
 
             val workRequest = OneTimeWorkRequestBuilder<EventUploadWorker>()
                 .setInputData(inputData)
@@ -92,6 +94,8 @@ class SpencareNotificationService : NotificationListenerService() {
     override fun onCreate() {
         super.onCreate()
         // Re-enqueue events that reached the outbox but not WorkManager (process-death recovery).
+        // entry.userId was bound at capture time; pass it through so the worker can verify
+        // the authenticated user has not changed before uploading.
         for (entry in CaptureOutbox.from(applicationContext).pendingEntries()) {
             enqueueCapture(
                 context = applicationContext,
@@ -102,6 +106,7 @@ class SpencareNotificationService : NotificationListenerService() {
                 deviceReceivedAt = entry.deviceReceivedAt,
                 deviceFingerprint = entry.deviceFingerprint,
                 deviceName = entry.deviceName,
+                userId = entry.userId,
             )
             Log.d(TAG, "Re-enqueued recovered event (ref=${entry.sourceRefId})")
         }
@@ -150,6 +155,13 @@ class SpencareNotificationService : NotificationListenerService() {
 
         Log.d(TAG, "Queuing financial notification from $packageName (ref=$sourceRefId)")
 
+        // Read last_user_id written by MainActivity on sign-in/resume. Binding the
+        // userId to the outbox entry and the WorkManager job lets EventUploadWorker
+        // verify the authenticated user has not changed before uploading.
+        val currentUserId = applicationContext
+            .getSharedPreferences("spencare_device", android.content.Context.MODE_PRIVATE)
+            .getString("last_user_id", null)
+
         // ── 3. Persist to outbox (synchronous) before WorkManager enqueue ────
         // commit() returns false on disk-write failure; we still enqueue so
         // WorkManager provides best-effort durability, but we log the gap.
@@ -159,6 +171,7 @@ class SpencareNotificationService : NotificationListenerService() {
             deviceReceivedAt = deviceReceivedAtIso,
             deviceFingerprint = deviceFingerprint,
             deviceName = deviceModelName,
+            userId = currentUserId,
         )
         if (!persisted) {
             Log.w(TAG, "Outbox write failed (ref=$sourceRefId) — event queued without reboot durability")
@@ -174,6 +187,7 @@ class SpencareNotificationService : NotificationListenerService() {
             deviceReceivedAt = deviceReceivedAtIso,
             deviceFingerprint = deviceFingerprint,
             deviceName = deviceModelName,
+            userId = currentUserId,
         )
     }
 
