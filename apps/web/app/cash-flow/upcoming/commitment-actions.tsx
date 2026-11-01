@@ -67,12 +67,18 @@ export function CommitmentActions({ occ, commitment, accounts, categories, onCha
   const [paidDate, setPaidDate] = useState(() => toLocalDateTimeInputs(new Date()).date);
   const [paidTime, setPaidTime] = useState(() => toLocalDateTimeInputs(new Date()).time);
   const [paidAccountId, setPaidAccountId] = useState(commitment.payment_account_id ?? "");
+  const [paidAmountDisplay, setPaidAmountDisplay] = useState("");
+  const [paidAmountMinor, setPaidAmountMinor] = useState<number | null>(null);
 
   function openMarkPaid() {
     const now = toLocalDateTimeInputs(new Date());
     setPaidDate(now.date);
     setPaidTime(now.time);
     setPaidAccountId(commitment.payment_account_id ?? "");
+    if (commitment.amount_is_estimate) {
+      setPaidAmountDisplay(minorUnitsToDisplay(occ.amount_minor, CURRENCY));
+      setPaidAmountMinor(occ.amount_minor);
+    }
     setMarkPaidOpen(true);
   }
 
@@ -108,6 +114,10 @@ export function CommitmentActions({ occ, commitment, accounts, categories, onCha
 
   async function handleMarkPaidConfirm() {
     if (!paidAccountId) { toastError("Select the payment account."); return; }
+    const actualAmountMinor = commitment.amount_is_estimate ? paidAmountMinor : occ.amount_minor;
+    if (commitment.amount_is_estimate && (!actualAmountMinor || actualAmountMinor <= 0)) {
+      toastError("Enter a valid payment amount."); return;
+    }
     setLoading(true);
     // Build ISO timestamp from local date + time inputs (no timezone suffix = local time, correct behavior)
     const occurredAt = new Date(`${paidDate}T${paidTime}`).toISOString();
@@ -115,7 +125,7 @@ export function CommitmentActions({ occ, commitment, accounts, categories, onCha
       occurrenceId: occ.id,
       commitmentId: commitment.id,
       occurrenceDueDate: occ.due_date,
-      amountMinor: occ.amount_minor,
+      amountMinor: actualAmountMinor ?? occ.amount_minor,
       accountId: paidAccountId || null,
       categoryId: commitment.category_id ?? null,
       itemName: commitment.name,
@@ -125,7 +135,7 @@ export function CommitmentActions({ occ, commitment, accounts, categories, onCha
     });
     setLoading(false);
     if (!result.ok) { toastError(result.error.message); return; }
-    const amountDisplay = minorUnitsToDisplay(occ.amount_minor, CURRENCY);
+    const amountDisplay = minorUnitsToDisplay(actualAmountMinor ?? occ.amount_minor, CURRENCY);
     let msg = `${commitment.name} payment recorded.`;
     if (result.isCreditCard) {
       msg += ` ${amountDisplay} was added to your credit card transactions.`;
@@ -215,25 +225,48 @@ export function CommitmentActions({ occ, commitment, accounts, categories, onCha
           <DialogHeader>
             <DialogTitle>Mark {commitment.name} as paid?</DialogTitle>
             <DialogDescription>
-              This will record the{" "}
-              <Money
-                value={DomainMoney.fromMinorUnits(BigInt(occ.amount_minor), CURRENCY)}
-                masked={false}
-                size="body"
-                className="inline font-medium text-foreground"
-              />{" "}
-              payment, mark the {new Date(occ.due_date + "T00:00:00Z").toLocaleDateString("en-IN", { month: "long", timeZone: "UTC" })} payment as completed, and add it to your transactions.
+              {commitment.amount_is_estimate
+                ? `Enter the actual amount you paid for the ${new Date(occ.due_date + "T00:00:00Z").toLocaleDateString("en-IN", { month: "long", timeZone: "UTC" })} payment. It will be added to your transactions.`
+                : <>
+                    This will record the{" "}
+                    <Money
+                      value={DomainMoney.fromMinorUnits(BigInt(occ.amount_minor), CURRENCY)}
+                      masked={false}
+                      size="body"
+                      className="inline font-medium text-foreground"
+                    />{" "}
+                    payment, mark the {new Date(occ.due_date + "T00:00:00Z").toLocaleDateString("en-IN", { month: "long", timeZone: "UTC" })} payment as completed, and add it to your transactions.
+                  </>
+              }
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-2">
-            <div className="flex justify-between text-sm border-b border-border pb-3">
-              <span className="text-muted-foreground">Amount</span>
-              <Money
-                value={DomainMoney.fromMinorUnits(BigInt(occ.amount_minor), CURRENCY)}
-                masked={false}
-                size="body"
-              />
-            </div>
+            {commitment.amount_is_estimate ? (
+              <FormField id="paid-amount" label="Amount paid (INR)" error={paidAmountMinor !== null && paidAmountMinor <= 0 ? "Enter a valid amount." : undefined}>
+                <Input
+                  id="paid-amount"
+                  inputMode="decimal"
+                  placeholder="0"
+                  value={paidAmountDisplay}
+                  onChange={(e) => {
+                    const raw = e.target.value.replace(/[^0-9.]/g, "");
+                    setPaidAmountDisplay(raw);
+                    if (!raw || raw === ".") { setPaidAmountMinor(null); return; }
+                    const { minor } = parseMoneyInput(raw, CURRENCY);
+                    setPaidAmountMinor(minor);
+                  }}
+                />
+              </FormField>
+            ) : (
+              <div className="flex justify-between text-sm border-b border-border pb-3">
+                <span className="text-muted-foreground">Amount</span>
+                <Money
+                  value={DomainMoney.fromMinorUnits(BigInt(occ.amount_minor), CURRENCY)}
+                  masked={false}
+                  size="body"
+                />
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
@@ -279,7 +312,7 @@ export function CommitmentActions({ occ, commitment, accounts, categories, onCha
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setMarkPaidOpen(false)} disabled={loading}>Cancel</Button>
-            <Button onClick={handleMarkPaidConfirm} disabled={loading || !paidAccountId}>
+            <Button onClick={handleMarkPaidConfirm} disabled={loading || !paidAccountId || (commitment.amount_is_estimate && (!paidAmountMinor || paidAmountMinor <= 0))}>
               {loading ? "Recording..." : "Mark as paid"}
             </Button>
           </DialogFooter>
