@@ -15,6 +15,21 @@ function makeCtx(userId: string, db: Record<string, unknown[]>) {
       select: vi.fn().mockReturnThis(),
       insert: vi.fn().mockImplementation((row: Record<string, unknown>) => {
         const rows = tableStore[name] ?? [];
+        // Simulate unique-constraint violation on (account_id, statement_date)
+        const isDuplicate = rows.some(
+          (r: unknown) =>
+            (r as Record<string, unknown>).account_id === row.account_id &&
+            (r as Record<string, unknown>).statement_date === row.statement_date,
+        );
+        if (isDuplicate) {
+          return {
+            select: vi.fn().mockReturnThis(),
+            single: vi.fn().mockResolvedValue({
+              data: null,
+              error: { code: "23505", message: "duplicate key value violates unique constraint" },
+            }),
+          };
+        }
         const id = `generated-${rows.length + 1}`;
         const inserted = { ...row, id };
         rows.push(inserted);
@@ -98,6 +113,40 @@ describe("upsertCreditCardObligation", () => {
     expect(result.id).toBe("obl-existing");
     expect(result.paidMinor).toBe(100000);
     expect(result.remainingMinor).toBe(200000);
+    expect(result.status).toBe("partial");
+  });
+
+  it("recovers from concurrent 23505 conflict without throwing and preserves paid state", async () => {
+    // Simulates: two page renders hit upsertCreditCardObligation at the same time.
+    // The second call's INSERT conflicts; the function falls back to SELECT+UPDATE
+    // and returns the row created by the first call (with its paid_minor preserved).
+    const existing = {
+      id: "obl-concurrent",
+      user_id: "user-1",
+      account_id: "acct-cc",
+      statement_date: "2026-10-05",
+      period_start: "2026-09-06",
+      period_end: "2026-10-05",
+      statement_balance_minor: 500000,
+      paid_minor: 200000,
+      status: "partial",
+      due_date: "2026-10-25",
+    };
+    const ctx = makeCtx("user-1", {
+      "credit_card_payment_obligations": [existing],
+    });
+    // This INSERT will conflict (23505) because account_id+statement_date already exists
+    const result = await upsertCreditCardObligation(ctx, {
+      accountId: "acct-cc",
+      statementDate: "2026-10-05",
+      periodStart: "2026-09-06",
+      periodEnd: "2026-10-05",
+      statementBalanceMinor: 500000,
+      dueDate: "2026-10-25",
+    });
+    expect(result.id).toBe("obl-concurrent");
+    expect(result.paidMinor).toBe(200000);
+    expect(result.remainingMinor).toBe(300000);
     expect(result.status).toBe("partial");
   });
 
@@ -340,6 +389,18 @@ function makeBillingStatusCtx(input: {
               }),
             }),
             insert: (row: Record<string, unknown>) => {
+              if (obligation !== null) {
+                // Simulate 23505 — obligation for this account+date already exists
+                return {
+                  select: () => ({
+                    single: () =>
+                      Promise.resolve({
+                        data: null,
+                        error: { code: "23505", message: "duplicate key value violates unique constraint" },
+                      }),
+                  }),
+                };
+              }
               const id = `obl-generated-${nextId++}`;
               obligation = { id, ...row };
               return {

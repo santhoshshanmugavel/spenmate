@@ -3,8 +3,9 @@ import {
   getSafeToSpend,
   getDashboardSummary,
   listAccounts,
-  listTransactions,
+  searchTransactions,
   listCategories,
+  type SearchTransactionsOptions,
   listBudgetsWithUsage,
   listGoals,
   calculateProgress,
@@ -148,26 +149,64 @@ export function registerReadTools(server: McpServer, ctx: McpAuthContext): void 
   server.registerTool(
     "searchTransactions",
     {
-      description: "Look up recent transactions, optionally filtered to one account.",
-      inputSchema: { accountId: z.string().optional(), limit: z.number().optional() },
+      description:
+        "Search transactions across the user's FULL history — not capped at 100 rows. Supports date-range, text, account, category, type, and keyset pagination. " +
+        "Pass occurredFrom/occurredTo (YYYY-MM-DD) to restrict to a date window. " +
+        "Pass search to filter by merchant, item name, or description. " +
+        "Pass cursor (from a previous result's nextCursor) to page forward. " +
+        "When nextCursor is returned in the result, pass it as cursor to get the next page. " +
+        "A null nextCursor means no more rows. " +
+        "Always tell the user when results are partial (nextCursor is non-null).",
+      inputSchema: {
+        search: z.string().optional(),
+        accountId: z.string().optional(),
+        categoryId: z.string().optional(),
+        type: z.enum(["income", "expense", "transfer"]).optional(),
+        occurredFrom: z.string().optional(),
+        occurredTo: z.string().optional(),
+        pageSize: z.number().int().min(1).max(100).optional(),
+        cursor: z.object({ occurredAt: z.string(), id: z.string() }).optional(),
+      },
     },
-    async (rawInput: { accountId?: string; limit?: number }) =>
+    async (rawInput: {
+      search?: string;
+      accountId?: string;
+      categoryId?: string;
+      type?: "income" | "expense" | "transfer";
+      occurredFrom?: string;
+      occurredTo?: string;
+      pageSize?: number;
+      cursor?: { occurredAt: string; id: string };
+    }) =>
       runScopedTool(ctx, "searchTransactions", "read", async () => {
-        const [transactions, categories, privacyModeEnabled] = await Promise.all([
-          listTransactions(ctx, { accountId: rawInput.accountId, limit: rawInput.limit }),
+        const opts: SearchTransactionsOptions = {
+          search: rawInput.search,
+          accountId: rawInput.accountId,
+          categoryId: rawInput.categoryId,
+          type: rawInput.type,
+          occurredFrom: rawInput.occurredFrom,
+          occurredTo: rawInput.occurredTo,
+          pageSize: rawInput.pageSize,
+          cursor: rawInput.cursor,
+        };
+        const [result, categories, privacyModeEnabled] = await Promise.all([
+          searchTransactions(ctx, opts),
           listCategories(ctx),
           isPrivacyModeEnabled(ctx),
         ]);
         const categoryNameById = new Map(categories.map((c) => [c.id, c.name]));
-        return transactions.map((t) => ({
-          id: t.id,
-          type: t.type,
-          itemName: t.item_name,
-          merchant: t.merchant,
-          category: t.category_id ? (categoryNameById.get(t.category_id) ?? null) : null,
-          occurredAt: t.occurred_at,
-          amount: privacyModeEnabled ? { private: true } : { amountMinor: t.amount_minor, currency: t.currency },
-        }));
+        return {
+          transactions: result.transactions.map((t) => ({
+            id: t.id,
+            type: t.type,
+            itemName: t.item_name,
+            merchant: t.merchant,
+            category: t.category_id ? (categoryNameById.get(t.category_id) ?? null) : null,
+            occurredAt: t.occurred_at,
+            amount: privacyModeEnabled ? { private: true } : { amountMinor: t.amount_minor, currency: t.currency },
+          })),
+          nextCursor: result.nextCursor,
+        };
       }),
   );
 

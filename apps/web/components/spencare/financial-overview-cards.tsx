@@ -192,19 +192,19 @@ export function FinancialLayersCard({
 
   const items = [
     creditAvailableMinor > 0
-      ? { label: "Available Credit", hint: "Not included in Safe to Spend", minor: creditAvailableMinor }
+      ? { label: "Available Credit", hint: "Not included in Safe to Spend", minor: creditAvailableMinor, tone: "neutral" as const }
       : null,
     investmentTotalMinor > 0
-      ? { label: "Investments", hint: "In Net Worth, not Safe to Spend", minor: investmentTotalMinor }
+      ? { label: "Investments", hint: "In Net Worth, not Safe to Spend", minor: investmentTotalMinor, tone: "neutral" as const }
       : null,
-    { label: "Net Worth", hint: "Assets minus credit owed", minor: netWorth.netWorthMinor },
-  ].filter(Boolean) as { label: string; hint: string; minor: number }[];
+    { label: "Net Worth", hint: "Assets minus credit owed", minor: netWorth.netWorthMinor, tone: "auto" as const },
+  ].filter(Boolean) as { label: string; hint: string; minor: number; tone: "neutral" | "auto" }[];
 
   return (
     <Card className="shadow-card">
       <CardContent className="p-0">
         <div className="grid divide-x divide-border/60" style={{ gridTemplateColumns: `repeat(${items.length}, 1fr)` }}>
-          {items.map(({ label, hint, minor }) => (
+          {items.map(({ label, hint, minor, tone }) => (
             <div key={label} className="px-4 py-3 space-y-0.5">
               <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{label}</span>
               <div>
@@ -212,7 +212,7 @@ export function FinancialLayersCard({
                   value={DomainMoney.fromMinorUnits(BigInt(minor), netWorth.currency as never)}
                   masked={masked}
                   size="body"
-                  tone="neutral"
+                  tone={tone}
                   className="tabular-nums"
                 />
               </div>

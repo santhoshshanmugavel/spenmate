@@ -117,20 +117,32 @@ class SpencareNotificationService : NotificationListenerService() {
         val extras = notification.extras ?: return
 
         val title = extras.getCharSequence("android.title")?.toString()
-        val body = extras.getCharSequence("android.text")?.toString()
-            ?: extras.getCharSequence("android.bigText")?.toString()
-            // InboxStyle: android.text is a summary count; actual lines are in android.textLines.
-            ?: (extras.getCharSequenceArray("android.textLines")
+
+        // Extract body; track which key provided it for diagnostics.
+        val bodyText = extras.getCharSequence("android.text")?.toString()
+        val bodyBig = if (bodyText == null) extras.getCharSequence("android.bigText")?.toString() else null
+        val bodyLines = if (bodyText == null && bodyBig == null)
+            extras.getCharSequenceArray("android.textLines")
                 ?.joinToString(" ") { it.toString() }
-                ?.takeIf { it.isNotBlank() })
-            // MessagingStyle fallback: android.text is a count string ("3 new messages") on
-            // group-summary notifications; the actual text lives in android.messages bundles.
-            ?: extras.getParcelableArray("android.messages")
+                ?.takeIf { it.isNotBlank() }
+        else null
+        val bodyMsg = if (bodyText == null && bodyBig == null && bodyLines == null)
+            extras.getParcelableArray("android.messages")
                 ?.lastOrNull()
                 ?.let { (it as? android.os.Bundle)?.getString("text") }
+        else null
+
+        val body = bodyText ?: bodyBig ?: bodyLines ?: bodyMsg
+        val bodyKey = when {
+            bodyText != null -> "text"
+            bodyBig != null -> "bigText"
+            bodyLines != null -> "textLines"
+            bodyMsg != null -> "messages"
+            else -> "none"
+        }
 
         val cls = NotificationParser.classify(packageName, title ?: "", body ?: "")
-        Log.d(TAG, "onNotificationPosted pkg=$packageName bodyLen=${body?.length ?: 0} cls=${cls.classification}")
+        Log.d(TAG, "onNotificationPosted pkg=$packageName bodyKey=$bodyKey bodyLen=${body?.length ?: 0} cls=${cls.classification}")
 
         // ── 1. Classify ──────────────────────────────────────────────────────
         if (!NotificationParser.shouldCapture(

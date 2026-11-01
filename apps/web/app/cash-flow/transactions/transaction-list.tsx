@@ -100,6 +100,9 @@ export function TransactionList({
   const [query, setQuery] = useState("");
   const [categoryId, setCategoryId] = useState<string>(ALL);
   const [accountId, setAccountId] = useState<string>(ALL);
+  const [typeFilter, setTypeFilter] = useState<string>(ALL);
+  const [occurredFrom, setOccurredFrom] = useState("");
+  const [occurredTo, setOccurredTo] = useState("");
   const [filtersSheetOpen, setFiltersSheetOpen] = useState(false);
 
   const [transactions, setTransactions] = useState<TransactionRow[]>(initialTransactions);
@@ -120,11 +123,12 @@ export function TransactionList({
   const accountById = useMemo(() => new Map(allAccounts.map((a) => [a.id, a])), [allAccounts]);
   const categoryById = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
 
-  const filtersActive = query.trim() !== "" || categoryId !== ALL || accountId !== ALL;
-  // Only Category + Account count toward the "N active" chip; the search
-  // field is always visible, so counting it here would double-signal
-  // "there's a filter active" when the user is just typing.
-  const activeFilterCount = (categoryId !== ALL ? 1 : 0) + (accountId !== ALL ? 1 : 0);
+  const filtersActive = query.trim() !== "" || categoryId !== ALL || accountId !== ALL || typeFilter !== ALL || occurredFrom !== "" || occurredTo !== "";
+  const activeFilterCount =
+    (categoryId !== ALL ? 1 : 0) +
+    (accountId !== ALL ? 1 : 0) +
+    (typeFilter !== ALL ? 1 : 0) +
+    (occurredFrom !== "" || occurredTo !== "" ? 1 : 0);
 
   const runSearch = useCallback(
     async (opts: { cursor?: Cursor; append?: boolean }) => {
@@ -136,6 +140,9 @@ export function TransactionList({
           search: query.trim() || undefined,
           categoryId: categoryId === ALL ? undefined : categoryId,
           accountId: accountId === ALL ? undefined : accountId,
+          type: typeFilter === ALL ? undefined : (typeFilter as "income" | "expense" | "transfer"),
+          occurredFrom: occurredFrom || undefined,
+          occurredTo: occurredTo || undefined,
           cursor: opts.cursor ?? undefined,
         });
         if (requestId !== latestRequestId.current) return;
@@ -148,7 +155,7 @@ export function TransactionList({
         }
       }
     },
-    [query, categoryId, accountId],
+    [query, categoryId, accountId, typeFilter, occurredFrom, occurredTo],
   );
 
   // Debounced server search whenever the user changes any filter input.
@@ -171,6 +178,9 @@ export function TransactionList({
     setQuery("");
     setCategoryId(ALL);
     setAccountId(ALL);
+    setTypeFilter(ALL);
+    setOccurredFrom("");
+    setOccurredTo("");
   }
 
   function handleMutated() {
@@ -262,6 +272,31 @@ export function TransactionList({
               ))}
             </SelectContent>
           </Select>
+          <Select value={typeFilter} onValueChange={setTypeFilter}>
+            <SelectTrigger aria-label="Filter by type" className="h-9 min-w-[140px] flex-1 sm:flex-none">
+              <SelectValue placeholder="All types" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL}>All types</SelectItem>
+              <SelectItem value="income">Income</SelectItem>
+              <SelectItem value="expense">Expenses</SelectItem>
+              <SelectItem value="transfer">Transfers</SelectItem>
+            </SelectContent>
+          </Select>
+          <Input
+            type="date"
+            aria-label="From date"
+            value={occurredFrom}
+            onChange={(e) => setOccurredFrom(e.target.value)}
+            className="h-9 w-[140px] flex-none"
+          />
+          <Input
+            type="date"
+            aria-label="To date"
+            value={occurredTo}
+            onChange={(e) => setOccurredTo(e.target.value)}
+            className="h-9 w-[140px] flex-none"
+          />
           {filtersActive ? (
             <Button variant="outline" size="sm" onClick={clearFilters} aria-label="Clear filters">
               Clear
@@ -429,6 +464,30 @@ export function TransactionList({
                   ))}
                 </SelectContent>
               </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="mobile-filter-type">Type</Label>
+              <Select value={typeFilter} onValueChange={setTypeFilter}>
+                <SelectTrigger id="mobile-filter-type" className="w-full">
+                  <SelectValue placeholder="All types" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ALL}>All types</SelectItem>
+                  <SelectItem value="income">Income</SelectItem>
+                  <SelectItem value="expense">Expenses</SelectItem>
+                  <SelectItem value="transfer">Transfers</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="mobile-filter-from">From</Label>
+                <Input id="mobile-filter-from" type="date" aria-label="From date" value={occurredFrom} onChange={(e) => setOccurredFrom(e.target.value)} className="w-full" />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="mobile-filter-to">To</Label>
+                <Input id="mobile-filter-to" type="date" aria-label="To date" value={occurredTo} onChange={(e) => setOccurredTo(e.target.value)} className="w-full" />
+              </div>
             </div>
             <div className="flex items-center justify-between gap-2 pt-2">
               <Button

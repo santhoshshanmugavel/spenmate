@@ -63,50 +63,10 @@ export async function upsertCreditCardObligation(
 ): Promise<CreditCardObligation> {
   const { accountId, statementDate, periodStart, periodEnd, statementBalanceMinor, dueDate } = input;
 
-  const { data: existing } = await ctx.supabase
-    .from("credit_card_payment_obligations" as never)
-    .select("id, paid_minor, status")
-    .eq("user_id", ctx.userId)
-    .eq("account_id", accountId)
-    .eq("statement_date", statementDate)
-    .maybeSingle();
-
-  const existingRow = existing as { id: string; paid_minor: number; status: string } | null;
-
-  if (existingRow) {
-    // Update balance if it changed (e.g. late charges), but never decrease paid_minor
-    const paidMinor = existingRow.paid_minor ?? 0;
-    const remaining = Math.max(0, statementBalanceMinor - paidMinor);
-    const status: ObligationStatus =
-      remaining === 0 ? "paid" : paidMinor > 0 ? "partial" : "unpaid";
-
-    await ctx.supabase
-      .from("credit_card_payment_obligations" as never)
-      .update({
-        statement_balance_minor: statementBalanceMinor,
-        period_start: periodStart,
-        period_end: periodEnd,
-        due_date: dueDate,
-        status,
-        updated_at: new Date().toISOString(),
-      } as never)
-      .eq("id", existingRow.id);
-
-    return {
-      id: existingRow.id,
-      accountId,
-      statementDate,
-      periodStart,
-      periodEnd,
-      statementBalanceMinor,
-      paidMinor,
-      remainingMinor: remaining,
-      status,
-      dueDate,
-    };
-  }
-
-  const { data: inserted, error } = await ctx.supabase
+  // Optimistic INSERT: avoids SELECT→INSERT TOCTOU race where two concurrent
+  // renders both see no row, both INSERT, and the second throws 23505. On any
+  // error (including 23505) we fall through to fetch-then-update.
+  const { data: inserted, error: insertError } = await ctx.supabase
     .from("credit_card_payment_obligations" as never)
     .insert({
       user_id: ctx.userId,
@@ -122,20 +82,64 @@ export async function upsertCreditCardObligation(
     .select("id")
     .single();
 
-  if (error || !inserted) {
-    throw new Error(`Failed to create obligation: ${error?.message}`);
+  if (!insertError && inserted) {
+    return {
+      id: (inserted as { id: string }).id,
+      accountId,
+      statementDate,
+      periodStart,
+      periodEnd,
+      statementBalanceMinor,
+      paidMinor: 0,
+      remainingMinor: statementBalanceMinor,
+      status: "unpaid",
+      dueDate,
+    };
   }
 
+  // Row already exists (or INSERT failed for another reason): fetch it and update.
+  const { data: existing } = await ctx.supabase
+    .from("credit_card_payment_obligations" as never)
+    .select("id, paid_minor, status")
+    .eq("user_id", ctx.userId)
+    .eq("account_id", accountId)
+    .eq("statement_date", statementDate)
+    .maybeSingle();
+
+  const existingRow = existing as { id: string; paid_minor: number; status: string } | null;
+
+  if (!existingRow) {
+    throw new Error(`Failed to create obligation: ${insertError?.message}`);
+  }
+
+  // Update balance if it changed (e.g. late charges), but never decrease paid_minor
+  const paidMinor = existingRow.paid_minor ?? 0;
+  const remaining = Math.max(0, statementBalanceMinor - paidMinor);
+  const status: ObligationStatus =
+    remaining === 0 ? "paid" : paidMinor > 0 ? "partial" : "unpaid";
+
+  await ctx.supabase
+    .from("credit_card_payment_obligations" as never)
+    .update({
+      statement_balance_minor: statementBalanceMinor,
+      period_start: periodStart,
+      period_end: periodEnd,
+      due_date: dueDate,
+      status,
+      updated_at: new Date().toISOString(),
+    } as never)
+    .eq("id", existingRow.id);
+
   return {
-    id: (inserted as { id: string }).id,
+    id: existingRow.id,
     accountId,
     statementDate,
     periodStart,
     periodEnd,
     statementBalanceMinor,
-    paidMinor: 0,
-    remainingMinor: statementBalanceMinor,
-    status: "unpaid",
+    paidMinor,
+    remainingMinor: remaining,
+    status,
     dueDate,
   };
 }

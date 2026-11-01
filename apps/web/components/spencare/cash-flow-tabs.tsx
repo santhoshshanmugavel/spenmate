@@ -15,12 +15,13 @@ import { cn } from "@/lib/utils";
  * keep `/cash-flow/budgets` reachable without inventing a redundant
  * "Budgets" entry inside the new page's own in-page switcher.
  */
-export function CashFlowTabs({ active }: { active: "overview" | "transactions" | "budgets" | "upcoming" }) {
+export function CashFlowTabs({ active }: { active: "overview" | "transactions" | "budgets" | "upcoming" | "analytics" }) {
   const tabs = [
     { key: "overview" as const, label: "Overview", href: "/cash-flow" },
     { key: "transactions" as const, label: "Transactions", href: "/cash-flow/transactions" },
     { key: "budgets" as const, label: "Budgets", href: "/cash-flow/budgets" },
     { key: "upcoming" as const, label: "Commitments", href: "/cash-flow/upcoming" },
+    { key: "analytics" as const, label: "Analytics", href: "/cash-flow/analytics" },
   ];
   return (
     <div className="flex gap-1 border-b border-border">

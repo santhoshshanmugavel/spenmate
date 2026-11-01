@@ -1,5 +1,6 @@
 package com.spencare.capture.parser
 
+import android.util.Log
 import com.spencare.capture.model.CaptureEventPayload
 import com.spencare.capture.model.CaptureSource
 import java.security.MessageDigest
@@ -40,11 +41,13 @@ object NotificationParser {
         "com.isgec.iMobile",
         "com.snapwork.HDFCBank",
         "com.hdfcbank.payzapp",
+        "com.hdfcbank.android.now",
         "com.csam.icici.bank.imobile",
         "com.axis.mobile",
         "com.kotak.mahindra.kotak",
         "com.sbi.SBIFreedomPlus",
         "com.sbi.upi",
+        "com.idfcfirstbank.optimus",
         "com.freecharge.android",
         "com.swiggy.android",
         "app.zomato",
@@ -109,6 +112,9 @@ object NotificationParser {
         val hasAmount = AMOUNT_RE.containsMatchIn(combined)
         val hasDirection = DEBIT_PATTERNS.any { it.containsMatchIn(combined) } ||
                 CREDIT_PATTERNS.any { it.containsMatchIn(combined) }
+
+        // Safe diagnostic — booleans only, no content logged.
+        Log.d("SpencareClassify", "pkg=$packageName isKnown=$isKnown hasAmount=$hasAmount hasDirection=$hasDirection bodyLen=${body.length}")
 
         return if (hasAmount && hasDirection) {
             ClassificationResult(Classification.FINANCIAL, isKnown)

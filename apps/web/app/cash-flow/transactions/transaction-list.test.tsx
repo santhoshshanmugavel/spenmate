@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
@@ -220,6 +220,71 @@ describe("<TransactionList> — server-side search + filters", () => {
     await screen.findByText(/no transactions match the current search and filters/i, {}, { timeout: 1500 });
     // One Clear button lives in the toolbar; the other is the empty-state action.
     expect(screen.getAllByRole("button", { name: /clear filters/i }).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("renders the Type filter dropdown and date range inputs", () => {
+    render(<TransactionList initialTransactions={[]} initialNextCursor={null} accounts={[account]} allAccounts={[account]} categories={[category]} masked={false} />);
+    expect(screen.getByLabelText("Filter by type")).toBeInTheDocument();
+    expect(screen.getByLabelText("From date")).toBeInTheDocument();
+    expect(screen.getByLabelText("To date")).toBeInTheDocument();
+  });
+
+  it("selecting a type filter passes type to searchTransactionsAction", async () => {
+    const { searchTransactionsAction } = await import("./actions");
+    vi.mocked(searchTransactionsAction).mockClear();
+    const user = userEvent.setup();
+    render(<TransactionList initialTransactions={[expense()]} initialNextCursor={null} accounts={[account]} allAccounts={[account]} categories={[category]} masked={false} />);
+    await user.click(screen.getByLabelText("Filter by type"));
+    await user.click(await screen.findByRole("option", { name: "Income" }));
+    await vi.waitFor(() => {
+      const last = vi.mocked(searchTransactionsAction).mock.calls.at(-1)?.[0];
+      expect(last).toMatchObject({ type: "income" });
+    }, { timeout: 1500 });
+  });
+
+  it("setting a From date passes occurredFrom to searchTransactionsAction", async () => {
+    const { searchTransactionsAction } = await import("./actions");
+    vi.mocked(searchTransactionsAction).mockClear();
+    render(<TransactionList initialTransactions={[expense()]} initialNextCursor={null} accounts={[account]} allAccounts={[account]} categories={[category]} masked={false} />);
+    fireEvent.change(screen.getByLabelText("From date"), { target: { value: "2024-01-01" } });
+    await vi.waitFor(() => {
+      const last = vi.mocked(searchTransactionsAction).mock.calls.at(-1)?.[0];
+      expect(last).toMatchObject({ occurredFrom: "2024-01-01" });
+    }, { timeout: 1500 });
+  });
+
+  it("setting a To date passes occurredTo to searchTransactionsAction", async () => {
+    const { searchTransactionsAction } = await import("./actions");
+    vi.mocked(searchTransactionsAction).mockClear();
+    render(<TransactionList initialTransactions={[expense()]} initialNextCursor={null} accounts={[account]} allAccounts={[account]} categories={[category]} masked={false} />);
+    fireEvent.change(screen.getByLabelText("To date"), { target: { value: "2024-12-31" } });
+    await vi.waitFor(() => {
+      const last = vi.mocked(searchTransactionsAction).mock.calls.at(-1)?.[0];
+      expect(last).toMatchObject({ occurredTo: "2024-12-31" });
+    }, { timeout: 1500 });
+  });
+
+  it("Clear resets type and date filters", async () => {
+    const user = userEvent.setup();
+    render(<TransactionList initialTransactions={[expense()]} initialNextCursor={null} accounts={[account]} allAccounts={[account]} categories={[category]} masked={false} />);
+    // activate a type filter to show the Clear button
+    await user.click(screen.getByLabelText("Filter by type"));
+    await user.click(await screen.findByRole("option", { name: "Expenses" }));
+    fireEvent.change(screen.getByLabelText("From date"), { target: { value: "2024-01-01" } });
+    const clearBtn = await screen.findByRole("button", { name: "Clear filters" });
+    await user.click(clearBtn);
+    expect(screen.getByLabelText("From date")).toHaveValue("");
+  });
+
+  it("type + date count toward the mobile Filters active badge", async () => {
+    const user = userEvent.setup();
+    render(<TransactionList initialTransactions={[expense()]} initialNextCursor={null} accounts={[account]} allAccounts={[account]} categories={[category]} masked={false} />);
+    await user.click(screen.getByLabelText("Filter by type"));
+    await user.click(await screen.findByRole("option", { name: "Transfers" }));
+    expect(await screen.findByRole("button", { name: /filters \(1 active\)/i })).toBeInTheDocument();
+    // Adding a date range counts as one more active filter
+    fireEvent.change(screen.getByLabelText("From date"), { target: { value: "2024-01-01" } });
+    expect(await screen.findByRole("button", { name: /filters \(2 active\)/i })).toBeInTheDocument();
   });
 
   it("mobile Filters button renders alongside the desktop inline filters so both viewports are supported in one DOM", () => {

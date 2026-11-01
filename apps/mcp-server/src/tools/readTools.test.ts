@@ -4,7 +4,7 @@ vi.mock("@spencare/domain-application", () => ({
   getSafeToSpend: vi.fn(),
   getDashboardSummary: vi.fn(),
   listAccounts: vi.fn(),
-  listTransactions: vi.fn(),
+  searchTransactions: vi.fn(),
   listCategories: vi.fn(),
   listBudgetsWithUsage: vi.fn(),
   listGoals: vi.fn(),

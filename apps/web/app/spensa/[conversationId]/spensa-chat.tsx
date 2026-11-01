@@ -78,6 +78,7 @@ export function SpensaChat({
   const [isPending, startTransition] = useTransition();
   const [isListening, setIsListening] = useState(false);
   const [voiceAgentActive, setVoiceAgentActive] = useState(false);
+  const [mounted, setMounted] = useState(false);
   const [pendingAttachment, setPendingAttachment] = useState<{
     file: File;
     attachmentId: string | null;
@@ -96,6 +97,8 @@ export function SpensaChat({
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, streamingText, pendingToolName]);
+
+  useEffect(() => { setMounted(true); }, []);
 
   // Auto-send the starter message once on mount (used when navigating from
   // Goals → Create with Spensa AI so the conversation opens with context).
@@ -558,7 +561,7 @@ export function SpensaChat({
                 disabled={isStreaming}
               />
             </div>
-            {getSpeechRecognitionClass() && hasTTS() ? (
+            {mounted && getSpeechRecognitionClass() && hasTTS() ? (
               <Button
                 type="button"
                 size="icon"
@@ -572,7 +575,7 @@ export function SpensaChat({
                 {voiceAgentActive ? <HeadphoneOff className="size-4" /> : <Headphones className="size-4" />}
               </Button>
             ) : null}
-            {getSpeechRecognitionClass() ? (
+            {mounted && getSpeechRecognitionClass() ? (
               <Button
                 type="button"
                 size="icon"

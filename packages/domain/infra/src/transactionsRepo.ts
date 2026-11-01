@@ -126,6 +126,8 @@ export interface SearchTransactionsOptions {
   categoryId?: string;
   /** Restricts to transactions on this account. */
   accountId?: string;
+  /** Restricts to transactions of this type (income / expense / transfer). */
+  type?: "income" | "expense" | "transfer";
   /** Inclusive IST calendar-date lower bound on occurred_at. */
   occurredFrom?: string;
   /** Inclusive IST calendar-date upper bound on occurred_at. */
@@ -170,6 +172,7 @@ export async function searchTransactions(
 
   if (options.accountId) query = query.eq("account_id", options.accountId);
   if (options.categoryId) query = query.eq("category_id", options.categoryId);
+  if (options.type) query = query.eq("type", options.type);
 
   if (options.occurredFrom) {
     const from = /^\d{4}-\d{2}-\d{2}$/.test(options.occurredFrom)
