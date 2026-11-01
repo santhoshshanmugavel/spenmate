@@ -18,6 +18,10 @@ import {
   importEpfoPassbook,
   confirmEpfoPassbookImport,
   getEpfoAccountOverview,
+  createLimitGroup,
+  updateLimitGroup,
+  deleteLimitGroup,
+  setAccountLimitGroup,
   type AuthContext,
 } from "@spencare/domain-application";
 import type {
@@ -92,6 +96,54 @@ export async function removeCardPaymentAccountAction(creditCardAccountId: string
   const result = await removeCardPaymentSource.execute(ctx, { creditCardAccountId });
   if (result.ok) revalidatePath("/settings/accounts");
   return result;
+}
+
+// ============================================================
+// Credit limit groups
+// ============================================================
+
+export async function createLimitGroupAction(name: string, limitMinor: number) {
+  const ctx = await requireAuthContext();
+  try {
+    await createLimitGroup(ctx, { name, limitMinor });
+    revalidatePath("/settings/accounts");
+    return { ok: true as const };
+  } catch (e) {
+    return { ok: false as const, error: { message: e instanceof Error ? e.message : "Failed to create group." } };
+  }
+}
+
+export async function updateLimitGroupAction(groupId: string, input: { name?: string; limitMinor?: number }) {
+  const ctx = await requireAuthContext();
+  try {
+    await updateLimitGroup(ctx, groupId, input);
+    revalidatePath("/settings/accounts");
+    return { ok: true as const };
+  } catch (e) {
+    return { ok: false as const, error: { message: e instanceof Error ? e.message : "Failed to update group." } };
+  }
+}
+
+export async function deleteLimitGroupAction(groupId: string) {
+  const ctx = await requireAuthContext();
+  try {
+    await deleteLimitGroup(ctx, groupId);
+    revalidatePath("/settings/accounts");
+    return { ok: true as const };
+  } catch (e) {
+    return { ok: false as const, error: { message: e instanceof Error ? e.message : "Failed to delete group." } };
+  }
+}
+
+export async function setAccountLimitGroupAction(accountId: string, groupId: string | null) {
+  const ctx = await requireAuthContext();
+  try {
+    await setAccountLimitGroup(ctx, accountId, groupId);
+    revalidatePath("/settings/accounts");
+    return { ok: true as const };
+  } catch (e) {
+    return { ok: false as const, error: { message: e instanceof Error ? e.message : "Failed to update card assignment." } };
+  }
 }
 
 // ============================================================

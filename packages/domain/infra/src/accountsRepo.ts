@@ -27,10 +27,12 @@ export interface AccountRow {
   statement_close_day: number | null;
   /** Day of month the credit card payment is due (1-32, 32=last day). Null = not configured. */
   payment_due_day: number | null;
+  /** When set, this card belongs to a shared credit limit group. Individual credit_limit_minor should be null for grouped cards. */
+  limit_group_id: string | null;
 }
 
 const ACCOUNT_COLUMNS =
-  "id, user_id, type, name, currency, balance_minor, credit_limit_minor, credit_used_minor, market_value_minor, is_archived, created_at, updated_at, statement_close_day, payment_due_day";
+  "id, user_id, type, name, currency, balance_minor, credit_limit_minor, credit_used_minor, market_value_minor, is_archived, created_at, updated_at, statement_close_day, payment_due_day, limit_group_id";
 
 export interface CreateAccountPatch {
   type: "bank" | "cash" | "credit_card" | "investment" | "epfo";

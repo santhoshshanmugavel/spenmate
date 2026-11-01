@@ -1,4 +1,4 @@
-import { getProfile, listAccounts, listGoals, listCardPaymentSources, listCategories, listUpcoming, getCreditCardBillingStatus, type AuthContext, getProfileForDisplay,
+import { getProfile, listAccounts, listGoals, listCardPaymentSources, listCategories, listUpcoming, getCreditCardBillingStatus, listCreditLimitGroupSummaries, type AuthContext, getProfileForDisplay, type CreditLimitGroupSummary,
 } from "@spencare/domain-application";
 import type {
   AccountReserveBreakdown,
@@ -38,6 +38,14 @@ export default async function AccountsSettingsPage() {
     listUpcoming(ctx, { limit: 200 }),
     listCategories(ctx),
   ]);
+
+  const limitGroupSummaries = await listCreditLimitGroupSummaries(ctx, accounts);
+  const limitGroupByCardId: Record<string, CreditLimitGroupSummary> = {};
+  for (const g of limitGroupSummaries) {
+    for (const card of g.cards) {
+      limitGroupByCardId[card.id] = g;
+    }
+  }
   const categoryNameById = new Map(categories.map((c) => [c.id, c.name]));
 
   // Per bank/cash account: how much is reserved for card payments and goals.
@@ -206,6 +214,8 @@ export default async function AccountsSettingsPage() {
           paymentAccountNameByCardId={paymentAccountNameByCardId}
           paymentSources={paymentSources}
           billingStatusByCardId={billingStatusByCardId}
+          limitGroupByCardId={limitGroupByCardId}
+          limitGroupSummaries={limitGroupSummaries}
           reserveBreakdownByAccount={reserveBreakdownByAccountRecord}
         />
       </SettingsShell>

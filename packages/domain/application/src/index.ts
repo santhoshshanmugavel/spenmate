@@ -172,8 +172,11 @@ export {
   getAccountBalance,
   getCreditCardStatementSummary,
   computeStatementBalanceForPeriod,
+  listCreditLimitGroupSummaries,
   type AccountBalance,
   type CreditCardStatementSummary,
+  type CreditLimitGroupRow,
+  type CreditLimitGroupSummary,
 } from "./queries/accounts.js";
 export {
   listTransactions,
@@ -411,6 +414,12 @@ export {
   type SetCardPaymentSourceInput,
   type RemoveCardPaymentSourceInput,
 } from "./commands/creditCardPaymentSources.js";
+export {
+  createLimitGroup,
+  updateLimitGroup,
+  deleteLimitGroup,
+  setAccountLimitGroup,
+} from "./commands/creditLimitGroups.js";
 export {
   composeNotificationMessage,
   type NotificationMessage,

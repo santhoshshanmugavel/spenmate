@@ -8,7 +8,7 @@ import {
   Money as DomainMoney,
   type CreditCardPaymentStatus,
 } from "@spencare/domain-core";
-import type { AccountRow } from "@spencare/domain-application";
+import type { AccountRow, CreditLimitGroupSummary } from "@spencare/domain-application";
 import type { CardReserveDetail } from "@spencare/domain-infra";
 import {
   Sheet,
@@ -136,6 +136,9 @@ interface AccountDetailsSheetProps {
    *  same props object -- see page.tsx for the derivation. Omit when the
    *  caller only wants aggregate rows (older call sites). */
   reserveBreakdown?: AccountReserveBreakdown;
+  /** Shared credit limit group this card belongs to (if any). When present,
+   *  a "Shared credit limit" section is shown with group-level usage. */
+  limitGroupSummary?: CreditLimitGroupSummary | null;
 }
 
 export function AccountDetailsSheet({
@@ -151,6 +154,7 @@ export function AccountDetailsSheet({
   allAccounts = [],
   onBillPaid,
   reserveBreakdown,
+  limitGroupSummary = null,
 }: AccountDetailsSheetProps) {
   const [payBillOpen, setPayBillOpen] = useState(false);
   // Section expansion state. Each key corresponds to one reserve
@@ -304,14 +308,11 @@ export function AccountDetailsSheet({
           // The "bill now owed" = the cycle that most recently closed. Its
           // amount is the obligation's statement balance (if we have one),
           // minus whatever the user has already paid against it.
-          const billAmountMinor = billingStatus?.statementBalanceMinor ?? 0;
-          const paidMinor = Math.max(0, billAmountMinor - Math.max(0, outstanding));
-          // ^ On a freshly-closed bill, remaining == outstanding (until the
-          //   user starts the next cycle). This is a display-only derivation;
-          //   authoritative paid/remaining lives on the obligation row.
-          const remainingMinor = billingStatus
-            ? Math.max(0, billingStatus.statementBalanceMinor - paidMinor)
-            : outstanding;
+          // Use the obligation row's authoritative paid/remaining, not a
+          // re-derivation from credit_used_minor (which includes open-cycle
+          // spending and gives wrong answers once the user starts the next cycle).
+          const paidMinor = billingStatus?.paidMinor ?? 0;
+          const remainingMinor = billingStatus?.remainingMinor ?? outstanding;
           const bankSources = allAccounts.filter((a) => a.type === "bank" || a.type === "cash");
           const canPayBill = bankSources.length > 0 && remainingMinor > 0;
 
@@ -337,6 +338,33 @@ export function AccountDetailsSheet({
                   )}
                 </Row>
               </div>
+
+              {limitGroupSummary && (
+                <>
+                  <SectionHeading>Shared Credit Limit</SectionHeading>
+                  <div className="divide-y divide-border rounded-xl border bg-card px-4">
+                    <Row label="Group">
+                      <span className="text-muted-foreground">{limitGroupSummary.name}</span>
+                    </Row>
+                    <Row label="Group limit">
+                      <Money value={money(limitGroupSummary.limit_minor, account.currency)} masked={masked} size="numeric" className="text-muted-foreground" />
+                    </Row>
+                    <Row label="Total used (all cards)" highlighted>
+                      <Money value={money(limitGroupSummary.totalUsedMinor, account.currency)} masked={masked} size="numeric" />
+                    </Row>
+                    <Row label="Available (group)">
+                      <Money value={money(Math.max(0, limitGroupSummary.availableCreditMinor), account.currency)} masked={masked} size="numeric" className="text-success" />
+                    </Row>
+                    {limitGroupSummary.cards.length > 1 && (
+                      <Row label="Cards in group">
+                        <span className="text-muted-foreground text-sm">
+                          {limitGroupSummary.cards.map((c) => c.name).join(", ")}
+                        </span>
+                      </Row>
+                    )}
+                  </div>
+                </>
+              )}
 
               {snapshot && (
                 <>
@@ -376,6 +404,19 @@ export function AccountDetailsSheet({
                         <Row label="Status" highlighted>
                           <span>{PAYMENT_STATUS_LABELS[billingStatus.paymentStatus]}</span>
                         </Row>
+                        {(billingStatus.openCycleBalanceMinor ?? 0) > 0 && (
+                          <Row label="Unbilled spending">
+                            <span className="flex items-center gap-1">
+                              <Money
+                                value={money(billingStatus.openCycleBalanceMinor!, account.currency)}
+                                masked={masked}
+                                size="numeric"
+                                className="text-muted-foreground"
+                              />
+                              <span className="text-xs text-muted-foreground">not in this bill</span>
+                            </span>
+                          </Row>
+                        )}
                       </>
                     ) : (
                       <Row label="Status">

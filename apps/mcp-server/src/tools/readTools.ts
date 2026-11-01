@@ -672,6 +672,8 @@ export function registerReadTools(server: McpServer, ctx: McpAuthContext): void 
           billPaidMinor: privacyModeEnabled ? null : billing.obligation.paidMinor,
           billRemainingMinor: privacyModeEnabled ? null : billing.obligation.remainingMinor,
           billStatus: billing.obligation.status,
+          /** Spending in the currently-open (not-yet-billed) cycle. This is NOT part of the current bill; it will appear on the NEXT bill. Never add this to billRemainingMinor. */
+          openCycleBalanceMinor: privacyModeEnabled ? null : billing.openCycleBalanceMinor,
           currentOutstandingMinor: privacyModeEnabled ? null : currentOutstandingMinor,
           availableCreditMinor: privacyModeEnabled ? null : availableCreditMinor,
           creditLimitMinor: privacyModeEnabled ? null : creditLimitMinor,

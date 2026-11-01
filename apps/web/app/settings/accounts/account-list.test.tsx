@@ -32,6 +32,7 @@ function bank(overrides: Partial<AccountRow> = {}): AccountRow {
     updated_at: "2026-01-01T00:00:00Z",
     statement_close_day: null,
     payment_due_day: null,
+    limit_group_id: null,
     ...overrides,
   };
 }
@@ -51,6 +52,7 @@ const creditCard: AccountRow = {
   updated_at: "2026-01-01T00:00:00Z",
   statement_close_day: null,
   payment_due_day: null,
+  limit_group_id: null,
 };
 
 const investment: AccountRow = {
@@ -68,6 +70,7 @@ const investment: AccountRow = {
   updated_at: "2026-01-01T00:00:00Z",
   statement_close_day: null,
   payment_due_day: null,
+  limit_group_id: null,
 };
 
 describe("<AccountList> — empty state", () => {

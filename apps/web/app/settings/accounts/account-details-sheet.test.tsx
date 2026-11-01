@@ -21,6 +21,7 @@ const creditCard: AccountRow = {
   // the component does not read it.
   statement_close_day: 20,
   payment_due_day: 5,
+  limit_group_id: null,
 };
 
 function baseProps() {
@@ -93,6 +94,7 @@ describe("<AccountDetailsSheet> — credit card billing (single-date model)", ()
       credit_used_minor: null,
       statement_close_day: null,
       payment_due_day: null,
+  limit_group_id: null,
     };
     render(
       <AccountDetailsSheet
@@ -134,6 +136,7 @@ describe("<AccountDetailsSheet> — bank reserve breakdown", () => {
     updated_at: "2026-01-01T00:00:00Z",
     statement_close_day: null,
     payment_due_day: null,
+  limit_group_id: null,
   };
 
   const bankProps = {

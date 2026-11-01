@@ -7,30 +7,10 @@ export type Json =
   | Json[]
 
 export type Database = {
-  graphql_public: {
-    Tables: {
-      [_ in never]: never
-    }
-    Views: {
-      [_ in never]: never
-    }
-    Functions: {
-      graphql: {
-        Args: {
-          extensions?: Json
-          operationName?: string
-          query?: string
-          variables?: Json
-        }
-        Returns: Json
-      }
-    }
-    Enums: {
-      [_ in never]: never
-    }
-    CompositeTypes: {
-      [_ in never]: never
-    }
+  // Allows to automatically instantiate createClient with right options
+  // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
+  __InternalSupabase: {
+    PostgrestVersion: "14.17"
   }
   public: {
     Tables: {
@@ -44,6 +24,7 @@ export type Database = {
           deleted_at: string | null
           id: string
           is_archived: boolean
+          limit_group_id: string | null
           market_value_minor: number | null
           name: string
           payment_due_day: number | null
@@ -61,6 +42,7 @@ export type Database = {
           deleted_at?: string | null
           id?: string
           is_archived?: boolean
+          limit_group_id?: string | null
           market_value_minor?: number | null
           name: string
           payment_due_day?: number | null
@@ -78,6 +60,7 @@ export type Database = {
           deleted_at?: string | null
           id?: string
           is_archived?: boolean
+          limit_group_id?: string | null
           market_value_minor?: number | null
           name?: string
           payment_due_day?: number | null
@@ -86,7 +69,15 @@ export type Database = {
           updated_at?: string
           user_id?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "accounts_limit_group_id_fkey"
+            columns: ["limit_group_id"]
+            isOneToOne: false
+            referencedRelation: "credit_limit_groups"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       ai_conversations: {
         Row: {
@@ -376,6 +367,89 @@ export type Database = {
           },
         ]
       }
+      capture_candidates: {
+        Row: {
+          account_id: string | null
+          amount_minor: number | null
+          capture_event_id: string
+          category_id: string | null
+          created_at: string
+          created_transaction_id: string | null
+          currency: string
+          description: string | null
+          direction: string | null
+          id: string
+          merchant: string | null
+          occurred_at: string | null
+          review_status: Database["public"]["Enums"]["staged_review_status"]
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          account_id?: string | null
+          amount_minor?: number | null
+          capture_event_id: string
+          category_id?: string | null
+          created_at?: string
+          created_transaction_id?: string | null
+          currency?: string
+          description?: string | null
+          direction?: string | null
+          id?: string
+          merchant?: string | null
+          occurred_at?: string | null
+          review_status?: Database["public"]["Enums"]["staged_review_status"]
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          account_id?: string | null
+          amount_minor?: number | null
+          capture_event_id?: string
+          category_id?: string | null
+          created_at?: string
+          created_transaction_id?: string | null
+          currency?: string
+          description?: string | null
+          direction?: string | null
+          id?: string
+          merchant?: string | null
+          occurred_at?: string | null
+          review_status?: Database["public"]["Enums"]["staged_review_status"]
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "capture_candidates_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "accounts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "capture_candidates_capture_event_id_fkey"
+            columns: ["capture_event_id"]
+            isOneToOne: true
+            referencedRelation: "capture_events"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "capture_candidates_category_id_fkey"
+            columns: ["category_id"]
+            isOneToOne: false
+            referencedRelation: "categories"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "capture_candidates_created_transaction_id_fkey"
+            columns: ["created_transaction_id"]
+            isOneToOne: false
+            referencedRelation: "transactions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       capture_events: {
         Row: {
           confidence: number | null
@@ -471,6 +545,13 @@ export type Database = {
             columns: ["device_registration_id"]
             isOneToOne: false
             referencedRelation: "device_registrations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "capture_events_promoted_candidate_fk"
+            columns: ["promoted_candidate_id"]
+            isOneToOne: false
+            referencedRelation: "capture_candidates"
             referencedColumns: ["id"]
           },
         ]
@@ -694,6 +775,33 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      credit_limit_groups: {
+        Row: {
+          created_at: string
+          id: string
+          limit_minor: number
+          name: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          limit_minor: number
+          name: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          limit_minor?: number
+          name?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
       }
       device_registrations: {
         Row: {
@@ -3260,6 +3368,7 @@ export type Database = {
           deleted_at: string | null
           id: string
           is_archived: boolean
+          limit_group_id: string | null
           market_value_minor: number | null
           name: string
           payment_due_day: number | null
@@ -3420,6 +3529,7 @@ export type Database = {
           deleted_at: string | null
           id: string
           is_archived: boolean
+          limit_group_id: string | null
           market_value_minor: number | null
           name: string
           payment_due_day: number | null
@@ -3518,7 +3628,6 @@ export type Database = {
           isSetofReturn: false
         }
       }
-      expire_capture_raw_content: { Args: never; Returns: number }
       mark_bill_paid: {
         Args: {
           p_account_id: string
@@ -4083,9 +4192,6 @@ export type CompositeTypes<
     : never
 
 export const Constants = {
-  graphql_public: {
-    Enums: {},
-  },
   public: {
     Enums: {
       account_type: ["bank", "cash", "credit_card", "investment", "epfo"],
@@ -4254,4 +4360,3 @@ export const Constants = {
     },
   },
 } as const
-
