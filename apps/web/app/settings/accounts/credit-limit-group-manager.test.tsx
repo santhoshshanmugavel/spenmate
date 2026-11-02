@@ -320,6 +320,25 @@ describe("<CreditLimitGroupManager> — card assignment", () => {
   });
 });
 
+describe("<CreditLimitGroupManager> — privacy mode", () => {
+  it("masks Used, Available, and Limit amounts when masked=true", () => {
+    render(<CreditLimitGroupManager groups={[makeGroup()]} creditCards={[card1, card2]} masked={true} />);
+    // All three monetary fields must be masked
+    expect(screen.queryByText(/₹50,000/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/₹1,00,000/)).not.toBeInTheDocument();
+    // The masked symbol appears (₹***)
+    const maskedValues = screen.getAllByText(/₹\*\*\*/);
+    expect(maskedValues.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("shows real amounts when masked=false (default)", () => {
+    render(<CreditLimitGroupManager groups={[makeGroup()]} creditCards={[card1, card2]} masked={false} />);
+    expect(screen.queryByText(/₹\*\*\*/)).not.toBeInTheDocument();
+    // Used label is present with a real value
+    expect(screen.getByText("Used")).toBeInTheDocument();
+  });
+});
+
 describe("<CreditLimitGroupManager> — financial correctness", () => {
   it("displays available credit as limit minus total used, not per-card sum", () => {
     // limit=10,000,000 totalUsed=5,000,000 available=5,000,000

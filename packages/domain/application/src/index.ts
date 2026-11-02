@@ -271,7 +271,7 @@ export {
   type PeriodComparison,
 } from "@spencare/domain-core";
 
-export { getDashboardSummary, type DashboardSummary } from "./queries/dashboard.js";
+export { getDashboardSummary, type DashboardSummary, type DashboardCreditMetrics, type DashboardCreditCardMetric } from "./queries/dashboard.js";
 
 // Phase 18 (MCP Integration) relocation: the canonical propose/confirm
 // confirmation cascade now lives here, not in packages/ai, so both Spensa
@@ -580,10 +580,14 @@ export {
   matchCreditCardPayment,
   getCreditCardBillingStatus,
   forceMarkCreditCardObligationPaid,
+  listCardStatements,
+  getStatementTransactions,
+  generateStatementForAccount,
   type CreditCardObligation,
   type ObligationStatus,
   type PaymentMatchResult,
   type CreditCardBillingStatus,
+  type StatementTransaction,
 } from "./services/creditCardPayment.js";
 
 export {

@@ -42,6 +42,11 @@ function formatMoney(minor: number, currency: string): string {
   return `${f.symbol}${f.integerPart}${f.decimalPart ? `.${f.decimalPart}` : ""}`;
 }
 
+function displayMoney(minor: number, currency: string, masked: boolean): string {
+  if (masked) return `${formatMinorUnits(BigInt(0), currency).symbol}***`;
+  return formatMoney(minor, currency);
+}
+
 function groupCurrency(group: CreditLimitGroupSummary, allCards: AccountRow[]): string {
   return group.cards[0]?.currency ?? allCards[0]?.currency ?? "INR";
 }
@@ -360,12 +365,13 @@ function DeleteGroupDialog({ open, onOpenChange, group, onDeleted }: DeleteGroup
 interface GroupCardProps {
   group: CreditLimitGroupSummary;
   allCards: AccountRow[];
+  masked: boolean;
   onEdit: () => void;
   onDelete: () => void;
   onManageCards: () => void;
 }
 
-function GroupCard({ group, allCards, onEdit, onDelete, onManageCards }: GroupCardProps) {
+function GroupCard({ group, allCards, masked, onEdit, onDelete, onManageCards }: GroupCardProps) {
   const currency = groupCurrency(group, allCards);
   const used = Math.max(0, group.totalUsedMinor);
   const available = Math.max(0, group.availableCreditMinor);
@@ -412,7 +418,7 @@ function GroupCard({ group, allCards, onEdit, onDelete, onManageCards }: GroupCa
         <div className="space-y-1">
           <div className="flex justify-between text-xs">
             <span className="text-muted-foreground">Used</span>
-            <span className="font-medium">{formatMoney(used, currency)}</span>
+            <span className="font-medium">{displayMoney(used, currency, masked)}</span>
           </div>
           <div className="h-1.5 rounded-full bg-muted overflow-hidden" role="progressbar" aria-valuenow={usedPct} aria-valuemin={0} aria-valuemax={100} aria-label={`${usedPct}% utilized`}>
             <div
@@ -421,8 +427,8 @@ function GroupCard({ group, allCards, onEdit, onDelete, onManageCards }: GroupCa
             />
           </div>
           <div className="flex justify-between text-xs text-muted-foreground">
-            <span>Available: <span className="text-success font-medium">{formatMoney(available, currency)}</span></span>
-            <span>Limit: {formatMoney(limit, currency)}</span>
+            <span>Available: <span className="text-success font-medium">{displayMoney(available, currency, masked)}</span></span>
+            <span>Limit: {displayMoney(limit, currency, masked)}</span>
           </div>
         </div>
 
@@ -440,9 +446,10 @@ export interface CreditLimitGroupManagerProps {
   groups: CreditLimitGroupSummary[];
   /** All credit card accounts belonging to this user, for card assignment. */
   creditCards: AccountRow[];
+  masked?: boolean;
 }
 
-export function CreditLimitGroupManager({ groups, creditCards }: CreditLimitGroupManagerProps) {
+export function CreditLimitGroupManager({ groups, creditCards, masked = false }: CreditLimitGroupManagerProps) {
   const router = useRouter();
   const [createOpen, setCreateOpen] = useState(false);
   const [editGroup, setEditGroup] = useState<CreditLimitGroupSummary | null>(null);
@@ -489,6 +496,7 @@ export function CreditLimitGroupManager({ groups, creditCards }: CreditLimitGrou
               key={group.id}
               group={group}
               allCards={creditCards}
+              masked={masked}
               onEdit={() => setEditGroup(group)}
               onDelete={() => setDeleteGroup(group)}
               onManageCards={() => setManageCardsGroup(group)}

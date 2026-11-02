@@ -1,4 +1,4 @@
-import { lastDayOfMonth } from "@spencare/domain-core";
+import { lastDayOfMonth, billingConfigFromAccount, calculateCreditCardBillCycle } from "@spencare/domain-core";
 import type { AuthContext } from "../types.js";
 import { getSafeToSpend } from "./safeToSpend.js";
 import { listAccounts } from "./accounts.js";
@@ -6,6 +6,7 @@ import { listGoals } from "./goals.js";
 import { getUpcomingBills } from "./cashFlow.js";
 import { getCashFlowOverview } from "./cashFlow.js";
 import { getNetWorth } from "./netWorth.js";
+import { getCreditCardBillingStatus } from "../services/creditCardPayment.js";
 import type { SafeToSpendResult, NetWorthResult } from "@spencare/domain-core";
 import type { AccountRow, GoalRow, BillPredictionWithDefinition } from "@spencare/domain-infra";
 import type { CashFlowTotals } from "@spencare/domain-core";
@@ -13,6 +14,37 @@ import type { CashFlowTotals } from "@spencare/domain-core";
 function currentPeriodStart(): string {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
+}
+
+/** Per-card summary exposed by the dashboard for credit card metrics. */
+export interface DashboardCreditCardMetric {
+  accountId: string;
+  accountName: string;
+  currency: string;
+  /** Live running outstanding (credit_used_minor). */
+  outstandingMinor: number;
+  /** Spending in the currently-open (unbilled) cycle. */
+  unbilledMinor: number;
+  /** Bill amount for the most recently closed cycle (0 if none). */
+  statementBalanceMinor: number;
+  /** Remaining unpaid on the current statement (0 if paid or no statement). */
+  remainingMinor: number;
+  /** Obligation payment status (null if no billing day configured). */
+  paymentStatus: string | null;
+  /** Next bill due date from the open cycle (null if unconfigured). */
+  nextDueDate: string | null;
+}
+
+export interface DashboardCreditMetrics {
+  cards: DashboardCreditCardMetric[];
+  /** Sum of credit_used_minor across all non-archived CC accounts. */
+  totalOutstandingMinor: number;
+  /** Sum of unbilledMinor across all CC accounts. */
+  totalUnbilledMinor: number;
+  /** Sum of remaining unpaid on the current statement across all CC accounts. */
+  totalRemainingMinor: number;
+  /** Earliest next due date across all CC accounts, or null if none. */
+  nextDueDateIso: string | null;
 }
 
 export interface DashboardSummary {
@@ -30,6 +62,8 @@ export interface DashboardSummary {
    * `getSafeToSpend`, no shared state between the two.
    */
   netWorth: NetWorthResult;
+  /** Credit card billing metrics: per-card outstanding, unbilled, statements, and due dates. */
+  creditMetrics: DashboardCreditMetrics;
 }
 
 /**
@@ -50,5 +84,39 @@ export async function getDashboardSummary(ctx: AuthContext): Promise<DashboardSu
     getCashFlowOverview(ctx, { periodStart, periodEnd }),
     getNetWorth(ctx),
   ]);
-  return { safeToSpend, accounts, goals, upcomingBills, cashFlow, netWorth };
+
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const ccAccounts = accounts.filter((a) => a.type === "credit_card" && !a.is_archived);
+  const cardMetrics = await (async (): Promise<DashboardCreditMetrics> => {
+    const cards = await Promise.all(
+      ccAccounts.map(async (a): Promise<DashboardCreditCardMetric> => {
+        const billing = await getCreditCardBillingStatus(ctx, a, todayIso);
+        const config = billingConfigFromAccount(a);
+        const nextDueDate = config
+          ? calculateCreditCardBillCycle(todayIso, config).openCycle.dueDate
+          : null;
+        return {
+          accountId: a.id,
+          accountName: a.name,
+          currency: a.currency,
+          outstandingMinor: a.credit_used_minor ?? 0,
+          unbilledMinor: billing?.openCycleBalanceMinor ?? 0,
+          statementBalanceMinor: billing?.statementBalanceMinor ?? 0,
+          remainingMinor: billing?.obligation.remainingMinor ?? 0,
+          paymentStatus: billing?.paymentStatus ?? null,
+          nextDueDate,
+        };
+      }),
+    );
+    const dueDates = cards.map((c) => c.nextDueDate).filter((d): d is string => d !== null);
+    return {
+      cards,
+      totalOutstandingMinor: cards.reduce((s, c) => s + c.outstandingMinor, 0),
+      totalUnbilledMinor: cards.reduce((s, c) => s + c.unbilledMinor, 0),
+      totalRemainingMinor: cards.reduce((s, c) => s + c.remainingMinor, 0),
+      nextDueDateIso: dueDates.length > 0 ? (dueDates.sort()[0] ?? null) : null,
+    };
+  })();
+
+  return { safeToSpend, accounts, goals, upcomingBills, cashFlow, netWorth, creditMetrics: cardMetrics };
 }

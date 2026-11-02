@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Landmark, Wallet, CreditCard, TrendingUp } from "lucide-react";
-import type { AccountRow, CreditCardPaymentSourceRow, CreditLimitGroupSummary } from "@spencare/domain-application";
+import type { AccountRow, CreditCardPaymentSourceRow, CreditLimitGroupSummary, CreditCardObligation } from "@spencare/domain-application";
 import type { CardReserveDetail } from "@spencare/domain-infra";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -59,6 +59,8 @@ export function AccountList({
   limitGroupByCardId = {},
   limitGroupSummaries = [],
   reserveBreakdownByAccount = {},
+  statementHistoryByCardId,
+  onGenerateStatement,
 }: {
   initialAccounts: AccountRow[];
   masked: boolean;
@@ -79,6 +81,10 @@ export function AccountList({
   limitGroupSummaries?: CreditLimitGroupSummary[];
   /** Per bank/cash account: itemized breakdown behind the goals / commitments aggregates. Totals match the aggregate exactly (derived from the same source lists). */
   reserveBreakdownByAccount?: Record<string, AccountReserveBreakdown>;
+  /** Past obligation rows per credit card, newest first. Loaded server-side. */
+  statementHistoryByCardId?: Record<string, CreditCardObligation[]>;
+  /** Called when the user clicks "Generate statement" for a card. */
+  onGenerateStatement?: (accountId: string) => Promise<unknown>;
 }) {
   const router = useRouter();
   // Deliberately no local copy of initialAccounts in state: this list
@@ -157,6 +163,7 @@ export function AccountList({
         <CreditLimitGroupManager
           groups={limitGroupSummaries}
           creditCards={accounts.filter((a) => a.type === "credit_card" && !a.is_archived)}
+          masked={masked}
         />
       ) : null}
 
@@ -217,6 +224,8 @@ export function AccountList({
         allAccounts={accounts}
         onBillPaid={() => { setViewingDetails(null); handleMutated(); }}
         reserveBreakdown={viewingDetails ? reserveBreakdownByAccount[viewingDetails.id] : undefined}
+        statementHistory={viewingDetails ? (statementHistoryByCardId?.[viewingDetails.id] ?? []) : undefined}
+        onGenerateStatement={viewingDetails?.type === "credit_card" && onGenerateStatement ? () => onGenerateStatement(viewingDetails.id).then(() => handleMutated()) : undefined}
       />
     </div>
   );

@@ -505,3 +505,113 @@ function subtractOneDay(iso: string): string {
   dt.setUTCDate(dt.getUTCDate() - 1);
   return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
 }
+
+/**
+ * Returns all obligation rows for a credit card account, newest first.
+ * Each row is a frozen statement with its payment state. Used for the
+ * statement history panel in the account details sheet.
+ */
+export async function listCardStatements(
+  ctx: AuthContext,
+  accountId: string,
+): Promise<CreditCardObligation[]> {
+  const { data: rows } = await ctx.supabase
+    .from("credit_card_payment_obligations" as never)
+    .select("id, account_id, statement_date, period_start, period_end, statement_balance_minor, paid_minor, status, due_date")
+    .eq("user_id", ctx.userId)
+    .eq("account_id", accountId)
+    .order("statement_date", { ascending: false });
+
+  return ((rows ?? []) as Array<{
+    id: string; account_id: string; statement_date: string;
+    period_start: string; period_end: string;
+    statement_balance_minor: number; paid_minor: number;
+    status: string; due_date: string | null;
+  }>).map((r) => ({
+    id: r.id,
+    accountId: r.account_id,
+    statementDate: r.statement_date,
+    periodStart: r.period_start,
+    periodEnd: r.period_end,
+    statementBalanceMinor: r.statement_balance_minor,
+    paidMinor: r.paid_minor,
+    remainingMinor: Math.max(0, r.statement_balance_minor - r.paid_minor),
+    status: r.status as ObligationStatus,
+    dueDate: r.due_date,
+  }));
+}
+
+export interface StatementTransaction {
+  id: string;
+  merchant: string | null;
+  itemName: string | null;
+  amountMinor: number;
+  occurredAt: string;
+  categoryId: string | null;
+}
+
+/**
+ * Returns expense transactions that fall within the given inclusive date range
+ * (the same bounds stored in period_start/period_end on the obligation row).
+ * Used by the statement detail view to list the transactions that compose a
+ * frozen statement balance.
+ */
+export async function getStatementTransactions(
+  ctx: AuthContext,
+  accountId: string,
+  periodStart: string,
+  periodEnd: string,
+): Promise<StatementTransaction[]> {
+  const { data: rows } = await ctx.supabase
+    .from("transactions")
+    .select("id, merchant, item_name, amount_minor, occurred_at, category_id")
+    .eq("user_id", ctx.userId)
+    .eq("account_id", accountId)
+    .eq("type", "expense")
+    .gte("occurred_at", periodStart + "T00:00:00Z")
+    .lte("occurred_at", periodEnd + "T23:59:59Z")
+    .is("deleted_at", null)
+    .order("occurred_at", { ascending: false });
+
+  return ((rows ?? []) as Array<{
+    id: string; merchant: string | null; item_name: string | null; amount_minor: number;
+    occurred_at: string; category_id: string | null;
+  }>).map((r) => ({
+    id: r.id,
+    merchant: r.merchant,
+    itemName: r.item_name,
+    amountMinor: Math.abs(r.amount_minor),
+    occurredAt: r.occurred_at.slice(0, 10),
+    categoryId: r.category_id,
+  }));
+}
+
+/**
+ * Idempotently generates (or refreshes) the obligation row for the most
+ * recently closed statement of a credit card account. Safe to call
+ * explicitly from a server action or trigger -- the underlying
+ * upsertCreditCardObligation is already idempotent. Returns null when the
+ * card has no bill due day configured.
+ */
+export async function generateStatementForAccount(
+  ctx: AuthContext,
+  account: { id: string; statement_close_day: number | null; payment_due_day: number | null },
+  todayIso: string,
+): Promise<CreditCardObligation | null> {
+  const config = billingConfigFromAccount(account);
+  if (!config) return null;
+  const snapshot = calculateCreditCardBillCycle(todayIso, config);
+  const cycleStart = snapshot.mostRecentClosedCycle.cycleStart;
+  const periodEnd = subtractOneDay(snapshot.mostRecentClosedCycle.cycleEnd);
+  const statementBalanceMinor = await computeStatementBalanceForPeriod(
+    ctx, account.id, cycleStart, periodEnd,
+  );
+  return upsertCreditCardObligation(ctx, {
+    accountId: account.id,
+    statementDate: snapshot.mostRecentClosedCycle.cycleEnd,
+    periodStart: cycleStart,
+    periodEnd,
+    statementBalanceMinor,
+    dueDate: snapshot.mostRecentClosedCycle.dueDate,
+  });
+}

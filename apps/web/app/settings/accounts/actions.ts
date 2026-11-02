@@ -22,6 +22,9 @@ import {
   updateLimitGroup,
   deleteLimitGroup,
   setAccountLimitGroup,
+  listCardStatements,
+  generateStatementForAccount,
+  getAccount,
   type AuthContext,
 } from "@spencare/domain-application";
 import type {
@@ -269,4 +272,19 @@ export async function confirmEpfoPassbookImportAction(input: ConfirmEpfoPassbook
   const result = await confirmEpfoPassbookImport.execute(ctx, input);
   if (result.ok) revalidatePath("/settings/accounts");
   return result;
+}
+
+export async function listCardStatementsAction(accountId: string) {
+  const ctx = await requireAuthContext();
+  return listCardStatements(ctx, accountId);
+}
+
+export async function generateStatementAction(accountId: string) {
+  const ctx = await requireAuthContext();
+  const account = await getAccount(ctx, accountId);
+  if (!account || account.type !== "credit_card") return { ok: false as const, error: "Account not found or not a credit card." };
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const obligation = await generateStatementForAccount(ctx, account, todayIso);
+  revalidatePath("/settings/accounts");
+  return obligation ? { ok: true as const, obligation } : { ok: false as const, error: "No billing day configured for this card." };
 }

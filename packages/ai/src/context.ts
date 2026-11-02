@@ -9,8 +9,10 @@ import {
   getCashFlowOverview,
   getProfile,
   toAiAccountSummariesForContext,
+  getCreditCardBillingStatus,
   type AuthContext,
 } from "@spencare/domain-application";
+import { billingConfigFromAccount, calculateCreditCardBillCycle } from "@spencare/domain-core";
 import { lastDayOfMonth, redactFinancialSnapshot, redactBudgetSummaries, redactGoalSummaries, redactBillSummaries, redactCashFlowSummary } from "@spencare/domain-core";
 import type {
   AiFinancialSnapshotRedacted,
@@ -39,6 +41,21 @@ export interface AiNetWorthRedacted {
   totalLiabilities: { private: true } | { amountMinor: number; currency: string };
 }
 
+export interface AiCreditCardSummary {
+  accountId: string;
+  accountName: string;
+  /** Live running outstanding balance (credit_used_minor). Redacted when privacy mode. */
+  outstandingMinor: number | null;
+  /** Spending in the current open (unbilled) cycle. Redacted when privacy mode. */
+  unbilledMinor: number | null;
+  /** Balance from the most recently closed statement. Redacted when privacy mode. */
+  statementBalanceMinor: number | null;
+  /** Payment status for the current obligation: paid / overdue / pending / none. */
+  paymentStatus: string | null;
+  /** Next bill due date ISO string, or null if unconfigured. */
+  nextDueDate: string | null;
+}
+
 export interface AiContext {
   identity: { userId: string; preferredCurrency: string };
   financialSnapshot: AiFinancialSnapshotRedacted;
@@ -55,6 +72,8 @@ export interface AiContext {
   goals: AiGoalSummaryRedacted[];
   bills: AiBillSummaryRedacted[];
   cashFlow: AiCashFlowSummaryRedacted;
+  /** Per-card billing summary for Spensa: outstanding, unbilled, statement balance, next due date. */
+  creditCards: AiCreditCardSummary[];
   recentActivity: RecentActivitySummary[];
   userPreferences: { privacyModeEnabled: boolean };
   uiContext?: { currentScreen?: string; selectedAccountFilter?: string };
@@ -95,6 +114,7 @@ export async function buildAiContext(ctx: AuthContext, uiContext?: AiContext["ui
     listGoals(ctx),
     getUpcomingBills(ctx, 5),
   ]);
+  const todayIso = new Date().toISOString().slice(0, 10);
   const categoryNameById = new Map(categories.map((c) => [c.id, c.name]));
 
   const privacyModeEnabled = profile?.privacy_mode_enabled ?? false;
@@ -163,6 +183,24 @@ export async function buildAiContext(ctx: AuthContext, uiContext?: AiContext["ui
         totalLiabilities: { amountMinor: Number(netWorthResult.totalLiabilities.amountMinorUnits), currency: netWorthResult.totalLiabilities.currencyCode },
       };
 
+  const ccAccounts = accounts.filter((a) => a.type === "credit_card" && !a.is_archived);
+  const creditCards: AiCreditCardSummary[] = await Promise.all(
+    ccAccounts.map(async (a): Promise<AiCreditCardSummary> => {
+      const billing = await getCreditCardBillingStatus(ctx, a, todayIso);
+      const config = billingConfigFromAccount(a);
+      const nextDueDate = config ? calculateCreditCardBillCycle(todayIso, config).openCycle.dueDate : null;
+      return {
+        accountId: a.id,
+        accountName: a.name,
+        outstandingMinor: privacyModeEnabled ? null : (a.credit_used_minor ?? 0),
+        unbilledMinor: privacyModeEnabled ? null : (billing?.openCycleBalanceMinor ?? 0),
+        statementBalanceMinor: privacyModeEnabled ? null : (billing?.statementBalanceMinor ?? 0),
+        paymentStatus: billing?.paymentStatus ?? null,
+        nextDueDate,
+      };
+    }),
+  );
+
   return {
     identity: { userId: ctx.userId, preferredCurrency: profile?.preferred_currency ?? CURRENCY },
     financialSnapshot,
@@ -171,6 +209,7 @@ export async function buildAiContext(ctx: AuthContext, uiContext?: AiContext["ui
     goals: goalSummaries,
     bills: billSummaries,
     cashFlow,
+    creditCards,
     // recentActivity intentionally starts empty -- no `listRecentAuditEntries`
     // query exists yet (audit_log is select-only for the owner per
     // security-architecture.md §Observability, but no application-layer

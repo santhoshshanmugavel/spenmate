@@ -1,5 +1,6 @@
-import { getProfile, listAccounts, listGoals, listCardPaymentSources, listCategories, listUpcoming, getCreditCardBillingStatus, listCreditLimitGroupSummaries, type AuthContext, getProfileForDisplay, type CreditLimitGroupSummary,
+import { getProfile, listAccounts, listGoals, listCardPaymentSources, listCategories, listUpcoming, getCreditCardBillingStatus, listCreditLimitGroupSummaries, listCardStatements, type AuthContext, getProfileForDisplay, type CreditLimitGroupSummary, type CreditCardObligation,
 } from "@spencare/domain-application";
+import { generateStatementAction } from "./actions";
 import type {
   AccountReserveBreakdown,
   CommitmentReserveItem,
@@ -83,6 +84,18 @@ export default async function AccountsSettingsPage() {
         openCycleBalanceMinor: status.openCycleBalanceMinor,
       };
     }
+  }
+
+  // Per credit card: statement history (all past obligations), newest first.
+  const statementHistoryEntries = await Promise.all(
+    creditCardAccounts.map(async (a) => {
+      const stmts = await listCardStatements(ctx, a.id);
+      return [a.id, stmts] as const;
+    }),
+  );
+  const statementHistoryByCardId: Record<string, CreditCardObligation[]> = {};
+  for (const [id, stmts] of statementHistoryEntries) {
+    statementHistoryByCardId[id] = stmts;
   }
 
   // For credit card display: which bank account pays for which credit card.
@@ -217,6 +230,8 @@ export default async function AccountsSettingsPage() {
           limitGroupByCardId={limitGroupByCardId}
           limitGroupSummaries={limitGroupSummaries}
           reserveBreakdownByAccount={reserveBreakdownByAccountRecord}
+          statementHistoryByCardId={statementHistoryByCardId}
+          onGenerateStatement={generateStatementAction}
         />
       </SettingsShell>
     </AppShell>

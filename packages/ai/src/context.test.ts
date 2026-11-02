@@ -17,6 +17,7 @@ vi.mock("@spencare/domain-application", async (importOriginal) => {
     getUpcomingBills: vi.fn(),
     getCashFlowOverview: vi.fn(),
     getProfile: vi.fn(),
+    getCreditCardBillingStatus: vi.fn().mockResolvedValue(null),
     toAiAccountSummaryInput: actual.toAiAccountSummaryInput,
     toAiAccountSummariesForContext: actual.toAiAccountSummariesForContext,
   };

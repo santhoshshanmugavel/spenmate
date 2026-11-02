@@ -19,7 +19,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Money } from "@/components/spencare/money";
 import { Separator } from "@/components/ui/separator";
-import { Landmark, Banknote, CreditCard, CircleCheck, ChevronDown, ChevronRight, Briefcase } from "lucide-react";
+import { Landmark, Banknote, CreditCard, CircleCheck, ChevronDown, ChevronRight, Briefcase, History, RefreshCw } from "lucide-react";
+import type { CreditCardObligation } from "@spencare/domain-application";
 import { EpfoAccountDetailsBody } from "./epfo-account-details-body";
 import { CreditCardPaymentDialog } from "@/app/cash-flow/upcoming/credit-card-actions";
 
@@ -139,6 +140,12 @@ interface AccountDetailsSheetProps {
   /** Shared credit limit group this card belongs to (if any). When present,
    *  a "Shared credit limit" section is shown with group-level usage. */
   limitGroupSummary?: CreditLimitGroupSummary | null;
+  /** Past obligation rows for this card, newest first. When supplied, a
+   *  statement history section is shown. Only passed for credit card accounts. */
+  statementHistory?: CreditCardObligation[];
+  /** Called when the user clicks "Generate statement" -- the action itself
+   *  runs server-side; the host page should call server revalidation after. */
+  onGenerateStatement?: () => Promise<unknown>;
 }
 
 export function AccountDetailsSheet({
@@ -155,8 +162,11 @@ export function AccountDetailsSheet({
   onBillPaid,
   reserveBreakdown,
   limitGroupSummary = null,
+  statementHistory,
+  onGenerateStatement,
 }: AccountDetailsSheetProps) {
   const [payBillOpen, setPayBillOpen] = useState(false);
+  const [generatingStatement, setGeneratingStatement] = useState(false);
   // Section expansion state. Each key corresponds to one reserve
   // category; the row stays collapsed until the user clicks the chevron.
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -450,6 +460,35 @@ export function AccountDetailsSheet({
                       />
                     </div>
                   )}
+                  {onGenerateStatement && (
+                    <div className="mt-2">
+                      <Button
+                        type="button"
+                        size="touch"
+                        variant="outline"
+                        className="w-full"
+                        disabled={generatingStatement}
+                        onClick={async () => {
+                          setGeneratingStatement(true);
+                          try { await onGenerateStatement(); } finally { setGeneratingStatement(false); }
+                        }}
+                      >
+                        <RefreshCw className={["size-4 mr-2", generatingStatement ? "animate-spin" : ""].join(" ")} />
+                        {generatingStatement ? "Generating…" : "Generate statement"}
+                      </Button>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {statementHistory && statementHistory.length > 0 && (
+                <>
+                  <SectionHeading>Statement History</SectionHeading>
+                  <div className="divide-y divide-border rounded-xl border bg-card px-4">
+                    {statementHistory.map((stmt) => (
+                      <StatementHistoryRow key={stmt.id} stmt={stmt} masked={masked} money={money} account={account} />
+                    ))}
+                  </div>
                 </>
               )}
             </>
@@ -459,6 +498,73 @@ export function AccountDetailsSheet({
         {isEpfo && <EpfoAccountDetailsBody accountId={account.id} currency={account.currency} masked={masked} />}
       </SheetContent>
     </Sheet>
+  );
+}
+
+const OBLIGATION_STATUS_LABELS: Record<string, string> = {
+  unpaid: "Unpaid",
+  partial: "Partial",
+  paid: "Paid",
+};
+
+function StatementHistoryRow({
+  stmt,
+  masked,
+  money,
+  account,
+}: {
+  stmt: CreditCardObligation;
+  masked: boolean;
+  money: MoneyFactory;
+  account: { currency: string };
+}) {
+  const [open, setOpen] = useState(false);
+  const Chevron = open ? ChevronDown : ChevronRight;
+  const statusLabel = OBLIGATION_STATUS_LABELS[stmt.status] ?? stmt.status;
+  const statusClass = stmt.status === "paid" ? "text-success" : stmt.status === "unpaid" ? "text-warning" : "text-muted-foreground";
+
+  return (
+    <div className="py-2">
+      <button
+        type="button"
+        className="-mx-2 flex w-[calc(100%+1rem)] items-center justify-between rounded-md px-2 py-1.5 text-left hover:bg-muted/50"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+      >
+        <span className="flex items-center gap-2">
+          <Chevron className="size-4 text-muted-foreground shrink-0" aria-hidden="true" />
+          <span className="text-sm">{formatDate(stmt.statementDate)}</span>
+          <span className={`text-xs font-medium ${statusClass}`}>{statusLabel}</span>
+        </span>
+        <span className="text-sm tabular-nums">
+          <Money value={money(stmt.statementBalanceMinor, account.currency)} masked={masked} size="numeric" className="text-muted-foreground" />
+        </span>
+      </button>
+      {open && (
+        <div className="mt-2 mb-1 ml-6 space-y-1 text-sm">
+          <div className="flex justify-between text-muted-foreground">
+            <span>Period</span>
+            <span>{formatDate(stmt.periodStart)} – {formatDate(stmt.periodEnd)}</span>
+          </div>
+          {stmt.dueDate && (
+            <div className="flex justify-between text-muted-foreground">
+              <span>Due date</span>
+              <span>{formatDate(stmt.dueDate)}</span>
+            </div>
+          )}
+          <div className="flex justify-between text-muted-foreground">
+            <span>Paid</span>
+            <span><Money value={money(stmt.paidMinor, account.currency)} masked={masked} size="numeric" /></span>
+          </div>
+          {stmt.remainingMinor > 0 && (
+            <div className="flex justify-between font-medium">
+              <span>Remaining</span>
+              <span><Money value={money(stmt.remainingMinor, account.currency)} masked={masked} size="numeric" /></span>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
