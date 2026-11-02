@@ -1,6 +1,6 @@
 import { getProfile, listAccounts, listGoals, listCardPaymentSources, listCategories, listUpcoming, getCreditCardBillingStatus, listCreditLimitGroupSummaries, listCardStatements, type AuthContext, getProfileForDisplay, type CreditLimitGroupSummary, type CreditCardObligation,
 } from "@spencare/domain-application";
-import { generateStatementAction } from "./actions";
+import { generateStatementAction, getStatementTransactionsAction } from "./actions";
 import type {
   AccountReserveBreakdown,
   CommitmentReserveItem,
@@ -232,6 +232,7 @@ export default async function AccountsSettingsPage() {
           reserveBreakdownByAccount={reserveBreakdownByAccountRecord}
           statementHistoryByCardId={statementHistoryByCardId}
           onGenerateStatement={generateStatementAction}
+          onLoadStatementLines={getStatementTransactionsAction}
         />
       </SettingsShell>
     </AppShell>

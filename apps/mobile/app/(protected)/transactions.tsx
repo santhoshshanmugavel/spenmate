@@ -15,7 +15,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { useFocusEffect } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { useAuth } from "../../lib/auth";
 import {
   api,
@@ -868,6 +868,8 @@ function FilterSheet({ visible, onClose, onApply, onClear, accounts, categories,
 
 export default function TransactionsScreen() {
   const { session } = useAuth();
+  const router = useRouter();
+  const [pendingCaptureCount, setPendingCaptureCount] = useState(0);
   const [transactions, setTransactions] = useState<TransactionJSON[]>([]);
   const [accounts, setAccounts] = useState<AccountJSON[]>([]);
   const [categories, setCategories] = useState<CategoryJSON[]>([]);
@@ -934,7 +936,7 @@ export default function TransactionsScreen() {
       };
       const dateRange = getDateRange(f.dateMode, f.from, f.to);
       try {
-        const [txRes, pmRes, accountsRes, categoriesRes] = await Promise.all([
+        const [txRes, pmRes, accountsRes, categoriesRes, captureRes] = await Promise.all([
           api.getTransactions(session.accessToken, {
             limit: 100,
             account_id: f.accountId ?? undefined,
@@ -944,11 +946,13 @@ export default function TransactionsScreen() {
           api.getPrivacyMode(session.accessToken),
           api.getAccounts(session.accessToken),
           api.getCategories(session.accessToken),
+          api.listCaptureCandidates(session.accessToken).catch(() => ({ candidates: [] })),
         ]);
         setTransactions(txRes.transactions);
         setPrivacyMode(pmRes.enabled);
         setAccounts(accountsRes.accounts);
         setCategories(categoriesRes.categories);
+        setPendingCaptureCount(captureRes.candidates.length);
       } catch (e) {
         setError(e instanceof Error ? e.message : "Failed to load transactions.");
       } finally {
@@ -1014,6 +1018,30 @@ export default function TransactionsScreen() {
   return (
     <View style={styles.container}>
       <Text style={styles.screenTitle}>Transactions</Text>
+
+      {/* Capture review banner — shown only when pending candidates exist */}
+      {pendingCaptureCount > 0 && (
+        <TouchableOpacity
+          onPress={() => router.push("/(protected)/capture-inbox")}
+          style={{
+            marginHorizontal: 16,
+            marginBottom: 8,
+            backgroundColor: "#F5F0FF",
+            borderRadius: 10,
+            padding: 12,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+          }}
+          accessibilityRole="button"
+          accessibilityLabel={`${pendingCaptureCount} captured transaction${pendingCaptureCount !== 1 ? "s" : ""} pending review`}
+        >
+          <Text style={{ color: "#7C3AED", fontSize: 14, fontWeight: "600" }}>
+            📲 {pendingCaptureCount} captured transaction{pendingCaptureCount !== 1 ? "s" : ""} to review
+          </Text>
+          <Text style={{ color: "#7C3AED", fontSize: 14 }}>›</Text>
+        </TouchableOpacity>
+      )}
 
       {/* Search bar */}
       <View style={styles.searchBar}>

@@ -112,11 +112,51 @@ function makeCtx(userId: string, tableStore: Record<string, Row[]>) {
     return builder;
   }
 
+  // Simulates the finalize_cc_statement PostgreSQL function in JS.
+  // Same logic: FOR UPDATE check, ON CONFLICT DO NOTHING insert, sum, update.
+  function rpcFinalize(params: Record<string, unknown>) {
+    type P = { p_obligation_id: string; p_user_id: string; p_account_id: string; p_period_start: string; p_period_end: string };
+    const { p_obligation_id, p_user_id, p_account_id, p_period_start, p_period_end } = params as P;
+    const obligations = tableStore["credit_card_payment_obligations"] ?? [];
+    const obl = obligations.find((r) => r.id === p_obligation_id && r.user_id === p_user_id);
+    if (!obl) return Promise.resolve({ data: null, error: { message: "Obligation not found" } });
+
+    if (obl.finalized_at) {
+      return Promise.resolve({ data: { ok: true, already_finalized: true, balance_minor: obl.statement_balance_minor }, error: null });
+    }
+
+    const transactions = tableStore["transactions"] ?? [];
+    const eligible = transactions.filter((t) =>
+      t.user_id === p_user_id &&
+      t.account_id === p_account_id &&
+      t.type === "expense" &&
+      (t.occurred_at as string) >= p_period_start &&
+      (t.occurred_at as string) <= p_period_end &&
+      !t.deleted_at,
+    );
+
+    const lineItems = tableStore["credit_card_statement_line_items"] ?? [];
+    for (const txn of eligible) {
+      const isDup = lineItems.some((li) => li.obligation_id === p_obligation_id && li.transaction_id === txn.id);
+      if (!isDup) {
+        lineItems.push({ id: `li-${lineItems.length + 1}`, user_id: p_user_id, obligation_id: p_obligation_id, transaction_id: txn.id, amount_minor: txn.amount_minor, merchant: txn.merchant ?? null, item_name: txn.item_name ?? null, occurred_at: txn.occurred_at, category_id: txn.category_id ?? null });
+      }
+    }
+    tableStore["credit_card_statement_line_items"] = lineItems;
+
+    const balance = lineItems.filter((li) => li.obligation_id === p_obligation_id && li.user_id === p_user_id).reduce((s, li) => s + (li.amount_minor as number), 0);
+    tableStore["credit_card_payment_obligations"] = obligations.map((r) =>
+      r.id === p_obligation_id ? { ...r, statement_balance_minor: balance, finalized_at: new Date().toISOString() } : r,
+    );
+    return Promise.resolve({ data: { ok: true, already_finalized: false, balance_minor: balance }, error: null });
+  }
+
   return {
     userId,
     email: "test@example.com",
     supabase: {
       from: vi.fn().mockImplementation((name: string) => makeQueryBuilder(name)),
+      rpc: vi.fn().mockImplementation((_name: string, params: Record<string, unknown>) => rpcFinalize(params)),
     } as unknown,
     serviceRoleSupabase: {} as unknown,
   };
@@ -323,6 +363,60 @@ describe("statement generation financial safety (R9)", () => {
     const accountRow = (tableStore["accounts"] ?? []).find((r) => r.id === "card-1");
     // credit_used_minor must be untouched
     expect(accountRow?.credit_used_minor).toBe(8800000);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// H1 fix: balance frozen after source transaction is edited post-finalization
+// ---------------------------------------------------------------------------
+
+describe("finalization integrity — H1 fix", () => {
+  it("obligation balance stays frozen after source transaction amount edited post-finalization", async () => {
+    const tableStore: Record<string, Row[]> = {
+      transactions: [
+        { id: "t1", user_id: "u1", account_id: "card-1", type: "expense", amount_minor: 25000, occurred_at: "2026-09-10", deleted_at: null },
+      ],
+      credit_card_payment_obligations: [],
+      credit_card_statement_line_items: [],
+    };
+    const ctx = makeCtx("u1", tableStore) as Parameters<typeof generateStatementForAccount>[0];
+
+    const first = await generateStatementForAccount(ctx, ACCOUNT, TODAY);
+    expect(first!.statementBalanceMinor).toBe(25000);
+
+    // Simulate user editing the transaction after finalization
+    (tableStore["transactions"]![0] as Row)["amount_minor"] = 99999;
+
+    const second = await generateStatementForAccount(ctx, ACCOUNT, TODAY);
+    // Balance must be the frozen value, not the new edited amount
+    expect(second!.statementBalanceMinor).toBe(25000);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// H2 fix: balance frozen even when new transactions are added to the period
+// ---------------------------------------------------------------------------
+
+describe("finalization integrity — H2 fix", () => {
+  it("obligation balance stays frozen when a new in-period transaction is added after finalization", async () => {
+    const tableStore: Record<string, Row[]> = {
+      transactions: [
+        { id: "t1", user_id: "u1", account_id: "card-1", type: "expense", amount_minor: 30000, occurred_at: "2026-09-15", deleted_at: null },
+      ],
+      credit_card_payment_obligations: [],
+      credit_card_statement_line_items: [],
+    };
+    const ctx = makeCtx("u1", tableStore) as Parameters<typeof generateStatementForAccount>[0];
+
+    const first = await generateStatementForAccount(ctx, ACCOUNT, TODAY);
+    expect(first!.statementBalanceMinor).toBe(30000);
+
+    // Add a new transaction within the billing period after finalization
+    tableStore["transactions"]!.push({ id: "t2", user_id: "u1", account_id: "card-1", type: "expense", amount_minor: 10000, occurred_at: "2026-09-20", deleted_at: null });
+
+    const second = await generateStatementForAccount(ctx, ACCOUNT, TODAY);
+    // Balance must remain frozen at original 30000, not 40000
+    expect(second!.statementBalanceMinor).toBe(30000);
   });
 });
 

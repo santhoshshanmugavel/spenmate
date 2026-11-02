@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Landmark, Wallet, CreditCard, TrendingUp } from "lucide-react";
-import type { AccountRow, CreditCardPaymentSourceRow, CreditLimitGroupSummary, CreditCardObligation } from "@spencare/domain-application";
+import type { AccountRow, CreditCardPaymentSourceRow, CreditLimitGroupSummary, CreditCardObligation, StatementTransaction } from "@spencare/domain-application";
 import type { CardReserveDetail } from "@spencare/domain-infra";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -61,6 +61,7 @@ export function AccountList({
   reserveBreakdownByAccount = {},
   statementHistoryByCardId,
   onGenerateStatement,
+  onLoadStatementLines,
 }: {
   initialAccounts: AccountRow[];
   masked: boolean;
@@ -85,6 +86,8 @@ export function AccountList({
   statementHistoryByCardId?: Record<string, CreditCardObligation[]>;
   /** Called when the user clicks "Generate statement" for a card. */
   onGenerateStatement?: (accountId: string) => Promise<unknown>;
+  /** Lazily loads line items for a statement when the user expands it. */
+  onLoadStatementLines?: (obligationId: string) => Promise<StatementTransaction[]>;
 }) {
   const router = useRouter();
   // Deliberately no local copy of initialAccounts in state: this list
@@ -226,6 +229,7 @@ export function AccountList({
         reserveBreakdown={viewingDetails ? reserveBreakdownByAccount[viewingDetails.id] : undefined}
         statementHistory={viewingDetails ? (statementHistoryByCardId?.[viewingDetails.id] ?? []) : undefined}
         onGenerateStatement={viewingDetails?.type === "credit_card" && onGenerateStatement ? () => onGenerateStatement(viewingDetails.id).then(() => handleMutated()) : undefined}
+        onLoadStatementLines={onLoadStatementLines}
       />
     </div>
   );

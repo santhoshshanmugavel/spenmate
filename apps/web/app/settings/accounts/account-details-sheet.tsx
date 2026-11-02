@@ -20,7 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Money } from "@/components/spencare/money";
 import { Separator } from "@/components/ui/separator";
 import { Landmark, Banknote, CreditCard, CircleCheck, ChevronDown, ChevronRight, Briefcase, History, RefreshCw } from "lucide-react";
-import type { CreditCardObligation } from "@spencare/domain-application";
+import type { CreditCardObligation, StatementTransaction } from "@spencare/domain-application";
 import { EpfoAccountDetailsBody } from "./epfo-account-details-body";
 import { CreditCardPaymentDialog } from "@/app/cash-flow/upcoming/credit-card-actions";
 
@@ -146,6 +146,8 @@ interface AccountDetailsSheetProps {
   /** Called when the user clicks "Generate statement" -- the action itself
    *  runs server-side; the host page should call server revalidation after. */
   onGenerateStatement?: () => Promise<unknown>;
+  /** Lazily loads the line items for a statement when the user expands it. */
+  onLoadStatementLines?: (obligationId: string) => Promise<StatementTransaction[]>;
 }
 
 export function AccountDetailsSheet({
@@ -164,6 +166,7 @@ export function AccountDetailsSheet({
   limitGroupSummary = null,
   statementHistory,
   onGenerateStatement,
+  onLoadStatementLines,
 }: AccountDetailsSheetProps) {
   const [payBillOpen, setPayBillOpen] = useState(false);
   const [generatingStatement, setGeneratingStatement] = useState(false);
@@ -486,7 +489,7 @@ export function AccountDetailsSheet({
                   <SectionHeading>Statement History</SectionHeading>
                   <div className="divide-y divide-border rounded-xl border bg-card px-4">
                     {statementHistory.map((stmt) => (
-                      <StatementHistoryRow key={stmt.id} stmt={stmt} masked={masked} money={money} account={account} />
+                      <StatementHistoryRow key={stmt.id} stmt={stmt} masked={masked} money={money} account={account} onLoadLines={onLoadStatementLines} />
                     ))}
                   </div>
                 </>
@@ -512,23 +515,37 @@ function StatementHistoryRow({
   masked,
   money,
   account,
+  onLoadLines,
 }: {
   stmt: CreditCardObligation;
   masked: boolean;
   money: MoneyFactory;
   account: { currency: string };
+  onLoadLines?: (obligationId: string) => Promise<StatementTransaction[]>;
 }) {
   const [open, setOpen] = useState(false);
+  const [lines, setLines] = useState<StatementTransaction[] | null>(null);
+  const [linesLoading, setLinesLoading] = useState(false);
   const Chevron = open ? ChevronDown : ChevronRight;
   const statusLabel = OBLIGATION_STATUS_LABELS[stmt.status] ?? stmt.status;
   const statusClass = stmt.status === "paid" ? "text-success" : stmt.status === "unpaid" ? "text-warning" : "text-muted-foreground";
+
+  async function handleToggle() {
+    const next = !open;
+    setOpen(next);
+    if (next && lines === null && onLoadLines) {
+      setLinesLoading(true);
+      try { setLines(await onLoadLines(stmt.id)); }
+      finally { setLinesLoading(false); }
+    }
+  }
 
   return (
     <div className="py-2">
       <button
         type="button"
         className="-mx-2 flex w-[calc(100%+1rem)] items-center justify-between rounded-md px-2 py-1.5 text-left hover:bg-muted/50"
-        onClick={() => setOpen((v) => !v)}
+        onClick={handleToggle}
         aria-expanded={open}
       >
         <span className="flex items-center gap-2">
@@ -560,6 +577,30 @@ function StatementHistoryRow({
             <div className="flex justify-between font-medium">
               <span>Remaining</span>
               <span><Money value={money(stmt.remainingMinor, account.currency)} masked={masked} size="numeric" /></span>
+            </div>
+          )}
+          {onLoadLines && (
+            <div className="pt-1">
+              {linesLoading ? (
+                <p className="text-xs text-muted-foreground">Loading transactions…</p>
+              ) : lines && lines.length > 0 ? (
+                <>
+                  <div className="flex items-center gap-1.5 mb-1">
+                    <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Transactions</span>
+                    <span className={`text-xs ${stmt.finalizedAt ? "text-success" : "text-muted-foreground"}`}>
+                      {stmt.finalizedAt ? "Finalized" : "Historical estimate"}
+                    </span>
+                  </div>
+                  {lines.map((line) => (
+                    <div key={line.id} className="flex justify-between text-muted-foreground text-xs py-0.5">
+                      <span className="truncate max-w-[60%]">{line.merchant ?? line.itemName ?? "Unknown"}</span>
+                      <Money value={money(line.amountMinor, account.currency)} masked={masked} size="numeric" />
+                    </div>
+                  ))}
+                </>
+              ) : lines?.length === 0 ? (
+                <p className="text-xs text-muted-foreground">No transactions in this period.</p>
+              ) : null}
             </div>
           )}
         </div>

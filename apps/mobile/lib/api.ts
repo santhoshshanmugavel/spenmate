@@ -93,6 +93,23 @@ export interface CategorySpendSlice {
   percent: number;
 }
 
+export interface CaptureCandidateJSON {
+  id: string;
+  capture_event_id: string;
+  direction: string | null;
+  amount_minor: number | null;
+  currency: string;
+  occurred_at: string | null;
+  merchant: string | null;
+  description: string | null;
+  account_id: string | null;
+  category_id: string | null;
+  review_status: string;
+  created_transaction_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface DashboardResponse {
   safeToSpend: SafeToSpendJSON;
   accounts: AccountJSON[];
@@ -998,4 +1015,44 @@ export const api = {
 
   disconnectAiProvider: (accessToken: string) =>
     del<void>("/api/mobile/ai-provider", undefined, accessToken),
+
+  // Capture candidates (ATC review inbox)
+  listCaptureCandidates: (accessToken: string, status = "pending") =>
+    get<{ candidates: CaptureCandidateJSON[] }>(
+      `/api/mobile/capture/candidates?status=${status}`,
+      accessToken,
+    ),
+
+  dismissCaptureCandidate: (candidateId: string, accessToken: string) =>
+    fetch(`${API_BASE as string}/api/mobile/capture/candidates`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify({ action: "dismiss", candidate_id: candidateId }),
+    }).then((r) => { if (!r.ok && r.status !== 204) throw new Error("dismiss failed"); }),
+
+  editCaptureCandidate: (
+    candidateId: string,
+    fields: {
+      direction?: string;
+      amount_minor?: number;
+      occurred_at?: string;
+      merchant?: string | null;
+      description?: string | null;
+      account_id?: string | null;
+      category_id?: string | null;
+    },
+    accessToken: string,
+  ) =>
+    patch<{ candidate: CaptureCandidateJSON }>(
+      "/api/mobile/capture/candidates",
+      { action: "edit", candidate_id: candidateId, ...fields },
+      accessToken,
+    ),
+
+  acceptCaptureCandidate: (candidateId: string, accessToken: string) =>
+    patch<{ ok: boolean }>(
+      "/api/mobile/capture/candidates",
+      { action: "accept", candidate_id: candidateId },
+      accessToken,
+    ),
 };

@@ -24,8 +24,10 @@ import {
   setAccountLimitGroup,
   listCardStatements,
   generateStatementForAccount,
+  getStatementTransactions,
   getAccount,
   type AuthContext,
+  type StatementTransaction,
 } from "@spencare/domain-application";
 import type {
   CreateAccountInput,
@@ -287,4 +289,9 @@ export async function generateStatementAction(accountId: string) {
   const obligation = await generateStatementForAccount(ctx, account, todayIso);
   revalidatePath("/settings/accounts");
   return obligation ? { ok: true as const, obligation } : { ok: false as const, error: "No billing day configured for this card." };
+}
+
+export async function getStatementTransactionsAction(obligationId: string): Promise<StatementTransaction[]> {
+  const ctx = await requireAuthContext();
+  return getStatementTransactions(ctx, obligationId);
 }

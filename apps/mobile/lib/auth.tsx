@@ -6,6 +6,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { Platform } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import * as WebBrowser from "expo-web-browser";
 import * as Crypto from "expo-crypto";
@@ -42,6 +43,7 @@ const KEYS = {
   EXPIRES_AT: "spencare.expires_at",
   USER_ID: "spencare.user_id",
   USER_EMAIL: "spencare.user_email",
+  PKCE_VERIFIER: "spencare.oauth_pkce_verifier",
 } as const;
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -75,6 +77,8 @@ interface AuthContextValue {
   verifyMfa: (challengeToken: string, code: string) => Promise<{ accessToken: string }>;
   signOut: () => Promise<void>;
   signInWithGoogle: () => Promise<GoogleSignInResult>;
+  /** Android deep-link path: exchanges the OAuth code using the stored PKCE verifier. */
+  completeGoogleOAuth: (code: string) => Promise<GoogleSignInResult>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -255,6 +259,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
 
     const { verifier, challenge } = await generatePKCE();
 
+    // Persist verifier so the Android deep-link callback route can retrieve it.
+    await SecureStore.setItemAsync(KEYS.PKCE_VERIFIER, verifier);
+
     const params = new URLSearchParams({
       provider: "google",
       redirect_to: GOOGLE_REDIRECT_URI,
@@ -265,8 +272,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
 
     const result = await WebBrowser.openAuthSessionAsync(authUrl, GOOGLE_REDIRECT_URI);
     if (result.type !== "success") {
+      // openAuthSessionAsync didn't capture the redirect URL.
+      // On Android this also fires a Linking event that brings app/auth/callback.tsx
+      // into view to handle the deep link; this path is just a fallback.
       return { cancelled: true };
     }
+
+    // iOS and Android (when openAuthSessionAsync captures the URL via RedirectHandler):
+    // exchange inline and clear the stored verifier before the callback route can read it.
+    await SecureStore.deleteItemAsync(KEYS.PKCE_VERIFIER);
 
     // Parse the authorization code from the callback URL.
     // Strip any hash fragment first so that a crafted URL like
@@ -316,6 +330,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
     return { cancelled: false, requiresMfa: false, accessToken: s.accessToken };
   }, [scheduleRefresh]);
 
+  const completeGoogleOAuth = useCallback(async (code: string): Promise<GoogleSignInResult> => {
+    const verifier = await SecureStore.getItemAsync(KEYS.PKCE_VERIFIER);
+    if (!verifier) return { cancelled: true };
+    await SecureStore.deleteItemAsync(KEYS.PKCE_VERIFIER);
+
+    const authResult = await api.googleAuth({ code, code_verifier: verifier, redirect_uri: GOOGLE_REDIRECT_URI });
+
+    if (authResult.requires_2fa) {
+      return { cancelled: false, requiresMfa: true, challengeToken: authResult.challenge_token };
+    }
+    const s: AuthSession = {
+      accessToken: authResult.access_token,
+      refreshToken: authResult.refresh_token,
+      expiresAt: authResult.expires_at,
+      user: { id: authResult.user.id, email: authResult.user.email },
+    };
+    await persistSession(s);
+    setSession(s);
+    scheduleRefresh(s.expiresAt, s.refreshToken, s.user);
+    return { cancelled: false, requiresMfa: false, accessToken: s.accessToken };
+  }, [scheduleRefresh]);
+
   const signOut = useCallback(async (): Promise<void> => {
     if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
     if (session?.accessToken) {
@@ -330,7 +366,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
   }, [session]);
 
   return (
-    <AuthContext.Provider value={{ session, isLoading, signIn, signUp, verifyMfa, signOut, signInWithGoogle }}>
+    <AuthContext.Provider value={{ session, isLoading, signIn, signUp, verifyMfa, signOut, signInWithGoogle, completeGoogleOAuth }}>
       {children}
     </AuthContext.Provider>
   );

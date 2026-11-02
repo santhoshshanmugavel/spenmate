@@ -429,6 +429,18 @@ function makeBillingStatusCtx(input: {
         }
         throw new Error(`makeBillingStatusCtx: unexpected table "${table}"`);
       }),
+      rpc: vi.fn().mockImplementation((_name: string, params: Record<string, unknown>) => {
+        const { p_period_start, p_period_end } = params as { p_period_start: string; p_period_end: string };
+        if (obligation?.finalized_at) {
+          return Promise.resolve({ data: { ok: true, already_finalized: true, balance_minor: obligation.statement_balance_minor }, error: null });
+        }
+        const eligible = input.transactions.filter(
+          (t) => (t.type ?? "expense") === "expense" && !t.deleted_at && t.occurred_at >= p_period_start && t.occurred_at <= p_period_end,
+        );
+        const balance = eligible.reduce((s, t) => s + t.amount_minor, 0);
+        obligation = { ...obligation, statement_balance_minor: balance, finalized_at: new Date().toISOString() };
+        return Promise.resolve({ data: { ok: true, already_finalized: false, balance_minor: balance }, error: null });
+      }),
     } as unknown,
     serviceRoleSupabase: {} as unknown,
   } as Parameters<typeof getCreditCardBillingStatus>[0];

@@ -98,6 +98,10 @@ export default function ProtectedLayout(): React.JSX.Element {
         name="settings/vehicles"
         options={{ href: null }}
       />
+      <Tabs.Screen
+        name="capture-inbox"
+        options={{ href: null }}
+      />
     </Tabs>
   );
 }
