@@ -41,7 +41,25 @@ export default async function AccountsSettingsPage() {
     getProfileForDisplay(ctx).catch(() => null),
   ]);
 
-  const limitGroupSummaries = await listCreditLimitGroupSummaries(ctx, accounts);
+  // All three only depend on accounts (already resolved) — run in parallel.
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const creditCardAccounts = accounts.filter((a) => a.type === "credit_card" && !a.is_archived);
+  const [limitGroupSummaries, billingStatusEntries, statementHistoryEntries] = await Promise.all([
+    listCreditLimitGroupSummaries(ctx, accounts),
+    Promise.all(
+      creditCardAccounts.map(async (a) => {
+        const status = await getCreditCardBillingStatus(ctx, a, todayIso);
+        return [a.id, status] as const;
+      }),
+    ),
+    Promise.all(
+      creditCardAccounts.map(async (a) => {
+        const stmts = await listCardStatements(ctx, a.id);
+        return [a.id, stmts] as const;
+      }),
+    ),
+  ]);
+
   const limitGroupByCardId: Record<string, CreditLimitGroupSummary> = {};
   for (const g of limitGroupSummaries) {
     for (const card of g.cards) {
@@ -54,18 +72,6 @@ export default async function AccountsSettingsPage() {
   const cardReserveState = deriveCardPaymentReserveState(accounts, paymentSources);
   const cardReservePerAccount = cardReserveState.perPaymentAccount;
 
-  // Per credit card: the canonical billing status (statement balance,
-  // payment status) -- same source every other surface uses. Fetched once
-  // here (typically a handful of cards per user, never all transactions)
-  // rather than each UI component re-deriving its own view of "what's owed."
-  const todayIso = new Date().toISOString().slice(0, 10);
-  const creditCardAccounts = accounts.filter((a) => a.type === "credit_card" && !a.is_archived);
-  const billingStatusEntries = await Promise.all(
-    creditCardAccounts.map(async (a) => {
-      const status = await getCreditCardBillingStatus(ctx, a, todayIso);
-      return [a.id, status] as const;
-    }),
-  );
   const billingStatusByCardId: Record<string, CreditCardBillingStatusView> = {};
   for (const [id, status] of billingStatusEntries) {
     if (status) {
@@ -88,12 +94,6 @@ export default async function AccountsSettingsPage() {
   }
 
   // Per credit card: statement history (all past obligations), newest first.
-  const statementHistoryEntries = await Promise.all(
-    creditCardAccounts.map(async (a) => {
-      const stmts = await listCardStatements(ctx, a.id);
-      return [a.id, stmts] as const;
-    }),
-  );
   const statementHistoryByCardId: Record<string, CreditCardObligation[]> = {};
   for (const [id, stmts] of statementHistoryEntries) {
     statementHistoryByCardId[id] = stmts;
