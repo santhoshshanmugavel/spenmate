@@ -31,6 +31,10 @@ export default async function AccountsSettingsPage() {
     supabase,
     serviceRoleSupabase: createServiceRoleSupabaseClient(),
   };
+  // [PERF-INSTRUMENTATION] Temporary — remove after baseline is collected.
+  // Measures data-fetch duration only. Does not include RSC serialization,
+  // streaming, or browser-visible loading time.
+  const t0 = performance.now();
   const [accounts, profile, paymentSources, goals, commitmentOccurrences, categories, displayProfile] = await Promise.all([
     listAccounts(ctx),
     getProfile(ctx),
@@ -40,22 +44,43 @@ export default async function AccountsSettingsPage() {
     listCategories(ctx),
     getProfileForDisplay(ctx).catch(() => null),
   ]);
+  const tier1Ms = Math.round(performance.now() - t0);
 
   // All three only depend on accounts (already resolved) — run in parallel.
   const todayIso = new Date().toISOString().slice(0, 10);
   const creditCardAccounts = accounts.filter((a) => a.type === "credit_card" && !a.is_archived);
   const creditCardAccountIds = creditCardAccounts.map((a) => a.id);
+
+  // Billing runs concurrently with listCreditLimitGroupSummaries and
+  // batchListCardStatements. Capture its settlement time independently so the
+  // log distinguishes billing duration from the full tier-2 wall time.
+  let billingMs = -1;
+  let billingNulls = 0;
+  const tBilling = performance.now();
+  const billingStatusPromise = Promise.all(
+    creditCardAccounts.map(async (a) => {
+      const status = await getCreditCardBillingStatus(ctx, a, todayIso);
+      if (status === null) billingNulls++;
+      return [a.id, status] as const;
+    }),
+  ).then((r) => { billingMs = Math.round(performance.now() - tBilling); return r; });
+
+  const t1 = performance.now();
   const [limitGroupSummaries, billingStatusEntries, statementsByCardId] = await Promise.all([
     listCreditLimitGroupSummaries(ctx, accounts),
-    Promise.all(
-      creditCardAccounts.map(async (a) => {
-        const status = await getCreditCardBillingStatus(ctx, a, todayIso);
-        return [a.id, status] as const;
-      }),
-    ),
+    billingStatusPromise,
     // Single batch query replaces N individual queries (one per credit card).
     batchListCardStatements(ctx, creditCardAccountIds),
   ]);
+  const tier2Ms = Math.round(performance.now() - t1);
+
+  console.log("[accounts/page] data-fetch", {
+    tier1Ms,
+    tier2Ms,
+    billingMs,
+    creditCards: creditCardAccounts.length,
+    billingNulls,
+  });
 
   const limitGroupByCardId: Record<string, CreditLimitGroupSummary> = {};
   for (const g of limitGroupSummaries) {
