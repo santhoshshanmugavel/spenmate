@@ -345,7 +345,10 @@ describe("applyPaymentToObligation - partial payment", () => {
  */
 function makeBillingStatusCtx(input: {
   userId?: string;
+  /** Expense transactions — used by computeStatementBalanceForPeriod to build the bill amount. */
   transactions: Array<{ amount_minor: number; occurred_at: string; type?: string; deleted_at?: string | null }>;
+  /** Transfer transactions for payment matching. Defaults to [] (no payment found). */
+  payments?: Array<{ id?: string; amount_minor: number; occurred_at: string }>;
   existingObligation?: Record<string, unknown> | null;
 }) {
   const userId = input.userId ?? "user-1";
@@ -358,17 +361,27 @@ function makeBillingStatusCtx(input: {
     supabase: {
       from: vi.fn().mockImplementation((table: string) => {
         if (table === "transactions") {
+          // The 3rd eq call carries the `type` value. Two callers use different
+          // subsequent chains:
+          //   matchCreditCardPayment (type=transfer): .is(deleted_at).gte().lte()
+          //   computeStatementBalanceForPeriod (type=expense): .gte().lte().is(deleted_at)
+          // Route each to its own data set so they don't interfere.
           return {
             select: () => ({
-              eq: () => ({
-                eq: () => ({
-                  eq: () => ({
-                    gte: () => ({
-                      lte: () => ({
-                        is: () => Promise.resolve({ data: input.transactions, error: null }),
-                      }),
-                    }),
-                  }),
+              eq: () => ({              // user_id
+                eq: () => ({           // account_id
+                  eq: (_field: string, typeValue: unknown) => {
+                    if (typeValue === "transfer") {
+                      const rows = input.payments ?? [];
+                      return {
+                        is: () => ({ gte: () => ({ lte: () => Promise.resolve({ data: rows, error: null }) }) }),
+                      };
+                    }
+                    // expense / other — statement balance path
+                    return {
+                      gte: () => ({ lte: () => ({ is: () => Promise.resolve({ data: input.transactions, error: null }) }) }),
+                    };
+                  },
                 }),
               }),
             }),
@@ -379,8 +392,8 @@ function makeBillingStatusCtx(input: {
             select: () => ({
               eq: () => ({
                 eq: () => ({
-                  // getCreditCardObligation uses 2 eqs (id + user_id) -- return null so
-                  // matchCreditCardPayment short-circuits as "unmatched" without further DB calls
+                  // getCreditCardObligation (2 eqs: id + user_id) — used when the
+                  // caller doesn't supply a preloaded obligation (e.g. after a match).
                   maybeSingle: () => Promise.resolve({ data: null, error: null }),
                   // upsertCreditCardObligation / getActiveObligationForAccount use 3 eqs
                   eq: () => ({
@@ -415,6 +428,15 @@ function makeBillingStatusCtx(input: {
                 obligation = { ...obligation, ...patch };
                 return Promise.resolve({ error: null });
               },
+            }),
+          };
+        }
+        if (table === "credit_card_payment_links") {
+          // matchCreditCardPayment queries links to exclude already-applied transactions.
+          // For billing-status tests there are no prior payments unless explicitly set.
+          return {
+            select: () => ({
+              eq: () => Promise.resolve({ data: [], error: null }),
             }),
           };
         }
