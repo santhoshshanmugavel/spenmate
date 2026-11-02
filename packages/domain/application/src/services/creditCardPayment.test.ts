@@ -417,6 +417,16 @@ function makeBillingStatusCtx(input: {
             }),
           };
         }
+        if (table === "credit_card_statement_line_items") {
+          return {
+            select: () => ({
+              eq: () => ({
+                eq: () => Promise.resolve({ data: [], error: null }),
+              }),
+            }),
+            insert: () => Promise.resolve({ error: null }),
+          };
+        }
         throw new Error(`makeBillingStatusCtx: unexpected table "${table}"`);
       }),
     } as unknown,

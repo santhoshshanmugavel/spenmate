@@ -442,6 +442,9 @@ export async function getCreditCardBillingStatus(
     dueDate: snapshot.mostRecentClosedCycle.dueDate,
   });
 
+  // Freeze the transaction membership for this statement. Idempotent.
+  await snapshotStatementLineItems(ctx, obligation.id, account.id, cycleStart, periodEndInclusive);
+
   // Auto-match: if the obligation is still unpaid or partial, attempt to
   // link an unambiguous transfer payment that falls inside the cycle window.
   // Idempotent -- matchCreditCardPayment skips already-linked transactions
@@ -507,6 +510,69 @@ function subtractOneDay(iso: string): string {
 }
 
 /**
+ * Captures a frozen snapshot of the expense transactions that composed a
+ * statement period at generation time. Idempotent: if line items already
+ * exist for this obligation the call is a no-op.
+ *
+ * Non-fatal: snapshot failure (e.g. concurrent race) falls back gracefully
+ * in getStatementTransactions, which uses the live query when no snapshot
+ * exists.
+ */
+async function snapshotStatementLineItems(
+  ctx: AuthContext,
+  obligationId: string,
+  accountId: string,
+  periodStart: string,
+  periodEnd: string,
+): Promise<void> {
+  // Idempotency: skip if already snapshotted.
+  const { count } = await (ctx.supabase
+    .from("credit_card_statement_line_items" as never)
+    .select("id", { count: "exact", head: true } as never)
+    .eq("obligation_id", obligationId) as unknown as Promise<{ count: number | null }>);
+
+  if ((count ?? 0) > 0) return;
+
+  const { data: rows } = await ctx.supabase
+    .from("transactions")
+    .select("id, amount_minor, merchant, item_name, occurred_at, category_id")
+    .eq("user_id", ctx.userId)
+    .eq("account_id", accountId)
+    .eq("type", "expense")
+    .gte("occurred_at", periodStart + "T00:00:00Z")
+    .lte("occurred_at", periodEnd + "T23:59:59Z")
+    .is("deleted_at", null);
+
+  if (!rows || rows.length === 0) return;
+
+  const txns = rows as Array<{
+    id: string; amount_minor: number; merchant: string | null;
+    item_name: string | null; occurred_at: string; category_id: string | null;
+  }>;
+
+  // Insert all snapshot rows. 23505 (duplicate key) means a concurrent
+  // snapshot already ran -- harmless, ignore it.
+  const { error } = await (ctx.supabase
+    .from("credit_card_statement_line_items" as never)
+    .insert(
+      txns.map((t) => ({
+        user_id: ctx.userId,
+        obligation_id: obligationId,
+        transaction_id: t.id,
+        amount_minor: Math.abs(t.amount_minor),
+        merchant: t.merchant ?? null,
+        item_name: t.item_name ?? null,
+        occurred_at: t.occurred_at.slice(0, 10),
+        category_id: t.category_id ?? null,
+      })) as never[],
+    ) as unknown as Promise<{ error: { code: string; message: string } | null }>);
+
+  if (error && error.code !== "23505") {
+    // Non-fatal: getStatementTransactions falls back to live query.
+  }
+}
+
+/**
  * Returns all obligation rows for a credit card account, newest first.
  * Each row is a frozen statement with its payment state. Used for the
  * statement history panel in the account details sheet.
@@ -551,31 +617,58 @@ export interface StatementTransaction {
 }
 
 /**
- * Returns expense transactions that fall within the given inclusive date range
- * (the same bounds stored in period_start/period_end on the obligation row).
- * Used by the statement detail view to list the transactions that compose a
- * frozen statement balance.
+ * Returns the transactions that composed a statement, reading from the frozen
+ * snapshot in credit_card_statement_line_items when available. Falls back to
+ * a live date-range query for obligations created before snapshotting was
+ * introduced (backward compatibility).
+ *
+ * The snapshot path is historically stable: later edits or soft-deletions of
+ * source transactions do not change the returned list or its total.
  */
 export async function getStatementTransactions(
   ctx: AuthContext,
-  accountId: string,
-  periodStart: string,
-  periodEnd: string,
+  obligationId: string,
 ): Promise<StatementTransaction[]> {
-  const { data: rows } = await ctx.supabase
+  // Try the frozen snapshot first.
+  const { data: snapRows } = await ctx.supabase
+    .from("credit_card_statement_line_items" as never)
+    .select("transaction_id, amount_minor, merchant, item_name, occurred_at, category_id")
+    .eq("user_id", ctx.userId)
+    .eq("obligation_id", obligationId)
+    .order("occurred_at", { ascending: false });
+
+  if (snapRows && (snapRows as unknown[]).length > 0) {
+    return (snapRows as Array<{
+      transaction_id: string | null; amount_minor: number; merchant: string | null;
+      item_name: string | null; occurred_at: string; category_id: string | null;
+    }>).map((r) => ({
+      id: r.transaction_id ?? obligationId, // line items with null txn_id (hard-deleted source)
+      merchant: r.merchant,
+      itemName: r.item_name,
+      amountMinor: r.amount_minor, // already positive (snapshot stores abs value)
+      occurredAt: r.occurred_at.slice(0, 10),
+      categoryId: r.category_id,
+    }));
+  }
+
+  // Fallback: live query for pre-snapshot obligations.
+  const obligation = await getCreditCardObligation(ctx, obligationId);
+  if (!obligation) return [];
+
+  const { data: liveRows } = await ctx.supabase
     .from("transactions")
     .select("id, merchant, item_name, amount_minor, occurred_at, category_id")
     .eq("user_id", ctx.userId)
-    .eq("account_id", accountId)
+    .eq("account_id", obligation.accountId)
     .eq("type", "expense")
-    .gte("occurred_at", periodStart + "T00:00:00Z")
-    .lte("occurred_at", periodEnd + "T23:59:59Z")
+    .gte("occurred_at", obligation.periodStart + "T00:00:00Z")
+    .lte("occurred_at", obligation.periodEnd + "T23:59:59Z")
     .is("deleted_at", null)
     .order("occurred_at", { ascending: false });
 
-  return ((rows ?? []) as Array<{
-    id: string; merchant: string | null; item_name: string | null; amount_minor: number;
-    occurred_at: string; category_id: string | null;
+  return ((liveRows ?? []) as Array<{
+    id: string; merchant: string | null; item_name: string | null;
+    amount_minor: number; occurred_at: string; category_id: string | null;
   }>).map((r) => ({
     id: r.id,
     merchant: r.merchant,
@@ -606,7 +699,7 @@ export async function generateStatementForAccount(
   const statementBalanceMinor = await computeStatementBalanceForPeriod(
     ctx, account.id, cycleStart, periodEnd,
   );
-  return upsertCreditCardObligation(ctx, {
+  const obligation = await upsertCreditCardObligation(ctx, {
     accountId: account.id,
     statementDate: snapshot.mostRecentClosedCycle.cycleEnd,
     periodStart: cycleStart,
@@ -614,4 +707,6 @@ export async function generateStatementForAccount(
     statementBalanceMinor,
     dueDate: snapshot.mostRecentClosedCycle.dueDate,
   });
+  await snapshotStatementLineItems(ctx, obligation.id, account.id, cycleStart, periodEnd);
+  return obligation;
 }
