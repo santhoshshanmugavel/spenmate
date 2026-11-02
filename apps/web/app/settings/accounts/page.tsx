@@ -1,4 +1,4 @@
-import { getProfile, listAccounts, listGoals, listCardPaymentSources, listCategories, listUpcoming, getCreditCardBillingStatus, listCreditLimitGroupSummaries, listCardStatements, type AuthContext, getProfileForDisplay, type CreditLimitGroupSummary, type CreditCardObligation,
+import { getProfile, listAccounts, listGoals, listCardPaymentSources, listCategories, listUpcoming, getCreditCardBillingStatus, listCreditLimitGroupSummaries, batchListCardStatements, type AuthContext, getProfileForDisplay, type CreditLimitGroupSummary, type CreditCardObligation,
 } from "@spencare/domain-application";
 import { generateStatementAction } from "./actions";
 import type {
@@ -44,7 +44,8 @@ export default async function AccountsSettingsPage() {
   // All three only depend on accounts (already resolved) — run in parallel.
   const todayIso = new Date().toISOString().slice(0, 10);
   const creditCardAccounts = accounts.filter((a) => a.type === "credit_card" && !a.is_archived);
-  const [limitGroupSummaries, billingStatusEntries, statementHistoryEntries] = await Promise.all([
+  const creditCardAccountIds = creditCardAccounts.map((a) => a.id);
+  const [limitGroupSummaries, billingStatusEntries, statementsByCardId] = await Promise.all([
     listCreditLimitGroupSummaries(ctx, accounts),
     Promise.all(
       creditCardAccounts.map(async (a) => {
@@ -52,12 +53,8 @@ export default async function AccountsSettingsPage() {
         return [a.id, status] as const;
       }),
     ),
-    Promise.all(
-      creditCardAccounts.map(async (a) => {
-        const stmts = await listCardStatements(ctx, a.id);
-        return [a.id, stmts] as const;
-      }),
-    ),
+    // Single batch query replaces N individual queries (one per credit card).
+    batchListCardStatements(ctx, creditCardAccountIds),
   ]);
 
   const limitGroupByCardId: Record<string, CreditLimitGroupSummary> = {};
@@ -94,10 +91,8 @@ export default async function AccountsSettingsPage() {
   }
 
   // Per credit card: statement history (all past obligations), newest first.
-  const statementHistoryByCardId: Record<string, CreditCardObligation[]> = {};
-  for (const [id, stmts] of statementHistoryEntries) {
-    statementHistoryByCardId[id] = stmts;
-  }
+  // statementsByCardId is already a Map<accountId, CreditCardObligation[]>.
+  const statementHistoryByCardId: Record<string, CreditCardObligation[]> = Object.fromEntries(statementsByCardId);
 
   // For credit card display: which bank account pays for which credit card.
   const accountById = new Map(accounts.map((a) => [a.id, a]));

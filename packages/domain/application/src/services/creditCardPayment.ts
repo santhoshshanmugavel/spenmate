@@ -607,6 +607,62 @@ export async function listCardStatements(
   }));
 }
 
+/**
+ * Loads all obligation rows for multiple credit card accounts in a single
+ * database query and groups them by account ID, each list sorted newest-first.
+ *
+ * Callers should pass account IDs already scoped to the current user (i.e.
+ * from a prior listAccounts(ctx) call). The query additionally filters by
+ * user_id so a stale or injected account ID cannot surface another user's
+ * obligations.
+ *
+ * Returns an empty Map (without querying the database) when accountIds is empty.
+ * Accounts that have no obligations are present in the Map with an empty array.
+ */
+export async function batchListCardStatements(
+  ctx: AuthContext,
+  accountIds: string[],
+): Promise<Map<string, CreditCardObligation[]>> {
+  const result = new Map<string, CreditCardObligation[]>(accountIds.map((id) => [id, []]));
+  if (accountIds.length === 0) return result;
+
+  const { data: rows } = await (ctx.supabase
+    .from("credit_card_payment_obligations" as never)
+    .select("id, account_id, statement_date, period_start, period_end, statement_balance_minor, paid_minor, status, due_date")
+    .eq("user_id", ctx.userId)
+    .in("account_id", accountIds)
+    .order("statement_date", { ascending: false }) as unknown as Promise<{
+      data: Array<{
+        id: string; account_id: string; statement_date: string;
+        period_start: string; period_end: string;
+        statement_balance_minor: number; paid_minor: number;
+        status: string; due_date: string | null;
+      }> | null;
+    }>);
+
+  for (const r of rows ?? []) {
+    const arr = result.get(r.account_id);
+    // Rows for account IDs not in the input (e.g. from another user slipping
+    // through despite the user_id filter) are silently ignored.
+    if (arr) {
+      arr.push({
+        id: r.id,
+        accountId: r.account_id,
+        statementDate: r.statement_date,
+        periodStart: r.period_start,
+        periodEnd: r.period_end,
+        statementBalanceMinor: r.statement_balance_minor,
+        paidMinor: r.paid_minor,
+        remainingMinor: Math.max(0, r.statement_balance_minor - r.paid_minor),
+        status: r.status as ObligationStatus,
+        dueDate: r.due_date,
+      });
+    }
+  }
+
+  return result;
+}
+
 export interface StatementTransaction {
   id: string;
   merchant: string | null;
