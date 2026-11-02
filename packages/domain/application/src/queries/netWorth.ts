@@ -8,7 +8,7 @@ import {
 } from "@spencare/domain-core";
 import type { AuthContext } from "../types.js";
 import { listAccounts } from "./accounts.js";
-import { listEpfoLedgerEntries } from "@spencare/domain-infra";
+import { listEpfoLedgerEntries, type AccountRow } from "@spencare/domain-infra";
 
 /**
  * Net Worth is now capability-driven (Phase 2 cleanup, Spec 2.19):
@@ -49,8 +49,8 @@ function readSyncAssetMinor(a: {
   }
 }
 
-export async function getNetWorth(ctx: AuthContext): Promise<NetWorthResult> {
-  const accounts = await listAccounts(ctx);
+export async function getNetWorth(ctx: AuthContext, preloadedAccounts?: AccountRow[]): Promise<NetWorthResult> {
+  const accounts = preloadedAccounts ?? await listAccounts(ctx);
   if (accounts.length === 0) {
     const zero = Money.zero("INR");
     return { netWorth: zero, totalAssets: zero, totalLiabilities: zero };

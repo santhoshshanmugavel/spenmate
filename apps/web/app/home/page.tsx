@@ -64,12 +64,15 @@ export default async function HomePage({
   // Fetch all data in parallel. Trend: 12 months always so the chart shows
   // a useful window and prior-period delta computation has data to work with.
   const TREND_FETCH_MONTHS = Math.max(trendMonths, 12);
+  // listAccounts starts immediately so getSafeToSpend and getNetWorth can
+  // reuse the same result — eliminating 2 duplicate DB queries per render.
+  const accountsP = listAccounts(ctx);
   const [profile, safeToSpendResult, netWorthResult, accounts, budgetUsages, goals, categories, trend, expenseByCategory, upcomingOccurrences, displayProfile] =
     await Promise.all([
       getProfile(ctx),
-      getSafeToSpend(ctx),
-      getNetWorth(ctx),
-      listAccounts(ctx),
+      accountsP.then((accts) => getSafeToSpend(ctx, accts)),
+      accountsP.then((accts) => getNetWorth(ctx, accts)),
+      accountsP,
       listBudgetsWithUsage(ctx, filterPeriodStart),
       listGoals(ctx),
       listCategories(ctx),
