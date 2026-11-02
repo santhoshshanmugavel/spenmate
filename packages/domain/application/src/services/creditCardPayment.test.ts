@@ -227,6 +227,91 @@ describe("matchCreditCardPayment - outcome logic", () => {
     const result = await matchCreditCardPayment(ctx, "obl-2");
     expect(result.outcome).toBe("unmatched");
   });
+
+  // ---------------------------------------------------------------------------
+  // Preloaded-obligation path (c34fbba optimization)
+  // ---------------------------------------------------------------------------
+
+  it("preloaded paid obligation short-circuits to already_paid without issuing any DB query", async () => {
+    // When preloadedObligation.status === "paid" the function must return
+    // immediately — no SELECT on credit_card_payment_obligations and no SELECT
+    // on transactions. We verify by passing a ctx whose from() throws if called,
+    // which would surface as a test error if any query were attempted.
+    const paidObligation: import("./creditCardPayment.js").CreditCardObligation = {
+      id: "obl-preloaded-paid",
+      accountId: "acct-cc",
+      statementDate: "2026-10-05",
+      periodStart: "2026-09-06",
+      periodEnd: "2026-10-04",
+      statementBalanceMinor: 500000,
+      paidMinor: 500000,
+      remainingMinor: 0,
+      status: "paid",
+      dueDate: "2026-10-05",
+    };
+    const ctx = {
+      userId: "user-1",
+      email: "t@example.com",
+      supabase: {
+        from: () => { throw new Error("DB should not be queried for a preloaded paid obligation"); },
+      } as unknown,
+      serviceRoleSupabase: {} as unknown,
+    } as Parameters<typeof matchCreditCardPayment>[0];
+
+    const result = await matchCreditCardPayment(ctx, paidObligation.id, paidObligation);
+    expect(result.outcome).toBe("already_paid");
+  });
+
+  it("preloaded obligation's accountId is forwarded to the transaction query (account-scoping preserved)", async () => {
+    // applyPaymentToObligation must build the transaction SELECT with
+    // .eq("account_id", obligation.accountId) even when the obligation is
+    // pre-loaded. We verify this by recording every eq call and asserting
+    // that the obligation's accountId appears in the query, not any other value.
+    // (SQL filtering itself is enforced by Supabase at runtime; this test
+    // verifies the correct value is sent, which is the testable boundary here.)
+    const obligation: import("./creditCardPayment.js").CreditCardObligation = {
+      id: "obl-card-a",
+      accountId: "card-a",
+      statementDate: "2026-10-05",
+      periodStart: "2026-09-06",
+      periodEnd: "2026-10-04",
+      statementBalanceMinor: 500000,
+      paidMinor: 0,
+      remainingMinor: 500000,
+      status: "unpaid",
+      dueDate: "2026-10-05",
+    };
+    const capturedEqCalls: Array<{ field: string; value: unknown }> = [];
+    // Recording mock that captures every eq(field, value) call.
+    const makeChain = (): Record<string, unknown> => {
+      const chain: Record<string, unknown> = {};
+      chain["select"] = () => chain;
+      chain["eq"] = (field: string, value: unknown) => {
+        capturedEqCalls.push({ field, value });
+        return chain;
+      };
+      chain["is"] = () => chain;
+      chain["insert"] = () => chain;
+      chain["maybeSingle"] = () => Promise.resolve({ data: null, error: null });
+      chain["single"] = () => Promise.resolve({ data: null, error: { message: "no row" } });
+      return chain;
+    };
+    const ctx = {
+      userId: "user-1",
+      email: "t@example.com",
+      supabase: { from: () => makeChain() } as unknown,
+      serviceRoleSupabase: {} as unknown,
+    } as Parameters<typeof applyPaymentToObligation>[0];
+
+    await applyPaymentToObligation(ctx, obligation.id, "txn-any", obligation);
+
+    // The transaction lookup MUST include account_id = obligation.accountId.
+    const accountIdEq = capturedEqCalls.find((c) => c.field === "account_id");
+    expect(accountIdEq?.value).toBe("card-a");
+    // And user_id = ctx.userId (tenant isolation).
+    const userIdEq = capturedEqCalls.find((c) => c.field === "user_id");
+    expect(userIdEq?.value).toBe("user-1");
+  });
 });
 
 describe("applyPaymentToObligation - partial payment", () => {
