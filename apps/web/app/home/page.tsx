@@ -64,7 +64,7 @@ export default async function HomePage({
   // Fetch all data in parallel. Trend: 12 months always so the chart shows
   // a useful window and prior-period delta computation has data to work with.
   const TREND_FETCH_MONTHS = Math.max(trendMonths, 12);
-  const [profile, safeToSpendResult, netWorthResult, accounts, budgetUsages, goals, categories, trend, expenseByCategory, upcomingOccurrences] =
+  const [profile, safeToSpendResult, netWorthResult, accounts, budgetUsages, goals, categories, trend, expenseByCategory, upcomingOccurrences, displayProfile] =
     await Promise.all([
       getProfile(ctx),
       getSafeToSpend(ctx),
@@ -76,6 +76,7 @@ export default async function HomePage({
       getCashFlowTrend(ctx, TREND_FETCH_MONTHS, currentMonthStart),
       getCashFlowByCategory(ctx, { periodStart: filterPeriodStart, periodEnd: filterPeriodEnd }, "expense"),
       listUpcoming(ctx, { limit: 10 }),
+      getProfileForDisplay(ctx).catch(() => null),
     ]);
 
   // ── Tier 1 safe shapes (Server→Client boundary: no Money instances) ──────
@@ -277,8 +278,7 @@ export default async function HomePage({
     .reduce((s, i) => s + i.amountMinor, 0);
 
 
-  const _displayProfile = await getProfileForDisplay(ctx).catch(() => null);
-  const navAvatarUrl: string | null = _displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
+  const navAvatarUrl: string | null = displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
   return (
     <AppShell
       rail={
