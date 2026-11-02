@@ -30,11 +30,9 @@ export default async function PrivacySettingsPage() {
     supabase,
     serviceRoleSupabase: createServiceRoleSupabaseClient(),
   };
-  const profile = await getProfile(ctx);
+  const [profile, displayProfile] = await Promise.all([getProfile(ctx), getProfileForDisplay(ctx).catch(() => null)]);
 
-
-  const _displayProfile = await getProfileForDisplay(ctx).catch(() => null);
-  const navAvatarUrl: string | null = _displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
+  const navAvatarUrl: string | null = displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
   return (
     <AppShell
       rail={

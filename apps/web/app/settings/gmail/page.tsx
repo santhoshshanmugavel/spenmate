@@ -46,17 +46,16 @@ export default async function GmailSettingsPage(props: PageProps<"/settings/gmai
     serviceRoleSupabase: createServiceRoleSupabaseClient(),
   };
 
-  const [status, candidates, accounts, categories, profile] = await Promise.all([
+  const [status, candidates, accounts, categories, profile, displayProfile] = await Promise.all([
     getGmailStatus(ctx),
     listGmailCandidatesQuery(ctx),
     listAccounts(ctx),
     listCategories(ctx),
     getProfile(ctx),
+    getProfileForDisplay(ctx).catch(() => null),
   ]);
 
-
-  const _displayProfile = await getProfileForDisplay(ctx).catch(() => null);
-  const navAvatarUrl: string | null = _displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
+  const navAvatarUrl: string | null = displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
   return (
     <AppShell
       rail={

@@ -33,8 +33,10 @@ export default async function PlansPage() {
   };
   const asOfIso = new Date().toISOString();
   const [plansWithSummaries, profile] = await Promise.all([listPlansWithSummaries(ctx, asOfIso), getProfile(ctx)]);
-  const coverImageUrls = await resolvePlanImageUrls(ctx, plansWithSummaries.map((p) => p.plan));
-  const displayProfile = await getProfileForDisplay(ctx).catch(() => null);
+  const [coverImageUrls, displayProfile] = await Promise.all([
+    resolvePlanImageUrls(ctx, plansWithSummaries.map((p) => p.plan)),
+    getProfileForDisplay(ctx).catch(() => null),
+  ]);
   const navAvatarUrl: string | null =
     displayProfile?.avatarSignedUrl ?? ((user.user_metadata?.avatar_url as string | null) ?? null);
 

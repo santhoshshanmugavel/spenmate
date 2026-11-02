@@ -34,11 +34,9 @@ export default async function DataBackupSettingsPage() {
     supabase,
     serviceRoleSupabase: createServiceRoleSupabaseClient(),
   };
-  const [security, profile] = await Promise.all([getSecurityStatus(ctx), getProfile(ctx)]);
+  const [security, profile, displayProfile] = await Promise.all([getSecurityStatus(ctx), getProfile(ctx), getProfileForDisplay(ctx).catch(() => null)]);
 
-
-  const _displayProfile = await getProfileForDisplay(ctx).catch(() => null);
-  const navAvatarUrl: string | null = _displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
+  const navAvatarUrl: string | null = displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
   return (
     <AppShell
       rail={

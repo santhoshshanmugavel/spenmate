@@ -23,11 +23,9 @@ export default async function CategoriesSettingsPage() {
     supabase,
     serviceRoleSupabase: createServiceRoleSupabaseClient(),
   };
-  const [categories, profile] = await Promise.all([listCategories(ctx), getProfile(ctx)]);
+  const [categories, profile, displayProfile] = await Promise.all([listCategories(ctx), getProfile(ctx), getProfileForDisplay(ctx).catch(() => null)]);
 
-
-  const _displayProfile = await getProfileForDisplay(ctx).catch(() => null);
-  const navAvatarUrl: string | null = _displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
+  const navAvatarUrl: string | null = displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
   return (
     <AppShell
       rail={

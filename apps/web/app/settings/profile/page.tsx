@@ -24,11 +24,9 @@ export default async function ProfileSettingsPage() {
     supabase,
     serviceRoleSupabase: createServiceRoleSupabaseClient(),
   };
-  const [profile, rawProfile] = await Promise.all([getProfileForDisplay(ctx), getProfile(ctx)]);
+  const [profile, rawProfile] = await Promise.all([getProfileForDisplay(ctx).catch(() => null), getProfile(ctx)]);
 
-
-  const _displayProfile = await getProfileForDisplay(ctx).catch(() => null);
-  const navAvatarUrl: string | null = _displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
+  const navAvatarUrl: string | null = profile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
   return (
     <AppShell
       rail={

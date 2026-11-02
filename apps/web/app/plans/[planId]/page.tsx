@@ -58,10 +58,11 @@ export default async function PlanDetailPage(props: PageProps<"/plans/[planId]">
 
   if (!detail) notFound();
 
-  const coverImageUrls = await resolvePlanImageUrls(ctx, [detail.plan]);
+  const [coverImageUrls, displayProfile] = await Promise.all([
+    resolvePlanImageUrls(ctx, [detail.plan]),
+    getProfileForDisplay(ctx).catch(() => null),
+  ]);
   const coverImageSignedUrl = coverImageUrls[detail.plan.id] ?? null;
-
-  const displayProfile = await getProfileForDisplay(ctx).catch(() => null);
   const navAvatarUrl: string | null =
     displayProfile?.avatarSignedUrl ?? ((user.user_metadata?.avatar_url as string | null) ?? null);
 

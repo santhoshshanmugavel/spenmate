@@ -33,7 +33,7 @@ export default async function ImportPage() {
     supabase,
     serviceRoleSupabase: createServiceRoleSupabaseClient(),
   };
-  const [accounts, categories, profile] = await Promise.all([listAccounts(ctx), listCategories(ctx), getProfile(ctx)]);
+  const [accounts, categories, profile, displayProfile] = await Promise.all([listAccounts(ctx), listCategories(ctx), getProfile(ctx), getProfileForDisplay(ctx).catch(() => null)]);
   // Phase 28 Part 8: Credit Card is a valid import destination (expense
   // rows only -- confirm_import_batch itself rejects a batch containing
   // any income row against a credit card, never a silent partial
@@ -42,8 +42,7 @@ export default async function ImportPage() {
   const eligibleAccounts = filterByCapability(accounts, "expenseSource");
 
 
-  const _displayProfile = await getProfileForDisplay(ctx).catch(() => null);
-  const navAvatarUrl: string | null = _displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
+  const navAvatarUrl: string | null = displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
   return (
     <AppShell
       rail={

@@ -29,10 +29,8 @@ export default async function FuelImportPage({ params }: Props) {
     serviceRoleSupabase: createServiceRoleSupabaseClient(),
   };
 
-  const [vehicle, profile] = await Promise.all([getVehicle(ctx, id), getProfile(ctx)]);
+  const [vehicle, profile, displayProfile] = await Promise.all([getVehicle(ctx, id), getProfile(ctx), getProfileForDisplay(ctx).catch(() => null)]);
   if (!vehicle) notFound();
-
-  const displayProfile = await getProfileForDisplay(ctx).catch(() => null);
   const navAvatarUrl: string | null =
     displayProfile?.avatarSignedUrl ??
     (user.user_metadata?.avatar_url as string | null ?? null);

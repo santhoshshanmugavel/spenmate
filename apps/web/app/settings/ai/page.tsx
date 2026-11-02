@@ -38,11 +38,9 @@ export default async function AiProviderSettingsPage() {
     supabase,
     serviceRoleSupabase: createServiceRoleSupabaseClient(),
   };
-  const [status, profile] = await Promise.all([getProviderStatus(ctx), getProfile(ctx)]);
+  const [status, profile, displayProfile] = await Promise.all([getProviderStatus(ctx), getProfile(ctx), getProfileForDisplay(ctx).catch(() => null)]);
 
-
-  const _displayProfile = await getProfileForDisplay(ctx).catch(() => null);
-  const navAvatarUrl: string | null = _displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
+  const navAvatarUrl: string | null = displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
   return (
     <AppShell
       rail={

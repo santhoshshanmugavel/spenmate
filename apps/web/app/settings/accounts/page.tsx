@@ -31,13 +31,14 @@ export default async function AccountsSettingsPage() {
     supabase,
     serviceRoleSupabase: createServiceRoleSupabaseClient(),
   };
-  const [accounts, profile, paymentSources, goals, commitmentOccurrences, categories] = await Promise.all([
+  const [accounts, profile, paymentSources, goals, commitmentOccurrences, categories, displayProfile] = await Promise.all([
     listAccounts(ctx),
     getProfile(ctx),
     listCardPaymentSources(ctx),
     listGoals(ctx),
     listUpcoming(ctx, { limit: 200 }),
     listCategories(ctx),
+    getProfileForDisplay(ctx).catch(() => null),
   ]);
 
   const limitGroupSummaries = await listCreditLimitGroupSummaries(ctx, accounts);
@@ -203,8 +204,7 @@ export default async function AccountsSettingsPage() {
   const reserveBreakdownByAccountRecord: Record<string, AccountReserveBreakdown> = {};
   for (const [k, v] of reserveBreakdownByAccount) reserveBreakdownByAccountRecord[k] = v;
 
-  const _displayProfile = await getProfileForDisplay(ctx).catch(() => null);
-  const navAvatarUrl: string | null = _displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
+  const navAvatarUrl: string | null = displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
   return (
     <AppShell
       rail={

@@ -40,12 +40,10 @@ export default async function McpSettingsPage() {
     supabase,
     serviceRoleSupabase: createServiceRoleSupabaseClient(),
   };
-  const [sessions, profile, origin] = await Promise.all([listMcpSessions(ctx), getProfile(ctx), requestOrigin()]);
+  const [sessions, profile, origin, displayProfile] = await Promise.all([listMcpSessions(ctx), getProfile(ctx), requestOrigin(), getProfileForDisplay(ctx).catch(() => null)]);
   const mcpServerUrl = `${origin}/api/mcp`;
 
-
-  const _displayProfile = await getProfileForDisplay(ctx).catch(() => null);
-  const navAvatarUrl: string | null = _displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
+  const navAvatarUrl: string | null = displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
   return (
     <AppShell
       rail={
