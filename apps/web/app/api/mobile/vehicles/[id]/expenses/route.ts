@@ -43,7 +43,14 @@ export async function GET(
   const { id } = await params;
   try {
     const expenses = await listVehicleExpenses(ctx, id);
-    return Response.json({ expenses });
+    const { data: profileRow } = await ctx.supabase.from("profiles").select("privacy_mode").eq("id", ctx.userId).maybeSingle();
+    const privacyMode = profileRow?.privacy_mode === true;
+    return Response.json({
+      expenses: expenses.map((e) => ({
+        ...e,
+        amount_minor: privacyMode ? 0 : e.amount_minor,
+      })),
+    });
   } catch {
     return Response.json({ error: "Failed to load expenses." }, { status: 500 });
   }

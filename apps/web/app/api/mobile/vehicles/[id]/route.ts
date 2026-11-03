@@ -55,7 +55,23 @@ export async function GET(
   try {
     const data = await getVehicleDashboard(ctx, id);
     if (!data) return Response.json({ error: "Vehicle not found." }, { status: 404 });
-    return Response.json({ vehicle: data.vehicle, efficiency: data.efficiency, cost_per_km: data.costPerKm, monthly_costs: data.monthlyCosts, total_fuel_cost_minor: data.totalFuelCostMinor, total_other_cost_minor: data.totalOtherCostMinor, total_cost_minor: data.totalCostMinor, currency: data.currency });
+    const { data: profileRow } = await ctx.supabase.from("profiles").select("privacy_mode").eq("id", ctx.userId).maybeSingle();
+    const privacyMode = profileRow?.privacy_mode === true;
+    return Response.json({
+      vehicle: data.vehicle,
+      efficiency: data.efficiency,
+      cost_per_km: privacyMode ? 0 : data.costPerKm,
+      monthly_costs: data.monthlyCosts.map((m) => ({
+        ...m,
+        fuelCostMinor: privacyMode ? 0 : m.fuelCostMinor,
+        otherCostMinor: privacyMode ? 0 : m.otherCostMinor,
+        totalCostMinor: privacyMode ? 0 : m.totalCostMinor,
+      })),
+      total_fuel_cost_minor: privacyMode ? 0 : data.totalFuelCostMinor,
+      total_other_cost_minor: privacyMode ? 0 : data.totalOtherCostMinor,
+      total_cost_minor: privacyMode ? 0 : data.totalCostMinor,
+      currency: data.currency,
+    });
   } catch {
     return Response.json({ error: "Failed to load vehicle." }, { status: 500 });
   }

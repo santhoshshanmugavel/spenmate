@@ -55,7 +55,14 @@ export async function GET(
   const limit = url.searchParams.get("limit") ? Number(url.searchParams.get("limit")) : undefined;
   try {
     const entries = await listFuelEntries(ctx, { vehicleId: id, limit });
-    return Response.json({ fuel_entries: entries });
+    const { data: profileRow } = await ctx.supabase.from("profiles").select("privacy_mode").eq("id", ctx.userId).maybeSingle();
+    const privacyMode = profileRow?.privacy_mode === true;
+    return Response.json({
+      fuel_entries: entries.map((e) => ({
+        ...e,
+        total_cost_minor: privacyMode ? null : e.total_cost_minor,
+      })),
+    });
   } catch {
     return Response.json({ error: "Failed to load fuel entries." }, { status: 500 });
   }
