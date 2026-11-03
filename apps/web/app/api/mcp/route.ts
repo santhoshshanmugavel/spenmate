@@ -28,10 +28,12 @@ function wwwAuthenticateHeader(request: Request): string {
   return `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"`;
 }
 
-/** Same best-effort client-IP-shaped key as apps/web/app/(auth)/actions.ts's clientIpKey -- a Route Handler reads the request's own headers directly rather than next/headers. */
+/** Same best-effort client-IP-shaped key as apps/web/app/(auth)/actions.ts's clientIpKey -- prefers x-real-ip (Vercel-set, not client-controlled) over the last x-forwarded-for hop (also Vercel-appended) over a shared fallback. The first x-forwarded-for entry is never used as it is client-controlled and trivially spoofable. */
 function clientIpKey(request: Request): string {
+  const realIp = request.headers.get("x-real-ip");
+  if (realIp?.trim()) return realIp.trim();
   const forwardedFor = request.headers.get("x-forwarded-for");
-  return forwardedFor?.split(",")[0]?.trim() ?? "unknown-ip";
+  return forwardedFor?.split(",").at(-1)?.trim() ?? "unknown-ip";
 }
 
 /**
