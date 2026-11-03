@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { sendMessage } from "@spencare/ai";
-import type { AuthContext } from "@spencare/domain-application";
+import { type AuthContext, checkRateLimit, RATE_LIMITS } from "@spencare/domain-application";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 
@@ -62,6 +62,15 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Not authenticated." }, { status: 401 });
   }
 
+  const rateLimitAllowed = await checkRateLimit(
+    ctx.serviceRoleSupabase,
+    `spensa_chat:${ctx.userId}`,
+    RATE_LIMITS.SPENSA_CHAT,
+  ).catch(() => true);
+  if (!rateLimitAllowed) {
+    return NextResponse.json({ error: "Too many requests. Try again shortly." }, { status: 429 });
+  }
+
   const body = await request.json();
 
   const stream = new ReadableStream({
@@ -73,7 +82,9 @@ export async function POST(request: NextRequest) {
           if (request.signal.aborted) break;
         }
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Something went wrong.";
+        const message = err instanceof Error && (err.message === "Not authenticated." || err.message === "AI provider not configured." || err.message === "Privacy mode active.")
+          ? err.message
+          : "Something went wrong. Please try again.";
         controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "error", message })}\n\n`));
       } finally {
         controller.close();
