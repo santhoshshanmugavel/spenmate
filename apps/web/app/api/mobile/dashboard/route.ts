@@ -103,7 +103,7 @@ export async function GET(request: Request): Promise<Response> {
         is_archived: a.is_archived,
       })),
       goals: privacyMode
-        ? summary.goals.map((g: Record<string, unknown>) => ({ ...g, savedAmountMinor: 0, targetAmountMinor: 0 }))
+        ? summary.goals.map((g) => ({ ...g, savedAmountMinor: 0, targetAmountMinor: 0 }))
         : summary.goals,
       upcomingBills: summary.upcomingBills.map((b) => ({
         id: b.id,

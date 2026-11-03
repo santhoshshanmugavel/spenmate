@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import type { NextRequest } from "next/server";
 import { POST } from "./route";
 
 vi.mock("@spencare/domain-application", () => ({
@@ -29,7 +30,7 @@ describe("Telegram webhook secret validation", () => {
     process.env.TELEGRAM_WEBHOOK_SECRET = "real-secret";
     try {
       const request = makeRequest({ update_id: 1 });
-      const res = await POST(request);
+      const res = await POST(request as unknown as NextRequest);
       expect(res.status).toBe(401);
     } finally {
       process.env.TELEGRAM_WEBHOOK_SECRET = originalEnv;
@@ -41,7 +42,7 @@ describe("Telegram webhook secret validation", () => {
     process.env.TELEGRAM_WEBHOOK_SECRET = "real-secret";
     try {
       const request = makeRequest({ update_id: 1 }, "wrong-secret");
-      const res = await POST(request);
+      const res = await POST(request as unknown as NextRequest);
       expect(res.status).toBe(401);
     } finally {
       process.env.TELEGRAM_WEBHOOK_SECRET = originalEnv;
@@ -53,7 +54,7 @@ describe("Telegram webhook secret validation", () => {
     delete process.env.TELEGRAM_WEBHOOK_SECRET;
     try {
       const request = makeRequest({ update_id: 1 }, "any-value");
-      const res = await POST(request);
+      const res = await POST(request as unknown as NextRequest);
       expect(res.status).toBe(401);
     } finally {
       process.env.TELEGRAM_WEBHOOK_SECRET = originalEnv;
@@ -65,7 +66,7 @@ describe("Telegram webhook secret validation", () => {
     process.env.TELEGRAM_WEBHOOK_SECRET = "real-secret";
     try {
       const request = makeRequest({ update_id: 1 }, "real-secret");
-      const res = await POST(request);
+      const res = await POST(request as unknown as NextRequest);
       expect(res.status).toBe(200);
     } finally {
       process.env.TELEGRAM_WEBHOOK_SECRET = originalEnv;

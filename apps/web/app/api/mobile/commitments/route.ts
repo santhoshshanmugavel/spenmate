@@ -56,7 +56,6 @@ async function resolveUser(request: Request) {
 export async function GET(request: Request): Promise<Response> {
   const user = await resolveUser(request);
   if (user === "rate_limited") return Response.json({ error: "Too many requests." }, { status: 429 });
-  if (user === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!user) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   const ctx = {
@@ -78,7 +77,6 @@ export async function GET(request: Request): Promise<Response> {
 export async function POST(request: Request): Promise<Response> {
   const user = await resolveUser(request);
   if (user === "rate_limited") return Response.json({ error: "Too many requests." }, { status: 429 });
-  if (user === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!user) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   let body: Record<string, unknown>;
@@ -142,7 +140,6 @@ export async function POST(request: Request): Promise<Response> {
 export async function PATCH(request: Request): Promise<Response> {
   const user = await resolveUser(request);
   if (user === "rate_limited") return Response.json({ error: "Too many requests." }, { status: 429 });
-  if (user === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!user) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   let body: Record<string, unknown>;
