@@ -5,6 +5,8 @@ import {
   createGoal,
   updateGoal,
   archiveGoal,
+  checkRateLimit,
+  RATE_LIMITS,
 } from "@spencare/domain-application";
 import { createGoalSchema, updateGoalSchema } from "@spencare/validation";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
@@ -40,11 +42,14 @@ async function resolveUser(request: Request) {
     },
   );
 
+  const svc = createServiceRoleSupabaseClient();
+  if (!await checkRateLimit(svc, `mobile_data:${data.user.id}`, RATE_LIMITS.MOBILE_DATA).catch(() => true))
+    return "rate_limited" as const;
   return {
     userId: data.user.id,
     email: data.user.email ?? "",
     supabase: userClient,
-    serviceRoleSupabase: createServiceRoleSupabaseClient(),
+    serviceRoleSupabase: svc,
   };
 }
 
@@ -78,6 +83,7 @@ function serializeGoal(g: {
 
 export async function GET(request: Request): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   const url = new URL(request.url);
@@ -112,6 +118,7 @@ const createBodySchema = z.object({
 
 export async function POST(request: Request): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   let body: unknown;
@@ -161,6 +168,7 @@ const updateBodySchema = z.object({
 
 export async function PATCH(request: Request): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   let body: unknown;
@@ -204,6 +212,7 @@ const archiveBodySchema = z.object({ goal_id: z.string().uuid() });
 
 export async function DELETE(request: Request): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   let body: unknown;

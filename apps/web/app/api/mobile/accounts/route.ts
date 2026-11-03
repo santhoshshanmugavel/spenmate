@@ -5,6 +5,8 @@ import {
   updateAccount,
   archiveAccount,
   listAccounts,
+  checkRateLimit,
+  RATE_LIMITS,
 } from "@spencare/domain-application";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 import { z } from "zod";
@@ -35,17 +37,21 @@ async function resolveUser(request: Request) {
     },
   );
 
+  const svc = createServiceRoleSupabaseClient();
+  if (!await checkRateLimit(svc, `mobile_data:${data.user.id}`, RATE_LIMITS.MOBILE_DATA).catch(() => true))
+    return "rate_limited" as const;
   return {
     userId: data.user.id,
     email: data.user.email ?? "",
     supabase: userClient,
-    serviceRoleSupabase: createServiceRoleSupabaseClient(),
+    serviceRoleSupabase: svc,
   };
 }
 
 /** GET /api/mobile/accounts — list non-archived accounts */
 export async function GET(request: Request): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   const accounts = await listAccounts(ctx, { includeArchived: false });
@@ -55,6 +61,7 @@ export async function GET(request: Request): Promise<Response> {
 /** POST /api/mobile/accounts — create a new account */
 export async function POST(request: Request): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   let body: unknown;
@@ -82,6 +89,7 @@ const updateBodySchema = updateAccountSchema.extend({ accountId: z.string().uuid
 /** PATCH /api/mobile/accounts — update an account */
 export async function PATCH(request: Request): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   let body: unknown;
@@ -110,6 +118,7 @@ const archiveBodySchema = z.object({ accountId: z.string().uuid() });
 /** DELETE /api/mobile/accounts — archive an account */
 export async function DELETE(request: Request): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   let body: unknown;
