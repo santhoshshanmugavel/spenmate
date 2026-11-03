@@ -15,7 +15,8 @@ export async function POST() {
   }
 
   const fromEmail = process.env.NOTIFICATION_FROM_EMAIL ?? "hello@spencare.app";
-  console.log("[email/test] sending to:", email, "from:", fromEmail);
+  const maskedEmail = email.replace(/^(.).*@/, "$1***@");
+  console.log("[email/test] sending to:", maskedEmail, "from:", fromEmail);
 
   const result = await sendNotificationEmail({
     to: email,
