@@ -12,6 +12,8 @@ vi.mock("@spencare/domain-application", () => ({
   editCommitment: vi.fn(),
   listCommitments: vi.fn(),
   skipCommitmentOccurrence: vi.fn(),
+  checkRateLimit: vi.fn().mockResolvedValue(true),
+  RATE_LIMITS: { MOBILE_DATA: { maxAttempts: 300, windowSeconds: 60 } },
 }));
 vi.mock("@spencare/domain-core", () => ({
   projectOccurrenceDates: vi.fn().mockReturnValue(["2025-12-01"]),

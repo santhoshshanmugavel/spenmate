@@ -99,18 +99,18 @@ vi.mock("@spencare/domain-application", async () => {
     listGoals: vi.fn().mockResolvedValue([]),
     listBillPredictions: vi.fn().mockResolvedValue([]),
     listBudgetsWithUsage: vi.fn().mockResolvedValue([]),
-    // Write operations: domain layer checks ownership → not_found for B's resources
-    updateTransaction: vi.fn().mockResolvedValue({ ok: false, error: { code: "not_found", message: "Transaction not found." } }),
-    deleteTransaction: vi.fn().mockResolvedValue({ ok: false, error: { code: "not_found", message: "Transaction not found." } }),
-    updateAccount: vi.fn().mockResolvedValue({ ok: false, error: { code: "not_found", message: "Account not found." } }),
-    archiveAccount: vi.fn().mockResolvedValue({ ok: false, error: { code: "not_found", message: "Account not found." } }),
-    updateGoal: vi.fn().mockResolvedValue({ ok: false, error: { code: "not_found", message: "Goal not found." } }),
-    archiveGoal: vi.fn().mockResolvedValue({ ok: false, error: { code: "not_found", message: "Goal not found." } }),
-    updateBudget: vi.fn().mockResolvedValue({ ok: false, error: { code: "not_found", message: "Budget not found." } }),
-    deleteBudget: vi.fn().mockResolvedValue({ ok: false, error: { code: "not_found", message: "Budget not found." } }),
-    updateBill: vi.fn().mockResolvedValue({ ok: false, error: { code: "not_found", message: "Bill not found." } }),
-    deleteBill: vi.fn().mockResolvedValue({ ok: false, error: { code: "not_found", message: "Bill not found." } }),
-    markPaid: vi.fn().mockResolvedValue({ ok: false, error: { code: "not_found", message: "Not found." } }),
+    // Write operations use .execute() — domain layer checks ownership → not_found for B's resources
+    updateTransaction: { execute: vi.fn().mockResolvedValue({ ok: false, error: { code: "not_found", message: "Transaction not found." } }) },
+    deleteTransaction: { execute: vi.fn().mockResolvedValue({ ok: false, error: { code: "not_found", message: "Transaction not found." } }) },
+    updateAccount: { execute: vi.fn().mockResolvedValue({ ok: false, error: { code: "not_found", message: "Account not found." } }) },
+    archiveAccount: { execute: vi.fn().mockResolvedValue({ ok: false, error: { code: "not_found", message: "Account not found." } }) },
+    updateGoal: { execute: vi.fn().mockResolvedValue({ ok: false, error: { code: "not_found", message: "Goal not found." } }) },
+    archiveGoal: { execute: vi.fn().mockResolvedValue({ ok: false, error: { code: "not_found", message: "Goal not found." } }) },
+    updateBudget: { execute: vi.fn().mockResolvedValue({ ok: false, error: { code: "not_found", message: "Budget not found." } }) },
+    deleteBudget: { execute: vi.fn().mockResolvedValue({ ok: false, error: { code: "not_found", message: "Budget not found." } }) },
+    updateBill: { execute: vi.fn().mockResolvedValue({ ok: false, error: { code: "not_found", message: "Bill not found." } }) },
+    deleteBill: { execute: vi.fn().mockResolvedValue({ ok: false, error: { code: "not_found", message: "Bill not found." } }) },
+    markPaid: { execute: vi.fn().mockResolvedValue({ ok: false, error: { code: "not_found", message: "Not found." } }) },
   };
 });
 

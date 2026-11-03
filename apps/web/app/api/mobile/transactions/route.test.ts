@@ -23,6 +23,8 @@ vi.mock("@spencare/domain-application", () => ({
   createTransaction: { execute: vi.fn() },
   updateTransaction: { execute: vi.fn() },
   deleteTransaction: { execute: vi.fn() },
+  checkRateLimit: vi.fn().mockResolvedValue(true),
+  RATE_LIMITS: { MOBILE_DATA: { maxAttempts: 300, windowSeconds: 60 } },
 }));
 
 vi.mock("@/lib/supabase/service", () => ({

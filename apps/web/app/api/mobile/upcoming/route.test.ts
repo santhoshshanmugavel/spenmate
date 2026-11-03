@@ -4,6 +4,8 @@ import { GET } from "./route";
 vi.mock("@supabase/supabase-js", () => ({ createClient: vi.fn() }));
 vi.mock("@spencare/domain-application", () => ({
   listCommitments: vi.fn(),
+  checkRateLimit: vi.fn().mockResolvedValue(true),
+  RATE_LIMITS: { MOBILE_DATA: { maxAttempts: 300, windowSeconds: 60 } },
 }));
 vi.mock("@/lib/supabase/service", () => ({
   createServiceRoleSupabaseClient: vi.fn(() => ({})),

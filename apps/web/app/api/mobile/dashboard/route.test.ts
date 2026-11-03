@@ -9,6 +9,8 @@ vi.mock("@spencare/domain-application", () => ({
   getCashFlowTrend: vi.fn(),
   getCashFlowByCategory: vi.fn(),
   listCategories: vi.fn(),
+  checkRateLimit: vi.fn().mockResolvedValue(true),
+  RATE_LIMITS: { MOBILE_DATA: { maxAttempts: 300, windowSeconds: 60 } },
 }));
 vi.mock("@spencare/domain-infra", () => ({
   getProfile: vi.fn(),

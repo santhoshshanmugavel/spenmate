@@ -20,6 +20,8 @@ vi.mock("@supabase/supabase-js", () => ({
 vi.mock("@spencare/domain-application", () => ({
   addContribution: { execute: addContributionSpy },
   getGoal: getGoalSpy,
+  checkRateLimit: vi.fn().mockResolvedValue(true),
+  RATE_LIMITS: { MOBILE_DATA: { maxAttempts: 300, windowSeconds: 60 } },
 }));
 
 vi.mock("@/lib/supabase/service", () => ({

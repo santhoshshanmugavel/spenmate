@@ -33,6 +33,8 @@ vi.mock("@spencare/domain-application", () => ({
   createGoal: { execute: createGoalSpy },
   updateGoal: { execute: updateGoalSpy },
   archiveGoal: { execute: archiveGoalSpy },
+  checkRateLimit: vi.fn().mockResolvedValue(true),
+  RATE_LIMITS: { MOBILE_DATA: { maxAttempts: 300, windowSeconds: 60 } },
 }));
 
 vi.mock("@/lib/supabase/service", () => ({
