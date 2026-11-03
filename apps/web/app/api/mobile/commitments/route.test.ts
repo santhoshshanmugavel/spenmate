@@ -24,7 +24,7 @@ vi.mock("@/lib/supabase/service", () => ({
 
 const { createClient } = await import("@supabase/supabase-js");
 const { pauseCommitment, resumeCommitment, removeCommitment, payCommitmentOccurrenceAtomic,
-  addCommitment, editCommitment, listCommitments, skipCommitmentOccurrence } =
+  addCommitment, editCommitment, listCommitments, skipCommitmentOccurrence, checkRateLimit } =
   await import("@spencare/domain-application");
 const { projectOccurrenceDates } = await import("@spencare/domain-core");
 
@@ -84,6 +84,7 @@ const FAKE_COMMITMENT = { id: "c1", name: "Netflix", amount_minor: 50000, curren
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(checkRateLimit).mockResolvedValue(true as never);
   vi.mocked(createClient).mockReturnValue(makeAnonClient() as never);
   vi.mocked(pauseCommitment).mockResolvedValue({} as never);
   vi.mocked(resumeCommitment).mockResolvedValue({} as never);

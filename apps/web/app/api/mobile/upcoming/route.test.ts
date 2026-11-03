@@ -12,7 +12,7 @@ vi.mock("@/lib/supabase/service", () => ({
 }));
 
 const { createClient } = await import("@supabase/supabase-js");
-const { listCommitments } = await import("@spencare/domain-application");
+const { listCommitments, checkRateLimit } = await import("@spencare/domain-application");
 
 function makeRequest(token?: string): Request {
   const headers: Record<string, string> = {};
@@ -33,6 +33,7 @@ function makeAnonClient() {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(checkRateLimit).mockResolvedValue(true as never);
   vi.mocked(createClient).mockReturnValue(makeAnonClient() as never);
   vi.mocked(listCommitments).mockResolvedValue([]);
   process.env.NEXT_PUBLIC_SUPABASE_URL = "https://test.supabase.co";
