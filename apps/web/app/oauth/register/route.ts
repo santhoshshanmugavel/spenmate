@@ -38,8 +38,26 @@ export async function POST(request: Request): Promise<Response> {
     );
   }
 
+  const parsedUris = redirectUris as string[];
+  for (const uri of parsedUris) {
+    let parsed: URL;
+    try {
+      parsed = new URL(uri);
+    } catch {
+      return Response.json({ error: "invalid_redirect_uri", error_description: `redirect_uri "${uri}" is not a valid URL.` }, { status: 400, headers: CORS_HEADERS });
+    }
+    const scheme = parsed.protocol;
+    const isLocalhost = parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
+    if (scheme === "javascript:" || scheme === "data:" || scheme === "vbscript:") {
+      return Response.json({ error: "invalid_redirect_uri", error_description: `redirect_uri scheme "${scheme}" is not allowed.` }, { status: 400, headers: CORS_HEADERS });
+    }
+    if (scheme !== "https:" && !(scheme === "http:" && isLocalhost)) {
+      return Response.json({ error: "invalid_redirect_uri", error_description: `redirect_uri must use https (or http://localhost for local dev).` }, { status: 400, headers: CORS_HEADERS });
+    }
+  }
+
   const serviceRoleSupabase = createServiceRoleSupabaseClient();
-  const result = await registerOAuthClient(serviceRoleSupabase, { clientName, redirectUris: redirectUris as string[] });
+  const result = await registerOAuthClient(serviceRoleSupabase, { clientName, redirectUris: parsedUris });
   if (!result.ok) {
     console.error("[oauth/register] failed:", result.error.code, "| url prefix:", process.env.NEXT_PUBLIC_SUPABASE_URL?.slice(0, 40));
     return Response.json({ error: result.error.code, error_description: result.error.message }, { status: 400, headers: CORS_HEADERS });
