@@ -609,7 +609,7 @@ export async function batchListCardStatements(
 
   const { data: rows } = await (ctx.supabase
     .from("credit_card_payment_obligations" as never)
-    .select("id, account_id, statement_date, period_start, period_end, statement_balance_minor, paid_minor, status, due_date")
+    .select("id, account_id, statement_date, period_start, period_end, statement_balance_minor, paid_minor, status, due_date, finalized_at")
     .eq("user_id", ctx.userId)
     .in("account_id", accountIds)
     .order("statement_date", { ascending: false }) as unknown as Promise<{
@@ -617,7 +617,7 @@ export async function batchListCardStatements(
         id: string; account_id: string; statement_date: string;
         period_start: string; period_end: string;
         statement_balance_minor: number; paid_minor: number;
-        status: string; due_date: string | null;
+        status: string; due_date: string | null; finalized_at: string | null;
       }> | null;
     }>);
 
@@ -637,6 +637,7 @@ export async function batchListCardStatements(
         remainingMinor: Math.max(0, r.statement_balance_minor - r.paid_minor),
         status: r.status as ObligationStatus,
         dueDate: r.due_date,
+        finalizedAt: r.finalized_at,
       });
     }
   }
