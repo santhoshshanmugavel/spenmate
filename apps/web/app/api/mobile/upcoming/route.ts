@@ -1,5 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
-import { listCommitments } from "@spencare/domain-application";
+import { listCommitments, checkRateLimit, RATE_LIMITS } from "@spencare/domain-application";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 
 function extractBearerToken(request: Request): string | null {
@@ -28,16 +28,20 @@ async function resolveUser(request: Request) {
     },
   );
 
+  const svc = createServiceRoleSupabaseClient();
+  if (!await checkRateLimit(svc, `mobile_data:${data.user.id}`, RATE_LIMITS.MOBILE_DATA).catch(() => true))
+    return "rate_limited" as const;
   return {
     userId: data.user.id,
     email: data.user.email ?? "",
     userClient,
-    serviceClient: createServiceRoleSupabaseClient(),
+    serviceClient: svc,
   };
 }
 
 export async function GET(request: Request): Promise<Response> {
   const user = await resolveUser(request);
+  if (user === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!user) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   const ctx = {

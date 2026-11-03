@@ -4,6 +4,8 @@ import {
   getCashFlowTrend,
   getCashFlowByCategory,
   listCategories,
+  checkRateLimit,
+  RATE_LIMITS,
 } from "@spencare/domain-application";
 import { lastDayOfMonth } from "@spencare/domain-core";
 import { getProfile } from "@spencare/domain-infra";
@@ -50,6 +52,9 @@ export async function GET(request: Request): Promise<Response> {
   );
 
   const serviceClient = createServiceRoleSupabaseClient();
+
+  if (!await checkRateLimit(serviceClient, `mobile_data:${userId}`, RATE_LIMITS.MOBILE_DATA).catch(() => true))
+    return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
 
   const ctx = { userId, email, supabase: userClient, serviceRoleSupabase: serviceClient };
 
