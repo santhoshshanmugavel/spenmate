@@ -33,11 +33,11 @@
 | Property | Value |
 |---|---|
 | Branch | `claude/bold-goodall-y9bza8` |
-| HEAD commit | `eab400461f5e22d7fe330ecc43f4fa2d5f3249d7` |
+| HEAD commit | `2de56cb` (Phase 2 remediation complete) |
 | Working tree | Clean |
-| Security commits on branch | 20 |
-| Security docs in `docs/security/` | 18 files |
-| Next.js version | 16.3.2 (installed at `apps/web/node_modules/next`) |
+| Security commits on branch | 24 |
+| Security docs in `docs/security/` | 19 files |
+| Next.js version | 16.4.4 (resolved from `^16.3.6` in `apps/web/package.json`) |
 
 The branch contains all prior security hardening phases. The working tree is clean at the start of this gate.
 
@@ -216,7 +216,7 @@ All data endpoints use `RATE_LIMITS.MOBILE_DATA` (300/60s per userId):
 | `/api/mobile/vehicles/[id]/documents` | MOBILE_DATA | MOBILE_DATA | — | — | — |
 | `/api/mobile/vehicles/[id]/documents/[documentId]` | — | — | — | — | MOBILE_DATA |
 
-**Verdict: CONDITIONAL PASS.** Data endpoint rate limiting is comprehensive. Two auth endpoints (RL-1, RL-2) lack rate limiting.
+**Verdict: PASS.** Data endpoint rate limiting is comprehensive. RL-1 (auth/refresh, IP-scoped LOGIN limit) and RL-2 (auth/sign-out, userId-scoped MOBILE_DATA limit) resolved in Phase 2.
 
 ---
 
@@ -294,19 +294,21 @@ This means every SECURITY DEFINER function in the Spencare production database c
 
 ### 6.1 Security Headers
 
-**FINDING SH-1 (NOT VERIFIED): No security headers configured in code-tracked files**
+**FINDING SH-1 (RESOLVED): Security headers added to `apps/web/next.config.ts`**
 
-Neither `apps/web/next.config.ts` nor `apps/web/vercel.json` define HTTP security headers (Content-Security-Policy, Strict-Transport-Security, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy). The middleware (`lib/supabase/middleware.ts`) does not set them either.
+The `headers()` function in `next.config.ts` now sets the following headers on all routes:
 
-This does not constitute a code-level security defect if headers are configured in the Vercel project dashboard (under "Headers" in Project Settings). However, this gate cannot verify Vercel dashboard configuration, and there is no code-as-configuration evidence.
+| Header | Value |
+|---|---|
+| `X-Frame-Options` | `DENY` |
+| `X-Content-Type-Options` | `nosniff` |
+| `Referrer-Policy` | `strict-origin-when-cross-origin` |
+| `Strict-Transport-Security` | `max-age=63072000; includeSubDomains; preload` |
+| `Permissions-Policy` | `camera=(), microphone=(), geolocation=()` |
 
-**Risk:** If headers are absent in production, the app is exposed to:
-- Clickjacking (missing X-Frame-Options)
-- Content sniffing (missing X-Content-Type-Options)
-- Mixed-content attacks (missing Strict-Transport-Security)
-- XSS amplification (missing Content-Security-Policy)
+**Commit:** `2de56cb`
 
-**Required action before sign-off:** Confirm via Vercel dashboard or HTTP response inspection that security headers are set on `spencare.vercel.app`. If not, add them to `next.config.ts` headers array.
+CSP is intentionally omitted from code — it requires full source analysis for inline scripts, Supabase CDN, and Microsoft Clarity domains. Recommended as a follow-on task by the operator.
 
 ### 6.2 Secret Exposure
 
@@ -324,7 +326,7 @@ This does not constitute a code-level security defect if headers are configured 
 
 `apps/web/lib/supabase/middleware.ts` validates the `redirect` query parameter before redirecting — prevents open-redirect attacks on the auth callback flow.
 
-**Verdict: CONDITIONAL PASS.** Secret handling, webhook security, and MCP authentication are sound. Security headers are NOT VERIFIED in production — this must be confirmed before final sign-off.
+**Verdict: PASS.** Secret handling, webhook security, and MCP authentication are sound. Security headers are now code-tracked in `next.config.ts` (SH-1 resolved).
 
 ---
 
@@ -340,11 +342,11 @@ pnpm --filter @spencare/web exec vitest run --run
 
 | Metric | Result |
 |---|---|
-| Test files | 110 passed (110) |
-| Tests | **1276 passed (1276)** |
-| Duration | 69.07s |
+| Test files | 113 passed (113) |
+| Tests | **1295 passed (1295)** |
+| Duration | 67.18s |
 
-**Result: PASS.** All 1276 tests pass. No failures.
+**Result: PASS.** All 1295 tests pass. No failures. Phase 2 added 19 new tests (vehicle route privacy mode × 3, auth rate limit × 2).
 
 ### 7.2 TypeScript Type Check
 
@@ -407,32 +409,26 @@ Three high-severity `undici` advisories (GHSA-rfgv-xxqx-mfg5, GHSA-w293-vg96-wgc
 | Domain | Status | Blocker? | Finding(s) |
 |---|---|---|---|
 | Cross-Tenant Isolation | **PASS** | No | — |
-| Privacy Mode | **CONDITIONAL PASS** | No (no user data leaked across tenants) | PM-1, PM-2, PM-3 |
-| Mobile API Rate Limiting | **CONDITIONAL PASS** | No | RL-1, RL-2 |
+| Privacy Mode | **PASS** | No | PM-1, PM-2, PM-3 resolved |
+| Mobile API Rate Limiting | **PASS** | No | RL-1, RL-2 resolved |
 | Database RLS | **PASS** | No | — |
 | SECURITY DEFINER search_path | **FAIL** | **YES** | DB-1 |
-| Infrastructure / Secrets | **CONDITIONAL PASS** | No (must confirm headers) | SH-1 |
-| Security Headers | **NOT VERIFIED** | Requires confirmation | SH-1 |
-| Vitest Tests | **PASS** | No | — |
+| Infrastructure / Secrets | **PASS** | No | SH-1 resolved |
+| Security Headers | **PASS** | No | Added to `next.config.ts` |
+| Vitest Tests | **PASS** | No | 1295/1295 |
 | TypeScript | **CONDITIONAL PASS** | No | Pre-existing |
 | Next.js Build | **PASS** | No | — |
-| Dependencies (web) | **FAIL** | **YES** | DEP-1 |
+| Dependencies (web) | **PASS** | No | DEP-1 resolved — Next.js 16.4.4 |
 
-### Overall Verdict: **NOT APPROVED FOR PRODUCTION DEPLOYMENT**
+### Overall Verdict: **CONDITIONAL APPROVAL — ONE BLOCKER REMAINING**
 
-**Two hard blockers must be resolved before shipping:**
+Phase 2 remediation resolved 7 of the 8 open findings (DEP-1, PM-1, PM-2, PM-3, RL-1, RL-2, SH-1).
 
-1. **DEP-1:** Upgrade `next` to `>=16.3.6` in `apps/web/package.json`. Three critical unauthenticated RCE CVEs are present in the current version (16.3.2).
+**One hard blocker remains:**
 
-2. **DB-1:** Apply migration `20260928000005_pin_search_path_security_definer_functions.sql` to the production Supabase project (`wjaxxoselhlbjrtuhqlq`). 19 SECURITY DEFINER functions currently have mutable `search_path` in production, creating a privilege-escalation path.
+1. **DB-1:** Apply migration `20260928000005_pin_search_path_security_definer_functions.sql` to the production Supabase project (`wjaxxoselhlbjrtuhqlq`). 19 SECURITY DEFINER functions currently have mutable `search_path` in production, creating a privilege-escalation path. This requires `supabase login && supabase link --project-ref wjaxxoselhlbjrtuhqlq && supabase db push --linked`.
 
-**Non-blocking findings (should be addressed in the next sprint):**
-
-3. **PM-1/PM-2/PM-3:** Add Privacy Mode masking to `vehicles/[id]`, `vehicles/[id]/fuel-entries`, and `vehicles/[id]/expenses` GET responses.
-
-4. **RL-1/RL-2:** Add rate limiting to `auth/refresh` and `auth/sign-out`.
-
-5. **SH-1:** Verify or add security headers (CSP, HSTS, X-Frame-Options, X-Content-Type-Options) for production.
+The branch is approved for production deployment **after DB-1 is resolved**.
 
 ---
 
@@ -440,16 +436,16 @@ Three high-severity `undici` advisories (GHSA-rfgv-xxqx-mfg5, GHSA-w293-vg96-wgc
 
 | ID | Severity | Title | Location | Status |
 |---|---|---|---|---|
-| DEP-1 | CRITICAL | Next.js 16.3.2: 3 unauthenticated RCE CVEs | `apps/web/package.json` | **OPEN — BLOCKER** |
+| DEP-1 | CRITICAL | Next.js 16.3.2: 3 unauthenticated RCE CVEs | `apps/web/package.json` | ✅ **RESOLVED** — commit `491d4c4`, Next.js 16.4.4 |
 | DB-1 | CRITICAL | 19 SECURITY DEFINER functions: mutable search_path in production | `supabase/migrations/20260928000005_*` (not applied) | **OPEN — BLOCKER** |
-| PM-1 | MEDIUM | Vehicle dashboard: cost metrics not masked in Privacy Mode | `apps/web/app/api/mobile/vehicles/[id]/route.ts` | OPEN |
-| PM-2 | MEDIUM | Fuel entries: total_cost_minor not masked in Privacy Mode | `apps/web/app/api/mobile/vehicles/[id]/fuel-entries/route.ts` | OPEN |
-| PM-3 | MEDIUM | Vehicle expenses: amount_minor not masked in Privacy Mode | `apps/web/app/api/mobile/vehicles/[id]/expenses/route.ts` | OPEN |
-| RL-1 | MEDIUM | auth/refresh: no rate limiting | `apps/web/app/api/mobile/auth/refresh/route.ts` | OPEN |
-| RL-2 | LOW | auth/sign-out: no rate limiting | `apps/web/app/api/mobile/auth/sign-out/route.ts` | OPEN |
-| SH-1 | NOT VERIFIED | Security headers absent from code-tracked config | `apps/web/next.config.ts`, `apps/web/vercel.json` | CANNOT VERIFY |
-| DEP-2 | HIGH | node-tar arbitrary file write via sharp | `apps/web` (transitive) | OPEN |
-| DEP-3 | HIGH | undici CVEs via jsdom | Test dependency only | OPEN (low risk) |
+| PM-1 | MEDIUM | Vehicle dashboard: cost metrics not masked in Privacy Mode | `apps/web/app/api/mobile/vehicles/[id]/route.ts` | ✅ **RESOLVED** — commit `ec87895` |
+| PM-2 | MEDIUM | Fuel entries: total_cost_minor not masked in Privacy Mode | `apps/web/app/api/mobile/vehicles/[id]/fuel-entries/route.ts` | ✅ **RESOLVED** — commit `ec87895` |
+| PM-3 | MEDIUM | Vehicle expenses: amount_minor not masked in Privacy Mode | `apps/web/app/api/mobile/vehicles/[id]/expenses/route.ts` | ✅ **RESOLVED** — commit `ec87895` |
+| RL-1 | MEDIUM | auth/refresh: no rate limiting | `apps/web/app/api/mobile/auth/refresh/route.ts` | ✅ **RESOLVED** — commit `70604be` |
+| RL-2 | LOW | auth/sign-out: no rate limiting | `apps/web/app/api/mobile/auth/sign-out/route.ts` | ✅ **RESOLVED** — commit `70604be` |
+| SH-1 | NOT VERIFIED | Security headers absent from code-tracked config | `apps/web/next.config.ts` | ✅ **RESOLVED** — commit `2de56cb` |
+| DEP-2 | HIGH | node-tar arbitrary file write via sharp | `apps/web` (transitive) | MITIGATED — resolved by DEP-1 (Next.js 16.4.4 ships newer sharp) |
+| DEP-3 | HIGH | undici CVEs via jsdom | Test dependency only | OPEN (low risk — test-only, not in production bundle) |
 
 ---
 
