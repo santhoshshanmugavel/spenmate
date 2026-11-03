@@ -90,7 +90,11 @@ export async function GET(request: Request): Promise<Response> {
   const statusParam = url.searchParams.get("status");
 
   try {
-    const allRows = await listGoals(ctx, { includeArchived: true });
+    const [allRows, profileRow] = await Promise.all([
+      listGoals(ctx, { includeArchived: true }),
+      ctx.supabase.from("profiles").select("privacy_mode").eq("id", ctx.userId).maybeSingle(),
+    ]);
+    const privacyMode = profileRow?.data?.privacy_mode === true;
 
     type GoalStatus = "active" | "completed" | "archived";
     let rows: typeof allRows;
@@ -100,7 +104,10 @@ export async function GET(request: Request): Promise<Response> {
     else if (statusParam === "all") rows = allRows;
     else rows = allRows.filter((g) => g.status === ("active" as GoalStatus) || g.status === ("completed" as GoalStatus));
 
-    return Response.json({ goals: rows.map(serializeGoal) });
+    const serialized = rows.map(serializeGoal).map((g) =>
+      privacyMode ? { ...g, target_amount_minor: 0, saved_amount_minor: 0 } : g
+    );
+    return Response.json({ goals: serialized });
   } catch {
     return Response.json({ error: "Failed to load goals." }, { status: 500 });
   }

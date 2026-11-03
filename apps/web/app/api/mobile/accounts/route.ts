@@ -54,8 +54,15 @@ export async function GET(request: Request): Promise<Response> {
   if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
-  const accounts = await listAccounts(ctx, { includeArchived: false });
-  return Response.json({ accounts });
+  const [accounts, profileRow] = await Promise.all([
+    listAccounts(ctx, { includeArchived: false }),
+    ctx.supabase.from("profiles").select("privacy_mode").eq("id", ctx.userId).maybeSingle(),
+  ]);
+  const privacyMode = profileRow?.data?.privacy_mode === true;
+  const masked = privacyMode
+    ? accounts.map((a) => ({ ...a, balance_minor: 0, credit_used_minor: 0, market_value_minor: 0 }))
+    : accounts;
+  return Response.json({ accounts: masked });
 }
 
 /** POST /api/mobile/accounts — create a new account */
