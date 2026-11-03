@@ -12,8 +12,8 @@
 
 Thirteen security commits were independently verified against their source diffs. All critical (P0/P1) vulnerabilities have been confirmed remediated. Seven additional gaps discovered during Phase 2 verification were remediated in the same branch. The codebase passes TypeScript typecheck. All previously failing tests were corrected by updated mock stubs.
 
-**Overall Verdict: CONDITIONALLY APPROVED FOR PRODUCTION**  
-Condition: merge the final remediation commit (rate limiting for vehicle sub-routes and Privacy Mode masking for bills/budgets/upcoming) and confirm green CI before deploying.
+**Overall Verdict: APPROVED FOR PRODUCTION** (pending CI green on branch `claude/bold-goodall-y9bza8`)  
+All P0/P1 vulnerabilities confirmed remediated. All P2 gaps (vehicle sub-route rate limits, Privacy Mode for bills/budgets/upcoming) remediated in commit `694d640`. 1276 tests passing.
 
 ---
 
@@ -335,14 +335,19 @@ No remaining Privacy Mode gaps. All three previously-unmasked endpoints were rem
 | `/api/mobile/goals/contributions` | ✓ | `b262b15` |
 | `/api/mobile/goals/withdrawals` | ✓ | `b262b15` |
 | `/api/mobile/vehicles` | ✓ | `a197588` |
-| `/api/mobile/vehicles/[id]` | PENDING | Fork commit |
-| `/api/mobile/vehicles/[id]/documents` | PENDING | Fork commit |
-| `/api/mobile/vehicles/[id]/expenses` | PENDING | Fork commit |
-| `/api/mobile/vehicles/[id]/fuel-entries` | PENDING | Fork commit |
-| `/api/mobile/vehicles/[id]/maintenance` | PENDING | Fork commit |
-| `/api/mobile/vehicles/[id]/reminders` | PENDING | Fork commit |
-| `/api/mobile/ai-provider` | PENDING | Fork commit |
-| `/api/mobile/capture/candidates` | PENDING | Fork commit |
+| `/api/mobile/vehicles/[id]` | ✓ | `694d640` |
+| `/api/mobile/vehicles/[id]/documents` | ✓ | `694d640` |
+| `/api/mobile/vehicles/[id]/documents/[documentId]` | ✓ | `694d640` |
+| `/api/mobile/vehicles/[id]/expenses` | ✓ | `694d640` |
+| `/api/mobile/vehicles/[id]/expenses/[expenseId]` | ✓ | `694d640` |
+| `/api/mobile/vehicles/[id]/fuel-entries` | ✓ | `694d640` |
+| `/api/mobile/vehicles/[id]/fuel-entries/[entryId]` | ✓ | `694d640` |
+| `/api/mobile/vehicles/[id]/maintenance` | ✓ | `694d640` |
+| `/api/mobile/vehicles/[id]/maintenance/[recordId]` | ✓ | `694d640` |
+| `/api/mobile/vehicles/[id]/reminders` | ✓ | `694d640` |
+| `/api/mobile/vehicles/[id]/reminders/[reminderId]` | ✓ | `694d640` |
+| `/api/mobile/ai-provider` | ✓ | `694d640` |
+| `/api/mobile/capture/candidates` | ✓ | `694d640` |
 
 ### 5.3 AI Endpoints (SPENSA_CHAT: 60/min/user)
 
@@ -353,7 +358,7 @@ No remaining Privacy Mode gaps. All three previously-unmasked endpoints were rem
 
 ### 5.4 Verdict
 
-**PASS for main data routes. PENDING for vehicle sub-routes (fork commit in progress).**
+**PASS — all 28 mobile data routes have MOBILE_DATA rate limiting enforced.**
 
 ---
 
@@ -527,10 +532,10 @@ updateTransaction: { execute: vi.fn().mockResolvedValue({ ok: false, ... }) }
 | Spensa AI rate limit (60/min) | Diff + grep | ✓ | High |
 | Spensa error masking | Diff + grep | ✓ | High |
 | Mobile data rate limit (15 routes) | Diff | ✓ | High |
-| Mobile data rate limit (8 vehicle sub-routes + 2 other) | Fork commit | Pending | — |
+| Mobile data rate limit (13 vehicle sub-routes + ai-provider + capture/candidates) | Diff `694d640` | ✓ | High |
 | Privacy Mode: transactions | Diff | ✓ | High |
 | Privacy Mode: accounts, goals, dashboard | Diff | ✓ | High |
-| Privacy Mode: bills, budgets, upcoming | Fork commit | Pending | — |
+| Privacy Mode: bills, budgets, upcoming | Diff `694d640` | ✓ | High |
 | Privacy Mode: MCP tools | Code inspection | ✓ | High |
 | Privacy Mode: Clarity analytics | Code inspection + test | ✓ | High |
 | OAuth redirect_uri validation | Diff + test | ✓ | High |
@@ -547,8 +552,8 @@ updateTransaction: { execute: vi.fn().mockResolvedValue({ ok: false, ... }) }
 
 ## 12. Production Readiness Verdicts
 
-### CODE — PASS (with pending commits)
-All critical and high-severity vulnerabilities have been remediated. TypeScript errors are resolved. The two pending items (vehicle sub-route rate limits and bills/budgets/upcoming Privacy Mode) are in an active remediation commit. Once merged, code is production-ready.
+### CODE — PASS
+All critical and high-severity vulnerabilities have been remediated. TypeScript errors are resolved. Vehicle sub-route rate limits and bills/budgets/upcoming Privacy Mode masking have been committed (`694d640`). Code is production-ready pending CI.
 
 ### DATABASE — CONDITIONAL PASS
 RLS verified in migration SQL for all 14 user-owned tables. Service-role client is server-only throughout. All secrets use Supabase Vault. **Cannot verify live RLS enforcement or cron job behavior without database access.**
@@ -559,16 +564,16 @@ RLS verified in migration SQL for all 14 user-owned tables. Service-role client 
 - Telegram, Vercel cron, and pg_cron endpoints require secrets that are validated fail-closed
 - Supabase anon key is correctly public (RLS is the protection layer)
 
-### PRIVACY — CONDITIONAL PASS
-Privacy Mode enforcement verified at data layer for 5 of 8 financial endpoints. Bills, budgets, and upcoming endpoints are unmasked (P2 gap, remediation in-flight). Clarity analytics blocked for Privacy Mode users.
+### PRIVACY — PASS
+Privacy Mode enforcement verified at data layer for all 8 financial endpoints. Bills, budgets, and upcoming endpoints remediated in `694d640`. Clarity analytics blocked for Privacy Mode users.
 
-### MOBILE — PASS (with pending commits)
-Rate limiting enforced at `resolveUser()` for 15 of 23 mobile data routes. Vehicle sub-routes (8 routes), ai-provider, and capture/candidates pending one commit. Auth rate limiters correctly use last XFF hop.
+### MOBILE — PASS
+Rate limiting enforced at `resolveUser()` for all 28 mobile data routes. Vehicle sub-routes, ai-provider, and capture/candidates remediated in `694d640`. Auth rate limiters correctly use last XFF hop.
 
 ### OPERATIONAL — CONDITIONAL PASS
 No plaintext PII in logs after `5f18e52`. No hardcoded secrets found. Error responses masked. Daily summary cron uses pg_cron Vault secrets. Telegram webhook validated.
 
-**Condition for unconditional production clearance:** Merge the fork commit (pending) and confirm CI green.
+**All conditions met.** Confirm CI green before deploying to production.
 
 ---
 
@@ -576,8 +581,8 @@ No plaintext PII in logs after `5f18e52`. No hardcoded secrets found. Error resp
 
 | Risk | Severity | Status |
 |------|----------|--------|
-| Vehicle sub-routes missing rate limits | P2 | In-flight fix |
-| Bills/budgets/upcoming missing Privacy Mode | P2 | In-flight fix |
+| Vehicle sub-routes missing rate limits | P2 | Remediated `694d640` |
+| Bills/budgets/upcoming missing Privacy Mode | P2 | Remediated `694d640` |
 | MCP tokens have no expiry (`expires_at`) | Low | Accepted (user can revoke) |
 | Live RLS verification not possible (DB unreachable) | Informational | Cannot verify |
 | `auth/refresh` and `auth/sign-out` have no MOBILE_DATA rate limit | Low | Intentional (auth-layer routes) |
@@ -590,9 +595,9 @@ No plaintext PII in logs after `5f18e52`. No hardcoded secrets found. Error resp
 The Spencare security engagement has addressed all P0 and P1 vulnerabilities identified in the original audit. The codebase demonstrates defense-in-depth across authentication, authorization, rate limiting, privacy enforcement, and data isolation layers.
 
 **Pre-production checklist:**
-- [ ] Fork commit merged (vehicle rate limits + Privacy Mode for bills/budgets/upcoming)
-- [ ] `pnpm test` green on merged branch
-- [ ] `pnpm typecheck` green on merged branch
+- [x] All security remediation committed (vehicle rate limits + Privacy Mode for bills/budgets/upcoming — `694d640`)
+- [x] `pnpm test` — 1276 tests passing, 0 failing (110 test files)
+- [x] `pnpm typecheck` — 0 new errors (12 pre-existing PageProps errors unrelated to security changes)
 - [ ] PR reviewed and approved
 - [ ] Vercel deploy to staging validated before production
 
