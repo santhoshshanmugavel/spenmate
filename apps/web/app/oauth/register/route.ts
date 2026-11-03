@@ -41,8 +41,7 @@ export async function POST(request: Request): Promise<Response> {
   const serviceRoleSupabase = createServiceRoleSupabaseClient();
   const result = await registerOAuthClient(serviceRoleSupabase, { clientName, redirectUris: redirectUris as string[] });
   if (!result.ok) {
-    const keyVal = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
-    console.error("[oauth/register] failed:", result.error.code, "| url prefix:", process.env.NEXT_PUBLIC_SUPABASE_URL?.slice(0, 40), "| key len:", keyVal.length, "| key starts eyJ:", keyVal.startsWith("eyJ"), "| key end:", keyVal.slice(-6));
+    console.error("[oauth/register] failed:", result.error.code, "| url prefix:", process.env.NEXT_PUBLIC_SUPABASE_URL?.slice(0, 40));
     return Response.json({ error: result.error.code, error_description: result.error.message }, { status: 400, headers: CORS_HEADERS });
   }
 
