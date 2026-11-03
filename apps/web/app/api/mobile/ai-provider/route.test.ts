@@ -24,6 +24,11 @@ vi.mock("@spencare/ai", () => ({
   disconnectProvider: disconnectProviderSpy,
 }));
 
+vi.mock("@spencare/domain-application", () => ({
+  checkRateLimit: vi.fn().mockResolvedValue(true),
+  RATE_LIMITS: { MOBILE_DATA: { maxAttempts: 300, windowSeconds: 60 } },
+}));
+
 vi.mock("@/lib/supabase/service", () => ({
   createServiceRoleSupabaseClient: vi.fn(() => ({})),
 }));
