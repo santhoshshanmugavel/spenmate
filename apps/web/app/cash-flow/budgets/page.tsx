@@ -44,15 +44,14 @@ export default async function BudgetsPage(props: PageProps<"/cash-flow/budgets">
     supabase,
     serviceRoleSupabase: createServiceRoleSupabaseClient(),
   };
-  const [usages, categories, profile] = await Promise.all([
+  const [usages, categories, profile, displayProfile] = await Promise.all([
     listBudgetsWithUsage(ctx, periodStart),
     listCategories(ctx),
     getProfile(ctx),
+    getProfileForDisplay(ctx).catch(() => null),
   ]);
 
-
-  const _displayProfile = await getProfileForDisplay(ctx).catch(() => null);
-  const navAvatarUrl: string | null = _displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
+  const navAvatarUrl: string | null = displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
   return (
     <AppShell
       rail={

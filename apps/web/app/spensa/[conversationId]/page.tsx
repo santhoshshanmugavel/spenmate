@@ -45,13 +45,14 @@ export default async function SpensaConversationPage(props: PageProps<"/spensa/[
   };
 
   const isNew = conversationId === "new";
-  const [conversations, accounts, categories, goals, existing, profile] = await Promise.all([
+  const [conversations, accounts, categories, goals, existing, profile, displayProfile] = await Promise.all([
     listConversations(ctx),
     listAccounts(ctx),
     listCategories(ctx),
     listGoals(ctx),
     isNew ? Promise.resolve({ conversation: null, messages: [] }) : getConversationDataSafe(ctx, conversationId),
     getProfile(ctx),
+    getProfileForDisplay(ctx).catch(() => null),
   ]);
 
   // When navigating from Goals → "Create with Spensa AI", pass a starter
@@ -62,8 +63,7 @@ export default async function SpensaConversationPage(props: PageProps<"/spensa/[
       ? "I want to create a new savings goal."
       : null;
 
-  const _displayProfile = await getProfileForDisplay(ctx).catch(() => null);
-  const navAvatarUrl: string | null = _displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
+  const navAvatarUrl: string | null = displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
   return (
     <AppShell
       rail={

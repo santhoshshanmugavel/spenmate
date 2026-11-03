@@ -4,6 +4,7 @@ import {
   applyPaymentToObligation,
   matchCreditCardPayment,
   getCreditCardBillingStatus,
+  batchListCardStatements,
 } from "./creditCardPayment.js";
 
 // Minimal AuthContext builder for unit tests
@@ -226,6 +227,91 @@ describe("matchCreditCardPayment - outcome logic", () => {
     const result = await matchCreditCardPayment(ctx, "obl-2");
     expect(result.outcome).toBe("unmatched");
   });
+
+  // ---------------------------------------------------------------------------
+  // Preloaded-obligation path (c34fbba optimization)
+  // ---------------------------------------------------------------------------
+
+  it("preloaded paid obligation short-circuits to already_paid without issuing any DB query", async () => {
+    // When preloadedObligation.status === "paid" the function must return
+    // immediately — no SELECT on credit_card_payment_obligations and no SELECT
+    // on transactions. We verify by passing a ctx whose from() throws if called,
+    // which would surface as a test error if any query were attempted.
+    const paidObligation: import("./creditCardPayment.js").CreditCardObligation = {
+      id: "obl-preloaded-paid",
+      accountId: "acct-cc",
+      statementDate: "2026-10-05",
+      periodStart: "2026-09-06",
+      periodEnd: "2026-10-04",
+      statementBalanceMinor: 500000,
+      paidMinor: 500000,
+      remainingMinor: 0,
+      status: "paid",
+      dueDate: "2026-10-05",
+    };
+    const ctx = {
+      userId: "user-1",
+      email: "t@example.com",
+      supabase: {
+        from: () => { throw new Error("DB should not be queried for a preloaded paid obligation"); },
+      } as unknown,
+      serviceRoleSupabase: {} as unknown,
+    } as Parameters<typeof matchCreditCardPayment>[0];
+
+    const result = await matchCreditCardPayment(ctx, paidObligation.id, paidObligation);
+    expect(result.outcome).toBe("already_paid");
+  });
+
+  it("preloaded obligation's accountId is forwarded to the transaction query (account-scoping preserved)", async () => {
+    // applyPaymentToObligation must build the transaction SELECT with
+    // .eq("account_id", obligation.accountId) even when the obligation is
+    // pre-loaded. We verify this by recording every eq call and asserting
+    // that the obligation's accountId appears in the query, not any other value.
+    // (SQL filtering itself is enforced by Supabase at runtime; this test
+    // verifies the correct value is sent, which is the testable boundary here.)
+    const obligation: import("./creditCardPayment.js").CreditCardObligation = {
+      id: "obl-card-a",
+      accountId: "card-a",
+      statementDate: "2026-10-05",
+      periodStart: "2026-09-06",
+      periodEnd: "2026-10-04",
+      statementBalanceMinor: 500000,
+      paidMinor: 0,
+      remainingMinor: 500000,
+      status: "unpaid",
+      dueDate: "2026-10-05",
+    };
+    const capturedEqCalls: Array<{ field: string; value: unknown }> = [];
+    // Recording mock that captures every eq(field, value) call.
+    const makeChain = (): Record<string, unknown> => {
+      const chain: Record<string, unknown> = {};
+      chain["select"] = () => chain;
+      chain["eq"] = (field: string, value: unknown) => {
+        capturedEqCalls.push({ field, value });
+        return chain;
+      };
+      chain["is"] = () => chain;
+      chain["insert"] = () => chain;
+      chain["maybeSingle"] = () => Promise.resolve({ data: null, error: null });
+      chain["single"] = () => Promise.resolve({ data: null, error: { message: "no row" } });
+      return chain;
+    };
+    const ctx = {
+      userId: "user-1",
+      email: "t@example.com",
+      supabase: { from: () => makeChain() } as unknown,
+      serviceRoleSupabase: {} as unknown,
+    } as Parameters<typeof applyPaymentToObligation>[0];
+
+    await applyPaymentToObligation(ctx, obligation.id, "txn-any", obligation);
+
+    // The transaction lookup MUST include account_id = obligation.accountId.
+    const accountIdEq = capturedEqCalls.find((c) => c.field === "account_id");
+    expect(accountIdEq?.value).toBe("card-a");
+    // And user_id = ctx.userId (tenant isolation).
+    const userIdEq = capturedEqCalls.find((c) => c.field === "user_id");
+    expect(userIdEq?.value).toBe("user-1");
+  });
 });
 
 describe("applyPaymentToObligation - partial payment", () => {
@@ -344,7 +430,10 @@ describe("applyPaymentToObligation - partial payment", () => {
  */
 function makeBillingStatusCtx(input: {
   userId?: string;
+  /** Expense transactions — used by computeStatementBalanceForPeriod to build the bill amount. */
   transactions: Array<{ amount_minor: number; occurred_at: string; type?: string; deleted_at?: string | null }>;
+  /** Transfer transactions for payment matching. Defaults to [] (no payment found). */
+  payments?: Array<{ id?: string; amount_minor: number; occurred_at: string }>;
   existingObligation?: Record<string, unknown> | null;
 }) {
   const userId = input.userId ?? "user-1";
@@ -357,17 +446,27 @@ function makeBillingStatusCtx(input: {
     supabase: {
       from: vi.fn().mockImplementation((table: string) => {
         if (table === "transactions") {
+          // The 3rd eq call carries the `type` value. Two callers use different
+          // subsequent chains:
+          //   matchCreditCardPayment (type=transfer): .is(deleted_at).gte().lte()
+          //   computeStatementBalanceForPeriod (type=expense): .gte().lte().is(deleted_at)
+          // Route each to its own data set so they don't interfere.
           return {
             select: () => ({
-              eq: () => ({
-                eq: () => ({
-                  eq: () => ({
-                    gte: () => ({
-                      lte: () => ({
-                        is: () => Promise.resolve({ data: input.transactions, error: null }),
-                      }),
-                    }),
-                  }),
+              eq: () => ({              // user_id
+                eq: () => ({           // account_id
+                  eq: (_field: string, typeValue: unknown) => {
+                    if (typeValue === "transfer") {
+                      const rows = input.payments ?? [];
+                      return {
+                        is: () => ({ gte: () => ({ lte: () => Promise.resolve({ data: rows, error: null }) }) }),
+                      };
+                    }
+                    // expense / other — statement balance path
+                    return {
+                      gte: () => ({ lte: () => ({ is: () => Promise.resolve({ data: input.transactions, error: null }) }) }),
+                    };
+                  },
                 }),
               }),
             }),
@@ -378,8 +477,8 @@ function makeBillingStatusCtx(input: {
             select: () => ({
               eq: () => ({
                 eq: () => ({
-                  // getCreditCardObligation uses 2 eqs (id + user_id) -- return null so
-                  // matchCreditCardPayment short-circuits as "unmatched" without further DB calls
+                  // getCreditCardObligation (2 eqs: id + user_id) — used when the
+                  // caller doesn't supply a preloaded obligation (e.g. after a match).
                   maybeSingle: () => Promise.resolve({ data: null, error: null }),
                   // upsertCreditCardObligation / getActiveObligationForAccount use 3 eqs
                   eq: () => ({
@@ -414,6 +513,15 @@ function makeBillingStatusCtx(input: {
                 obligation = { ...obligation, ...patch };
                 return Promise.resolve({ error: null });
               },
+            }),
+          };
+        }
+        if (table === "credit_card_payment_links") {
+          // matchCreditCardPayment queries links to exclude already-applied transactions.
+          // For billing-status tests there are no prior payments unless explicitly set.
+          return {
+            select: () => ({
+              eq: () => Promise.resolve({ data: [], error: null }),
             }),
           };
         }
@@ -546,5 +654,196 @@ describe("getCreditCardBillingStatus -- mandatory acceptance scenario (Slice B s
     );
     expect(result!.statementBalanceMinor).toBe(0);
     expect(result!.paymentStatus).toBe("paid");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// batchListCardStatements
+// ---------------------------------------------------------------------------
+
+type ObligationRow = {
+  id: string;
+  account_id: string;
+  statement_date: string;
+  period_start: string;
+  period_end: string;
+  statement_balance_minor: number;
+  paid_minor: number;
+  status: string;
+  due_date: string | null;
+};
+
+function makeBatchCtx(userId: string, rows: ObligationRow[]) {
+  // Builds a minimal Supabase mock that responds to the exact chain used by
+  // batchListCardStatements: .from().select().eq().in().order()
+  let capturedAccountIds: string[] = [];
+
+  const chain = {
+    select: vi.fn().mockReturnThis(),
+    eq: vi.fn().mockReturnThis(),
+    in: vi.fn().mockImplementation((_field: string, ids: string[]) => {
+      capturedAccountIds = ids;
+      return chain;
+    }),
+    order: vi.fn().mockImplementation(() => {
+      const filtered = rows
+        .filter((r) => capturedAccountIds.includes(r.account_id))
+        .sort((a, b) => b.statement_date.localeCompare(a.statement_date));
+      return Promise.resolve({ data: filtered, error: null });
+    }),
+  };
+
+  return {
+    userId,
+    email: "test@example.com",
+    supabase: {
+      from: vi.fn().mockReturnValue(chain),
+    } as unknown,
+    serviceRoleSupabase: {} as unknown,
+  } as Parameters<typeof batchListCardStatements>[0];
+}
+
+describe("batchListCardStatements", () => {
+  it("returns an empty Map immediately when accountIds is empty (no DB query)", async () => {
+    const fromSpy = vi.fn();
+    const ctx = {
+      userId: "u1",
+      email: "test@example.com",
+      supabase: { from: fromSpy } as unknown,
+      serviceRoleSupabase: {} as unknown,
+    } as Parameters<typeof batchListCardStatements>[0];
+
+    const result = await batchListCardStatements(ctx, []);
+    expect(result.size).toBe(0);
+    expect(fromSpy).not.toHaveBeenCalled();
+  });
+
+  it("returns an empty array for an account that has no obligations", async () => {
+    const ctx = makeBatchCtx("u1", []);
+    const result = await batchListCardStatements(ctx, ["acct-A"]);
+    expect(result.has("acct-A")).toBe(true);
+    expect(result.get("acct-A")).toEqual([]);
+  });
+
+  it("returns obligations for a single account sorted newest-first", async () => {
+    const rows: ObligationRow[] = [
+      {
+        id: "obl-1", account_id: "acct-A", statement_date: "2026-09-05",
+        period_start: "2026-08-06", period_end: "2026-09-04",
+        statement_balance_minor: 100000, paid_minor: 0,
+        status: "unpaid", due_date: "2026-09-25",
+      },
+      {
+        id: "obl-2", account_id: "acct-A", statement_date: "2026-10-05",
+        period_start: "2026-09-06", period_end: "2026-10-04",
+        statement_balance_minor: 200000, paid_minor: 200000,
+        status: "paid", due_date: "2026-10-25",
+      },
+    ];
+    const ctx = makeBatchCtx("u1", rows);
+    const result = await batchListCardStatements(ctx, ["acct-A"]);
+
+    const obligations = result.get("acct-A")!;
+    expect(obligations).toHaveLength(2);
+    // Newest-first: Oct before Sep
+    expect(obligations[0]!.statementDate).toBe("2026-10-05");
+    expect(obligations[1]!.statementDate).toBe("2026-09-05");
+  });
+
+  it("groups obligations by account when multiple accounts are queried", async () => {
+    const rows: ObligationRow[] = [
+      {
+        id: "obl-A1", account_id: "acct-A", statement_date: "2026-10-05",
+        period_start: "2026-09-06", period_end: "2026-10-04",
+        statement_balance_minor: 100000, paid_minor: 0,
+        status: "unpaid", due_date: "2026-10-25",
+      },
+      {
+        id: "obl-B1", account_id: "acct-B", statement_date: "2026-10-15",
+        period_start: "2026-09-16", period_end: "2026-10-14",
+        statement_balance_minor: 50000, paid_minor: 50000,
+        status: "paid", due_date: "2026-11-05",
+      },
+      {
+        id: "obl-B2", account_id: "acct-B", statement_date: "2026-09-15",
+        period_start: "2026-08-16", period_end: "2026-09-14",
+        statement_balance_minor: 30000, paid_minor: 30000,
+        status: "paid", due_date: "2026-10-05",
+      },
+    ];
+    const ctx = makeBatchCtx("u1", rows);
+    const result = await batchListCardStatements(ctx, ["acct-A", "acct-B"]);
+
+    expect(result.get("acct-A")).toHaveLength(1);
+    expect(result.get("acct-A")![0]!.id).toBe("obl-A1");
+
+    const bObligs = result.get("acct-B")!;
+    expect(bObligs).toHaveLength(2);
+    // Newest-first for acct-B
+    expect(bObligs[0]!.statementDate).toBe("2026-10-15");
+    expect(bObligs[1]!.statementDate).toBe("2026-09-15");
+  });
+
+  it("computes remainingMinor correctly (statementBalance - paidMinor, clamped to 0)", async () => {
+    const rows: ObligationRow[] = [
+      {
+        id: "obl-1", account_id: "acct-A", statement_date: "2026-10-05",
+        period_start: "2026-09-06", period_end: "2026-10-04",
+        statement_balance_minor: 300000, paid_minor: 100000,
+        status: "partial", due_date: "2026-10-25",
+      },
+    ];
+    const ctx = makeBatchCtx("u1", rows);
+    const result = await batchListCardStatements(ctx, ["acct-A"]);
+    const obl = result.get("acct-A")![0]!;
+    expect(obl.remainingMinor).toBe(200000);
+    expect(obl.paidMinor).toBe(100000);
+    expect(obl.statementBalanceMinor).toBe(300000);
+  });
+
+  it("clamps remainingMinor to 0 when paidMinor exceeds statementBalance", async () => {
+    const rows: ObligationRow[] = [
+      {
+        id: "obl-1", account_id: "acct-A", statement_date: "2026-10-05",
+        period_start: "2026-09-06", period_end: "2026-10-04",
+        statement_balance_minor: 100000, paid_minor: 120000,
+        status: "paid", due_date: "2026-10-25",
+      },
+    ];
+    const ctx = makeBatchCtx("u1", rows);
+    const result = await batchListCardStatements(ctx, ["acct-A"]);
+    expect(result.get("acct-A")![0]!.remainingMinor).toBe(0);
+  });
+
+  it("silently ignores rows whose account_id is not in the input list (authorization guard)", async () => {
+    // Simulate a hypothetical case where the DB returns a row for a different
+    // account (should not happen given user_id + IN filter, but defensively handled).
+    const rows: ObligationRow[] = [
+      {
+        id: "obl-other", account_id: "acct-OTHER",
+        statement_date: "2026-10-05", period_start: "2026-09-06",
+        period_end: "2026-10-04", statement_balance_minor: 500000,
+        paid_minor: 0, status: "unpaid", due_date: "2026-10-25",
+      },
+    ];
+    // The mock returns this row despite the IN filter (simulating a bypass).
+    // The in() mock here uses a custom implementation:
+    const chain = {
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      in: vi.fn().mockReturnThis(),
+      order: vi.fn().mockResolvedValue({ data: rows, error: null }),
+    };
+    const ctx = {
+      userId: "u1",
+      email: "test@example.com",
+      supabase: { from: vi.fn().mockReturnValue(chain) } as unknown,
+      serviceRoleSupabase: {} as unknown,
+    } as Parameters<typeof batchListCardStatements>[0];
+
+    const result = await batchListCardStatements(ctx, ["acct-A"]);
+    // acct-A was requested; acct-OTHER was not. The other-account row is ignored.
+    expect(result.get("acct-A")).toEqual([]);
+    expect(result.has("acct-OTHER")).toBe(false);
   });
 });

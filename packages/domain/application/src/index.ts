@@ -581,6 +581,7 @@ export {
   getCreditCardBillingStatus,
   forceMarkCreditCardObligationPaid,
   listCardStatements,
+  batchListCardStatements,
   getStatementTransactions,
   generateStatementForAccount,
   type CreditCardObligation,

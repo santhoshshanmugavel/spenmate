@@ -41,12 +41,13 @@ export default async function TransactionsPage() {
   // search function is the same one the toolbar hits later for text
   // queries and filters, so the first page and every subsequent page
   // come from one consistent server-side implementation.
-  const [initialPage, accounts, categories, profile, captureCandidates] = await Promise.all([
+  const [initialPage, accounts, categories, profile, captureCandidates, displayProfile] = await Promise.all([
     searchTransactions(ctx, {}),
     listAccounts(ctx),
     listCategories(ctx),
     getProfile(ctx),
     listCaptureCandidatesQuery(ctx, "pending").catch(() => []),
+    getProfileForDisplay(ctx).catch(() => null),
   ]);
   // Phase 28: any account that can participate in SOME transaction/transfer
   // role (Bank/Cash/Credit Card) -- the kind-specific narrowing (Expense
@@ -62,8 +63,7 @@ export default async function TransactionsPage() {
   );
 
 
-  const _displayProfile = await getProfileForDisplay(ctx).catch(() => null);
-  const navAvatarUrl: string | null = _displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
+  const navAvatarUrl: string | null = displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
   return (
     <AppShell
       rail={

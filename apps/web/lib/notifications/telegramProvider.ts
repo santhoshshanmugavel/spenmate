@@ -4,6 +4,12 @@ export interface TelegramDeliveryResult {
   error?: string;
 }
 
+// Telegram's own SLA for message delivery is well under 1 s for a healthy
+// connection; 8 s is generous enough to survive a momentary API blip while
+// still capping the worst-case wait so a hung Telegram endpoint can't hold
+// a Vercel function open until the platform's 10 s default timeout kills it.
+const TELEGRAM_TIMEOUT_MS = 8_000;
+
 function getToken(): string {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   if (!token) throw new Error("TELEGRAM_BOT_TOKEN is not configured.");
@@ -26,6 +32,7 @@ export async function sendTelegramMessage(
         text,
         parse_mode: "HTML",
       }),
+      signal: AbortSignal.timeout(TELEGRAM_TIMEOUT_MS),
     });
 
     const data = (await res.json()) as { ok: boolean; result?: { message_id: number }; description?: string };
@@ -51,6 +58,7 @@ export async function setTelegramWebhook(webhookUrl: string): Promise<boolean> {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ url: webhookUrl }),
+    signal: AbortSignal.timeout(TELEGRAM_TIMEOUT_MS),
   });
 
   const data = (await res.json()) as { ok: boolean };
@@ -74,5 +82,6 @@ export async function setTelegramBotCommands(): Promise<void> {
         { command: "disconnect", description: "Disconnect Telegram from Spencare" },
       ],
     }),
+    signal: AbortSignal.timeout(TELEGRAM_TIMEOUT_MS),
   }).catch(() => undefined); // Non-fatal
 }

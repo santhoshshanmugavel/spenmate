@@ -13,6 +13,7 @@ import {
   listAccounts as listAccountsRow,
   listCreditCardPaymentSources,
   deriveCardPaymentReserveState,
+  type AccountRow,
 } from "@spencare/domain-infra";
 import type { AuthContext } from "../types.js";
 import { listBudgetsWithUsage } from "./budgets.js";
@@ -65,8 +66,8 @@ function currentPeriodStart(): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
 }
 
-export async function getSafeToSpend(ctx: AuthContext): Promise<SafeToSpendResult> {
-  const accounts = await listAccountsRow(ctx.supabase, ctx.userId, {});
+export async function getSafeToSpend(ctx: AuthContext, preloadedAccounts?: AccountRow[]): Promise<SafeToSpendResult> {
+  const accounts = preloadedAccounts ?? await listAccountsRow(ctx.supabase, ctx.userId, {});
   // Capability-driven inclusion (Phase 2 cleanup, Spec 2.20): "owned
   // spendable" is any account the capability map marks
   // safeToSpendEligible=true. For bank + cash that is unchanged; for

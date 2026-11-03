@@ -1,4 +1,4 @@
-import { getProfile, listAccounts, listGoals, listCardPaymentSources, listCategories, listUpcoming, getCreditCardBillingStatus, listCreditLimitGroupSummaries, listCardStatements, type AuthContext, getProfileForDisplay, type CreditLimitGroupSummary, type CreditCardObligation,
+import { getProfile, listAccounts, listGoals, listCardPaymentSources, listCategories, listUpcoming, getCreditCardBillingStatus, listCreditLimitGroupSummaries, batchListCardStatements, type AuthContext, getProfileForDisplay, type CreditLimitGroupSummary, type CreditCardObligation,
 } from "@spencare/domain-application";
 import { generateStatementAction, getStatementTransactionsAction } from "./actions";
 import type {
@@ -31,16 +31,35 @@ export default async function AccountsSettingsPage() {
     supabase,
     serviceRoleSupabase: createServiceRoleSupabaseClient(),
   };
-  const [accounts, profile, paymentSources, goals, commitmentOccurrences, categories] = await Promise.all([
+  const [accounts, profile, paymentSources, goals, commitmentOccurrences, categories, displayProfile] = await Promise.all([
     listAccounts(ctx),
     getProfile(ctx),
     listCardPaymentSources(ctx),
     listGoals(ctx),
     listUpcoming(ctx, { limit: 200 }),
     listCategories(ctx),
+    getProfileForDisplay(ctx).catch(() => null),
   ]);
 
-  const limitGroupSummaries = await listCreditLimitGroupSummaries(ctx, accounts);
+  // All three only depend on accounts (already resolved) — run in parallel.
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const creditCardAccounts = accounts.filter((a) => a.type === "credit_card" && !a.is_archived);
+  const creditCardAccountIds = creditCardAccounts.map((a) => a.id);
+
+  const billingStatusPromise = Promise.all(
+    creditCardAccounts.map(async (a) => {
+      const status = await getCreditCardBillingStatus(ctx, a, todayIso);
+      return [a.id, status] as const;
+    }),
+  );
+
+  const [limitGroupSummaries, billingStatusEntries, statementsByCardId] = await Promise.all([
+    listCreditLimitGroupSummaries(ctx, accounts),
+    billingStatusPromise,
+    // Single batch query replaces N individual queries (one per credit card).
+    batchListCardStatements(ctx, creditCardAccountIds),
+  ]);
+
   const limitGroupByCardId: Record<string, CreditLimitGroupSummary> = {};
   for (const g of limitGroupSummaries) {
     for (const card of g.cards) {
@@ -53,18 +72,6 @@ export default async function AccountsSettingsPage() {
   const cardReserveState = deriveCardPaymentReserveState(accounts, paymentSources);
   const cardReservePerAccount = cardReserveState.perPaymentAccount;
 
-  // Per credit card: the canonical billing status (statement balance,
-  // payment status) -- same source every other surface uses. Fetched once
-  // here (typically a handful of cards per user, never all transactions)
-  // rather than each UI component re-deriving its own view of "what's owed."
-  const todayIso = new Date().toISOString().slice(0, 10);
-  const creditCardAccounts = accounts.filter((a) => a.type === "credit_card" && !a.is_archived);
-  const billingStatusEntries = await Promise.all(
-    creditCardAccounts.map(async (a) => {
-      const status = await getCreditCardBillingStatus(ctx, a, todayIso);
-      return [a.id, status] as const;
-    }),
-  );
   const billingStatusByCardId: Record<string, CreditCardBillingStatusView> = {};
   for (const [id, status] of billingStatusEntries) {
     if (status) {
@@ -87,16 +94,8 @@ export default async function AccountsSettingsPage() {
   }
 
   // Per credit card: statement history (all past obligations), newest first.
-  const statementHistoryEntries = await Promise.all(
-    creditCardAccounts.map(async (a) => {
-      const stmts = await listCardStatements(ctx, a.id);
-      return [a.id, stmts] as const;
-    }),
-  );
-  const statementHistoryByCardId: Record<string, CreditCardObligation[]> = {};
-  for (const [id, stmts] of statementHistoryEntries) {
-    statementHistoryByCardId[id] = stmts;
-  }
+  // statementsByCardId is already a Map<accountId, CreditCardObligation[]>.
+  const statementHistoryByCardId: Record<string, CreditCardObligation[]> = Object.fromEntries(statementsByCardId);
 
   // For credit card display: which bank account pays for which credit card.
   const accountById = new Map(accounts.map((a) => [a.id, a]));
@@ -203,8 +202,7 @@ export default async function AccountsSettingsPage() {
   const reserveBreakdownByAccountRecord: Record<string, AccountReserveBreakdown> = {};
   for (const [k, v] of reserveBreakdownByAccount) reserveBreakdownByAccountRecord[k] = v;
 
-  const _displayProfile = await getProfileForDisplay(ctx).catch(() => null);
-  const navAvatarUrl: string | null = _displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
+  const navAvatarUrl: string | null = displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
   return (
     <AppShell
       rail={

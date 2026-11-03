@@ -20,6 +20,11 @@ const GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
 const GOOGLE_USERINFO_ENDPOINT = "https://www.googleapis.com/oauth2/v2/userinfo";
 const GMAIL_API_BASE = "https://gmail.googleapis.com/gmail/v1/users/me";
 
+// Gmail API calls involve larger payloads than Telegram; 15 s is generous
+// enough for slow connections while still capping a hung Google endpoint so
+// it cannot hold the gmail-sync cron function open indefinitely.
+const GMAIL_FETCH_TIMEOUT_MS = 15_000;
+
 /** The single, least-privilege scope Phase 19 requests (locked decision #5) -- read-only, no send/modify/delete. */
 export const GMAIL_READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
 
@@ -42,7 +47,7 @@ export class GmailApiError extends Error {
 }
 
 async function requestJson(url: string, init: RequestInit, retriesLeft = 2): Promise<unknown> {
-  const response = await fetch(url, init);
+  const response = await fetch(url, { ...init, signal: AbortSignal.timeout(GMAIL_FETCH_TIMEOUT_MS) });
   if (response.status === 429 || response.status >= 500) {
     if (retriesLeft > 0) {
       const retryAfterHeader = response.headers.get("retry-after");
@@ -80,7 +85,7 @@ async function requestJson(url: string, init: RequestInit, retriesLeft = 2): Pro
  * full body (matches the "never surface raw provider errors" convention).
  */
 async function requestTokenJson(url: string, init: RequestInit): Promise<unknown> {
-  const response = await fetch(url, init);
+  const response = await fetch(url, { ...init, signal: AbortSignal.timeout(GMAIL_FETCH_TIMEOUT_MS) });
   if (!response.ok) {
     if (response.status === 400) {
       const body = await response.json().catch(() => null);

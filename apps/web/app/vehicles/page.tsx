@@ -27,19 +27,20 @@ export default async function VehiclesPage() {
   ]);
 
   const vehiclePhotoUrls: Record<string, string> = {};
-  await Promise.all(
-    vehicles
-      .filter((v) => v.photo_storage_path)
-      .map(async (v) => {
-        try {
-          vehiclePhotoUrls[v.id] = await getVehiclePhotoSignedUrl(supabase, v.photo_storage_path!);
-        } catch {
-          // skip
-        }
-      })
-  );
-
-  const displayProfile = await getProfileForDisplay(ctx).catch(() => null);
+  const [, displayProfile] = await Promise.all([
+    Promise.all(
+      vehicles
+        .filter((v) => v.photo_storage_path)
+        .map(async (v) => {
+          try {
+            vehiclePhotoUrls[v.id] = await getVehiclePhotoSignedUrl(supabase, v.photo_storage_path!);
+          } catch {
+            // skip
+          }
+        })
+    ),
+    getProfileForDisplay(ctx).catch(() => null),
+  ]);
   const navAvatarUrl: string | null =
     displayProfile?.avatarSignedUrl ??
     (user.user_metadata?.avatar_url as string | null ?? null);

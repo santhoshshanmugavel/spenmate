@@ -43,17 +43,15 @@ export default async function VehicleDetailPage({ params }: Props) {
 
   if (!dashboard) notFound();
 
-  // Resolve vehicle photo signed URL server-side (same pattern as avatar / goal images)
-  let vehiclePhotoUrl: string | null = null;
-  if (dashboard.vehicle.photo_storage_path) {
-    try {
-      vehiclePhotoUrl = await getVehiclePhotoSignedUrl(supabase, dashboard.vehicle.photo_storage_path);
-    } catch {
-      vehiclePhotoUrl = null;
-    }
-  }
-
-  const displayProfile = await getProfileForDisplay(ctx).catch(() => null);
+  // Resolve vehicle photo and display profile in parallel — both are independent
+  // of each other; photo signing only depends on dashboard (already resolved).
+  const [vehiclePhotoUrlResolved, displayProfile] = await Promise.all([
+    dashboard.vehicle.photo_storage_path
+      ? getVehiclePhotoSignedUrl(supabase, dashboard.vehicle.photo_storage_path).catch(() => null)
+      : Promise.resolve(null),
+    getProfileForDisplay(ctx).catch(() => null),
+  ]);
+  const vehiclePhotoUrl: string | null = vehiclePhotoUrlResolved;
   const navAvatarUrl: string | null =
     displayProfile?.avatarSignedUrl ??
     (user.user_metadata?.avatar_url as string | null ?? null);

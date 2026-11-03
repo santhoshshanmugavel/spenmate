@@ -38,13 +38,14 @@ export default async function GoalsPage() {
   // comment on why these two lists must not be merged.
   const fundingEligibleAccounts = filterByCapability(accounts, "goalFunding");
   const contributionEligibleAccounts = filterByCapability(accounts, "goalContributionSource");
-  // Resolved AFTER goals are known (needs their `image_url` paths), not
-  // parallelized with the fetch above -- signing depends on the list.
-  const imageSignedUrls = await resolveGoalImageUrls(ctx, goals);
+  // resolveGoalImageUrls depends on goal paths; getProfileForDisplay is
+  // independent — run them together.
+  const [imageSignedUrls, displayProfile] = await Promise.all([
+    resolveGoalImageUrls(ctx, goals),
+    getProfileForDisplay(ctx).catch(() => null),
+  ]);
 
-
-  const _displayProfile = await getProfileForDisplay(ctx).catch(() => null);
-  const navAvatarUrl: string | null = _displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
+  const navAvatarUrl: string | null = displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
   return (
     <AppShell
       rail={

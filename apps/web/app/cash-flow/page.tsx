@@ -58,7 +58,7 @@ export default async function CashFlowOverviewPage(props: PageProps<"/cash-flow"
     serviceRoleSupabase: createServiceRoleSupabaseClient(),
   };
 
-  const [accounts, categories, profile, comparison, expenseByCategory, incomeByCategory, recentTransactions, upcomingProjection, budgetUsages, bills, commitments] =
+  const [accounts, categories, profile, comparison, expenseByCategory, incomeByCategory, recentTransactions, upcomingProjection, budgetUsages, bills, commitments, displayProfile] =
     await Promise.all([
       listAccounts(ctx),
       listCategories(ctx),
@@ -75,12 +75,12 @@ export default async function CashFlowOverviewPage(props: PageProps<"/cash-flow"
       listBudgetsWithUsage(ctx, periodStart),
       getUpcomingBills(ctx),
       listCommitments(ctx),
+      getProfileForDisplay(ctx).catch(() => null),
     ]);
 
   const selectedAccount = accountId ? (accounts.find((a) => a.id === accountId) ?? null) : null;
 
-  const _displayProfile = await getProfileForDisplay(ctx).catch(() => null);
-  const navAvatarUrl: string | null = _displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
+  const navAvatarUrl: string | null = displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
   return (
     <AppShell
       rail={
