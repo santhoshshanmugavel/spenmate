@@ -42,7 +42,9 @@ Condition: merge the final remediation commit (rate limiting for vehicle sub-rou
 | # | Commit | Description |
 |---|--------|-------------|
 | 14 | `3f4780d` | Fix remaining mock gaps after rate-limit and privacy-mode additions |
-| 15 | Pending fork | MOBILE_DATA rate limit for vehicle sub-routes + Privacy Mode for bills/budgets/upcoming |
+| 15 | `694d640` | MOBILE_DATA rate limit for vehicle sub-routes + Privacy Mode for bills/budgets/upcoming |
+| 16 | `1298553` | Fix budgets and upcoming test mocks for privacy-mode `.from()` chain |
+| 17 | `6238f27` | Fix ai-provider and fuel-entries route test mock stubs |
 
 ---
 
@@ -167,9 +169,9 @@ const masked = privacyMode ? accounts.map((a) => ({ ...a, balance_minor: 0, cred
 
 **`maskPrivacyAmounts()` verified (dashboard route):** Recursive helper correctly zeroes any key ending in `_minor`, `Minor`, or equal to `minorUnits` throughout nested objects/arrays.
 
-**Residual gap discovered and remediated:** `/api/mobile/bills`, `/api/mobile/budgets`, and `/api/mobile/upcoming` were not masked in the original commits. These were identified in Phase 2 and remediated in the pending fork commit.
+**Residual gap discovered and remediated:** `/api/mobile/bills`, `/api/mobile/budgets`, and `/api/mobile/upcoming` were not masked in the original commits. These were identified in Phase 2 and remediated in commit `694d640`.
 
-**Verdict: CONFIRMED REMEDIATED** (original endpoints); **PENDING** (bills/budgets/upcoming — remediation in progress)
+**Verdict: CONFIRMED REMEDIATED** (all endpoints including bills/budgets/upcoming)
 
 ---
 
@@ -216,9 +218,9 @@ if (!await checkRateLimit(svc, `mobile_data:${data.user.id}`, RATE_LIMITS.MOBILE
 
 **Handler guard verified:** Every method handler checks `if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });` before the `if (!ctx)` auth check.
 
-**Residual gaps discovered:** Vehicle sub-routes (`vehicles/[id]/*`), `ai-provider`, and `capture/candidates` routes did not have rate limiting added. These 13 routes were identified in Phase 2 and are being remediated in the pending fork commit.
+**Residual gaps discovered and remediated:** Vehicle sub-routes (`vehicles/[id]/*`), `ai-provider`, and `capture/candidates` routes did not have rate limiting added. These 13 routes were identified in Phase 2 and remediated in commit `694d640`.
 
-**Verdict: CONFIRMED REMEDIATED** (main data routes); **PENDING** (vehicle sub-routes — remediation in progress)
+**Verdict: CONFIRMED REMEDIATED** (all data routes including vehicle sub-routes)
 
 ---
 
@@ -292,16 +294,14 @@ Privacy Mode is enforced at the data layer, not the display layer:
 
 ### 4.3 Residual Gaps
 
-The following endpoints return financial figures without Privacy Mode masking (remediation in progress in fork commit):
-- `GET /api/mobile/bills` — `expected_amount_minor`, `actual_amount_minor`
-- `GET /api/mobile/budgets` — `amount_minor` and usage fields
-- `GET /api/mobile/upcoming` — `amount_minor`
-
-These are medium-severity gaps (P2) as they only affect users who explicitly enable Privacy Mode.
+No remaining Privacy Mode gaps. All three previously-unmasked endpoints were remediated in `694d640`:
+- `GET /api/mobile/bills` — `expected_amount_minor`, `actual_amount_minor` now zeroed
+- `GET /api/mobile/budgets` — `limitMinor`, `spentMinor`, `remainingMinor`, `actualSpendMinor` now zeroed
+- `GET /api/mobile/upcoming` — `amount_minor` now zeroed
 
 ### 4.4 Verdict
 
-**PASS for implemented endpoints. PENDING for bills/budgets/upcoming (in-flight fix).**
+**PASS (all financial endpoints enforce Privacy Mode)**
 
 ---
 
