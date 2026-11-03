@@ -5,6 +5,8 @@ import {
   updateBill,
   deleteBill,
   markPaid,
+  checkRateLimit,
+  RATE_LIMITS,
 } from "@spencare/domain-application";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 import { z } from "zod";
@@ -35,18 +37,22 @@ async function resolveUser(request: Request) {
     },
   );
 
+  const svc = createServiceRoleSupabaseClient();
+  if (!await checkRateLimit(svc, `mobile_data:${data.user.id}`, RATE_LIMITS.MOBILE_DATA).catch(() => true))
+    return "rate_limited" as const;
   return {
     userId: data.user.id,
     email: data.user.email ?? "",
     accessToken,
     userClient,
-    serviceClient: createServiceRoleSupabaseClient(),
+    serviceClient: svc,
   };
 }
 
 // GET /api/mobile/bills — list upcoming bill predictions
 export async function GET(request: Request): Promise<Response> {
   const user = await resolveUser(request);
+  if (user === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!user) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   const ctx = {
@@ -73,14 +79,17 @@ export async function GET(request: Request): Promise<Response> {
       status: statusFilter,
     });
 
+    const { data: profileRow } = await ctx.supabase.from("profiles").select("privacy_mode").eq("id", ctx.userId).maybeSingle();
+    const privacyMode = profileRow?.privacy_mode === true;
+
     const bills = predictions.map((p) => ({
       id: p.id,
       definition_id: p.bill_definition_id,
       expected_date: p.expected_date,
-      expected_amount_minor: p.expected_amount_minor,
+      expected_amount_minor: privacyMode ? 0 : p.expected_amount_minor,
       status: p.status,
       paid_at: p.matched_at ?? null,
-      actual_amount_minor: p.matched_transaction?.amount_minor ?? null,
+      actual_amount_minor: privacyMode ? null : (p.matched_transaction?.amount_minor ?? null),
       name: p.bill_definitions?.merchant_pattern ?? "Unknown",
       recurrence_interval: p.bill_definitions?.recurrence_interval ?? "monthly",
       currency: "INR",
@@ -97,6 +106,7 @@ export async function GET(request: Request): Promise<Response> {
 // POST /api/mobile/bills — create a new bill definition
 export async function POST(request: Request): Promise<Response> {
   const user = await resolveUser(request);
+  if (user === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!user) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   const ctx = {
@@ -148,6 +158,7 @@ export async function POST(request: Request): Promise<Response> {
 // PATCH /api/mobile/bills — mark bill as paid OR update bill
 export async function PATCH(request: Request): Promise<Response> {
   const user = await resolveUser(request);
+  if (user === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!user) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   const ctx = {
@@ -233,6 +244,7 @@ export async function PATCH(request: Request): Promise<Response> {
 // DELETE /api/mobile/bills — delete a bill definition
 export async function DELETE(request: Request): Promise<Response> {
   const user = await resolveUser(request);
+  if (user === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!user) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   const ctx = {

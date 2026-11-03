@@ -4,6 +4,8 @@ import {
   createCategory,
   updateCategory,
   deleteCategory,
+  checkRateLimit,
+  RATE_LIMITS,
 } from "@spencare/domain-application";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 
@@ -33,11 +35,14 @@ async function resolveUser(request: Request) {
     },
   );
 
+  const svc = createServiceRoleSupabaseClient();
+  if (!await checkRateLimit(svc, `mobile_data:${data.user.id}`, RATE_LIMITS.MOBILE_DATA).catch(() => true))
+    return "rate_limited" as const;
   return {
     userId: data.user.id,
     email: data.user.email ?? "",
     supabase: userClient,
-    serviceRoleSupabase: createServiceRoleSupabaseClient(),
+    serviceRoleSupabase: svc,
   };
 }
 
@@ -48,6 +53,7 @@ function toJSON(c: { id: string; name: string; icon: string | null; is_system: b
 /** GET /api/mobile/categories — returns the user's transaction categories */
 export async function GET(request: Request): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   try {
@@ -61,6 +67,7 @@ export async function GET(request: Request): Promise<Response> {
 /** POST /api/mobile/categories — create a user category */
 export async function POST(request: Request): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   let body: unknown;
@@ -90,6 +97,7 @@ export async function POST(request: Request): Promise<Response> {
 /** PATCH /api/mobile/categories — update a user category (name / icon) */
 export async function PATCH(request: Request): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   let body: unknown;
@@ -122,6 +130,7 @@ export async function PATCH(request: Request): Promise<Response> {
 /** DELETE /api/mobile/categories — archive a user category (reassign transactions) */
 export async function DELETE(request: Request): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   let body: unknown;

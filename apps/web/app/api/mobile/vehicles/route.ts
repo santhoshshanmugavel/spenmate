@@ -2,6 +2,8 @@ import { createClient } from "@supabase/supabase-js";
 import {
   listVehicles,
   createVehicle,
+  checkRateLimit,
+  RATE_LIMITS,
 } from "@spencare/domain-application";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 import { z } from "zod";
@@ -29,17 +31,21 @@ async function resolveUser(request: Request) {
       auth: { autoRefreshToken: false, persistSession: false },
     },
   );
+  const svc = createServiceRoleSupabaseClient();
+  if (!await checkRateLimit(svc, `mobile_data:${data.user.id}`, RATE_LIMITS.MOBILE_DATA).catch(() => true))
+    return "rate_limited" as const;
   return {
     userId: data.user.id,
     email: data.user.email ?? "",
     supabase: userClient,
-    serviceRoleSupabase: createServiceRoleSupabaseClient(),
+    serviceRoleSupabase: svc,
   };
 }
 
 /** GET /api/mobile/vehicles — list the user's vehicles */
 export async function GET(request: Request): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
   try {
     const vehicles = await listVehicles(ctx);
@@ -67,6 +73,7 @@ const createBodySchema = z.object({
 
 export async function POST(request: Request): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
   let body: unknown;
   try { body = await request.json(); } catch {

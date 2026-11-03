@@ -14,6 +14,11 @@ const { getUserSpy, listTransactionsSpy, listCategoriesSpy } = vi.hoisted(() => 
 vi.mock("@supabase/supabase-js", () => ({
   createClient: vi.fn(() => ({
     auth: { getUser: getUserSpy },
+    from: vi.fn(() => ({
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      maybeSingle: vi.fn().mockResolvedValue({ data: { privacy_mode: false }, error: null }),
+    })),
   })),
 }));
 
@@ -23,6 +28,8 @@ vi.mock("@spencare/domain-application", () => ({
   createTransaction: { execute: vi.fn() },
   updateTransaction: { execute: vi.fn() },
   deleteTransaction: { execute: vi.fn() },
+  checkRateLimit: vi.fn().mockResolvedValue(true),
+  RATE_LIMITS: { MOBILE_DATA: { maxAttempts: 300, windowSeconds: 60 } },
 }));
 
 vi.mock("@/lib/supabase/service", () => ({

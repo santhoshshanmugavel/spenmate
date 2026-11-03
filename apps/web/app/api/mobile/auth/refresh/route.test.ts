@@ -1,11 +1,28 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { POST } from "./route";
 
-const refreshSessionSpy = vi.fn();
+// ── Hoisted spies ─────────────────────────────────────────────────────────────
+
+const { refreshSessionSpy, checkRateLimitSpy } = vi.hoisted(() => ({
+  refreshSessionSpy: vi.fn(),
+  checkRateLimitSpy: vi.fn(),
+}));
+
+// ── Mocks ─────────────────────────────────────────────────────────────────────
+
 vi.mock("@supabase/supabase-js", () => ({
   createClient: vi.fn(() => ({
     auth: { refreshSession: refreshSessionSpy },
   })),
+}));
+
+vi.mock("@spencare/domain-application", () => ({
+  checkRateLimit: checkRateLimitSpy,
+  RATE_LIMITS: { LOGIN: { maxAttempts: 10, windowSeconds: 600 } },
+}));
+
+vi.mock("@/lib/supabase/service", () => ({
+  createServiceRoleSupabaseClient: vi.fn(() => ({})),
 }));
 
 function buildRequest(body: unknown): Request {
@@ -19,12 +36,19 @@ function buildRequest(body: unknown): Request {
 describe("POST /api/mobile/auth/refresh", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    checkRateLimitSpy.mockResolvedValue(true);
     refreshSessionSpy.mockResolvedValue({
       data: {
         session: { access_token: "new-at", refresh_token: "new-rt", expires_at: 9999999999 },
       },
       error: null,
     });
+  });
+
+  it("returns 429 when rate limit is exceeded", async () => {
+    checkRateLimitSpy.mockResolvedValue(false);
+    const res = await POST(buildRequest({ refresh_token: "valid-rt" }));
+    expect(res.status).toBe(429);
   });
 
   it("returns 400 when refresh_token is missing", async () => {

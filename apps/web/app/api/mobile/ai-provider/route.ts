@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { connectProviderSchema, updateProviderKeySchema } from "@spencare/validation";
 import { connectProvider, updateProviderKey, disconnectProvider, getProviderStatus } from "@spencare/ai";
+import { checkRateLimit, RATE_LIMITS } from "@spencare/domain-application";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 
 function extractBearerToken(request: Request): string | null {
@@ -19,7 +20,10 @@ async function resolveUser(request: Request) {
     global: { headers: { Authorization: `Bearer ${accessToken}` } },
     auth: { autoRefreshToken: false, persistSession: false },
   });
-  return { userId: data.user.id, email: data.user.email ?? "", supabase: userClient, serviceRoleSupabase: createServiceRoleSupabaseClient() };
+  const svc = createServiceRoleSupabaseClient();
+  if (!await checkRateLimit(svc, `mobile_data:${data.user.id}`, RATE_LIMITS.MOBILE_DATA).catch(() => true))
+    return "rate_limited" as const;
+  return { userId: data.user.id, email: data.user.email ?? "", supabase: userClient, serviceRoleSupabase: svc };
 }
 
 function providerResponse(status: { provider: string; keyLastFour: string; lastValidatedAt: string | null; lastValidationError: string | null }) {
@@ -29,6 +33,7 @@ function providerResponse(status: { provider: string; keyLastFour: string; lastV
 /** GET /api/mobile/ai-provider — provider status, no key material */
 export async function GET(request: Request): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   const status = await getProviderStatus(ctx);
@@ -39,6 +44,7 @@ export async function GET(request: Request): Promise<Response> {
 /** POST /api/mobile/ai-provider — connect or switch provider { provider, apiKey } */
 export async function POST(request: Request): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   let body: unknown;
@@ -63,6 +69,7 @@ export async function POST(request: Request): Promise<Response> {
 /** PATCH /api/mobile/ai-provider — rotate key for current provider { apiKey } */
 export async function PATCH(request: Request): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   let body: unknown;
@@ -87,6 +94,7 @@ export async function PATCH(request: Request): Promise<Response> {
 /** DELETE /api/mobile/ai-provider — disconnect provider */
 export async function DELETE(request: Request): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   await disconnectProvider(ctx);

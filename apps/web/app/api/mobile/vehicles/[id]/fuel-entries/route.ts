@@ -2,6 +2,8 @@ import { createClient } from "@supabase/supabase-js";
 import {
   listFuelEntries,
   createFuelEntry,
+  checkRateLimit,
+  RATE_LIMITS,
 } from "@spencare/domain-application";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 import { z } from "zod";
@@ -29,11 +31,14 @@ async function resolveUser(request: Request) {
       auth: { autoRefreshToken: false, persistSession: false },
     },
   );
+  const svc = createServiceRoleSupabaseClient();
+  if (!await checkRateLimit(svc, `mobile_data:${data.user.id}`, RATE_LIMITS.MOBILE_DATA).catch(() => true))
+    return "rate_limited" as const;
   return {
     userId: data.user.id,
     email: data.user.email ?? "",
     supabase: userClient,
-    serviceRoleSupabase: createServiceRoleSupabaseClient(),
+    serviceRoleSupabase: svc,
   };
 }
 
@@ -43,13 +48,21 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> },
 ): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
   const { id } = await params;
   const url = new URL(request.url);
   const limit = url.searchParams.get("limit") ? Number(url.searchParams.get("limit")) : undefined;
   try {
     const entries = await listFuelEntries(ctx, { vehicleId: id, limit });
-    return Response.json({ fuel_entries: entries });
+    const { data: profileRow } = await ctx.supabase.from("profiles").select("privacy_mode").eq("id", ctx.userId).maybeSingle();
+    const privacyMode = profileRow?.privacy_mode === true;
+    return Response.json({
+      fuel_entries: entries.map((e) => ({
+        ...e,
+        total_cost_minor: privacyMode ? null : e.total_cost_minor,
+      })),
+    });
   } catch {
     return Response.json({ error: "Failed to load fuel entries." }, { status: 500 });
   }
@@ -78,6 +91,7 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> },
 ): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
   const { id } = await params;
   let body: unknown;

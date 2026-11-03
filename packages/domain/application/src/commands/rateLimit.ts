@@ -66,6 +66,21 @@ export const RATE_LIMITS = {
    * Key: `device_revoke:<userId>`.
    */
   DEVICE_REVOKE: { maxAttempts: 10, windowSeconds: 3600 },
+  /**
+   * 60 Spensa chat requests per minute per user.
+   * Generous for real conversational use (a rapid back-and-forth is ~5–10
+   * messages/minute); tight enough to prevent a compromised session from
+   * exhausting the user's AI provider credits.
+   * Key: `spensa_chat:<userId>`.
+   */
+  SPENSA_CHAT: { maxAttempts: 60, windowSeconds: 60 },
+  /**
+   * 300 mobile data API requests per minute per user.
+   * High enough for legitimate app usage (pagination, background refreshes,
+   * pull-to-refresh); low enough to prevent bulk enumeration with a stolen token.
+   * Key: `mobile_data:<userId>`.
+   */
+  MOBILE_DATA: { maxAttempts: 300, windowSeconds: 60 },
 } as const;
 
 export async function checkRateLimit(client: TypedSupabaseClient, bucketKey: string, limit: { maxAttempts: number; windowSeconds: number }): Promise<boolean> {

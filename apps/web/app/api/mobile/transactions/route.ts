@@ -5,6 +5,8 @@ import {
   createTransaction,
   updateTransaction,
   deleteTransaction,
+  checkRateLimit,
+  RATE_LIMITS,
 } from "@spencare/domain-application";
 import { updateTransactionSchema } from "@spencare/validation";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
@@ -49,11 +51,14 @@ async function resolveUser(request: Request) {
     },
   );
 
+  const svc = createServiceRoleSupabaseClient();
+  if (!await checkRateLimit(svc, `mobile_data:${data.user.id}`, RATE_LIMITS.MOBILE_DATA).catch(() => true))
+    return "rate_limited" as const;
   return {
     userId: data.user.id,
     email: data.user.email ?? "",
     supabase: userClient,
-    serviceRoleSupabase: createServiceRoleSupabaseClient(),
+    serviceRoleSupabase: svc,
   };
 }
 
@@ -62,6 +67,7 @@ async function resolveUser(request: Request) {
  */
 export async function GET(request: Request): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   const url = new URL(request.url);
@@ -83,18 +89,20 @@ export async function GET(request: Request): Promise<Response> {
   }
 
   try {
-    const [rows, categories] = await Promise.all([
+    const [rows, categories, profileRow] = await Promise.all([
       listTransactions(ctx, { limit, accountId, categoryId, occurredFrom, occurredTo }),
       listCategories(ctx),
+      ctx.supabase.from("profiles").select("privacy_mode").eq("id", ctx.userId).maybeSingle(),
     ]);
 
+    const privacyMode = profileRow?.data?.privacy_mode === true;
     const categoryMap = new Map(categories.map((c) => [c.id, c.name]));
 
     const transactions = rows.map((t) => ({
       id: t.id,
       account_id: t.account_id,
       type: t.type,
-      amount_minor: t.amount_minor,
+      amount_minor: privacyMode ? 0 : t.amount_minor,
       currency: t.currency,
       category_id: t.category_id,
       category_name: t.category_id ? (categoryMap.get(t.category_id) ?? null) : null,
@@ -120,6 +128,7 @@ export async function GET(request: Request): Promise<Response> {
  */
 export async function POST(request: Request): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   let body: Record<string, unknown>;
@@ -187,6 +196,7 @@ const updateBodySchema = updateTransactionSchema.extend({
 
 export async function PATCH(request: Request): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   let body: unknown;
@@ -248,6 +258,7 @@ const deleteBodySchema = z.object({ transaction_id: z.string().uuid() });
 
 export async function DELETE(request: Request): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   let body: unknown;

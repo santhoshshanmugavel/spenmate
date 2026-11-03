@@ -6,8 +6,10 @@ import { encryptSecret } from "@spencare/domain-infra";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 
 function clientIpKey(request: Request): string {
+  const realIp = request.headers.get("x-real-ip");
+  if (realIp?.trim()) return realIp.trim();
   const forwardedFor = request.headers.get("x-forwarded-for");
-  return forwardedFor?.split(",")[0]?.trim() ?? "unknown-ip";
+  return forwardedFor?.split(",").at(-1)?.trim() ?? "unknown-ip";
 }
 
 const MFA_CHALLENGE_TTL_MS = 10 * 60 * 1000; // 10 minutes

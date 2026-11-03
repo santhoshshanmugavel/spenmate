@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { checkRateLimit, RATE_LIMITS } from "@spencare/domain-application";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 
 export async function POST(request: Request): Promise<Response> {
@@ -22,10 +23,13 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ success: true });
   }
 
+  const serviceClient = createServiceRoleSupabaseClient();
+  if (!await checkRateLimit(serviceClient, `mobile_signout:${userData.user.id}`, RATE_LIMITS.MOBILE_DATA).catch(() => true))
+    return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
+
   // admin.signOut(jwt, scope) properly invalidates the session on the Auth server.
   // scope:"local" revokes this specific session (identified by the access token)
   // without affecting the user's other devices.
-  const serviceClient = createServiceRoleSupabaseClient();
   await serviceClient.auth.admin.signOut(accessToken, "local");
 
   return Response.json({ success: true });

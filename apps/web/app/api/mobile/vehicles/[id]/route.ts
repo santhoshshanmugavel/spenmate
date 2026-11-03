@@ -3,6 +3,8 @@ import {
   getVehicleDashboard,
   updateVehicle,
   deleteVehicle,
+  checkRateLimit,
+  RATE_LIMITS,
 } from "@spencare/domain-application";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 import { z } from "zod";
@@ -30,11 +32,14 @@ async function resolveUser(request: Request) {
       auth: { autoRefreshToken: false, persistSession: false },
     },
   );
+  const svc = createServiceRoleSupabaseClient();
+  if (!await checkRateLimit(svc, `mobile_data:${data.user.id}`, RATE_LIMITS.MOBILE_DATA).catch(() => true))
+    return "rate_limited" as const;
   return {
     userId: data.user.id,
     email: data.user.email ?? "",
     supabase: userClient,
-    serviceRoleSupabase: createServiceRoleSupabaseClient(),
+    serviceRoleSupabase: svc,
   };
 }
 
@@ -44,12 +49,29 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> },
 ): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
   const { id } = await params;
   try {
     const data = await getVehicleDashboard(ctx, id);
     if (!data) return Response.json({ error: "Vehicle not found." }, { status: 404 });
-    return Response.json({ vehicle: data.vehicle, efficiency: data.efficiency, cost_per_km: data.costPerKm, monthly_costs: data.monthlyCosts, total_fuel_cost_minor: data.totalFuelCostMinor, total_other_cost_minor: data.totalOtherCostMinor, total_cost_minor: data.totalCostMinor, currency: data.currency });
+    const { data: profileRow } = await ctx.supabase.from("profiles").select("privacy_mode").eq("id", ctx.userId).maybeSingle();
+    const privacyMode = profileRow?.privacy_mode === true;
+    return Response.json({
+      vehicle: data.vehicle,
+      efficiency: data.efficiency,
+      cost_per_km: privacyMode ? 0 : data.costPerKm,
+      monthly_costs: data.monthlyCosts.map((m) => ({
+        ...m,
+        fuelCostMinor: privacyMode ? 0 : m.fuelCostMinor,
+        otherCostMinor: privacyMode ? 0 : m.otherCostMinor,
+        totalCostMinor: privacyMode ? 0 : m.totalCostMinor,
+      })),
+      total_fuel_cost_minor: privacyMode ? 0 : data.totalFuelCostMinor,
+      total_other_cost_minor: privacyMode ? 0 : data.totalOtherCostMinor,
+      total_cost_minor: privacyMode ? 0 : data.totalCostMinor,
+      currency: data.currency,
+    });
   } catch {
     return Response.json({ error: "Failed to load vehicle." }, { status: 500 });
   }
@@ -73,6 +95,7 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> },
 ): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
   const { id } = await params;
   let body: unknown;
@@ -108,6 +131,7 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> },
 ): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
   const { id } = await params;
   const result = await deleteVehicle.execute(ctx, { vehicleId: id });

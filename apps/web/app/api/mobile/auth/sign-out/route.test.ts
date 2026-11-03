@@ -3,15 +3,21 @@ import { POST } from "./route";
 
 // ── Mocks ─────────────────────────────────────────────────────────────────────
 
-const { adminSignOutSpy, getUserSpy } = vi.hoisted(() => ({
+const { adminSignOutSpy, getUserSpy, checkRateLimitSpy } = vi.hoisted(() => ({
   adminSignOutSpy: vi.fn(),
   getUserSpy: vi.fn(),
+  checkRateLimitSpy: vi.fn(),
 }));
 
 vi.mock("@supabase/supabase-js", () => ({
   createClient: vi.fn(() => ({
     auth: { getUser: getUserSpy },
   })),
+}));
+
+vi.mock("@spencare/domain-application", () => ({
+  checkRateLimit: checkRateLimitSpy,
+  RATE_LIMITS: { MOBILE_DATA: { maxAttempts: 300, windowSeconds: 60 } },
 }));
 
 vi.mock("@/lib/supabase/service", () => ({
@@ -39,6 +45,14 @@ describe("POST /api/mobile/auth/sign-out", () => {
     vi.clearAllMocks();
     getUserSpy.mockResolvedValue({ data: { user: { id: "user-uuid" } }, error: null });
     adminSignOutSpy.mockResolvedValue({ data: null, error: null });
+    checkRateLimitSpy.mockResolvedValue(true);
+  });
+
+  it("returns 429 when rate limit is exceeded", async () => {
+    checkRateLimitSpy.mockResolvedValue(false);
+    const res = await POST(buildRequest("valid-access-token"));
+    expect(res.status).toBe(429);
+    expect(adminSignOutSpy).not.toHaveBeenCalled();
   });
 
   it("returns 401 when Authorization header is missing", async () => {

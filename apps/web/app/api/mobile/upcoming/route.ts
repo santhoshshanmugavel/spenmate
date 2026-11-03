@@ -1,5 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
-import { listCommitments } from "@spencare/domain-application";
+import { listCommitments, checkRateLimit, RATE_LIMITS } from "@spencare/domain-application";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 
 function extractBearerToken(request: Request): string | null {
@@ -28,16 +28,20 @@ async function resolveUser(request: Request) {
     },
   );
 
+  const svc = createServiceRoleSupabaseClient();
+  if (!await checkRateLimit(svc, `mobile_data:${data.user.id}`, RATE_LIMITS.MOBILE_DATA).catch(() => true))
+    return "rate_limited" as const;
   return {
     userId: data.user.id,
     email: data.user.email ?? "",
     userClient,
-    serviceClient: createServiceRoleSupabaseClient(),
+    serviceClient: svc,
   };
 }
 
 export async function GET(request: Request): Promise<Response> {
   const user = await resolveUser(request);
+  if (user === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!user) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   const ctx = {
@@ -48,14 +52,18 @@ export async function GET(request: Request): Promise<Response> {
   };
 
   try {
-    const commitmentRows = await listCommitments(ctx);
+    const [commitmentRows, profileRow] = await Promise.all([
+      listCommitments(ctx),
+      user.userClient.from("profiles").select("privacy_mode").eq("id", user.userId).maybeSingle(),
+    ]);
+    const privacyMode = profileRow.data?.privacy_mode === true;
 
     const commitments = commitmentRows
       .filter((c) => !c.deleted_at)
       .map((c) => ({
         id: c.id,
         name: c.name,
-        amount_minor: c.amount_minor,
+        amount_minor: privacyMode ? 0 : c.amount_minor,
         currency: c.currency,
         payment_frequency: c.payment_frequency,
         next_payment_date: c.next_payment_date,

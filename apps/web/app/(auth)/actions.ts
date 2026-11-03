@@ -22,11 +22,13 @@ export interface AuthActionResult {
   error?: string;
 }
 
-/** Best-effort client-IP-shaped rate-limit key (Phase 21 §12) -- `x-forwarded-for`'s first hop, since Server Actions have no raw socket to read from. Falls back to a shared bucket when absent (e.g. local dev with no proxy) rather than skipping the check entirely -- a shared fallback bucket is a safe degradation, never a silent bypass. */
+/** Best-effort client-IP-shaped rate-limit key (Phase 21 §12) -- uses the last `x-forwarded-for` hop (appended by Vercel's edge, not client-controlled) rather than the first (which an attacker can set to any value). Prefers `x-real-ip` when available (also Vercel-set). Falls back to a shared bucket when absent (e.g. local dev with no proxy) rather than skipping the check entirely -- a shared fallback bucket is a safe degradation, never a silent bypass. */
 async function clientIpKey(): Promise<string> {
   const h = await headers();
+  const realIp = h.get("x-real-ip");
+  if (realIp?.trim()) return realIp.trim();
   const forwardedFor = h.get("x-forwarded-for");
-  return forwardedFor?.split(",")[0]?.trim() ?? "unknown-ip";
+  return forwardedFor?.split(",").at(-1)?.trim() ?? "unknown-ip";
 }
 
 const RATE_LIMIT_MESSAGE = "Too many attempts. Try again in a few minutes.";

@@ -4,6 +4,8 @@ import {
   saveOnboardingStep,
   completeOnboarding,
   getOnboardingStatusQuery,
+  checkRateLimit,
+  RATE_LIMITS,
 } from "@spencare/domain-application";
 import { getProfile } from "@spencare/domain-infra";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
@@ -34,17 +36,21 @@ async function resolveUser(request: Request) {
     },
   );
 
+  const svc = createServiceRoleSupabaseClient();
+  if (!await checkRateLimit(svc, `mobile_data:${data.user.id}`, RATE_LIMITS.MOBILE_DATA).catch(() => true))
+    return "rate_limited" as const;
   return {
     userId: data.user.id,
     email: data.user.email ?? "",
     supabase: userClient,
-    serviceRoleSupabase: createServiceRoleSupabaseClient(),
+    serviceRoleSupabase: svc,
   };
 }
 
 /** GET /api/mobile/onboarding — returns onboarding status + saved profile data */
 export async function GET(request: Request): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   const [status, profile] = await Promise.all([
@@ -67,6 +73,7 @@ export async function GET(request: Request): Promise<Response> {
 /** POST /api/mobile/onboarding — save a step incrementally */
 export async function POST(request: Request): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   let body: unknown;
@@ -92,6 +99,7 @@ export async function POST(request: Request): Promise<Response> {
 /** PUT /api/mobile/onboarding — complete onboarding (atomic, validates full payload) */
 export async function PUT(request: Request): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   let body: unknown;

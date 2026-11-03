@@ -13,7 +13,7 @@ export async function POST(request: NextRequest) {
   const secretToken = request.headers.get("x-telegram-bot-api-secret-token");
   const expectedSecret = process.env.TELEGRAM_WEBHOOK_SECRET;
 
-  if (expectedSecret && secretToken !== expectedSecret) {
+  if (!expectedSecret || secretToken !== expectedSecret) {
     return NextResponse.json({ ok: false }, { status: 401 });
   }
 

@@ -1,7 +1,20 @@
 import { createClient } from "@supabase/supabase-js";
 import { mobileRefreshSchema } from "@spencare/validation";
+import { checkRateLimit, RATE_LIMITS } from "@spencare/domain-application";
+import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
+
+function clientIpKey(request: Request): string {
+  const realIp = request.headers.get("x-real-ip");
+  if (realIp?.trim()) return realIp.trim();
+  const forwardedFor = request.headers.get("x-forwarded-for");
+  return forwardedFor?.split(",").at(-1)?.trim() ?? "unknown-ip";
+}
 
 export async function POST(request: Request): Promise<Response> {
+  const svc = createServiceRoleSupabaseClient();
+  if (!await checkRateLimit(svc, `mobile_refresh:ip:${clientIpKey(request)}`, RATE_LIMITS.LOGIN).catch(() => true))
+    return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
+
   let body: unknown;
   try {
     body = await request.json();

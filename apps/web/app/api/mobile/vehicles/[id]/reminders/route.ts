@@ -1,5 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
-import { listVehicleReminders } from "@spencare/domain-application";
+import { listVehicleReminders, checkRateLimit, RATE_LIMITS } from "@spencare/domain-application";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 
 function extractBearerToken(request: Request): string | null {
@@ -18,7 +18,10 @@ async function resolveUser(request: Request) {
     global: { headers: { Authorization: `Bearer ${accessToken}` } },
     auth: { autoRefreshToken: false, persistSession: false },
   });
-  return { userId: data.user.id, email: data.user.email ?? "", supabase: userClient, serviceRoleSupabase: createServiceRoleSupabaseClient() };
+  const svc = createServiceRoleSupabaseClient();
+  if (!await checkRateLimit(svc, `mobile_data:${data.user.id}`, RATE_LIMITS.MOBILE_DATA).catch(() => true))
+    return "rate_limited" as const;
+  return { userId: data.user.id, email: data.user.email ?? "", supabase: userClient, serviceRoleSupabase: svc };
 }
 
 /** GET /api/mobile/vehicles/[id]/reminders — list active reminders for a vehicle */
@@ -27,6 +30,7 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> },
 ): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
   const { id } = await params;
   try {

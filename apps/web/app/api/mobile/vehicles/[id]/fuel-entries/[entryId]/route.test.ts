@@ -18,6 +18,8 @@ vi.mock("@supabase/supabase-js", () => ({
 vi.mock("@spencare/domain-application", () => ({
   updateFuelEntry: { execute: updateFuelEntrySpy },
   deleteFuelEntry: { execute: deleteFuelEntrySpy },
+  checkRateLimit: vi.fn().mockResolvedValue(true),
+  RATE_LIMITS: { MOBILE_DATA: { maxAttempts: 300, windowSeconds: 60 } },
 }));
 
 vi.mock("@/lib/supabase/service", () => ({

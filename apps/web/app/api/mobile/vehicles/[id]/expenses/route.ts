@@ -2,6 +2,8 @@ import { createClient } from "@supabase/supabase-js";
 import {
   listVehicleExpenses,
   createVehicleExpense,
+  checkRateLimit,
+  RATE_LIMITS,
 } from "@spencare/domain-application";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 import { z } from "zod";
@@ -22,7 +24,10 @@ async function resolveUser(request: Request) {
     global: { headers: { Authorization: `Bearer ${accessToken}` } },
     auth: { autoRefreshToken: false, persistSession: false },
   });
-  return { userId: data.user.id, email: data.user.email ?? "", supabase: userClient, serviceRoleSupabase: createServiceRoleSupabaseClient() };
+  const svc = createServiceRoleSupabaseClient();
+  if (!await checkRateLimit(svc, `mobile_data:${data.user.id}`, RATE_LIMITS.MOBILE_DATA).catch(() => true))
+    return "rate_limited" as const;
+  return { userId: data.user.id, email: data.user.email ?? "", supabase: userClient, serviceRoleSupabase: svc };
 }
 
 const EXPENSE_CATEGORIES = ["repair", "accessories", "tyres", "cleaning", "parking", "toll", "other"] as const;
@@ -33,11 +38,19 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> },
 ): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
   const { id } = await params;
   try {
     const expenses = await listVehicleExpenses(ctx, id);
-    return Response.json({ expenses });
+    const { data: profileRow } = await ctx.supabase.from("profiles").select("privacy_mode").eq("id", ctx.userId).maybeSingle();
+    const privacyMode = profileRow?.privacy_mode === true;
+    return Response.json({
+      expenses: expenses.map((e) => ({
+        ...e,
+        amount_minor: privacyMode ? 0 : e.amount_minor,
+      })),
+    });
   } catch {
     return Response.json({ error: "Failed to load expenses." }, { status: 500 });
   }
@@ -62,6 +75,7 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> },
 ): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
   const { id } = await params;
   let body: unknown;

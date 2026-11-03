@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { sendMessage } from "@spencare/ai";
+import { checkRateLimit, RATE_LIMITS } from "@spencare/domain-application";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 import { sendMessageSchema } from "@spencare/validation";
 
@@ -47,11 +48,22 @@ export async function POST(request: Request): Promise<Response> {
     },
   );
 
+  const serviceRoleSupabase = createServiceRoleSupabaseClient();
+
+  const rateLimitAllowed = await checkRateLimit(
+    serviceRoleSupabase,
+    `spensa_chat:${userData.user.id}`,
+    RATE_LIMITS.SPENSA_CHAT,
+  ).catch(() => true);
+  if (!rateLimitAllowed) {
+    return Response.json({ error: "Too many requests. Try again shortly." }, { status: 429 });
+  }
+
   const ctx = {
     userId: userData.user.id,
     email: userData.user.email ?? "",
     supabase: userClient,
-    serviceRoleSupabase: createServiceRoleSupabaseClient(),
+    serviceRoleSupabase,
   };
 
   let rawBody: unknown;
@@ -76,7 +88,9 @@ export async function POST(request: Request): Promise<Response> {
           if (request.signal.aborted) break;
         }
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Something went wrong.";
+        const message = err instanceof Error && (err.message === "Not authenticated." || err.message === "AI provider not configured." || err.message === "Privacy mode active.")
+          ? err.message
+          : "Something went wrong. Please try again.";
         controller.enqueue(
           encoder.encode(`data: ${JSON.stringify({ type: "error", message })}\n\n`),
         );

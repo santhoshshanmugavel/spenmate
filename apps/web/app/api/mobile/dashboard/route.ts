@@ -4,10 +4,27 @@ import {
   getCashFlowTrend,
   getCashFlowByCategory,
   listCategories,
+  checkRateLimit,
+  RATE_LIMITS,
 } from "@spencare/domain-application";
 import { lastDayOfMonth } from "@spencare/domain-core";
 import { getProfile } from "@spencare/domain-infra";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
+
+/** Recursively zero out all monetary fields in `obj` when privacy mode is active. */
+function maskPrivacyAmounts<T>(obj: T): T {
+  if (typeof obj !== "object" || obj === null) return obj;
+  if (Array.isArray(obj)) return obj.map(maskPrivacyAmounts) as unknown as T;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+    if (k === "minorUnits" || k.endsWith("_minor") || k.endsWith("Minor")) {
+      out[k] = 0;
+    } else {
+      out[k] = maskPrivacyAmounts(v);
+    }
+  }
+  return out as T;
+}
 
 function currentMonthStart(): string {
   const d = new Date();
@@ -51,6 +68,9 @@ export async function GET(request: Request): Promise<Response> {
 
   const serviceClient = createServiceRoleSupabaseClient();
 
+  if (!await checkRateLimit(serviceClient, `mobile_data:${userId}`, RATE_LIMITS.MOBILE_DATA).catch(() => true))
+    return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
+
   const ctx = { userId, email, supabase: userClient, serviceRoleSupabase: serviceClient };
 
   try {
@@ -67,46 +87,51 @@ export async function GET(request: Request): Promise<Response> {
 
     const currency = profile?.preferred_currency ?? "INR";
     const categoryNameMap = new Map(categories.map((c) => [c.id, c.name]));
+    const privacyMode = profile?.privacy_mode_enabled ?? false;
 
     return Response.json({
-      safeToSpend: summary.safeToSpend,
+      safeToSpend: privacyMode ? maskPrivacyAmounts(summary.safeToSpend) : summary.safeToSpend,
       accounts: summary.accounts.map((a) => ({
         id: a.id,
         name: a.name,
         type: a.type,
         currency: a.currency,
-        balance_minor: a.balance_minor,
-        market_value_minor: a.market_value_minor ?? null,
+        balance_minor: privacyMode ? 0 : a.balance_minor,
+        market_value_minor: privacyMode ? 0 : (a.market_value_minor ?? null),
         credit_limit_minor: a.credit_limit_minor ?? null,
-        credit_used_minor: a.credit_used_minor ?? null,
+        credit_used_minor: privacyMode ? 0 : (a.credit_used_minor ?? null),
         is_archived: a.is_archived,
       })),
-      goals: summary.goals,
+      goals: privacyMode
+        ? summary.goals.map((g) => ({ ...g, savedAmountMinor: 0, targetAmountMinor: 0 }))
+        : summary.goals,
       upcomingBills: summary.upcomingBills.map((b) => ({
         id: b.id,
         expected_date: b.expected_date,
-        expected_amount_minor: b.expected_amount_minor,
+        expected_amount_minor: privacyMode ? 0 : b.expected_amount_minor,
         status: b.status,
         definition: {
           name: b.bill_definitions?.merchant_pattern || "Unknown bill",
           currency,
         },
       })),
-      cashFlow: summary.cashFlow,
-      netWorth: summary.netWorth,
+      cashFlow: privacyMode
+        ? { incomeMinor: 0, expenseMinor: 0, netMinor: 0 }
+        : summary.cashFlow,
+      netWorth: privacyMode ? maskPrivacyAmounts(summary.netWorth) : summary.netWorth,
       cashFlowTrend: cashFlowTrend.map((p) => ({
         periodStart: p.periodStart,
-        incomeMinor: p.totals.incomeMinor,
-        expenseMinor: p.totals.expenseMinor,
-        netMinor: p.totals.netMinor,
+        incomeMinor: privacyMode ? 0 : p.totals.incomeMinor,
+        expenseMinor: privacyMode ? 0 : p.totals.expenseMinor,
+        netMinor: privacyMode ? 0 : p.totals.netMinor,
       })),
       topCategories: topCategories.slice(0, 5).map((c) => ({
         categoryId: c.categoryId,
         categoryName: c.categoryId ? (categoryNameMap.get(c.categoryId) ?? "Uncategorized") : "Uncategorized",
-        amountMinor: c.amountMinor,
-        percent: c.percent,
+        amountMinor: privacyMode ? 0 : c.amountMinor,
+        percent: privacyMode ? 0 : c.percent,
       })),
-      privacyMode: profile?.privacy_mode_enabled ?? false,
+      privacyMode,
       preferredCurrency: currency,
     });
   } catch {

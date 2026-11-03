@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { z } from "zod";
-import { deleteFuelEntry, updateFuelEntry } from "@spencare/domain-application";
+import { deleteFuelEntry, updateFuelEntry, checkRateLimit, RATE_LIMITS } from "@spencare/domain-application";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 
 const patchBodySchema = z.object({
@@ -32,7 +32,10 @@ async function resolveUser(request: Request) {
     global: { headers: { Authorization: `Bearer ${accessToken}` } },
     auth: { autoRefreshToken: false, persistSession: false },
   });
-  return { userId: data.user.id, email: data.user.email ?? "", supabase: userClient, serviceRoleSupabase: createServiceRoleSupabaseClient() };
+  const svc = createServiceRoleSupabaseClient();
+  if (!await checkRateLimit(svc, `mobile_data:${data.user.id}`, RATE_LIMITS.MOBILE_DATA).catch(() => true))
+    return "rate_limited" as const;
+  return { userId: data.user.id, email: data.user.email ?? "", supabase: userClient, serviceRoleSupabase: svc };
 }
 
 /** PATCH /api/mobile/vehicles/[id]/fuel-entries/[entryId] */
@@ -41,6 +44,7 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string; entryId: string }> },
 ): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
   const { id, entryId } = await params;
   let body: unknown;
@@ -79,6 +83,7 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string; entryId: string }> },
 ): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
   const { entryId } = await params;
   const result = await deleteFuelEntry.execute(ctx, { entryId });

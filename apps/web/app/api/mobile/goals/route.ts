@@ -5,6 +5,8 @@ import {
   createGoal,
   updateGoal,
   archiveGoal,
+  checkRateLimit,
+  RATE_LIMITS,
 } from "@spencare/domain-application";
 import { createGoalSchema, updateGoalSchema } from "@spencare/validation";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
@@ -40,11 +42,14 @@ async function resolveUser(request: Request) {
     },
   );
 
+  const svc = createServiceRoleSupabaseClient();
+  if (!await checkRateLimit(svc, `mobile_data:${data.user.id}`, RATE_LIMITS.MOBILE_DATA).catch(() => true))
+    return "rate_limited" as const;
   return {
     userId: data.user.id,
     email: data.user.email ?? "",
     supabase: userClient,
-    serviceRoleSupabase: createServiceRoleSupabaseClient(),
+    serviceRoleSupabase: svc,
   };
 }
 
@@ -78,13 +83,18 @@ function serializeGoal(g: {
 
 export async function GET(request: Request): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   const url = new URL(request.url);
   const statusParam = url.searchParams.get("status");
 
   try {
-    const allRows = await listGoals(ctx, { includeArchived: true });
+    const [allRows, profileRow] = await Promise.all([
+      listGoals(ctx, { includeArchived: true }),
+      ctx.supabase.from("profiles").select("privacy_mode").eq("id", ctx.userId).maybeSingle(),
+    ]);
+    const privacyMode = profileRow?.data?.privacy_mode === true;
 
     type GoalStatus = "active" | "completed" | "archived";
     let rows: typeof allRows;
@@ -94,7 +104,10 @@ export async function GET(request: Request): Promise<Response> {
     else if (statusParam === "all") rows = allRows;
     else rows = allRows.filter((g) => g.status === ("active" as GoalStatus) || g.status === ("completed" as GoalStatus));
 
-    return Response.json({ goals: rows.map(serializeGoal) });
+    const serialized = rows.map(serializeGoal).map((g) =>
+      privacyMode ? { ...g, target_amount_minor: 0, saved_amount_minor: 0 } : g
+    );
+    return Response.json({ goals: serialized });
   } catch {
     return Response.json({ error: "Failed to load goals." }, { status: 500 });
   }
@@ -112,6 +125,7 @@ const createBodySchema = z.object({
 
 export async function POST(request: Request): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   let body: unknown;
@@ -161,6 +175,7 @@ const updateBodySchema = z.object({
 
 export async function PATCH(request: Request): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   let body: unknown;
@@ -204,6 +219,7 @@ const archiveBodySchema = z.object({ goal_id: z.string().uuid() });
 
 export async function DELETE(request: Request): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
   let body: unknown;

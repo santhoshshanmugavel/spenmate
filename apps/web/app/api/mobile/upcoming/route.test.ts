@@ -4,13 +4,15 @@ import { GET } from "./route";
 vi.mock("@supabase/supabase-js", () => ({ createClient: vi.fn() }));
 vi.mock("@spencare/domain-application", () => ({
   listCommitments: vi.fn(),
+  checkRateLimit: vi.fn().mockResolvedValue(true),
+  RATE_LIMITS: { MOBILE_DATA: { maxAttempts: 300, windowSeconds: 60 } },
 }));
 vi.mock("@/lib/supabase/service", () => ({
   createServiceRoleSupabaseClient: vi.fn(() => ({})),
 }));
 
 const { createClient } = await import("@supabase/supabase-js");
-const { listCommitments } = await import("@spencare/domain-application");
+const { listCommitments, checkRateLimit } = await import("@spencare/domain-application");
 
 function makeRequest(token?: string): Request {
   const headers: Record<string, string> = {};
@@ -26,11 +28,17 @@ function makeAnonClient() {
         error: null,
       }),
     },
+    from: vi.fn(() => ({
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      maybeSingle: vi.fn().mockResolvedValue({ data: { privacy_mode: false }, error: null }),
+    })),
   };
 }
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(checkRateLimit).mockResolvedValue(true as never);
   vi.mocked(createClient).mockReturnValue(makeAnonClient() as never);
   vi.mocked(listCommitments).mockResolvedValue([]);
   process.env.NEXT_PUBLIC_SUPABASE_URL = "https://test.supabase.co";
