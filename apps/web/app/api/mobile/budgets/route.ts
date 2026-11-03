@@ -71,13 +71,19 @@ export async function GET(request: Request): Promise<Response> {
   }
 
   try {
-    const [budgets, categories] = await Promise.all([
+    const [budgets, categories, profileRow] = await Promise.all([
       listBudgetsWithUsage(ctx, periodStart),
       listCategories(ctx),
+      ctx.supabase.from("profiles").select("privacy_mode").eq("id", ctx.userId).maybeSingle(),
     ]);
+    const privacyMode = profileRow.data?.privacy_mode === true;
     const categoryMap = new Map(categories.map((c) => [c.id, c.name]));
     const enriched = budgets.map((b) => ({
       ...b,
+      limitMinor: privacyMode ? 0 : b.limitMinor,
+      spentMinor: privacyMode ? 0 : b.spentMinor,
+      remainingMinor: privacyMode ? 0 : b.remainingMinor,
+      actualSpendMinor: privacyMode ? 0 : (b.actualSpendMinor ?? 0),
       categoryName: categoryMap.get(b.categoryId) ?? b.categoryId,
     }));
     return Response.json({ budgets: enriched });

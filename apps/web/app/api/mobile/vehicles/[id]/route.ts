@@ -3,6 +3,8 @@ import {
   getVehicleDashboard,
   updateVehicle,
   deleteVehicle,
+  checkRateLimit,
+  RATE_LIMITS,
 } from "@spencare/domain-application";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 import { z } from "zod";
@@ -30,11 +32,14 @@ async function resolveUser(request: Request) {
       auth: { autoRefreshToken: false, persistSession: false },
     },
   );
+  const svc = createServiceRoleSupabaseClient();
+  if (!await checkRateLimit(svc, `mobile_data:${data.user.id}`, RATE_LIMITS.MOBILE_DATA).catch(() => true))
+    return "rate_limited" as const;
   return {
     userId: data.user.id,
     email: data.user.email ?? "",
     supabase: userClient,
-    serviceRoleSupabase: createServiceRoleSupabaseClient(),
+    serviceRoleSupabase: svc,
   };
 }
 
@@ -44,6 +49,7 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> },
 ): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
   const { id } = await params;
   try {
@@ -73,6 +79,7 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> },
 ): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
   const { id } = await params;
   let body: unknown;
@@ -108,6 +115,7 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> },
 ): Promise<Response> {
   const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
   const { id } = await params;
   const result = await deleteVehicle.execute(ctx, { vehicleId: id });

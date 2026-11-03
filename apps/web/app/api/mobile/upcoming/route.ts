@@ -52,14 +52,18 @@ export async function GET(request: Request): Promise<Response> {
   };
 
   try {
-    const commitmentRows = await listCommitments(ctx);
+    const [commitmentRows, profileRow] = await Promise.all([
+      listCommitments(ctx),
+      user.userClient.from("profiles").select("privacy_mode").eq("id", user.userId).maybeSingle(),
+    ]);
+    const privacyMode = profileRow.data?.privacy_mode === true;
 
     const commitments = commitmentRows
       .filter((c) => !c.deleted_at)
       .map((c) => ({
         id: c.id,
         name: c.name,
-        amount_minor: c.amount_minor,
+        amount_minor: privacyMode ? 0 : c.amount_minor,
         currency: c.currency,
         payment_frequency: c.payment_frequency,
         next_payment_date: c.next_payment_date,

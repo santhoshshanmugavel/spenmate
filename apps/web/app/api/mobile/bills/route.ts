@@ -79,14 +79,17 @@ export async function GET(request: Request): Promise<Response> {
       status: statusFilter,
     });
 
+    const { data: profileRow } = await ctx.supabase.from("profiles").select("privacy_mode").eq("id", ctx.userId).maybeSingle();
+    const privacyMode = profileRow?.privacy_mode === true;
+
     const bills = predictions.map((p) => ({
       id: p.id,
       definition_id: p.bill_definition_id,
       expected_date: p.expected_date,
-      expected_amount_minor: p.expected_amount_minor,
+      expected_amount_minor: privacyMode ? 0 : p.expected_amount_minor,
       status: p.status,
       paid_at: p.matched_at ?? null,
-      actual_amount_minor: p.matched_transaction?.amount_minor ?? null,
+      actual_amount_minor: privacyMode ? null : (p.matched_transaction?.amount_minor ?? null),
       name: p.bill_definitions?.merchant_pattern ?? "Unknown",
       recurrence_interval: p.bill_definitions?.recurrence_interval ?? "monthly",
       currency: "INR",
