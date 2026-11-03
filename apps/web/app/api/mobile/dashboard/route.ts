@@ -11,6 +11,21 @@ import { lastDayOfMonth } from "@spencare/domain-core";
 import { getProfile } from "@spencare/domain-infra";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 
+/** Recursively zero out all monetary fields in `obj` when privacy mode is active. */
+function maskPrivacyAmounts<T>(obj: T): T {
+  if (typeof obj !== "object" || obj === null) return obj;
+  if (Array.isArray(obj)) return obj.map(maskPrivacyAmounts) as unknown as T;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+    if (k === "minorUnits" || k.endsWith("_minor") || k.endsWith("Minor")) {
+      out[k] = 0;
+    } else {
+      out[k] = maskPrivacyAmounts(v);
+    }
+  }
+  return out as T;
+}
+
 function currentMonthStart(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
@@ -75,7 +90,7 @@ export async function GET(request: Request): Promise<Response> {
     const privacyMode = profile?.privacy_mode_enabled ?? false;
 
     return Response.json({
-      safeToSpend: privacyMode ? { ...summary.safeToSpend, amountMinor: 0 } : summary.safeToSpend,
+      safeToSpend: privacyMode ? maskPrivacyAmounts(summary.safeToSpend) : summary.safeToSpend,
       accounts: summary.accounts.map((a) => ({
         id: a.id,
         name: a.name,
@@ -103,7 +118,7 @@ export async function GET(request: Request): Promise<Response> {
       cashFlow: privacyMode
         ? { incomeMinor: 0, expenseMinor: 0, netMinor: 0 }
         : summary.cashFlow,
-      netWorth: privacyMode ? { assetsMinor: 0, liabilitiesMinor: 0, netMinor: 0 } : summary.netWorth,
+      netWorth: privacyMode ? maskPrivacyAmounts(summary.netWorth) : summary.netWorth,
       cashFlowTrend: cashFlowTrend.map((p) => ({
         periodStart: p.periodStart,
         incomeMinor: privacyMode ? 0 : p.totals.incomeMinor,
