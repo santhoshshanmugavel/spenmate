@@ -1,14 +1,19 @@
 package com.spencare.capture.ui
 
+import android.Manifest
 import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.TextUtils
 import android.view.View
 import android.view.WindowManager
 import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
 import com.spencare.capture.R
@@ -35,6 +40,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var grantButton: MaterialButton
     private lateinit var signInButton: MaterialButton
 
+    private val requestNotifPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* result shown via onResume refresh */ }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Prevent screen capture / recording of this activity. The sign-in
@@ -42,6 +50,15 @@ class MainActivity : AppCompatActivity() {
         // both are sensitive. Applies to all screens in this PoC app.
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContentView(R.layout.activity_main)
+
+        // Request POST_NOTIFICATIONS on Android 13+ (API 33+). The system dialog
+        // is shown once; if previously denied the user is taken to Settings instead.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
 
         authManager = AuthManager(this)
         statusText = findViewById(R.id.tv_status)

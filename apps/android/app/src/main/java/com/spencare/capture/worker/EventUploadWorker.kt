@@ -141,13 +141,14 @@ class EventUploadWorker(
      * Posts a local Android notification directing the user to review the new capture
      * candidate in the Spencare mobile app.
      *
-     * Deep-links to spencare://capture-inbox (Expo scheme declared in apps/mobile/app.json).
+     * Deep-links to spencare:///capture-inbox (triple-slash = empty host, path-based routing
+     * required by Expo Router; spencare://capture-inbox treats "capture-inbox" as the host).
      * Wrapped in try/catch: a missed notification must never fail the upload worker.
      * Not unit-testable without Robolectric — verify on a physical device (CC-9).
      */
     private fun postCaptureReviewNotification(context: Context, eventId: String?) {
         try {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("spencare://capture-inbox"))
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("spencare:///capture-inbox"))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             val notifId = NOTIF_ID_BASE + (eventId?.hashCode() ?: 0)
             val pending = PendingIntent.getActivity(
