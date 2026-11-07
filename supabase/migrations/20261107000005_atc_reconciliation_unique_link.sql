@@ -12,6 +12,8 @@
 -- Apply via: supabase db push  OR  Supabase MCP apply_migration tool.
 -- Rollback: DROP INDEX IF EXISTS capture_candidates_unique_transaction_link;
 
-CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS capture_candidates_unique_transaction_link
+-- shortcut: no CONCURRENTLY — avoids transaction conflict in supabase db push;
+-- acceptable for the current table size; re-add CONCURRENTLY if the table grows large.
+CREATE UNIQUE INDEX IF NOT EXISTS capture_candidates_unique_transaction_link
   ON capture_candidates (created_transaction_id)
   WHERE created_transaction_id IS NOT NULL;
