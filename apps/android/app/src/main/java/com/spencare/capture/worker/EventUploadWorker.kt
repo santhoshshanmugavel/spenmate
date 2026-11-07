@@ -159,6 +159,7 @@ class EventUploadWorker(
                 .setContentTitle("Transaction captured")
                 .setContentText("Tap to review in Spencare")
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setContentIntent(pending)
                 .setAutoCancel(true)
                 .build()
