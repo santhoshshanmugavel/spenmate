@@ -1,6 +1,6 @@
-import { getProfile, listAccounts, listGoals, listCardPaymentSources, listCategories, listUpcoming, getCreditCardBillingStatus, listCreditLimitGroupSummaries, batchListCardStatements, type AuthContext, getProfileForDisplay, type CreditLimitGroupSummary, type CreditCardObligation,
+import { getProfile, listAccounts, listGoals, listCardPaymentSources, listCategories, listUpcoming, getCreditCardBillingStatus, batchListCardStatements, type AuthContext, getProfileForDisplay, type CreditCardObligation,
 } from "@spencare/domain-application";
-import { generateStatementAction, getStatementTransactionsAction } from "./actions";
+import { getStatementTransactionsAction } from "./actions";
 import type {
   AccountReserveBreakdown,
   CommitmentReserveItem,
@@ -53,19 +53,12 @@ export default async function AccountsSettingsPage() {
     }),
   );
 
-  const [limitGroupSummaries, billingStatusEntries, statementsByCardId] = await Promise.all([
-    listCreditLimitGroupSummaries(ctx, accounts),
+  const [billingStatusEntries, statementsByCardId] = await Promise.all([
     billingStatusPromise,
     // Single batch query replaces N individual queries (one per credit card).
     batchListCardStatements(ctx, creditCardAccountIds),
   ]);
 
-  const limitGroupByCardId: Record<string, CreditLimitGroupSummary> = {};
-  for (const g of limitGroupSummaries) {
-    for (const card of g.cards) {
-      limitGroupByCardId[card.id] = g;
-    }
-  }
   const categoryNameById = new Map(categories.map((c) => [c.id, c.name]));
 
   // Per bank/cash account: how much is reserved for card payments and goals.
@@ -225,11 +218,8 @@ export default async function AccountsSettingsPage() {
           paymentAccountNameByCardId={paymentAccountNameByCardId}
           paymentSources={paymentSources}
           billingStatusByCardId={billingStatusByCardId}
-          limitGroupByCardId={limitGroupByCardId}
-          limitGroupSummaries={limitGroupSummaries}
           reserveBreakdownByAccount={reserveBreakdownByAccountRecord}
           statementHistoryByCardId={statementHistoryByCardId}
-          onGenerateStatement={generateStatementAction}
           onLoadStatementLines={getStatementTransactionsAction}
         />
       </SettingsShell>

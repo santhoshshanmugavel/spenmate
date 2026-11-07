@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Landmark, Wallet, CreditCard, TrendingUp } from "lucide-react";
-import type { AccountRow, CreditCardPaymentSourceRow, CreditLimitGroupSummary, CreditCardObligation, StatementTransaction } from "@spencare/domain-application";
+import type { AccountRow, CreditCardPaymentSourceRow, CreditCardObligation, StatementTransaction } from "@spencare/domain-application";
 import type { CardReserveDetail } from "@spencare/domain-infra";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -17,7 +17,6 @@ import {
   type AccountReserveBreakdown,
   type CreditCardBillingStatusView,
 } from "./account-details-sheet";
-import { CreditLimitGroupManager } from "./credit-limit-group-manager";
 
 /**
  * Grid-of-cards layout per SP-234 ("Settings > Accounts (Main Grid)"),
@@ -56,11 +55,8 @@ export function AccountList({
   paymentAccountNameByCardId = {},
   paymentSources = [],
   billingStatusByCardId = {},
-  limitGroupByCardId = {},
-  limitGroupSummaries = [],
   reserveBreakdownByAccount = {},
   statementHistoryByCardId,
-  onGenerateStatement,
   onLoadStatementLines,
 }: {
   initialAccounts: AccountRow[];
@@ -77,15 +73,10 @@ export function AccountList({
   /** Per credit card: canonical billing status (statement balance, payment status), keyed by account id. */
   billingStatusByCardId?: Record<string, CreditCardBillingStatusView>;
   /** Per credit card: shared credit limit group summary, keyed by account id. */
-  limitGroupByCardId?: Record<string, CreditLimitGroupSummary>;
-  /** Full list of shared credit limit group summaries (for the group manager section). */
-  limitGroupSummaries?: CreditLimitGroupSummary[];
   /** Per bank/cash account: itemized breakdown behind the goals / commitments aggregates. Totals match the aggregate exactly (derived from the same source lists). */
   reserveBreakdownByAccount?: Record<string, AccountReserveBreakdown>;
   /** Past obligation rows per credit card, newest first. Loaded server-side. */
   statementHistoryByCardId?: Record<string, CreditCardObligation[]>;
-  /** Called when the user clicks "Generate statement" for a card. */
-  onGenerateStatement?: (accountId: string) => Promise<unknown>;
   /** Lazily loads line items for a statement when the user expands it. */
   onLoadStatementLines?: (obligationId: string) => Promise<StatementTransaction[]>;
 }) {
@@ -161,14 +152,6 @@ export function AccountList({
         </div>
       ))}
 
-      {/* Shared credit limit groups — only shown when credit cards exist */}
-      {accounts.some((a) => a.type === "credit_card") ? (
-        <CreditLimitGroupManager
-          groups={limitGroupSummaries}
-          creditCards={accounts.filter((a) => a.type === "credit_card" && !a.is_archived)}
-          masked={masked}
-        />
-      ) : null}
 
       <AddAccountSheet
         open={addOpen}
@@ -223,12 +206,10 @@ export function AccountList({
         cardReserveMinor={viewingDetails ? (cardReservePerAccount[viewingDetails.id] ?? 0) : 0}
         cardReserveDetails={viewingDetails ? cardReserveDetails.filter((d) => d.paymentAccountId === viewingDetails.id) : []}
         billingStatus={viewingDetails ? (billingStatusByCardId[viewingDetails.id] ?? null) : null}
-        limitGroupSummary={viewingDetails ? (limitGroupByCardId[viewingDetails.id] ?? null) : null}
         allAccounts={accounts}
         onBillPaid={() => { setViewingDetails(null); handleMutated(); }}
         reserveBreakdown={viewingDetails ? reserveBreakdownByAccount[viewingDetails.id] : undefined}
         statementHistory={viewingDetails ? (statementHistoryByCardId?.[viewingDetails.id] ?? []) : undefined}
-        onGenerateStatement={viewingDetails?.type === "credit_card" && onGenerateStatement ? () => onGenerateStatement(viewingDetails.id).then(() => handleMutated()) : undefined}
         onLoadStatementLines={onLoadStatementLines}
       />
     </div>

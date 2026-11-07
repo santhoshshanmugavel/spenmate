@@ -18,12 +18,7 @@ import {
   importEpfoPassbook,
   confirmEpfoPassbookImport,
   getEpfoAccountOverview,
-  createLimitGroup,
-  updateLimitGroup,
-  deleteLimitGroup,
-  setAccountLimitGroup,
   listCardStatements,
-  generateStatementForAccount,
   getStatementTransactions,
   getAccount,
   type AuthContext,
@@ -101,54 +96,6 @@ export async function removeCardPaymentAccountAction(creditCardAccountId: string
   const result = await removeCardPaymentSource.execute(ctx, { creditCardAccountId });
   if (result.ok) revalidatePath("/settings/accounts");
   return result;
-}
-
-// ============================================================
-// Credit limit groups
-// ============================================================
-
-export async function createLimitGroupAction(name: string, limitMinor: number) {
-  const ctx = await requireAuthContext();
-  try {
-    await createLimitGroup(ctx, { name, limitMinor });
-    revalidatePath("/settings/accounts");
-    return { ok: true as const };
-  } catch (e) {
-    return { ok: false as const, error: { message: e instanceof Error ? e.message : "Failed to create group." } };
-  }
-}
-
-export async function updateLimitGroupAction(groupId: string, input: { name?: string; limitMinor?: number }) {
-  const ctx = await requireAuthContext();
-  try {
-    await updateLimitGroup(ctx, groupId, input);
-    revalidatePath("/settings/accounts");
-    return { ok: true as const };
-  } catch (e) {
-    return { ok: false as const, error: { message: e instanceof Error ? e.message : "Failed to update group." } };
-  }
-}
-
-export async function deleteLimitGroupAction(groupId: string) {
-  const ctx = await requireAuthContext();
-  try {
-    await deleteLimitGroup(ctx, groupId);
-    revalidatePath("/settings/accounts");
-    return { ok: true as const };
-  } catch (e) {
-    return { ok: false as const, error: { message: e instanceof Error ? e.message : "Failed to delete group." } };
-  }
-}
-
-export async function setAccountLimitGroupAction(accountId: string, groupId: string | null) {
-  const ctx = await requireAuthContext();
-  try {
-    await setAccountLimitGroup(ctx, accountId, groupId);
-    revalidatePath("/settings/accounts");
-    return { ok: true as const };
-  } catch (e) {
-    return { ok: false as const, error: { message: e instanceof Error ? e.message : "Failed to update card assignment." } };
-  }
 }
 
 // ============================================================
@@ -279,16 +226,6 @@ export async function confirmEpfoPassbookImportAction(input: ConfirmEpfoPassbook
 export async function listCardStatementsAction(accountId: string) {
   const ctx = await requireAuthContext();
   return listCardStatements(ctx, accountId);
-}
-
-export async function generateStatementAction(accountId: string) {
-  const ctx = await requireAuthContext();
-  const account = await getAccount(ctx, accountId);
-  if (!account || account.type !== "credit_card") return { ok: false as const, error: "Account not found or not a credit card." };
-  const todayIso = new Date().toISOString().slice(0, 10);
-  const obligation = await generateStatementForAccount(ctx, account, todayIso);
-  revalidatePath("/settings/accounts");
-  return obligation ? { ok: true as const, obligation } : { ok: false as const, error: "No billing day configured for this card." };
 }
 
 export async function getStatementTransactionsAction(obligationId: string): Promise<StatementTransaction[]> {

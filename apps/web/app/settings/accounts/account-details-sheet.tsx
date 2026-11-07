@@ -8,7 +8,7 @@ import {
   Money as DomainMoney,
   type CreditCardPaymentStatus,
 } from "@spencare/domain-core";
-import type { AccountRow, CreditLimitGroupSummary } from "@spencare/domain-application";
+import type { AccountRow } from "@spencare/domain-application";
 import type { CardReserveDetail } from "@spencare/domain-infra";
 import {
   Sheet,
@@ -19,7 +19,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Money } from "@/components/spencare/money";
 import { Separator } from "@/components/ui/separator";
-import { Landmark, Banknote, CreditCard, CircleCheck, ChevronDown, ChevronRight, Briefcase, History, RefreshCw } from "lucide-react";
+import { Landmark, Banknote, CreditCard, CircleCheck, ChevronDown, ChevronRight, Briefcase, History } from "lucide-react";
 import type { CreditCardObligation, StatementTransaction } from "@spencare/domain-application";
 import { EpfoAccountDetailsBody } from "./epfo-account-details-body";
 import { CreditCardPaymentDialog } from "@/app/cash-flow/upcoming/credit-card-actions";
@@ -137,15 +137,9 @@ interface AccountDetailsSheetProps {
    *  same props object -- see page.tsx for the derivation. Omit when the
    *  caller only wants aggregate rows (older call sites). */
   reserveBreakdown?: AccountReserveBreakdown;
-  /** Shared credit limit group this card belongs to (if any). When present,
-   *  a "Shared credit limit" section is shown with group-level usage. */
-  limitGroupSummary?: CreditLimitGroupSummary | null;
   /** Past obligation rows for this card, newest first. When supplied, a
    *  statement history section is shown. Only passed for credit card accounts. */
   statementHistory?: CreditCardObligation[];
-  /** Called when the user clicks "Generate statement" -- the action itself
-   *  runs server-side; the host page should call server revalidation after. */
-  onGenerateStatement?: () => Promise<unknown>;
   /** Lazily loads the line items for a statement when the user expands it. */
   onLoadStatementLines?: (obligationId: string) => Promise<StatementTransaction[]>;
 }
@@ -163,13 +157,10 @@ export function AccountDetailsSheet({
   allAccounts = [],
   onBillPaid,
   reserveBreakdown,
-  limitGroupSummary = null,
   statementHistory,
-  onGenerateStatement,
   onLoadStatementLines,
 }: AccountDetailsSheetProps) {
   const [payBillOpen, setPayBillOpen] = useState(false);
-  const [generatingStatement, setGeneratingStatement] = useState(false);
   // Section expansion state. Each key corresponds to one reserve
   // category; the row stays collapsed until the user clicks the chevron.
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -352,33 +343,6 @@ export function AccountDetailsSheet({
                 </Row>
               </div>
 
-              {limitGroupSummary && (
-                <>
-                  <SectionHeading>Shared Credit Limit</SectionHeading>
-                  <div className="divide-y divide-border rounded-xl border bg-card px-4">
-                    <Row label="Group">
-                      <span className="text-muted-foreground">{limitGroupSummary.name}</span>
-                    </Row>
-                    <Row label="Group limit">
-                      <Money value={money(limitGroupSummary.limit_minor, account.currency)} masked={masked} size="numeric" className="text-muted-foreground" />
-                    </Row>
-                    <Row label="Total used (all cards)" highlighted>
-                      <Money value={money(limitGroupSummary.totalUsedMinor, account.currency)} masked={masked} size="numeric" />
-                    </Row>
-                    <Row label="Available (group)">
-                      <Money value={money(Math.max(0, limitGroupSummary.availableCreditMinor), account.currency)} masked={masked} size="numeric" className="text-success" />
-                    </Row>
-                    {limitGroupSummary.cards.length > 1 && (
-                      <Row label="Cards in group">
-                        <span className="text-muted-foreground text-sm">
-                          {limitGroupSummary.cards.map((c) => c.name).join(", ")}
-                        </span>
-                      </Row>
-                    )}
-                  </div>
-                </>
-              )}
-
               {snapshot && (
                 <>
                   <SectionHeading>Bill</SectionHeading>
@@ -461,24 +425,6 @@ export function AccountDetailsSheet({
                           onBillPaid?.();
                         }}
                       />
-                    </div>
-                  )}
-                  {onGenerateStatement && (
-                    <div className="mt-2">
-                      <Button
-                        type="button"
-                        size="touch"
-                        variant="outline"
-                        className="w-full"
-                        disabled={generatingStatement}
-                        onClick={async () => {
-                          setGeneratingStatement(true);
-                          try { await onGenerateStatement(); } finally { setGeneratingStatement(false); }
-                        }}
-                      >
-                        <RefreshCw className={["size-4 mr-2", generatingStatement ? "animate-spin" : ""].join(" ")} />
-                        {generatingStatement ? "Generating…" : "Generate statement"}
-                      </Button>
                     </div>
                   )}
                 </>
@@ -587,9 +533,6 @@ function StatementHistoryRow({
                 <>
                   <div className="flex items-center gap-1.5 mb-1">
                     <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Transactions</span>
-                    <span className={`text-xs ${stmt.finalizedAt ? "text-success" : "text-muted-foreground"}`}>
-                      {stmt.finalizedAt ? "Finalized" : "Historical estimate"}
-                    </span>
                   </div>
                   {lines.map((line) => (
                     <div key={line.id} className="flex justify-between text-muted-foreground text-xs py-0.5">

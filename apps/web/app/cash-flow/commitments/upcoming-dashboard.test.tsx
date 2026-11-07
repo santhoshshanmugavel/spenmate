@@ -41,7 +41,6 @@ const bankAccount: AccountRow = {
   updated_at: "2026-01-01T00:00:00Z",
   statement_close_day: null,
   payment_due_day: null,
-  limit_group_id: null,
 };
 
 const entertainmentCategory: CategoryRow = {

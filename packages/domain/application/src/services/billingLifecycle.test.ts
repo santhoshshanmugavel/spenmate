@@ -9,7 +9,6 @@
  */
 import { describe, it, expect, vi } from "vitest";
 import { upsertCreditCardObligation, applyPaymentToObligation } from "./creditCardPayment.js";
-import { listCreditLimitGroupSummaries } from "../queries/accounts.js";
 
 // ---------------------------------------------------------------------------
 // Minimal mock builder
@@ -116,40 +115,8 @@ function makeCtx(userId: string, tableStore: Record<string, Row[]>) {
 }
 
 // ---------------------------------------------------------------------------
-// (a) Shared exposure math
+// (a) Shared exposure math — covered by integration tests (computeStatementBalanceForPeriod)
 // ---------------------------------------------------------------------------
-
-describe("shared exposure math (listCreditLimitGroupSummaries)", () => {
-  it("totalUsedMinor = sum of credit_used_minor across grouped cards", async () => {
-    const groupId = "grp-1";
-    const accounts = [
-      // Bank account — should be excluded
-      { id: "bank-1", user_id: "u1", type: "bank", name: "Bank", is_archived: false,
-        balance_minor: 500000, currency: "INR", credit_limit_minor: null, credit_used_minor: null, limit_group_id: null },
-      // Card A: ₹20,000 used
-      { id: "card-a", user_id: "u1", type: "credit_card", name: "Card A", is_archived: false,
-        balance_minor: 0, currency: "INR", credit_limit_minor: 100000, credit_used_minor: 2000000, limit_group_id: groupId },
-      // Card B: ₹15,000 + ₹10,000 = need two separate entries? No — one entry per card
-      { id: "card-b", user_id: "u1", type: "credit_card", name: "Card B", is_archived: false,
-        balance_minor: 0, currency: "INR", credit_limit_minor: 100000, credit_used_minor: 2500000, limit_group_id: groupId },
-    ] as Parameters<typeof listCreditLimitGroupSummaries>[1];
-
-    const tableStore: Record<string, Row[]> = {
-      credit_limit_groups: [
-        { id: groupId, user_id: "u1", name: "Shared Group", limit_minor: 7500000 },
-      ],
-    };
-    const ctx = makeCtx("u1", tableStore) as Parameters<typeof listCreditLimitGroupSummaries>[0];
-
-    const groups = await listCreditLimitGroupSummaries(ctx, accounts);
-    expect(groups).toHaveLength(1);
-    const group = groups[0]!;
-    // ₹20,000 + ₹25,000 = ₹45,000 (in minor units: 2000000 + 2500000 = 4500000)
-    expect(group.totalUsedMinor).toBe(4500000);
-    expect(group.availableCreditMinor).toBe(7500000 - 4500000); // ₹30,000
-    expect(group.cards).toHaveLength(2);
-  });
-});
 
 // ---------------------------------------------------------------------------
 // (b) Statement closure does NOT change credit_used_minor

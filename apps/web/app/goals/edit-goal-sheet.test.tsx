@@ -48,7 +48,6 @@ const accounts: AccountRow[] = [
     updated_at: "2026-01-01T00:00:00Z",
     statement_close_day: null,
     payment_due_day: null,
-  limit_group_id: null,
   },
   {
     id: "b2f8f6b4-3f0f-4f3a-9c1f-2f6c1c9a1a11",
@@ -65,7 +64,6 @@ const accounts: AccountRow[] = [
     updated_at: "2026-01-01T00:00:00Z",
     statement_close_day: null,
     payment_due_day: null,
-  limit_group_id: null,
   },
 ];
 
