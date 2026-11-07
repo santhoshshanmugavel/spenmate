@@ -248,7 +248,6 @@ describe("matchCreditCardPayment - outcome logic", () => {
       remainingMinor: 0,
       status: "paid",
       dueDate: "2026-10-05",
-      finalizedAt: null,
     };
     const ctx = {
       userId: "user-1",
@@ -281,7 +280,6 @@ describe("matchCreditCardPayment - outcome logic", () => {
       remainingMinor: 500000,
       status: "unpaid",
       dueDate: "2026-10-05",
-      finalizedAt: null,
     };
     const capturedEqCalls: Array<{ field: string; value: unknown }> = [];
     // Recording mock that captures every eq(field, value) call.

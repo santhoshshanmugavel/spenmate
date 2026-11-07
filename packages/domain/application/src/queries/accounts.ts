@@ -1,4 +1,4 @@
-import { getAccount as getAccountRow, listAccounts as listAccountsRow, type AccountRow, listCreditLimitGroups, type CreditLimitGroupRow } from "@spencare/domain-infra";
+import { getAccount as getAccountRow, listAccounts as listAccountsRow, type AccountRow } from "@spencare/domain-infra";
 import { billingConfigFromAccount, getCurrentBillCycle } from "@spencare/domain-core";
 import type { AuthContext } from "../types.js";
 
@@ -171,43 +171,3 @@ export async function getAccountBalance(
   return { type: account.type, currency: account.currency, balanceMinor: account.balance_minor };
 }
 
-export { type CreditLimitGroupRow };
-
-export interface CreditLimitGroupSummary extends CreditLimitGroupRow {
-  /** Sum of credit_used_minor across all active cards in this group. */
-  totalUsedMinor: number;
-  /** Derived: limitMinor - totalUsedMinor (may be negative if issuer adjusts). */
-  availableCreditMinor: number;
-  /** Cards that belong to this group. */
-  cards: AccountRow[];
-}
-
-/**
- * Returns each credit limit group with its aggregate usage across all cards
- * in the group. Each card that belongs to a group should have credit_limit_minor
- * = null (the group limit is authoritative). Cards without a group_id are excluded.
- */
-export async function listCreditLimitGroupSummaries(
-  ctx: AuthContext,
-  accounts: AccountRow[],
-): Promise<CreditLimitGroupSummary[]> {
-  const groups = await listCreditLimitGroups(ctx.supabase, ctx.userId);
-  const cardsByGroupId = new Map<string, AccountRow[]>();
-  for (const a of accounts) {
-    if (a.limit_group_id) {
-      const arr = cardsByGroupId.get(a.limit_group_id) ?? [];
-      arr.push(a);
-      cardsByGroupId.set(a.limit_group_id, arr);
-    }
-  }
-  return groups.map((g) => {
-    const cards = cardsByGroupId.get(g.id) ?? [];
-    const totalUsedMinor = cards.reduce((sum, c) => sum + (c.credit_used_minor ?? 0), 0);
-    return {
-      ...g,
-      totalUsedMinor,
-      availableCreditMinor: g.limit_minor - totalUsedMinor,
-      cards,
-    };
-  });
-}

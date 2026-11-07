@@ -150,6 +150,10 @@ function ReviewModal({
     candidate.amount_minor != null ? (candidate.amount_minor / 100).toFixed(2) : "",
   );
   const [merchant, setMerchant] = useState(candidate.merchant ?? "");
+  // occurred_at: seed from candidate if present, else today (Android parser rarely extracts dates)
+  const [occurredAt, setOccurredAt] = useState(() =>
+    candidate.occurred_at ? candidate.occurred_at.slice(0, 10) : new Date().toISOString().slice(0, 10),
+  );
   const [accountId, setAccountId] = useState(candidate.account_id ?? "");
   const [categoryId, setCategoryId] = useState(candidate.category_id ?? "");
   const [loading, setLoading] = useState(false);
@@ -165,11 +169,20 @@ function ReviewModal({
     if (!minor) { Alert.alert("Enter a valid amount."); return; }
     if (!accountId) { Alert.alert("Select an account."); return; }
     if (!categoryId) { Alert.alert("Select a category."); return; }
+    const parsedDate = new Date(occurredAt);
+    if (isNaN(parsedDate.getTime())) { Alert.alert("Enter a valid date (YYYY-MM-DD)."); return; }
     setLoading(true);
     try {
       await api.editCaptureCandidate(
         candidate.id,
-        { direction, amount_minor: minor, merchant: merchant || null, account_id: accountId, category_id: categoryId },
+        {
+          direction,
+          amount_minor: minor,
+          occurred_at: parsedDate.toISOString(),
+          merchant: merchant || null,
+          account_id: accountId,
+          category_id: categoryId,
+        },
         accessToken,
       );
       await api.acceptCaptureCandidate(candidate.id, accessToken);
@@ -286,6 +299,16 @@ function ReviewModal({
               placeholderTextColor={t.foregroundSubtle}
             />
 
+            <Text style={s.label}>Date (YYYY-MM-DD)</Text>
+            <TextInput
+              style={s.input}
+              value={occurredAt}
+              onChangeText={setOccurredAt}
+              placeholder="2026-01-01"
+              placeholderTextColor={t.foregroundSubtle}
+              keyboardType="numbers-and-punctuation"
+            />
+
             <Text style={s.label}>Account</Text>
             <View style={s.selectRow}>
               {eligibleAccounts.map((a) => (
@@ -353,11 +376,13 @@ export default function CaptureInboxScreen(): React.JSX.Element {
   const [accounts, setAccounts] = useState<AccountJSON[]>([]);
   const [categories, setCategories] = useState<CategoryJSON[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [selected, setSelected] = useState<CaptureCandidateJSON | null>(null);
 
   const load = useCallback(async () => {
     if (!session?.accessToken) return;
     setLoading(true);
+    setLoadError(null);
     try {
       const [cRes, aRes, catRes] = await Promise.all([
         api.listCaptureCandidates(session.accessToken),
@@ -367,8 +392,8 @@ export default function CaptureInboxScreen(): React.JSX.Element {
       setCandidates(cRes.candidates);
       setAccounts(aRes.accounts);
       setCategories(catRes.categories);
-    } catch {
-      // Silently fail — user sees empty state
+    } catch (e) {
+      setLoadError(e instanceof Error ? e.message : "Could not load. Check your connection and try again.");
     } finally {
       setLoading(false);
     }
@@ -405,6 +430,13 @@ export default function CaptureInboxScreen(): React.JSX.Element {
       {loading ? (
         <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
           <ActivityIndicator color={t.primary} />
+        </View>
+      ) : loadError ? (
+        <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: spacing.xl }}>
+          <Text style={{ color: t.destructive, fontSize: typography.size.sm, textAlign: "center" }}>{loadError}</Text>
+          <TouchableOpacity style={{ marginTop: spacing.md }} onPress={() => void load()}>
+            <Text style={{ color: t.primary, fontSize: typography.size.sm }}>Try again</Text>
+          </TouchableOpacity>
         </View>
       ) : candidates.length === 0 ? (
         <EmptyState t={t} />

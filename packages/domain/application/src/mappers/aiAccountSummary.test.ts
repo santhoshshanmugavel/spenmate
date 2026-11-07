@@ -18,7 +18,6 @@ function accountRow(overrides: Partial<AccountRow> = {}): AccountRow {
     updated_at: "",
     statement_close_day: null,
     payment_due_day: null,
-    limit_group_id: null,
     ...overrides,
   };
 }
