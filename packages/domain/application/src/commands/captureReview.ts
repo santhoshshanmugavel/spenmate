@@ -14,6 +14,8 @@ import {
   claimCaptureCandidate,
   getCaptureCandidate,
   listCaptureCandidates,
+  listCaptureCandidatesBatch,
+  CAPTURE_CANDIDATES_BATCH_SIZE,
   updateCaptureCandidate,
   listTransactions,
   type CaptureCandidateRow,
@@ -94,106 +96,110 @@ export interface ReconciliationOutcome {
 export interface ReconciliationResult {
   outcomes: ReconciliationOutcome[];
   /**
-   * True when the accepted-candidate list may be incomplete because it reached
-   * Supabase's 1000-row default page cap. Callers must surface this to the user
-   * rather than treating the reconciliation as fully complete.
+   * @deprecated Bounded-batch pagination now processes all candidates in a
+   * single call. Always false. Kept for interface compatibility.
    */
   truncated: boolean;
 }
-
-// Supabase returns at most this many rows when no explicit .limit() is set.
-const SUPABASE_DEFAULT_PAGE_CAP = 1000;
 
 /**
  * Finds every accepted capture candidate whose `created_transaction_id` is null and
  * attempts to locate the corresponding transaction by matching account, amount, type,
  * and occurred_at within a ±10-minute window around when the candidate was last updated.
  *
- * One-to-one enforcement (within a run): each transaction may be claimed by at most one
- * candidate per run. The first matching candidate is linked; subsequent candidates that
- * match the same transaction receive `transaction_already_linked`. Cross-run atomicity
- * requires a DB unique index on `created_transaction_id` (planned for Sprint 3).
+ * Pagination: fetches in batches of CAPTURE_CANDIDATES_BATCH_SIZE (500). The DB query
+ * filters `created_transaction_id IS NULL` so each page reflects the current linked state;
+ * candidates linked mid-run do not reappear. `truncated` is always false.
  *
- * A failed link write returns `linked_write_failed` and does NOT claim the transaction
- * in the dedup set, so a subsequent candidate or the next run may still link to it.
+ * One-to-one enforcement (within a run): `linkedTransactionIds` Set prevents two candidates
+ * in the same run from claiming the same transaction. Cross-run atomicity is enforced by
+ * a DB partial unique index (`supabase/migrations/20261107000001_atc_reconciliation_unique_link.sql`
+ * — apply when authorized).
  *
- * Returns `truncated: true` when the candidate list hit the Supabase page cap,
- * indicating the reconciliation may be incomplete.
+ * When the DB unique index is live, a 23505 violation on the link write returns
+ * `transaction_already_linked` (another run won the race). A generic write failure returns
+ * `linked_write_failed`; that candidate retries on the next run.
  */
 export async function reconcileAcceptedCandidates(
   ctx: AuthContext,
 ): Promise<ReconciliationResult> {
-  const accepted = await listCaptureCandidates(ctx.supabase, ctx.userId, "accepted");
-  // shortcut: cap at 1000 candidates (Supabase default); upgrade to cursor-based pagination if multi-user mode is added
-  const truncated = accepted.length >= SUPABASE_DEFAULT_PAGE_CAP;
-  const unlinked = accepted.filter((c) => c.created_transaction_id === null);
-  if (unlinked.length === 0) return { outcomes: [], truncated };
-
   const WINDOW_MS = 10 * 60 * 1000;
   const outcomes: ReconciliationOutcome[] = [];
-  // shortcut: in-memory dedup enforces one-to-one within this run; Sprint 3 adds DB unique index
+  // in-memory dedup: one-to-one within this run; DB unique index closes the cross-run gap
   const linkedTransactionIds = new Set<string>();
+  let offset = 0;
 
-  for (const candidate of unlinked) {
-    if (
-      !candidate.account_id ||
-      candidate.amount_minor === null ||
-      !candidate.occurred_at ||
-      !candidate.direction ||
-      candidate.direction === "transfer"
-    ) {
-      outcomes.push({ candidateId: candidate.id, status: "no_transaction_found" });
-      continue;
-    }
+  while (true) {
+    const batch = await listCaptureCandidatesBatch(ctx.supabase, ctx.userId, offset);
+    if (batch.length === 0) break;
 
-    // The transaction was created between claimCaptureCandidate and the failed
-    // link write, so its created_at should be within WINDOW_MS of updated_at.
-    const updatedMs = new Date(candidate.updated_at).getTime();
-    const windowStart = new Date(updatedMs - WINDOW_MS).toISOString();
-    const windowEnd = new Date(updatedMs + WINDOW_MS).toISOString();
+    for (const candidate of batch) {
+      if (
+        !candidate.account_id ||
+        candidate.amount_minor === null ||
+        !candidate.occurred_at ||
+        !candidate.direction ||
+        candidate.direction === "transfer"
+      ) {
+        outcomes.push({ candidateId: candidate.id, status: "no_transaction_found" });
+        continue;
+      }
 
-    const rows = await listTransactions(ctx.supabase, ctx.userId, {
-      accountId: candidate.account_id,
-      occurredFrom: candidate.occurred_at,
-      occurredTo: candidate.occurred_at,
-    });
+      const updatedMs = new Date(candidate.updated_at).getTime();
+      const windowStart = new Date(updatedMs - WINDOW_MS).toISOString();
+      const windowEnd = new Date(updatedMs + WINDOW_MS).toISOString();
 
-    const matches = rows.filter(
-      (t) =>
-        t.amount_minor === candidate.amount_minor &&
-        t.type === candidate.direction &&
-        t.transfer_pair_id === null &&
-        t.created_at >= windowStart &&
-        t.created_at <= windowEnd,
-    );
+      const rows = await listTransactions(ctx.supabase, ctx.userId, {
+        accountId: candidate.account_id,
+        occurredFrom: candidate.occurred_at,
+        occurredTo: candidate.occurred_at,
+      });
 
-    if (matches.length === 0) {
-      outcomes.push({ candidateId: candidate.id, status: "no_transaction_found" });
-    } else if (matches.length > 1) {
-      outcomes.push({ candidateId: candidate.id, status: "ambiguous", matchCount: matches.length });
-    } else {
-      const txId = matches[0]!.id;
-      if (linkedTransactionIds.has(txId)) {
-        outcomes.push({ candidateId: candidate.id, status: "transaction_already_linked", transactionId: txId });
+      const matches = rows.filter(
+        (t) =>
+          t.amount_minor === candidate.amount_minor &&
+          t.type === candidate.direction &&
+          t.transfer_pair_id === null &&
+          t.created_at >= windowStart &&
+          t.created_at <= windowEnd,
+      );
+
+      if (matches.length === 0) {
+        outcomes.push({ candidateId: candidate.id, status: "no_transaction_found" });
+      } else if (matches.length > 1) {
+        outcomes.push({ candidateId: candidate.id, status: "ambiguous", matchCount: matches.length });
       } else {
-        let writeOk = false;
-        try {
-          await updateCaptureCandidate(ctx.supabase, ctx.userId, candidate.id, { createdTransactionId: txId });
-          writeOk = true;
-        } catch {
-          // non-fatal; candidate stays null, next run retries
-        }
-        if (writeOk) {
-          linkedTransactionIds.add(txId);
-          outcomes.push({ candidateId: candidate.id, status: "linked", transactionId: txId });
+        const txId = matches[0]!.id;
+        if (linkedTransactionIds.has(txId)) {
+          outcomes.push({ candidateId: candidate.id, status: "transaction_already_linked", transactionId: txId });
         } else {
-          outcomes.push({ candidateId: candidate.id, status: "linked_write_failed", transactionId: txId });
+          let writeOk = false;
+          let writeConflict = false;
+          try {
+            await updateCaptureCandidate(ctx.supabase, ctx.userId, candidate.id, { createdTransactionId: txId });
+            writeOk = true;
+          } catch (e) {
+            // 23505 = DB unique constraint: another run already claimed this transaction
+            if ((e as { code?: string }).code === "23505") writeConflict = true;
+            // else: non-fatal; candidate stays null, retried on next run
+          }
+          if (writeOk) {
+            linkedTransactionIds.add(txId);
+            outcomes.push({ candidateId: candidate.id, status: "linked", transactionId: txId });
+          } else if (writeConflict) {
+            outcomes.push({ candidateId: candidate.id, status: "transaction_already_linked", transactionId: txId });
+          } else {
+            outcomes.push({ candidateId: candidate.id, status: "linked_write_failed", transactionId: txId });
+          }
         }
       }
     }
+
+    if (batch.length < CAPTURE_CANDIDATES_BATCH_SIZE) break;
+    offset += CAPTURE_CANDIDATES_BATCH_SIZE;
   }
 
-  return { outcomes, truncated };
+  return { outcomes, truncated: false };
 }
 
 export async function acceptCaptureCandidate(

@@ -108,6 +108,32 @@ export async function listCaptureCandidates(
   return (data ?? []) as unknown as CaptureCandidateRow[];
 }
 
+/** Rows per page for reconciliation. Keep small enough to avoid timeouts. */
+export const CAPTURE_CANDIDATES_BATCH_SIZE = 500;
+
+/**
+ * Returns a single page of accepted, unlinked candidates ordered by
+ * created_at ASC (stable for offset pagination). Filtering IS NULL at the
+ * query level keeps page sizes accurate as candidates are linked mid-run.
+ */
+export async function listCaptureCandidatesBatch(
+  client: TypedSupabaseClient,
+  userId: string,
+  offset: number,
+): Promise<CaptureCandidateRow[]> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data, error } = await (client as any)
+    .from("capture_candidates")
+    .select()
+    .eq("user_id", userId)
+    .eq("review_status", "accepted")
+    .is("created_transaction_id", null)
+    .order("created_at", { ascending: true })
+    .range(offset, offset + CAPTURE_CANDIDATES_BATCH_SIZE - 1);
+  if (error) throw error;
+  return (data ?? []) as unknown as CaptureCandidateRow[];
+}
+
 export async function updateCaptureCandidate(
   client: TypedSupabaseClient,
   userId: string,

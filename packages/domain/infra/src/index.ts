@@ -106,6 +106,8 @@ export {
   insertCaptureCandidate,
   getCaptureCandidate,
   listCaptureCandidates,
+  listCaptureCandidatesBatch,
+  CAPTURE_CANDIDATES_BATCH_SIZE,
   updateCaptureCandidate,
   claimCaptureCandidate,
   type CaptureCandidateRow,

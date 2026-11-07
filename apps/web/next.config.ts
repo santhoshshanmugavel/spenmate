@@ -15,6 +15,35 @@ import type { NextConfig } from "next";
  * multipart/form-data's own boundary/header overhead (a few KB, not the
  * ~1-2KB the docs estimate is enough, kept generous on purpose).
  */
+// CSP must be built at module-evaluation time so the values are static strings
+// in the response headers (Next.js headers() runs per-request but header values
+// must be plain strings — no async). Dynamic Supabase origin prevents hardcoding.
+//
+// unsafe-inline in script-src is REQUIRED:
+//   1. Next.js App Router inlines hydration bootstrapping scripts.
+//   2. clarity-loader.tsx uses <Script strategy="afterInteractive"> with an
+//      inline body (the standard Clarity snippet) — this cannot use a nonce
+//      easily without custom document wrapping.
+// unsafe-eval is intentionally excluded — no legitimate code path needs it.
+//
+// Fonts: self-hosted via next/font (Google Sans Flex) — no external CDN needed.
+// Google OAuth: redirect-based, no form submission to external origin.
+const _supabaseOrigin = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
+const _supabaseWs = _supabaseOrigin.replace(/^https:\/\//, "wss://").replace(/^http:\/\//, "ws://");
+const _csp = [
+  "default-src 'self'",
+  `script-src 'self' 'unsafe-inline' https://www.clarity.ms`,
+  "style-src 'self' 'unsafe-inline'",
+  `connect-src 'self' ${_supabaseOrigin} ${_supabaseWs} https://www.clarity.ms`,
+  `img-src 'self' data: blob: ${_supabaseOrigin}`,
+  "font-src 'self'",
+  "object-src 'none'",
+  "frame-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join("; ");
+
 const nextConfig: NextConfig = {
   async headers() {
     return [
@@ -26,6 +55,7 @@ const nextConfig: NextConfig = {
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
           { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+          { key: "Content-Security-Policy", value: _csp },
         ],
       },
     ];

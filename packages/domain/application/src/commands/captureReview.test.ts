@@ -20,6 +20,8 @@ import type { UpdateCaptureCandidateInput } from "@spencare/domain-infra";
 vi.mock("@spencare/domain-infra", () => ({
   getCaptureCandidate: vi.fn(),
   listCaptureCandidates: vi.fn(),
+  listCaptureCandidatesBatch: vi.fn(),
+  CAPTURE_CANDIDATES_BATCH_SIZE: 500,
   updateCaptureCandidate: vi.fn(),
   claimCaptureCandidate: vi.fn(),
   listTransactions: vi.fn(),
@@ -39,6 +41,7 @@ import {
   claimCaptureCandidate,
   updateCaptureCandidate,
   listCaptureCandidates,
+  listCaptureCandidatesBatch,
   listTransactions,
 } from "@spencare/domain-infra";
 import { proposeCommand, confirmCommand } from "./confirmation.js";
@@ -47,6 +50,7 @@ const mockGetCandidate = vi.mocked(getCaptureCandidate);
 const mockClaim = vi.mocked(claimCaptureCandidate);
 const mockUpdate = vi.mocked(updateCaptureCandidate);
 const mockListCandidates = vi.mocked(listCaptureCandidates);
+const mockListCandidatesBatch = vi.mocked(listCaptureCandidatesBatch);
 const mockListTransactions = vi.mocked(listTransactions);
 const mockPropose = vi.mocked(proposeCommand);
 const mockConfirm = vi.mocked(confirmCommand);
@@ -315,7 +319,7 @@ function makeTransactionRow(overrides: Partial<Record<string, unknown>> = {}) {
 
 describe("reconcileAcceptedCandidates", () => {
   it("returns empty outcomes and truncated:false when no unlinked accepted candidates", async () => {
-    mockListCandidates.mockResolvedValue([] as never);
+    mockListCandidatesBatch.mockResolvedValue([] as never);
     const result = await reconcileAcceptedCandidates(makeCtx());
     expect(result.outcomes).toEqual([]);
     expect(result.truncated).toBe(false);
@@ -323,7 +327,7 @@ describe("reconcileAcceptedCandidates", () => {
 
   it("links a matching transaction and writes the id back", async () => {
     const candidate = makeAcceptedUnlinkedCandidate();
-    mockListCandidates.mockResolvedValue([candidate] as never);
+    mockListCandidatesBatch.mockResolvedValue([candidate] as never);
     mockListTransactions.mockResolvedValue([makeTransactionRow()] as never);
     mockUpdate.mockResolvedValue(candidate as never);
 
@@ -338,7 +342,7 @@ describe("reconcileAcceptedCandidates", () => {
 
   it("returns no_transaction_found when no matching transaction exists", async () => {
     const candidate = makeAcceptedUnlinkedCandidate();
-    mockListCandidates.mockResolvedValue([candidate] as never);
+    mockListCandidatesBatch.mockResolvedValue([candidate] as never);
     mockListTransactions.mockResolvedValue([] as never);
 
     const { outcomes } = await reconcileAcceptedCandidates(makeCtx());
@@ -349,7 +353,7 @@ describe("reconcileAcceptedCandidates", () => {
 
   it("returns ambiguous when multiple transactions match", async () => {
     const candidate = makeAcceptedUnlinkedCandidate();
-    mockListCandidates.mockResolvedValue([candidate] as never);
+    mockListCandidatesBatch.mockResolvedValue([candidate] as never);
     mockListTransactions.mockResolvedValue([
       makeTransactionRow(),
       makeTransactionRow({ id: "txn-100" }),
@@ -364,7 +368,7 @@ describe("reconcileAcceptedCandidates", () => {
 
   it("skips candidates without account_id or amount_minor", async () => {
     const candidate = makeAcceptedUnlinkedCandidate({ account_id: null });
-    mockListCandidates.mockResolvedValue([candidate] as never);
+    mockListCandidatesBatch.mockResolvedValue([candidate] as never);
 
     const { outcomes } = await reconcileAcceptedCandidates(makeCtx());
 
@@ -374,7 +378,7 @@ describe("reconcileAcceptedCandidates", () => {
 
   it("filters out transfer-direction candidates", async () => {
     const candidate = makeAcceptedUnlinkedCandidate({ direction: "transfer" });
-    mockListCandidates.mockResolvedValue([candidate] as never);
+    mockListCandidatesBatch.mockResolvedValue([candidate] as never);
 
     const { outcomes } = await reconcileAcceptedCandidates(makeCtx());
 
@@ -384,7 +388,7 @@ describe("reconcileAcceptedCandidates", () => {
 
   it("does not match a transaction outside the ±10-minute window", async () => {
     const candidate = makeAcceptedUnlinkedCandidate({ updated_at: "2026-11-07T10:00:00Z" });
-    mockListCandidates.mockResolvedValue([candidate] as never);
+    mockListCandidatesBatch.mockResolvedValue([candidate] as never);
     // created_at is 15 minutes after updated_at — outside the window
     mockListTransactions.mockResolvedValue([
       makeTransactionRow({ created_at: "2026-11-07T10:15:00Z" }),
@@ -397,7 +401,7 @@ describe("reconcileAcceptedCandidates", () => {
 
   it("reports linked_write_failed when updateCaptureCandidate throws after matching", async () => {
     const candidate = makeAcceptedUnlinkedCandidate();
-    mockListCandidates.mockResolvedValue([candidate] as never);
+    mockListCandidatesBatch.mockResolvedValue([candidate] as never);
     mockListTransactions.mockResolvedValue([makeTransactionRow()] as never);
     mockUpdate.mockRejectedValue(new Error("link write failed") as never);
 
@@ -408,19 +412,39 @@ describe("reconcileAcceptedCandidates", () => {
     expect(outcomes[0]?.transactionId).toBe("txn-99");
   });
 
-  it("sets truncated:true when candidate list hits the 1000-row page cap", async () => {
-    // Simulate Supabase returning exactly 1000 rows (the default cap).
-    // The caller must not treat this reconciliation as fully complete.
-    const candidates = Array.from({ length: 1000 }, (_, i) =>
-      makeAcceptedUnlinkedCandidate({ id: `cand-${i}`, created_transaction_id: `txn-${i}` }),
+  it("reports transaction_already_linked when DB unique constraint fires (23505)", async () => {
+    // DB partial unique index (Sprint 3) prevents cross-run duplicate links.
+    // The 23505 violation must map to transaction_already_linked, not linked_write_failed.
+    const candidate = makeAcceptedUnlinkedCandidate();
+    mockListCandidatesBatch.mockResolvedValue([candidate] as never);
+    mockListTransactions.mockResolvedValue([makeTransactionRow()] as never);
+    const uniqueErr = Object.assign(new Error("unique violation"), { code: "23505" });
+    mockUpdate.mockRejectedValue(uniqueErr as never);
+
+    const { outcomes } = await reconcileAcceptedCandidates(makeCtx());
+
+    expect(outcomes[0]?.status).toBe("transaction_already_linked");
+    expect(outcomes[0]?.transactionId).toBe("txn-99");
+  });
+
+  it("fetches multiple pages when first batch fills (pagination)", async () => {
+    // First batch: exactly 500 (BATCH_SIZE) → loop continues with offset 500.
+    // Second batch: 1 → loop exits. truncated is always false.
+    const batch1 = Array.from({ length: 500 }, (_, i) =>
+      makeAcceptedUnlinkedCandidate({ id: `cand-${i}`, direction: "transfer" }),
     );
-    mockListCandidates.mockResolvedValue(candidates as never);
+    const batch2 = [makeAcceptedUnlinkedCandidate({ id: "cand-last", direction: "transfer" })];
+    mockListCandidatesBatch
+      .mockResolvedValueOnce(batch1 as never)
+      .mockResolvedValue(batch2 as never);
 
     const result = await reconcileAcceptedCandidates(makeCtx());
 
-    expect(result.truncated).toBe(true);
-    // All 1000 are already linked — no listTransactions calls needed
-    expect(result.outcomes).toHaveLength(0);
+    expect(result.truncated).toBe(false);
+    expect(result.outcomes).toHaveLength(501);
+    expect(mockListCandidatesBatch).toHaveBeenCalledTimes(2);
+    expect(mockListCandidatesBatch).toHaveBeenNthCalledWith(1, expect.anything(), "user-1", 0);
+    expect(mockListCandidatesBatch).toHaveBeenNthCalledWith(2, expect.anything(), "user-1", 500);
     expect(mockListTransactions).not.toHaveBeenCalled();
   });
 
@@ -429,7 +453,7 @@ describe("reconcileAcceptedCandidates", () => {
     // One-to-one enforcement: C1 wins the claim, C2 is blocked within this run.
     const c1 = makeAcceptedUnlinkedCandidate({ id: "cand-1" });
     const c2 = makeAcceptedUnlinkedCandidate({ id: "cand-2" });
-    mockListCandidates.mockResolvedValue([c1, c2] as never);
+    mockListCandidatesBatch.mockResolvedValue([c1, c2] as never);
     mockListTransactions.mockResolvedValue([makeTransactionRow({ id: "txn-shared" })] as never);
     mockUpdate.mockResolvedValue(c1 as never);
 
@@ -452,7 +476,7 @@ describe("reconcileAcceptedCandidates", () => {
     // C2 (processed next in the same run) may successfully link to it.
     const c1 = makeAcceptedUnlinkedCandidate({ id: "cand-1" });
     const c2 = makeAcceptedUnlinkedCandidate({ id: "cand-2" });
-    mockListCandidates.mockResolvedValue([c1, c2] as never);
+    mockListCandidatesBatch.mockResolvedValue([c1, c2] as never);
     mockListTransactions.mockResolvedValue([makeTransactionRow({ id: "txn-shared" })] as never);
     mockUpdate
       .mockRejectedValueOnce(new Error("write failed") as never)
