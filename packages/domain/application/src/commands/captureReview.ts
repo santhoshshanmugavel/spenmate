@@ -116,23 +116,36 @@ export async function acceptCaptureCandidate(
   };
   const summary = `Record ${candidate.direction === "income" ? "income" : "an expense"} of ${describeAmountForProvider(candidate.amount_minor, candidate.currency ?? "INR", privacyModeEnabled)}${candidate.merchant ? ` at ${candidate.merchant}` : ""} from notification`;
 
-  const proposal = await proposeCommand(ctx, "web", "createTransaction", payload, {
-    summary,
-    fields: [
-      { label: "Amount", value: describeAmountForProvider(candidate.amount_minor, candidate.currency ?? "INR", privacyModeEnabled) },
-      { label: "Date", value: candidate.occurred_at },
-    ],
-  });
+  // proposeCommand inserts a pending_confirmation row. If it throws (DB outage,
+  // constraint violation), no transaction has been created — safe to roll back.
+  let proposal;
+  try {
+    proposal = await proposeCommand(ctx, "web", "createTransaction", payload, {
+      summary,
+      fields: [
+        { label: "Amount", value: describeAmountForProvider(candidate.amount_minor, candidate.currency ?? "INR", privacyModeEnabled) },
+        { label: "Date", value: candidate.occurred_at },
+      ],
+    });
+  } catch {
+    await updateCaptureCandidate(ctx.supabase, ctx.userId, candidateId, { reviewStatus: "edited" }).catch(() => undefined);
+    return err({ code: "internal_error", message: "Failed to record the transaction. Please try again." });
+  }
+
+  // confirmCommand always returns a Result — it never throws (see confirmation.ts:102).
   const confirmed = await confirmCommand(ctx, proposal.confirmationId, "web");
   if (!confirmed.ok) {
-    // Best-effort rollback: restore to 'edited' so the user can retry.
+    // confirmCommand returned an error (not_found, expired, etc.) — no transaction
+    // was committed, so rolling back to 'edited' is safe and allows a retry.
     await updateCaptureCandidate(ctx.supabase, ctx.userId, candidateId, { reviewStatus: "edited" }).catch(() => undefined);
     return err({ code: confirmed.error.code, message: confirmed.error.message });
   }
 
+  // Transaction committed. Record the link; failure here is non-fatal because
+  // the transaction already exists. The candidate stays 'accepted'.
   const createdTransactionId = confirmed.result.id as string | undefined;
   await updateCaptureCandidate(ctx.supabase, ctx.userId, candidateId, {
     createdTransactionId: createdTransactionId ?? null,
-  });
+  }).catch(() => undefined);
   return ok(confirmed.result);
 }

@@ -201,6 +201,85 @@ describe("acceptCaptureCandidate — validation before claim", () => {
 });
 
 // ---------------------------------------------------------------------------
+// Failure injection: proposeCommand throws
+// ---------------------------------------------------------------------------
+
+describe("acceptCaptureCandidate — proposeCommand exception", () => {
+  it("rolls back to 'edited' and returns internal_error when proposeCommand throws", async () => {
+    const candidate = makePendingCandidate();
+    mockGetCandidate.mockResolvedValue(candidate as never);
+    mockClaim.mockResolvedValue(candidate as never);
+    mockPropose.mockRejectedValue(new Error("DB outage") as never);
+
+    const result = await acceptCaptureCandidate(makeCtx(), "cand-1");
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe("internal_error");
+    // No transaction created
+    expect(mockConfirm).not.toHaveBeenCalled();
+    // Candidate rolled back to 'edited' so it can be retried
+    const rollback = mockUpdate.mock.calls
+      .map(([, , , p]) => p as UpdateCaptureCandidateInput)
+      .find((p) => p?.reviewStatus === "edited");
+    expect(rollback).toBeDefined();
+  });
+
+  it("swallows rollback failure after proposeCommand throws (double-fault)", async () => {
+    const candidate = makePendingCandidate();
+    mockGetCandidate.mockResolvedValue(candidate as never);
+    mockClaim.mockResolvedValue(candidate as never);
+    mockPropose.mockRejectedValue(new Error("DB outage") as never);
+    mockUpdate.mockRejectedValue(new Error("also broken") as never);
+
+    // Must not throw — both proposeCommand and rollback update failed
+    const result = await acceptCaptureCandidate(makeCtx(), "cand-1");
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe("internal_error");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Failure injection: success-path link update fails
+// ---------------------------------------------------------------------------
+
+describe("acceptCaptureCandidate — transaction link update fails", () => {
+  it("returns ok and swallows link failure when updateCaptureCandidate throws after success", async () => {
+    const candidate = makePendingCandidate();
+    mockGetCandidate.mockResolvedValue(candidate as never);
+    mockClaim.mockResolvedValue(candidate as never);
+    // confirmCommand succeeds — transaction committed
+    mockConfirm.mockResolvedValue({ ok: true, result: { id: "txn-1" } } as never);
+    // link update fails
+    mockUpdate.mockRejectedValue(new Error("link update outage") as never);
+
+    // Must not throw — transaction was committed, link failure is non-fatal
+    const result = await acceptCaptureCandidate(makeCtx(), "cand-1");
+
+    expect(result.ok).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Idempotency: retry after partial failure
+// ---------------------------------------------------------------------------
+
+describe("acceptCaptureCandidate — retry after proposeCommand failure", () => {
+  it("succeeds on retry after candidate was rolled back to 'edited'", async () => {
+    // After a proposeCommand failure the candidate is back to 'edited'.
+    // The next acceptance attempt should succeed.
+    const editedCandidate = makePendingCandidate({ review_status: "edited" });
+    mockGetCandidate.mockResolvedValue(editedCandidate as never);
+    mockClaim.mockResolvedValue(editedCandidate as never);
+
+    const result = await acceptCaptureCandidate(makeCtx(), "cand-1");
+
+    expect(result.ok).toBe(true);
+    expect(mockPropose).toHaveBeenCalledOnce();
+  });
+});
+
+// ---------------------------------------------------------------------------
 // R3: editCaptureCandidate sets date_source when date is supplied
 // ---------------------------------------------------------------------------
 
