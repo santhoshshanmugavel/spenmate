@@ -9,7 +9,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { acceptCaptureCandidate, editCaptureCandidate } from "./captureReview.js";
+import { acceptCaptureCandidate, editCaptureCandidate, reconcileAcceptedCandidates } from "./captureReview.js";
 import type { AuthContext } from "../types.js";
 import type { UpdateCaptureCandidateInput } from "@spencare/domain-infra";
 
@@ -22,6 +22,7 @@ vi.mock("@spencare/domain-infra", () => ({
   listCaptureCandidates: vi.fn(),
   updateCaptureCandidate: vi.fn(),
   claimCaptureCandidate: vi.fn(),
+  listTransactions: vi.fn(),
 }));
 
 vi.mock("../queries/getProfile.js", () => ({
@@ -37,12 +38,16 @@ import {
   getCaptureCandidate,
   claimCaptureCandidate,
   updateCaptureCandidate,
+  listCaptureCandidates,
+  listTransactions,
 } from "@spencare/domain-infra";
 import { proposeCommand, confirmCommand } from "./confirmation.js";
 
 const mockGetCandidate = vi.mocked(getCaptureCandidate);
 const mockClaim = vi.mocked(claimCaptureCandidate);
 const mockUpdate = vi.mocked(updateCaptureCandidate);
+const mockListCandidates = vi.mocked(listCaptureCandidates);
+const mockListTransactions = vi.mocked(listTransactions);
 const mockPropose = vi.mocked(proposeCommand);
 const mockConfirm = vi.mocked(confirmCommand);
 
@@ -276,6 +281,191 @@ describe("acceptCaptureCandidate — retry after proposeCommand failure", () => 
 
     expect(result.ok).toBe(true);
     expect(mockPropose).toHaveBeenCalledOnce();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// A1: reconcileAcceptedCandidates
+// ---------------------------------------------------------------------------
+
+function makeAcceptedUnlinkedCandidate(overrides: Partial<Record<string, unknown>> = {}) {
+  return {
+    ...makePendingCandidate({ review_status: "accepted" as const }),
+    created_transaction_id: null,
+    updated_at: "2026-11-07T10:00:00Z",
+    ...overrides,
+  };
+}
+
+function makeTransactionRow(overrides: Partial<Record<string, unknown>> = {}) {
+  return {
+    id: "txn-99",
+    user_id: "user-1",
+    account_id: "acct-1",
+    type: "expense",
+    amount_minor: 50000,
+    currency: "INR",
+    occurred_at: "2026-11-07",
+    transfer_pair_id: null,
+    created_at: "2026-11-07T10:01:00Z",
+    updated_at: "2026-11-07T10:01:00Z",
+    ...overrides,
+  };
+}
+
+describe("reconcileAcceptedCandidates", () => {
+  it("returns empty outcomes and truncated:false when no unlinked accepted candidates", async () => {
+    mockListCandidates.mockResolvedValue([] as never);
+    const result = await reconcileAcceptedCandidates(makeCtx());
+    expect(result.outcomes).toEqual([]);
+    expect(result.truncated).toBe(false);
+  });
+
+  it("links a matching transaction and writes the id back", async () => {
+    const candidate = makeAcceptedUnlinkedCandidate();
+    mockListCandidates.mockResolvedValue([candidate] as never);
+    mockListTransactions.mockResolvedValue([makeTransactionRow()] as never);
+    mockUpdate.mockResolvedValue(candidate as never);
+
+    const { outcomes } = await reconcileAcceptedCandidates(makeCtx());
+
+    expect(outcomes).toHaveLength(1);
+    expect(outcomes[0]?.status).toBe("linked");
+    expect(outcomes[0]?.transactionId).toBe("txn-99");
+    const patch = mockUpdate.mock.calls[0]?.[3] as Record<string, unknown>;
+    expect(patch).toHaveProperty("createdTransactionId", "txn-99");
+  });
+
+  it("returns no_transaction_found when no matching transaction exists", async () => {
+    const candidate = makeAcceptedUnlinkedCandidate();
+    mockListCandidates.mockResolvedValue([candidate] as never);
+    mockListTransactions.mockResolvedValue([] as never);
+
+    const { outcomes } = await reconcileAcceptedCandidates(makeCtx());
+
+    expect(outcomes[0]?.status).toBe("no_transaction_found");
+    expect(mockUpdate).not.toHaveBeenCalled();
+  });
+
+  it("returns ambiguous when multiple transactions match", async () => {
+    const candidate = makeAcceptedUnlinkedCandidate();
+    mockListCandidates.mockResolvedValue([candidate] as never);
+    mockListTransactions.mockResolvedValue([
+      makeTransactionRow(),
+      makeTransactionRow({ id: "txn-100" }),
+    ] as never);
+
+    const { outcomes } = await reconcileAcceptedCandidates(makeCtx());
+
+    expect(outcomes[0]?.status).toBe("ambiguous");
+    expect(outcomes[0]?.matchCount).toBe(2);
+    expect(mockUpdate).not.toHaveBeenCalled();
+  });
+
+  it("skips candidates without account_id or amount_minor", async () => {
+    const candidate = makeAcceptedUnlinkedCandidate({ account_id: null });
+    mockListCandidates.mockResolvedValue([candidate] as never);
+
+    const { outcomes } = await reconcileAcceptedCandidates(makeCtx());
+
+    expect(outcomes[0]?.status).toBe("no_transaction_found");
+    expect(mockListTransactions).not.toHaveBeenCalled();
+  });
+
+  it("filters out transfer-direction candidates", async () => {
+    const candidate = makeAcceptedUnlinkedCandidate({ direction: "transfer" });
+    mockListCandidates.mockResolvedValue([candidate] as never);
+
+    const { outcomes } = await reconcileAcceptedCandidates(makeCtx());
+
+    expect(outcomes[0]?.status).toBe("no_transaction_found");
+    expect(mockListTransactions).not.toHaveBeenCalled();
+  });
+
+  it("does not match a transaction outside the ±10-minute window", async () => {
+    const candidate = makeAcceptedUnlinkedCandidate({ updated_at: "2026-11-07T10:00:00Z" });
+    mockListCandidates.mockResolvedValue([candidate] as never);
+    // created_at is 15 minutes after updated_at — outside the window
+    mockListTransactions.mockResolvedValue([
+      makeTransactionRow({ created_at: "2026-11-07T10:15:00Z" }),
+    ] as never);
+
+    const { outcomes } = await reconcileAcceptedCandidates(makeCtx());
+
+    expect(outcomes[0]?.status).toBe("no_transaction_found");
+  });
+
+  it("reports linked_write_failed when updateCaptureCandidate throws after matching", async () => {
+    const candidate = makeAcceptedUnlinkedCandidate();
+    mockListCandidates.mockResolvedValue([candidate] as never);
+    mockListTransactions.mockResolvedValue([makeTransactionRow()] as never);
+    mockUpdate.mockRejectedValue(new Error("link write failed") as never);
+
+    const { outcomes } = await reconcileAcceptedCandidates(makeCtx());
+
+    // Transaction was matched but link not persisted — not "linked"
+    expect(outcomes[0]?.status).toBe("linked_write_failed");
+    expect(outcomes[0]?.transactionId).toBe("txn-99");
+  });
+
+  it("sets truncated:true when candidate list hits the 1000-row page cap", async () => {
+    // Simulate Supabase returning exactly 1000 rows (the default cap).
+    // The caller must not treat this reconciliation as fully complete.
+    const candidates = Array.from({ length: 1000 }, (_, i) =>
+      makeAcceptedUnlinkedCandidate({ id: `cand-${i}`, created_transaction_id: `txn-${i}` }),
+    );
+    mockListCandidates.mockResolvedValue(candidates as never);
+
+    const result = await reconcileAcceptedCandidates(makeCtx());
+
+    expect(result.truncated).toBe(true);
+    // All 1000 are already linked — no listTransactions calls needed
+    expect(result.outcomes).toHaveLength(0);
+    expect(mockListTransactions).not.toHaveBeenCalled();
+  });
+
+  it("Scenario C: second candidate gets transaction_already_linked when first already claimed the transaction in this run", async () => {
+    // C1 and C2 have identical criteria; T1 matches both within the same run.
+    // One-to-one enforcement: C1 wins the claim, C2 is blocked within this run.
+    const c1 = makeAcceptedUnlinkedCandidate({ id: "cand-1" });
+    const c2 = makeAcceptedUnlinkedCandidate({ id: "cand-2" });
+    mockListCandidates.mockResolvedValue([c1, c2] as never);
+    mockListTransactions.mockResolvedValue([makeTransactionRow({ id: "txn-shared" })] as never);
+    mockUpdate.mockResolvedValue(c1 as never);
+
+    const { outcomes } = await reconcileAcceptedCandidates(makeCtx());
+
+    expect(outcomes).toHaveLength(2);
+    expect(outcomes[0]?.status).toBe("linked");
+    expect(outcomes[0]?.transactionId).toBe("txn-shared");
+    // C2 blocked — same transaction already claimed by C1 in this run
+    expect(outcomes[1]?.status).toBe("transaction_already_linked");
+    expect(outcomes[1]?.transactionId).toBe("txn-shared");
+    // Only one write: C1's link. C2 triggers no DB write.
+    expect(mockUpdate).toHaveBeenCalledTimes(1);
+    expect(mockPropose).not.toHaveBeenCalled();
+    expect(mockConfirm).not.toHaveBeenCalled();
+  });
+
+  it("concurrent workers: failed write does not block subsequent candidate from claiming the same transaction", async () => {
+    // If C1's write fails, the transaction is not added to the dedup set.
+    // C2 (processed next in the same run) may successfully link to it.
+    const c1 = makeAcceptedUnlinkedCandidate({ id: "cand-1" });
+    const c2 = makeAcceptedUnlinkedCandidate({ id: "cand-2" });
+    mockListCandidates.mockResolvedValue([c1, c2] as never);
+    mockListTransactions.mockResolvedValue([makeTransactionRow({ id: "txn-shared" })] as never);
+    mockUpdate
+      .mockRejectedValueOnce(new Error("write failed") as never)
+      .mockResolvedValue(c2 as never);
+
+    const { outcomes } = await reconcileAcceptedCandidates(makeCtx());
+
+    expect(outcomes[0]?.status).toBe("linked_write_failed");
+    expect(outcomes[0]?.transactionId).toBe("txn-shared");
+    // C2 succeeds — txn-shared not in dedup set after C1's failure
+    expect(outcomes[1]?.status).toBe("linked");
+    expect(outcomes[1]?.transactionId).toBe("txn-shared");
+    expect(mockUpdate).toHaveBeenCalledTimes(2);
   });
 });
 

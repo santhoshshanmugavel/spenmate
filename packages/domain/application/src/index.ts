@@ -653,7 +653,11 @@ export {
   editCaptureCandidate,
   dismissCaptureCandidate,
   acceptCaptureCandidate,
+  reconcileAcceptedCandidates,
   type EditCaptureCandidateInput,
+  type ReconciliationOutcome,
+  type ReconciliationStatus,
+  type ReconciliationResult,
 } from "./commands/captureReview.js";
 export type {
   CaptureCandidateRow,
