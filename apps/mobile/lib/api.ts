@@ -100,6 +100,7 @@ export interface CaptureCandidateJSON {
   amount_minor: number | null;
   currency: string;
   occurred_at: string | null;
+  date_source: 'parser_extracted' | 'user_confirmed' | null;
   merchant: string | null;
   description: string | null;
   account_id: string | null;

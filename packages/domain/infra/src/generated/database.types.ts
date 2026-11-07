@@ -12,6 +12,31 @@ export type Database = {
   __InternalSupabase: {
     PostgrestVersion: "14.17"
   }
+  graphql_public: {
+    Tables: {
+      [_ in never]: never
+    }
+    Views: {
+      [_ in never]: never
+    }
+    Functions: {
+      graphql: {
+        Args: {
+          extensions?: Json
+          operationName?: string
+          query?: string
+          variables?: Json
+        }
+        Returns: Json
+      }
+    }
+    Enums: {
+      [_ in never]: never
+    }
+    CompositeTypes: {
+      [_ in never]: never
+    }
+  }
   public: {
     Tables: {
       accounts: {
@@ -24,7 +49,6 @@ export type Database = {
           deleted_at: string | null
           id: string
           is_archived: boolean
-          limit_group_id: string | null
           market_value_minor: number | null
           name: string
           payment_due_day: number | null
@@ -42,7 +66,6 @@ export type Database = {
           deleted_at?: string | null
           id?: string
           is_archived?: boolean
-          limit_group_id?: string | null
           market_value_minor?: number | null
           name: string
           payment_due_day?: number | null
@@ -60,7 +83,6 @@ export type Database = {
           deleted_at?: string | null
           id?: string
           is_archived?: boolean
-          limit_group_id?: string | null
           market_value_minor?: number | null
           name?: string
           payment_due_day?: number | null
@@ -69,15 +91,7 @@ export type Database = {
           updated_at?: string
           user_id?: string
         }
-        Relationships: [
-          {
-            foreignKeyName: "accounts_limit_group_id_fkey"
-            columns: ["limit_group_id"]
-            isOneToOne: false
-            referencedRelation: "credit_limit_groups"
-            referencedColumns: ["id"]
-          },
-        ]
+        Relationships: []
       }
       ai_conversations: {
         Row: {
@@ -775,33 +789,6 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
-      }
-      credit_limit_groups: {
-        Row: {
-          created_at: string
-          id: string
-          limit_minor: number
-          name: string
-          updated_at: string
-          user_id: string
-        }
-        Insert: {
-          created_at?: string
-          id?: string
-          limit_minor: number
-          name: string
-          updated_at?: string
-          user_id: string
-        }
-        Update: {
-          created_at?: string
-          id?: string
-          limit_minor?: number
-          name?: string
-          updated_at?: string
-          user_id?: string
-        }
-        Relationships: []
       }
       device_registrations: {
         Row: {
@@ -3368,7 +3355,6 @@ export type Database = {
           deleted_at: string | null
           id: string
           is_archived: boolean
-          limit_group_id: string | null
           market_value_minor: number | null
           name: string
           payment_due_day: number | null
@@ -3529,7 +3515,6 @@ export type Database = {
           deleted_at: string | null
           id: string
           is_archived: boolean
-          limit_group_id: string | null
           market_value_minor: number | null
           name: string
           payment_due_day: number | null
@@ -4192,6 +4177,9 @@ export type CompositeTypes<
     : never
 
 export const Constants = {
+  graphql_public: {
+    Enums: {},
+  },
   public: {
     Enums: {
       account_type: ["bank", "cash", "credit_card", "investment", "epfo"],

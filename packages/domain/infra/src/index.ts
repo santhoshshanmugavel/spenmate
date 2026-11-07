@@ -32,7 +32,6 @@ export * from "./notificationPreferencesRepo.js";
 export * from "./vehiclesRepo.js";
 export * from "./vehiclePhotoStorageRepo.js";
 export * from "./creditCardPaymentSourcesRepo.js";
-export * from "./creditLimitGroupsRepo.js";
 export * from "./financialPlansRepo.js";
 export {
   createPlannedCommitment,
@@ -108,8 +107,10 @@ export {
   getCaptureCandidate,
   listCaptureCandidates,
   updateCaptureCandidate,
+  claimCaptureCandidate,
   type CaptureCandidateRow,
   type CaptureCandidateReviewStatus,
+  type CaptureDateSource,
   type InsertCaptureCandidateInput,
   type UpdateCaptureCandidateInput,
 } from "./captureCandidatesRepo.js";

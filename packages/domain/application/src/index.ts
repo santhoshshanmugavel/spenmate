@@ -658,4 +658,5 @@ export {
 export type {
   CaptureCandidateRow,
   CaptureCandidateReviewStatus,
+  CaptureDateSource,
 } from "@spencare/domain-infra";

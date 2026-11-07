@@ -11,6 +11,7 @@
 
 import { describeAmountForProvider } from "@spencare/domain-core";
 import {
+  claimCaptureCandidate,
   getCaptureCandidate,
   listCaptureCandidates,
   updateCaptureCandidate,
@@ -50,6 +51,8 @@ export async function editCaptureCandidate(
   }
   const updated = await updateCaptureCandidate(ctx.supabase, ctx.userId, candidateId, {
     ...input,
+    // When the user explicitly provides a date, record that they confirmed it.
+    dateSource: input.occurredAt !== undefined ? "user_confirmed" : undefined,
     reviewStatus: "edited",
   });
   return ok(updated);
@@ -72,6 +75,7 @@ export async function acceptCaptureCandidate(
   ctx: AuthContext,
   candidateId: string,
 ): Promise<Result<Record<string, unknown>>> {
+  // Read and validate the candidate before attempting to claim it.
   const candidate = await getCaptureCandidate(ctx.supabase, ctx.userId, candidateId);
   if (!candidate) return err({ code: "not_found", message: "That item wasn't found." });
   if (candidate.review_status !== "pending" && candidate.review_status !== "edited") {
@@ -88,6 +92,14 @@ export async function acceptCaptureCandidate(
   }
   if (candidate.amount_minor === null || candidate.occurred_at === null) {
     return err({ code: "incomplete", message: "Edit to fill in the missing amount or date before confirming." });
+  }
+
+  // Atomically claim the candidate: single conditional UPDATE transitions
+  // pending|edited → accepted. If another concurrent request already claimed
+  // it, claimCaptureCandidate returns null and we stop immediately.
+  const claimed = await claimCaptureCandidate(ctx.supabase, ctx.userId, candidateId);
+  if (!claimed) {
+    return err({ code: "already_actioned", message: "This item has already been reviewed." });
   }
 
   const profile = await getProfile(ctx);
@@ -113,12 +125,13 @@ export async function acceptCaptureCandidate(
   });
   const confirmed = await confirmCommand(ctx, proposal.confirmationId, "web");
   if (!confirmed.ok) {
+    // Best-effort rollback: restore to 'edited' so the user can retry.
+    await updateCaptureCandidate(ctx.supabase, ctx.userId, candidateId, { reviewStatus: "edited" }).catch(() => undefined);
     return err({ code: confirmed.error.code, message: confirmed.error.message });
   }
 
   const createdTransactionId = confirmed.result.id as string | undefined;
   await updateCaptureCandidate(ctx.supabase, ctx.userId, candidateId, {
-    reviewStatus: "accepted",
     createdTransactionId: createdTransactionId ?? null,
   });
   return ok(confirmed.result);

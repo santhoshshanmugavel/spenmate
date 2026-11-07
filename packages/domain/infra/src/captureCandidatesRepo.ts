@@ -3,6 +3,8 @@ import type { GmailCandidateReviewStatus } from "./gmailFinancialCandidatesRepo.
 
 export type CaptureCandidateReviewStatus = GmailCandidateReviewStatus;
 
+export type CaptureDateSource = "parser_extracted" | "user_confirmed";
+
 export interface CaptureCandidateRow {
   id: string;
   user_id: string;
@@ -11,6 +13,7 @@ export interface CaptureCandidateRow {
   amount_minor: number | null;
   currency: string;
   occurred_at: string | null;    // YYYY-MM-DD
+  date_source: CaptureDateSource | null;
   merchant: string | null;
   description: string | null;
   account_id: string | null;
@@ -28,6 +31,7 @@ export interface InsertCaptureCandidateInput {
   amountMinor: number | null;
   currency: string;
   occurredAt: string | null;
+  dateSource?: CaptureDateSource | null;
   merchant: string | null;
 }
 
@@ -35,6 +39,7 @@ export interface UpdateCaptureCandidateInput {
   direction?: string;
   amountMinor?: number;
   occurredAt?: string;
+  dateSource?: CaptureDateSource | null;
   merchant?: string | null;
   description?: string | null;
   accountId?: string | null;
@@ -57,6 +62,7 @@ export async function insertCaptureCandidate(
       amount_minor: input.amountMinor,
       currency: input.currency,
       occurred_at: input.occurredAt,
+      date_source: input.dateSource ?? null,
       merchant: input.merchant,
     })
     .select()
@@ -112,6 +118,7 @@ export async function updateCaptureCandidate(
   if (input.direction !== undefined) patch.direction = input.direction;
   if (input.amountMinor !== undefined) patch.amount_minor = input.amountMinor;
   if (input.occurredAt !== undefined) patch.occurred_at = input.occurredAt;
+  if (input.dateSource !== undefined) patch.date_source = input.dateSource;
   if (input.merchant !== undefined) patch.merchant = input.merchant;
   if (input.description !== undefined) patch.description = input.description;
   if (input.accountId !== undefined) patch.account_id = input.accountId;
@@ -129,4 +136,32 @@ export async function updateCaptureCandidate(
     .single();
   if (error) throw error;
   return data as unknown as CaptureCandidateRow;
+}
+
+/**
+ * Atomically claims a candidate for acceptance by transitioning it from
+ * pending|edited → accepted in a single conditional UPDATE.
+ *
+ * Returns the row if the claim succeeded, null if another request already
+ * claimed it (race condition). The caller must check for null and return
+ * "already_actioned" without creating a transaction.
+ *
+ * PostgreSQL row-level locking on the UPDATE ensures at most one concurrent
+ * request wins the claim.
+ */
+export async function claimCaptureCandidate(
+  client: TypedSupabaseClient,
+  userId: string,
+  candidateId: string,
+): Promise<CaptureCandidateRow | null> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data } = await (client as any)
+    .from("capture_candidates")
+    .update({ review_status: "accepted", updated_at: new Date().toISOString() })
+    .eq("id", candidateId)
+    .eq("user_id", userId)
+    .in("review_status", ["pending", "edited"])
+    .select()
+    .maybeSingle();
+  return (data as unknown as CaptureCandidateRow) ?? null;
 }

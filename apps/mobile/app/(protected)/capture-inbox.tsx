@@ -308,6 +308,11 @@ function ReviewModal({
               placeholderTextColor={t.foregroundSubtle}
               keyboardType="numbers-and-punctuation"
             />
+            {candidate.date_source == null && (
+              <Text style={{ fontSize: typography.size.xs, color: t.warning, marginTop: 4 }}>
+                Date not found in notification — please verify before confirming.
+              </Text>
+            )}
 
             <Text style={s.label}>Account</Text>
             <View style={s.selectRow}>

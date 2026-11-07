@@ -28,6 +28,7 @@ export async function promoteCaptureEvent(
     amountMinor: event.extracted_amount_minor,
     currency: event.extracted_currency ?? "INR",
     occurredAt: event.extracted_occurred_at ?? null,
+    dateSource: event.extracted_occurred_at ? "parser_extracted" : undefined,
     merchant: event.extracted_merchant ?? null,
   });
 
