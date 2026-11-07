@@ -1,10 +1,17 @@
 package com.spencare.capture.worker
 
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ListenableWorker
 import androidx.work.WorkerParameters
+import com.spencare.capture.R
+import com.spencare.capture.SpencareApplication
 import com.spencare.capture.api.CaptureApiClient
 import com.spencare.capture.api.HttpException
 import com.spencare.capture.auth.AuthManager
@@ -43,6 +50,7 @@ class EventUploadWorker(
         const val KEY_DEVICE_FINGERPRINT = "deviceFingerprint"
         const val KEY_DEVICE_NAME = "deviceName"
         private const val TAG = "EventUploadWorker"
+        private const val NOTIF_ID_BASE = 0x5C00 // 0x5C = 'S'pencare
 
         /**
          * Maps a failure exception and attempt count to a WorkManager result.
@@ -98,6 +106,9 @@ class EventUploadWorker(
                         else -> "extracted"
                     }
                     Log.d(TAG, "Event accepted: id=${response.eventId} outcome=$outcome status=${response.status}")
+                    if (outcome == "extracted") {
+                        postCaptureReviewNotification(applicationContext, response.eventId)
+                    }
                     Result.success()
                 } else {
                     Log.w(TAG, "Server rejected event: ${response.error}")
@@ -124,5 +135,37 @@ class EventUploadWorker(
         }
 
         workerResult
+    }
+
+    /**
+     * Posts a local Android notification directing the user to review the new capture
+     * candidate in the Spencare mobile app.
+     *
+     * Deep-links to spencare://capture-inbox (Expo scheme declared in apps/mobile/app.json).
+     * Wrapped in try/catch: a missed notification must never fail the upload worker.
+     * Not unit-testable without Robolectric — verify on a physical device (CC-9).
+     */
+    private fun postCaptureReviewNotification(context: Context, eventId: String?) {
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("spencare://capture-inbox"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val notifId = NOTIF_ID_BASE + (eventId?.hashCode() ?: 0)
+            val pending = PendingIntent.getActivity(
+                context, notifId, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val notification = NotificationCompat.Builder(context, SpencareApplication.CAPTURE_REVIEW_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setContentTitle("Transaction captured")
+                .setContentText("Tap to review in Spencare")
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setContentIntent(pending)
+                .setAutoCancel(true)
+                .build()
+            NotificationManagerCompat.from(context).notify(notifId, notification)
+            Log.d(TAG, "Capture review notification posted id=$notifId event=$eventId")
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not post capture review notification: ${e.message}")
+        }
     }
 }

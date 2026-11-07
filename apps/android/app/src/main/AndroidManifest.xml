@@ -8,6 +8,9 @@
     <!-- Required to receive ACTION_BOOT_COMPLETED for outbox reboot recovery -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!-- Show local "Transaction captured" notification after a successful upload (Android 13+) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <!--
         NotificationListenerService requires this special permission, which is
         NOT a runtime permission — it must be granted by the user in

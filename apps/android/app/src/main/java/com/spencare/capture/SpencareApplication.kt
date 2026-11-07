@@ -1,6 +1,9 @@
 package com.spencare.capture
 
 import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.os.Build
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.gotrue.Auth
@@ -20,6 +23,22 @@ import io.github.jan.supabase.gotrue.Auth
  * meaning the session signed in via MainActivity is visible to the worker.
  */
 class SpencareApplication : Application() {
+
+    companion object {
+        const val CAPTURE_REVIEW_CHANNEL_ID = "capture_review"
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CAPTURE_REVIEW_CHANNEL_ID,
+                "Transaction Review",
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply { description = "Alerts when a captured transaction needs review" }
+            getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
+        }
+    }
 
     val supabaseClient: SupabaseClient by lazy {
         createSupabaseClient(
