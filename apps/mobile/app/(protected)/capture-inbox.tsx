@@ -385,7 +385,10 @@ export default function CaptureInboxScreen(): React.JSX.Element {
   const [selected, setSelected] = useState<CaptureCandidateJSON | null>(null);
 
   const load = useCallback(async () => {
-    if (!session?.accessToken) return;
+    if (!session?.accessToken) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setLoadError(null);
     try {
@@ -398,7 +401,12 @@ export default function CaptureInboxScreen(): React.JSX.Element {
       setAccounts(aRes.accounts);
       setCategories(catRes.categories);
     } catch (e) {
-      setLoadError(e instanceof Error ? e.message : "Could not load. Check your connection and try again.");
+      const msg = e instanceof Error ? e.message : "";
+      setLoadError(
+        msg === "Network request failed" || msg === "Failed to fetch"
+          ? "Could not connect to Spencare. Check your connection and try again."
+          : msg || "Could not load. Check your connection and try again.",
+      );
     } finally {
       setLoading(false);
     }

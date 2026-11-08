@@ -357,11 +357,36 @@ export interface ContributionResponse {
   goal: GoalDetailJSON | null;
 }
 
+// Injected by Metro/Hermes; declared here because expo-env.d.ts does not cover it.
+declare const __DEV__: boolean;
+
 async function get<T>(path: string, accessToken: string): Promise<T> {
-  const res = await fetch(`${API_BASE as string}${path}`, {
-    method: "GET",
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
+  const url = `${API_BASE as string}${path}`;
+  const opts = { method: "GET" as const, headers: { Authorization: `Bearer ${accessToken}` } };
+  // Retry once on connection failure — Realme/ColorOS OFreezer suspends the process on
+  // screen-off, letting Vercel's idle HTTP/2 connections expire. The first request after
+  // unfreeze hits a dead pool entry; the retry opens a fresh connection.
+  if (!__DEV__) {
+    const res = await fetch(url, opts).catch(() => fetch(url, opts)).catch(() => fetch(url, opts));
+    const data = await res.json();
+    if (!res.ok) throw new Error((data as ApiError).error?.toString() ?? "Unknown error");
+    return data as T;
+  }
+
+  // Dev-only: per-attempt diagnostics (no tokens, no response body, no SMS content).
+  const route = path.split("?")[0];
+  const t0 = Date.now();
+  const attempt = async (n: number): Promise<Response> => {
+    try {
+      const r = await fetch(url, opts);
+      console.log(`[api:get] ok attempt=${n} status=${r.status} path=${route} ms=${Date.now() - t0}`);
+      return r;
+    } catch (e) {
+      console.log(`[api:get] err attempt=${n} type=${e instanceof Error ? e.constructor.name : "unknown"} path=${route} ms=${Date.now() - t0}`);
+      throw e;
+    }
+  };
+  const res = await attempt(1).catch(() => attempt(2)).catch(() => attempt(3));
   const data = await res.json();
   if (!res.ok) throw new Error((data as ApiError).error?.toString() ?? "Unknown error");
   return data as T;
@@ -374,55 +399,94 @@ async function post<T>(
 ): Promise<T> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
+  // Idempotency key: same value across all retries. The server can use it to
+  // deduplicate if the first request was processed but the response was lost
+  // (OFreezer freeze-then-resume scenario). Until server support is added the
+  // header is forwarded but ignored; it costs nothing and unblocks future dedup.
+  headers["X-Idempotency-Key"] = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const url = `${API_BASE as string}${path}`;
+  // Serialise once so the identical bytes are replayed on retry.
+  const opts = { method: "POST" as const, headers, body: JSON.stringify(body) };
+  // OFreezer dead-pool retry: fires only on connection-layer throws. The server
+  // MAY have processed the first attempt if the freeze hit mid-flight; the
+  // X-Idempotency-Key above is what prevents double-writes once the server
+  // implements deduplication.
+  if (!__DEV__) {
+    const res = await fetch(url, opts).catch(() => fetch(url, opts)).catch(() => fetch(url, opts));
+    const data = await res.json();
+    if (!res.ok) throw new Error((data as ApiError).error?.toString() ?? "Unknown error");
+    return data as T;
+  }
 
-  const res = await fetch(`${API_BASE as string}${path}`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(body),
-  });
-
+  // Dev-only: per-attempt diagnostics. Body is never logged (may contain passwords).
+  const route = path.split("?")[0];
+  const t0 = Date.now();
+  const attempt = async (n: number): Promise<Response> => {
+    try {
+      const r = await fetch(url, opts);
+      console.log(`[api:post] ok attempt=${n} status=${r.status} path=${route} ms=${Date.now() - t0}`);
+      return r;
+    } catch (e) {
+      console.log(`[api:post] err attempt=${n} type=${e instanceof Error ? e.constructor.name : "unknown"} path=${route} ms=${Date.now() - t0}`);
+      throw e;
+    }
+  };
+  const res = await attempt(1).catch(() => attempt(2)).catch(() => attempt(3));
   const data = await res.json();
   if (!res.ok) throw new Error((data as ApiError).error?.toString() ?? "Unknown error");
   return data as T;
 }
 
 async function patch<T>(path: string, body: unknown, accessToken: string): Promise<T> {
-  const res = await fetch(`${API_BASE as string}${path}`, {
-    method: "PATCH",
+  const url = `${API_BASE as string}${path}`;
+  const opts = {
+    method: "PATCH" as const,
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${accessToken}`,
+      // Same idempotency-key rationale as post(): same value reused across retries.
+      "X-Idempotency-Key": `${Date.now()}-${Math.random().toString(36).slice(2)}`,
     },
     body: JSON.stringify(body),
-  });
+  };
+  // OFreezer retry: same rationale as post().
+  const res = await fetch(url, opts).catch(() => fetch(url, opts)).catch(() => fetch(url, opts));
   const data = await res.json();
   if (!res.ok) throw new Error((data as ApiError).error?.toString() ?? "Unknown error");
   return data as T;
 }
 
 async function put<T>(path: string, body: unknown, accessToken: string): Promise<T> {
-  const res = await fetch(`${API_BASE as string}${path}`, {
-    method: "PUT",
+  const opts = {
+    method: "PUT" as const,
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${accessToken}`,
+      "X-Idempotency-Key": `${Date.now()}-${Math.random().toString(36).slice(2)}`,
     },
     body: JSON.stringify(body),
-  });
+  };
+  const res = await fetch(`${API_BASE as string}${path}`, opts)
+    .catch(() => fetch(`${API_BASE as string}${path}`, opts))
+    .catch(() => fetch(`${API_BASE as string}${path}`, opts));
   const data = await res.json();
   if (!res.ok) throw new Error((data as ApiError).error?.toString() ?? "Unknown error");
   return data as T;
 }
 
 async function del<T>(path: string, body: unknown, accessToken: string): Promise<T> {
-  const res = await fetch(`${API_BASE as string}${path}`, {
-    method: "DELETE",
+  const opts = {
+    method: "DELETE" as const,
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${accessToken}`,
+      "X-Idempotency-Key": `${Date.now()}-${Math.random().toString(36).slice(2)}`,
     },
     body: JSON.stringify(body),
-  });
+  };
+  const res = await fetch(`${API_BASE as string}${path}`, opts)
+    .catch(() => fetch(`${API_BASE as string}${path}`, opts))
+    .catch(() => fetch(`${API_BASE as string}${path}`, opts));
   if (res.status === 204) return undefined as T;
   const data = await res.json();
   if (!res.ok) throw new Error((data as ApiError).error?.toString() ?? "Unknown error");
@@ -1025,11 +1089,7 @@ export const api = {
     ),
 
   dismissCaptureCandidate: (candidateId: string, accessToken: string) =>
-    fetch(`${API_BASE as string}/api/mobile/capture/candidates`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
-      body: JSON.stringify({ action: "dismiss", candidate_id: candidateId }),
-    }).then((r) => { if (!r.ok && r.status !== 204) throw new Error("dismiss failed"); }),
+    patch<void>("/api/mobile/capture/candidates", { action: "dismiss", candidate_id: candidateId }, accessToken),
 
   editCaptureCandidate: (
     candidateId: string,

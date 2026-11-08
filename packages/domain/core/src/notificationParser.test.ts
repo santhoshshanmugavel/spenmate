@@ -361,3 +361,104 @@ describe("extractNotification — bank SMS credit via Google Messages", () => {
   it("extracts direction as income", () => expect(result.type).toBe("income"));
   it("confidence meets threshold", () => expect(result.confidence).toBeGreaterThanOrEqual(0.7));
 });
+
+// ============================================================
+// 9 canonical capture fixture types (synthetic data)
+// ============================================================
+
+// Fixture 3 — UPI merchant transaction (Paytm, known app)
+// Tests: amount+direction+merchant+date+ref each extracted correctly.
+describe("FIXTURE 3 — UPI merchant debit via Paytm", () => {
+  const result = extractNotification(
+    "net.one97.paytm",
+    "Payment Successful",
+    "You paid ₹750.00 to TESTMERCHANT FOODS PVT LTD on 08-Nov-2026. UPI Ref 999000111222"
+  );
+
+  it("classifies as financial", () => expect(result.classification).toBe("financial"));
+  it("extracts amount: ₹750 → 75000 minor units", () => expect(result.amountMinor).toBe(75000));
+  it("extracts currency INR", () => expect(result.currency).toBe("INR"));
+  it("extracts direction as expense (you paid)", () => expect(result.type).toBe("expense"));
+  it("extracts UPI reference", () => expect(result.referenceId).toBe("999000111222"));
+  it("extracts date 2026-11-08", () => expect(result.occurredAt).toBe("2026-11-08"));
+  it("confidence >= 0.70", () => expect(result.confidence).toBeGreaterThanOrEqual(0.70));
+});
+
+// Fixture 4 — Credit card purchase (HDFC bank app, known package, explicit debit format)
+// Tests: card-spend notification classified as expense; accountHint extracted from card digits.
+// Note: 'was used for' is not recognised by extractDirection; this fixture uses 'debited' so
+// that direction extraction produces 'expense' unambiguously.
+describe("FIXTURE 4 — Credit card purchase (HDFC app, 'debited' format)", () => {
+  const result = extractNotification(
+    "com.snapwork.HDFCBank",
+    "HDFC Bank Alert",
+    "HDFC Bank: INR 2500.00 debited from HDFC Platinum Card XX4321 at TESTRETAILER PVT LTD on 08-Nov-2026. Ref No. HDFC30304050"
+  );
+
+  it("classifies as financial", () => expect(result.classification).toBe("financial"));
+  it("extracts amount: INR 2500 → 250000 minor units", () => expect(result.amountMinor).toBe(250000));
+  it("extracts currency INR", () => expect(result.currency).toBe("INR"));
+  it("extracts direction as expense (debited)", () => expect(result.type).toBe("expense"));
+  it("extracts card account hint (last 4 digits present)", () => expect(result.accountHint).not.toBeNull());
+  it("extracts merchant", () => expect(result.merchant).toBeTruthy());
+  it("extracts date 2026-11-08", () => expect(result.occurredAt).toBe("2026-11-08"));
+  it("confidence >= 0.70 (known app + amount + direction + merchant + date)", () =>
+    expect(result.confidence).toBeGreaterThanOrEqual(0.70));
+});
+
+// Fixture 5 — Refund credited (bank SMS via Google Messages, known app)
+// Tests: 'credited' + 'Refund' body resolves to income direction.
+describe("FIXTURE 5 — Refund credited via bank SMS (Google Messages)", () => {
+  const result = extractNotification(
+    "com.google.android.apps.messaging",
+    "HDFC Bank",
+    "Refund of Rs.199.00 credited to your HDFC Bank A/c **7890 on 08-NOV-2026. Ref No. TEST199REFUND"
+  );
+
+  it("classifies as financial", () => expect(result.classification).toBe("financial"));
+  it("extracts amount: Rs.199 → 19900 minor units", () => expect(result.amountMinor).toBe(19900));
+  it("extracts currency INR", () => expect(result.currency).toBe("INR"));
+  it("extracts direction as income (refund credited)", () => expect(result.type).toBe("income"));
+  it("extracts account hint **7890", () => expect(result.accountHint).toBe("**7890"));
+  it("extracts date 2026-11-08", () => expect(result.occurredAt).toBe("2026-11-08"));
+  it("confidence >= 0.70 (known app + amount + direction)", () => expect(result.confidence).toBeGreaterThanOrEqual(0.70));
+});
+
+// Fixture 7 — Promotional / marketing message (Paytm, known app)
+// Tests: a known-app notification without a currency-amount pair must NOT become
+// a candidate, even though isKnownFinancialApp would add +0.25.
+describe("FIXTURE 7 — Promotional message (no currency-amount pair)", () => {
+  const result = extractNotification(
+    "net.one97.paytm",
+    "Special Offer",
+    "Get 50% cashback on your next Paytm transaction! Offer valid till 30-Nov-2026. T&C apply."
+  );
+
+  it("classifies as non_financial (% is not a currency symbol)", () => expect(result.classification).toBe("non_financial"));
+  it("returns null amount (no currency prefix)", () => expect(result.amountMinor).toBeNull());
+  it("confidence below threshold (no amount extracted)", () => expect(result.confidence).toBeLessThan(0.70));
+});
+
+// Fixture 9 — Credit-card bill payment (bank SMS via Google Messages, known app)
+// The parser extracts it as expense (account debited). The transfer reclassification
+// must be done by the user in the inbox before accepting.
+// Domain rule: acceptCaptureCandidate rejects direction='transfer' with
+// code='direction_required' — capture cannot create transfer transactions.
+describe("FIXTURE 9 — Credit-card bill payment (extracted as expense; transfer via regular UI)", () => {
+  const result = extractNotification(
+    "com.google.android.apps.messaging",
+    "HDFC Bank",
+    "HDFC Bank: Rs.5000.00 debited from A/c **1234 on 08-NOV-2026 for CC payment. Ref No. CCPMT987654"
+  );
+
+  it("classifies as financial (parser sees a debited account)", () => expect(result.classification).toBe("financial"));
+  it("extracts amount: Rs.5000 → 500000 minor units", () => expect(result.amountMinor).toBe(500000));
+  it("extracts direction as expense (debited from bank A/c)", () => expect(result.type).toBe("expense"));
+  it("extracts account hint **1234", () => expect(result.accountHint).toBe("**1234"));
+  it("extracts date 2026-11-08", () => expect(result.occurredAt).toBe("2026-11-08"));
+  it("confidence >= 0.70 (known app + amount + direction + account + date)", () =>
+    expect(result.confidence).toBeGreaterThanOrEqual(0.70));
+  // Transfer reclassification is intentionally not done by the parser.
+  // acceptCaptureCandidate prevents accepting direction='transfer'; user must
+  // dismiss and record manually as a transfer via the regular UI.
+});

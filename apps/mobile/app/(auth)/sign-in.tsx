@@ -72,10 +72,13 @@ export default function SignInScreen(): React.JSX.Element {
     } catch (err: unknown) {
       // Never surface raw server error messages; use a generic message instead.
       const raw = err instanceof Error ? err.message : "";
-      if (raw.toLowerCase().includes("network") || raw.toLowerCase().includes("fetch")) {
+      const lower = raw.toLowerCase();
+      if (lower.includes("network") || lower.includes("fetch") || lower.includes("failed to fetch")) {
         setError("Unable to connect. Check your network and try again.");
-      } else if (raw.toLowerCase().includes("too many")) {
+      } else if (lower.includes("too many") || lower.includes("rate limit")) {
         setError("Too many attempts. Please wait and try again.");
+      } else if (lower.includes("internal error") || lower.includes("service unavailable")) {
+        setError("Server error. Please try again in a moment.");
       } else {
         setError("Invalid email or password.");
       }
