@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import Link from "next/link";
 
 /**
  * Centered auth column (~500-560px, design-system-specification.md §1 /
@@ -15,6 +16,11 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
           <span className="text-2xl font-bold tracking-tight text-primary">Spencare</span>
         </div>
         {children}
+        <p className="text-center text-xs text-muted-foreground">
+          <Link href="/privacy-policy" className="hover:underline">Privacy Policy</Link>
+          {" · "}
+          <Link href="/terms" className="hover:underline">Terms of Service</Link>
+        </p>
       </div>
     </div>
   );
