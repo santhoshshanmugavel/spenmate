@@ -10,6 +10,7 @@ import {
 } from "@spencare/domain-application";
 import { updateTransactionSchema } from "@spencare/validation";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
+import { withIdempotency } from "@/lib/mobile-idempotency";
 import { z } from "zod";
 
 /**
@@ -143,46 +144,46 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ error: "kind must be 'expense' or 'income'." }, { status: 400 });
   }
 
-  // Validate that required fields are present before passing to the domain command
-  // (the command runs Zod validation internally, but we want clear 400 errors here).
-  const input = {
-    kind: kind as "expense" | "income",
-    accountId: typeof body.account_id === "string" ? body.account_id : "",
-    categoryId: typeof body.category_id === "string" ? body.category_id : "",
-    amountMinor: typeof body.amount_minor === "number" ? body.amount_minor : 0,
-    itemName: typeof body.item_name === "string" ? body.item_name : undefined,
-    merchant: typeof body.merchant === "string" ? body.merchant : undefined,
-    description: typeof body.description === "string" ? body.description : undefined,
-    occurredAt: typeof body.occurred_at === "string" ? body.occurred_at : "",
-  };
+  return withIdempotency(request, ctx.userId, ctx.serviceRoleSupabase, "POST /api/mobile/transactions", async () => {
+    const input = {
+      kind: kind as "expense" | "income",
+      accountId: typeof body.account_id === "string" ? body.account_id : "",
+      categoryId: typeof body.category_id === "string" ? body.category_id : "",
+      amountMinor: typeof body.amount_minor === "number" ? body.amount_minor : 0,
+      itemName: typeof body.item_name === "string" ? body.item_name : undefined,
+      merchant: typeof body.merchant === "string" ? body.merchant : undefined,
+      description: typeof body.description === "string" ? body.description : undefined,
+      occurredAt: typeof body.occurred_at === "string" ? body.occurred_at : "",
+    };
 
-  const result = await createTransaction.execute(ctx, input);
-  if (!result.ok) {
-    const status = result.error.code === "validation_error" ? 400 : 422;
-    return Response.json({ error: result.error.message }, { status });
-  }
+    const result = await createTransaction.execute(ctx, input);
+    if (!result.ok) {
+      const status = result.error.code === "validation_error" ? 400 : 422;
+      return Response.json({ error: result.error.message }, { status });
+    }
 
-  const t = result.value;
-  return Response.json(
-    {
-      transaction: {
-        id: t.id,
-        account_id: t.account_id,
-        type: t.type,
-        amount_minor: t.amount_minor,
-        currency: t.currency,
-        category_id: t.category_id,
-        item_name: t.item_name,
-        merchant: t.merchant,
-        description: t.description,
-        occurred_at: t.occurred_at,
-        status: t.status,
-        transfer_pair_id: t.transfer_pair_id,
-        goal_id: t.goal_id,
+    const t = result.value;
+    return Response.json(
+      {
+        transaction: {
+          id: t.id,
+          account_id: t.account_id,
+          type: t.type,
+          amount_minor: t.amount_minor,
+          currency: t.currency,
+          category_id: t.category_id,
+          item_name: t.item_name,
+          merchant: t.merchant,
+          description: t.description,
+          occurred_at: t.occurred_at,
+          status: t.status,
+          transfer_pair_id: t.transfer_pair_id,
+          goal_id: t.goal_id,
+        },
       },
-    },
-    { status: 201 },
-  );
+      { status: 201 },
+    );
+  });
 }
 
 /** PATCH /api/mobile/transactions — update an income or expense transaction.

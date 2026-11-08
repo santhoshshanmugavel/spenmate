@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { withdrawContribution, getGoal, checkRateLimit, RATE_LIMITS } from "@spencare/domain-application";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
+import { withIdempotency } from "@/lib/mobile-idempotency";
 import { z } from "zod";
 
 /** POST /api/mobile/goals/withdrawals — withdraw from a goal back to an account.
@@ -68,47 +69,49 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ error: parsed.error.issues[0]?.message ?? "Invalid input." }, { status: 400 });
   }
 
-  const result = await withdrawContribution.execute(ctx, {
-    goalId: parsed.data.goal_id,
-    accountId: parsed.data.account_id,
-    amountMinor: parsed.data.amount_minor,
-  });
+  return withIdempotency(request, ctx.userId, ctx.serviceRoleSupabase, "POST /api/mobile/goals/withdrawals", async () => {
+    const result = await withdrawContribution.execute(ctx, {
+      goalId: parsed.data.goal_id,
+      accountId: parsed.data.account_id,
+      amountMinor: parsed.data.amount_minor,
+    });
 
-  if (!result.ok) {
-    const status = result.error.code === "validation_error" ? 400 : 422;
-    return Response.json({ error: result.error.message }, { status });
-  }
+    if (!result.ok) {
+      const status = result.error.code === "validation_error" ? 400 : 422;
+      return Response.json({ error: result.error.message }, { status });
+    }
 
-  const updatedGoal = await getGoal(ctx, parsed.data.goal_id);
+    const updatedGoal = await getGoal(ctx, parsed.data.goal_id);
 
-  const txn = result.value;
-  return Response.json(
-    {
-      transaction: {
-        id: txn.id,
-        account_id: txn.account_id,
-        type: txn.type,
-        amount_minor: txn.amount_minor,
-        currency: txn.currency,
-        occurred_at: txn.occurred_at,
-        goal_id: txn.goal_id,
+    const txn = result.value;
+    return Response.json(
+      {
+        transaction: {
+          id: txn.id,
+          account_id: txn.account_id,
+          type: txn.type,
+          amount_minor: txn.amount_minor,
+          currency: txn.currency,
+          occurred_at: txn.occurred_at,
+          goal_id: txn.goal_id,
+        },
+        goal: updatedGoal
+          ? {
+              id: updatedGoal.id,
+              name: updatedGoal.name,
+              target_amount_minor: updatedGoal.target_amount_minor,
+              saved_amount_minor: updatedGoal.saved_amount_minor,
+              target_date: updatedGoal.target_date,
+              funding_account_id: updatedGoal.funding_account_id,
+              status: updatedGoal.status,
+              term: updatedGoal.term,
+              created_at: updatedGoal.created_at,
+              completed_at: updatedGoal.completed_at,
+              archived_at: updatedGoal.archived_at,
+            }
+          : null,
       },
-      goal: updatedGoal
-        ? {
-            id: updatedGoal.id,
-            name: updatedGoal.name,
-            target_amount_minor: updatedGoal.target_amount_minor,
-            saved_amount_minor: updatedGoal.saved_amount_minor,
-            target_date: updatedGoal.target_date,
-            funding_account_id: updatedGoal.funding_account_id,
-            status: updatedGoal.status,
-            term: updatedGoal.term,
-            created_at: updatedGoal.created_at,
-            completed_at: updatedGoal.completed_at,
-            archived_at: updatedGoal.archived_at,
-          }
-        : null,
-    },
-    { status: 201 },
-  );
+      { status: 201 },
+    );
+  });
 }
