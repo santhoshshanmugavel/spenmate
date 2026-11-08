@@ -1,7 +1,7 @@
 # Spencare Mobile — Master Execution Report
 
 **Date:** 2026-11-08  
-**Session:** Master Execution Prompt (Parts 1–7)  
+**Session:** Master Execution Prompt (Phases 1–10, continued across two context windows)  
 **Auditor:** Claude Sonnet 4.6
 
 ---
@@ -212,14 +212,96 @@ Disclosure document: `docs/sms-nls-gap-2026-11-08.md`
 
 ---
 
-## 12. Recommended Next Actions
+## 12. Phase 2 — Auth QA Results
+
+**Method:** Live runtime testing on production `https://spencare.vercel.app` using QA test account `spencare.qatest.2611@mailinator.com`.
+
+| Test | Result | Notes |
+|------|--------|-------|
+| Account registration | ✅ PASS | Redirects to login with "Confirm your email" message |
+| Email verification (Supabase) | ✅ PASS | Email received, link works |
+| Onboarding (4 steps, skip flow) | ✅ PASS | All steps skippable, Finish redirects to /home |
+| Dashboard after onboarding | ✅ PASS | "Hi, QA" greeting, zero balances, NavigationRail visible |
+| Login with correct credentials | ✅ PASS | Redirects to /home |
+| Logout | ✅ PASS | Redirects to /login |
+| Invalid credentials | ✅ PASS | "Incorrect email or password." shown inline |
+| Duplicate registration | ✅ PASS (security) | Silent redirect to /login — prevents email enumeration |
+| Forgot password email | ✅ PASS | Delivered within 10 seconds via Supabase Auth |
+| Reset password page redirect | ✅ PASS | PKCE token → /auth/callback → /reset-password |
+| Password update (in-app browser) | ⚠️ PARTIAL | Session not carried in isolated browser context; UI renders correctly; blocked by browser isolation |
+| Session restoration across pages | ✅ PASS | Navigating away and back keeps session |
+
+---
+
+## 13. Phase 7 — Security Review (Code Inspection)
+
+| Security Invariant | Status | Evidence |
+|---|---|---|
+| `SUPABASE_SERVICE_ROLE_KEY` has no `NEXT_PUBLIC_` prefix | ✅ PASS | `lib/supabase/service.ts:13` — uses `process.env.SUPABASE_SERVICE_ROLE_KEY!` |
+| Service-role client only in Server Components | ✅ PASS | Settings pages import `createServiceRoleSupabaseClient` with no `"use client"` directive |
+| Cron routes require Bearer auth | ✅ PASS | `api/cron/daily-summary/route.ts:17-22` — validates `CRON_SECRET` or `SUPABASE_CRON_SECRET` |
+| `NEXT_PUBLIC_*` only used for anon key + URL | ✅ PASS | No secrets behind `NEXT_PUBLIC_` |
+| `.env.example` has only placeholder values | ✅ PASS | No real secrets in tracked file |
+
+---
+
+## 14. Phase 9 — Play Store Readiness (Updated)
+
+| Gate | Status |
+|------|--------|
+| targetSdkVersion 35 | ✅ PASS |
+| compileSdkVersion 35 | ✅ PASS |
+| minSdkVersion 26 | ✅ PASS |
+| Production signing configuration | ⚠️ PREPARED — user must generate keystore |
+| `expo-dev-client` out of release bundle | ✅ FIXED |
+| `BIND_NOTIFICATION_LISTENER_SERVICE` special permission | ⚠️ DISCLOSED — requires Special Permission Declaration |
+| Privacy policy URL | ❌ BLOCKER — no `/privacy-policy` route exists in `apps/web` |
+| Physical device regression | ❌ NOT VERIFIED |
+| Release AAB signed with production cert | ❌ BLOCKED on keystore |
+
+**Privacy policy blocker details:** `apps/web/app/(legal)/` folder does not exist. Play Store requires a hosted privacy policy URL for any app with account creation or personal data handling. Must be created before submitting for review.
+
+---
+
+## 15. Play Store Blockers — Action Items for User
+
+**Before any Play Store submission:**
+
+### 1. Generate Production Keystore (signing)
+```bash
+keytool -genkey -v \
+  -keystore /Users/santhoshs/.android/spencare-release.jks \
+  -alias spencare \
+  -keyalg RSA -keysize 2048 -validity 10000
+```
+Then copy `apps/mobile/android/keystore.properties.example` → `keystore.properties` and fill in real values.
+
+### 2. Create Privacy Policy Page
+Create `apps/web/app/(legal)/privacy-policy/page.tsx` (or use a hosted URL like GitHub Gist or Notion). The URL must be publicly accessible without login.
+
+### 3. Physical Device Test
+Build release APK and install on a physical Android device:
+```bash
+cd apps/mobile/android
+./gradlew assembleRelease
+```
+Then install and run the design QA checklist on-device.
+
+### 4. Play Store Special Permission Declaration
+When submitting to Play Store, declare `BIND_NOTIFICATION_LISTENER_SERVICE` with the reason:
+> "Spencare reads notification alerts from banking apps to automatically capture financial transactions. It does not read SMS or notifications from other categories."
+
+---
+
+## 16. Recommended Next Actions
 
 **Immediate (before submission):**
-1. Generate production keystore and fill `keystore.properties`
-2. Build `bundleRelease` and verify it is signed with the production cert
-3. Run the design QA checklist on a physical device for all 6 tabs
-4. Verify Spensa propose+confirm flow works end-to-end on mobile
-5. Commit all current changes (see Section 10)
+1. Create a privacy policy page (or hosted document) — required by Play Store
+2. Generate production keystore and fill `keystore.properties`
+3. Build `bundleRelease` and verify it is signed with the production cert
+4. Run the design QA checklist on a physical device for all 6 tabs
+5. Verify Spensa propose+confirm flow works end-to-end on mobile
+6. Commit all current changes (see Section 10)
 
 **Post-release (tracked, not blockers):**
 - Transaction filter/search
