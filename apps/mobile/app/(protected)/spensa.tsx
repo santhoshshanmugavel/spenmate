@@ -175,7 +175,7 @@ export default function SpensaScreen() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
-  const [conversationId] = useState<string | null>(null);
+  const conversationIdRef = useRef<string | null>(null);
   const flatListRef = useRef<FlatList>(null);
   const abortRef = useRef<(() => void) | null>(null);
 
@@ -217,7 +217,7 @@ export default function SpensaScreen() {
 
     try {
       const response = await api.spensaChat(
-        { conversationId, content: text.trim() },
+        { conversationId: conversationIdRef.current, content: text.trim() },
         accessToken,
       );
 
@@ -232,7 +232,9 @@ export default function SpensaScreen() {
         if (aborted) break;
 
         const type = event.type as string | undefined;
-        if (type === "text_delta" || type === "content_block_delta") {
+        if (type === "conversation_created") {
+          conversationIdRef.current = event.conversationId as string;
+        } else if (type === "text_delta" || type === "content_block_delta") {
           const delta = (event.delta as Record<string, unknown> | undefined)?.text as string ?? "";
           const directText = event.text as string | undefined;
           assistantContent += delta || directText || "";
@@ -299,6 +301,7 @@ export default function SpensaScreen() {
   function handleClear() {
     setMessages([]);
     setInput("");
+    conversationIdRef.current = null;
   }
 
   const s = StyleSheet.create({
