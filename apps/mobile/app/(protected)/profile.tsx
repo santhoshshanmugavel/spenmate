@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Switch,
@@ -225,6 +226,23 @@ export default function ProfileScreen(): React.JSX.Element {
             <Text style={styles.navRowChevron}>›</Text>
           </TouchableOpacity>
         </View>
+
+        {/* Transaction capture — Android only */}
+        {Platform.OS === "android" && (
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Capture</Text>
+
+            <TouchableOpacity
+              style={styles.navRow}
+              onPress={() => router.push("/settings/capture" as never)}
+              accessibilityRole="button"
+              accessibilityLabel="Transaction capture settings"
+            >
+              <Text style={styles.navRowText}>Transaction Capture</Text>
+              <Text style={styles.navRowChevron}>›</Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
         {/* Security */}
         <View style={styles.section}>

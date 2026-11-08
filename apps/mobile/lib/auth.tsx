@@ -11,6 +11,7 @@ import * as SecureStore from "expo-secure-store";
 import * as WebBrowser from "expo-web-browser";
 import * as Crypto from "expo-crypto";
 import { api } from "./api";
+import { captureModule } from "./captureModule";
 
 // Redirect URI registered in app.json `scheme` and in Supabase's allowed redirect URLs.
 const GOOGLE_REDIRECT_URI = "spencare://auth/callback";
@@ -93,10 +94,13 @@ async function persistSession(s: AuthSession): Promise<void> {
     SecureStore.setItemAsync(KEYS.USER_ID, s.user.id),
     SecureStore.setItemAsync(KEYS.USER_EMAIL, s.user.email ?? ""),
   ]);
+  // Push tokens to Android capture layer. Fire-and-forget: failure is non-critical.
+  captureModule.setSession(s.accessToken, s.refreshToken, s.expiresAt).catch(() => {});
 }
 
 async function clearSession(): Promise<void> {
   await Promise.all(Object.values(KEYS).map((k) => SecureStore.deleteItemAsync(k)));
+  captureModule.clearSession().catch(() => {});
 }
 
 async function restoreSession(): Promise<AuthSession | null> {
@@ -173,6 +177,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
           } else {
             setSession(restored);
             scheduleRefresh(restored.expiresAt, restored.refreshToken, restored.user);
+            captureModule.setSession(restored.accessToken, restored.refreshToken, restored.expiresAt).catch(() => {});
           }
         }
       } catch {

@@ -102,6 +102,10 @@ export default function ProtectedLayout(): React.JSX.Element {
         name="capture-inbox"
         options={{ href: null }}
       />
+      <Tabs.Screen
+        name="settings/capture"
+        options={{ href: null }}
+      />
     </Tabs>
   );
 }
