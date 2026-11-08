@@ -550,3 +550,58 @@ configured in the development environment.
 - **No hardcoded secrets.** All secrets from environment; all pg_cron secrets from Supabase Vault.
 - **spencare.vercel.app** is hardcoded in 8 places (instrumentation, Telegram routes, message
   composer, daily summary migration). If the domain changes, update all 8 references.
+
+---
+
+## 24. Mobile Design System (`apps/mobile`)
+
+All work on `apps/mobile` **must** follow the design system documented in `docs/mobile-design-system/`.
+
+### Mandatory pre-task workflow
+
+Before writing or modifying any mobile screen or component:
+
+1. **UNDERSTAND** — Read the relevant design system docs for the area being changed
+2. **REFERENCE** — Check `docs/mobile-design-system/component-guidelines.md` for existing patterns
+3. **AUDIT** — Search the codebase for existing implementations before creating new ones
+4. **PLAN** — Write down what will change and what it will touch (screens, tests, tokens)
+5. **IMPLEMENT** — Follow the patterns; do not introduce new abstractions without updating the docs
+6. **TEST** — Run `cd apps/mobile/android && ./gradlew :app:testDebugUnitTest`
+7. **DESIGN AUDIT** — Run the `docs/mobile-design-system/design-qa-checklist.md` on every changed screen
+8. **REPORT** — State what was verified, what was not, and any deviations from the design system
+
+### Design system docs index
+
+| Document | Topic |
+|----------|-------|
+| `docs/mobile-design-system/README.md` | Index, tech stack, workflow |
+| `docs/mobile-design-system/design-principles.md` | 8 core principles |
+| `docs/mobile-design-system/layout-and-spacing.md` | Spacing scale, screen structure, safe areas |
+| `docs/mobile-design-system/typography-guidelines.md` | Type scale, roles, font weights |
+| `docs/mobile-design-system/color-and-theming.md` | Token tables, dark mode, contrast rules |
+| `docs/mobile-design-system/iconography-guidelines.md` | Icon approach, color rules, accessibility |
+| `docs/mobile-design-system/navigation-guidelines.md` | Expo Router, tab bar spec, back behavior |
+| `docs/mobile-design-system/menu-guidelines.md` | Bottom sheets, context menus, destructive actions |
+| `docs/mobile-design-system/component-guidelines.md` | Card, Button, Input, List Item, Modal patterns |
+| `docs/mobile-design-system/form-guidelines.md` | Form structure, validation, keyboard types |
+| `docs/mobile-design-system/interaction-guidelines.md` | Touch targets, Pressable, ripple, scroll |
+| `docs/mobile-design-system/screen-state-guidelines.md` | Loading, empty, error, offline, privacy mode |
+| `docs/mobile-design-system/responsive-guidelines.md` | Safe areas, flexible layouts, keyboard avoidance |
+| `docs/mobile-design-system/accessibility-guidelines.md` | WCAG AA, contrast, screen reader, touch target |
+| `docs/mobile-design-system/motion-guidelines.md` | Animation timing, screen transitions, reduce motion |
+| `docs/mobile-design-system/development-guidelines.md` | Screen template, state management, navigation rules |
+| `docs/mobile-design-system/design-qa-checklist.md` | Per-screen sign-off checklist |
+| `docs/mobile-design-system/official-references.md` | HIG, Material Design 3, React Native, Expo links |
+
+### Key invariants (mobile)
+
+- **StyleSheet factory pattern**: `function makeXxxStyles(t: Theme)` + `useMemo(() => makeXxx(t), [t])`
+- **Theme via `useTheme()`**: called once per component; `t` passed to style factories
+- **`SafeAreaView` from `react-native-safe-area-context`**: never the React Native built-in
+- **`Pressable` over `TouchableOpacity`**: supports `android_ripple` and `{ pressed }` state
+- **48pt minimum touch targets**: all interactive elements
+- **`useFocusEffect`** for tab-screen data fetches (not `useEffect`)
+- **`onRequestClose` mandatory** on every `Modal`
+- **Privacy mode**: mask all amounts with `"••••"` when `privacyMode === true`
+- **Minor units**: API returns `amount_minor`; display divides by 100; input multiplies by 100
+- **No new libraries before release**: no additional dependencies in `apps/mobile/package.json` without explicit approval

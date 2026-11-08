@@ -6,3 +6,9 @@ app/build/
 
 # Machine-specific Android SDK path — set locally via ANDROID_HOME or local sdk.dir
 local.properties
+
+# Production signing credentials — NEVER commit
+keystore.properties
+*.jks
+*.keystore
+!app/debug.keystore
