@@ -16,6 +16,7 @@ import {
   type CategorySpendSlice,
   type DashboardResponse,
   type MoneyJSON,
+  type NetWorthJSON,
 } from "@/lib/api";
 import { useTheme, radius, spacing, typography, type Theme } from "@/lib/theme";
 
@@ -139,6 +140,57 @@ function makeSafeToSpendStyles(t: Theme) {
     },
     heroAmountNegative: { color: "rgba(255,200,200,1)" },
     heroSub: { fontSize: typography.size.sm, color: "rgba(255,255,255,0.65)", marginTop: spacing.xs },
+  });
+}
+
+function NetWorthCard({
+  data,
+  privacyMode,
+  t,
+}: {
+  data: NetWorthJSON;
+  privacyMode: boolean;
+  t: Theme;
+}): React.JSX.Element {
+  const styles = useMemo(() => makeNetWorthStyles(t), [t]);
+  const nwMinor = parseInt(data.netWorth.amountMinorUnits, 10);
+  const netStyle = nwMinor > 0 ? styles.positive : nwMinor < 0 ? styles.negative : undefined;
+  return (
+    <Card t={t}>
+      <View style={styles.row}>
+        <View style={styles.item}>
+          <Text style={styles.label}>Net Worth</Text>
+          <Text style={[styles.amount, netStyle]}>{formatMoney(data.netWorth, privacyMode)}</Text>
+        </View>
+        <View style={styles.divider} />
+        <View style={styles.item}>
+          <Text style={styles.label}>Assets</Text>
+          <Text style={styles.amount}>{formatMoney(data.totalAssets, privacyMode)}</Text>
+        </View>
+        <View style={styles.divider} />
+        <View style={styles.item}>
+          <Text style={styles.label}>Liabilities</Text>
+          <Text style={[styles.amount, styles.negative]}>{formatMoney(data.totalLiabilities, privacyMode)}</Text>
+        </View>
+      </View>
+    </Card>
+  );
+}
+
+function makeNetWorthStyles(t: Theme) {
+  return StyleSheet.create({
+    row: { flexDirection: "row", alignItems: "center" },
+    item: { flex: 1, alignItems: "center" },
+    divider: { width: 1, height: 36, backgroundColor: t.separator },
+    label: {
+      fontSize: typography.size.xs,
+      color: t.foregroundSubtle,
+      marginBottom: spacing.xs,
+      textTransform: "uppercase",
+    },
+    amount: { fontSize: typography.size.lg, fontWeight: typography.weight.bold, color: t.foreground },
+    positive: { color: t.income },
+    negative: { color: t.destructive },
   });
 }
 
@@ -272,7 +324,7 @@ function CashFlowCard({
           <Text
             style={[
               styles.cashFlowAmount,
-              cashFlow.netMinor >= 0 ? styles.positive : styles.negative,
+              cashFlow.netMinor > 0 ? styles.positive : cashFlow.netMinor < 0 ? styles.negative : undefined,
             ]}
           >
             {formatMinor(Math.abs(cashFlow.netMinor), currency, privacyMode)}
@@ -753,6 +805,9 @@ export default function HomeScreen(): React.JSX.Element {
 
       {/* Safe-to-Spend */}
       <SafeToSpendCard data={data.safeToSpend} privacyMode={privacyMode} t={t} />
+
+      {/* Net Worth */}
+      <NetWorthCard data={data.netWorth} privacyMode={privacyMode} t={t} />
 
       {/* This month */}
       <SectionLabel label="This Month" t={t} />

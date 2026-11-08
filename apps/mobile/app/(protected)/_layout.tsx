@@ -90,22 +90,13 @@ export default function ProtectedLayout(): React.JSX.Element {
           tabBarIcon: ({ color }) => <TabIcon symbol="◎" color={color} />,
         }}
       />
-      <Tabs.Screen
-        name="settings/accounts"
-        options={{ href: null }}
-      />
-      <Tabs.Screen
-        name="settings/vehicles"
-        options={{ href: null }}
-      />
-      <Tabs.Screen
-        name="capture-inbox"
-        options={{ href: null }}
-      />
-      <Tabs.Screen
-        name="settings/capture"
-        options={{ href: null }}
-      />
+      <Tabs.Screen name="settings/accounts" options={{ href: null }} />
+      <Tabs.Screen name="settings/vehicles" options={{ href: null }} />
+      <Tabs.Screen name="settings/ai" options={{ href: null }} />
+      <Tabs.Screen name="settings/categories" options={{ href: null }} />
+      <Tabs.Screen name="settings/change-password" options={{ href: null }} />
+      <Tabs.Screen name="capture-inbox" options={{ href: null }} />
+      <Tabs.Screen name="settings/capture" options={{ href: null }} />
     </Tabs>
   );
 }
