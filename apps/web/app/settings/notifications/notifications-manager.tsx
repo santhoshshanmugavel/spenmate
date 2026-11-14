@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useCallback, useEffect, useRef } from "react";
+import { useRouter } from "next/navigation";
 import {
   Bell,
   Send,
@@ -9,6 +10,8 @@ import {
   Unlink,
   Copy,
   RefreshCw,
+  Mail,
+  MessageSquare,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -20,6 +23,10 @@ import type { ChannelConnectionRow, NotificationPreferenceRow } from "@spencare/
 interface NotificationsManagerProps {
   channelConnections: ChannelConnectionRow[];
   preferences: NotificationPreferenceRow[];
+  emailConfigured: boolean;
+  slackJustConnected?: boolean;
+  slackConnectFailed?: boolean;
+  slackNeedsReconnect?: boolean;
 }
 
 type TelegramPhase =
@@ -29,16 +36,24 @@ type TelegramPhase =
   | "connected"  // Successfully linked
   | "error";     // Something went wrong
 
+type TestState = "idle" | "sending" | "sent" | "error";
+
 const POLL_INTERVAL_MS = 3000;
 const POLL_MAX_COUNT = 40; // 2 minutes
 
 export function NotificationsManager({
   channelConnections,
   preferences,
+  emailConfigured,
+  slackJustConnected,
+  slackConnectFailed,
+  slackNeedsReconnect,
 }: NotificationsManagerProps) {
+  const router = useRouter();
   const [prefs, setPrefs] = useState(preferences);
   const [connections, setConnections] = useState(channelConnections);
 
+  // ── Telegram ──────────────────────────────────────────────────────────────
   const telegramConnection = connections.find((c) => c.channel === "telegram" && c.status === "connected");
 
   const [telegramPhase, setTelegramPhase] = useState<TelegramPhase>(
@@ -46,7 +61,7 @@ export function NotificationsManager({
   );
   const [telegramDeepLink, setTelegramDeepLink] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const [testMessageState, setTestMessageState] = useState<"idle" | "sending" | "sent" | "error">("idle");
+  const [telegramTestState, setTelegramTestState] = useState<TestState>("idle");
   const [disconnecting, setDisconnecting] = useState(false);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
 
@@ -73,7 +88,6 @@ export function NotificationsManager({
       pollCount.current += 1;
       if (pollCount.current > POLL_MAX_COUNT) {
         stopPolling();
-        // Don't show error — they may have not finished yet; just leave "waiting"
         return;
       }
 
@@ -96,6 +110,27 @@ export function NotificationsManager({
     }, POLL_INTERVAL_MS);
   }, [stopPolling]);
 
+  // ── Email ─────────────────────────────────────────────────────────────────
+  const [emailTestState, setEmailTestState] = useState<TestState>("idle");
+
+  // ── Slack ─────────────────────────────────────────────────────────────────
+  const slackConnection = connections.find((c) => c.channel === "slack" && c.status === "connected");
+  const [slackConnectError, setSlackConnectError] = useState(slackConnectFailed ?? false);
+  const [slackTestState, setSlackTestState] = useState<TestState>("idle");
+  const [slackDisconnecting, setSlackDisconnecting] = useState(false);
+  const [confirmSlackDisconnect, setConfirmSlackDisconnect] = useState(false);
+
+  // Clean up ?slackConnected=1 / ?slackError=1 from URL after mount
+  useEffect(() => {
+    if (slackJustConnected || slackConnectFailed) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("slackConnected");
+      url.searchParams.delete("slackError");
+      router.replace(url.pathname + (url.searchParams.size > 0 ? "?" + url.searchParams.toString() : ""), { scroll: false });
+    }
+  }, [slackJustConnected, slackConnectFailed, router]);
+
+  // ── Shared helpers ────────────────────────────────────────────────────────
   const setChannelEnabled = useCallback(async (channel: string, enabled: boolean) => {
     const res = await fetch("/api/notifications/preferences", {
       method: "POST",
@@ -112,6 +147,7 @@ export function NotificationsManager({
     });
   }, []);
 
+  // ── Telegram handlers ─────────────────────────────────────────────────────
   async function handleTelegramConnect() {
     setTelegramPhase("fetching");
     try {
@@ -147,18 +183,18 @@ export function NotificationsManager({
     stopPolling();
   }
 
-  async function handleSendTestMessage() {
-    setTestMessageState("sending");
+  async function handleTelegramTest() {
+    setTelegramTestState("sending");
     try {
       const res = await fetch("/api/notifications/telegram/test", { method: "POST" });
-      setTestMessageState(res.ok ? "sent" : "error");
-      if (res.ok) setTimeout(() => setTestMessageState("idle"), 3000);
+      setTelegramTestState(res.ok ? "sent" : "error");
+      if (res.ok) setTimeout(() => setTelegramTestState("idle"), 3000);
     } catch {
-      setTestMessageState("error");
+      setTelegramTestState("error");
     }
   }
 
-  async function handleDisconnect() {
+  async function handleTelegramDisconnect() {
     if (!confirmDisconnect) {
       setConfirmDisconnect(true);
       return;
@@ -176,6 +212,47 @@ export function NotificationsManager({
       setDisconnecting(false);
     }
   }
+
+  // ── Email handlers ────────────────────────────────────────────────────────
+  async function handleEmailTest() {
+    setEmailTestState("sending");
+    try {
+      const res = await fetch("/api/notifications/email/test", { method: "POST" });
+      setEmailTestState(res.ok ? "sent" : "error");
+      if (res.ok) setTimeout(() => setEmailTestState("idle"), 3000);
+    } catch {
+      setEmailTestState("error");
+    }
+  }
+
+  // ── Slack handlers ────────────────────────────────────────────────────────
+  async function handleSlackTest() {
+    setSlackTestState("sending");
+    try {
+      const res = await fetch("/api/notifications/slack/test", { method: "POST" });
+      setSlackTestState(res.ok ? "sent" : "error");
+      if (res.ok) setTimeout(() => setSlackTestState("idle"), 3000);
+    } catch {
+      setSlackTestState("error");
+    }
+  }
+
+  async function handleSlackDisconnect() {
+    setSlackDisconnecting(true);
+    setConfirmSlackDisconnect(false);
+    try {
+      const res = await fetch("/api/notifications/channels/slack", { method: "DELETE" });
+      if (!res.ok) return;
+      setConnections((prev) => prev.filter((c) => c.channel !== "slack"));
+      await setChannelEnabled("slack", false);
+    } finally {
+      setSlackDisconnecting(false);
+    }
+  }
+
+  // ── Derived preference lookups ────────────────────────────────────────────
+  const emailPref = prefs.find((p) => p.channel === "email" && p.event_type === null);
+  const emailEnabled = emailPref?.enabled ?? true;
 
   return (
     <div className="space-y-8">
@@ -203,6 +280,70 @@ export function NotificationsManager({
                 aria-label="In-app notifications (always on)"
               />
             </div>
+          </div>
+
+          {/* Email */}
+          <div className="py-4">
+            <div className="flex items-start gap-4">
+              <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
+                <Mail className="size-5 text-muted-foreground" aria-hidden="true" />
+              </div>
+
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-medium text-foreground">Email</p>
+                {emailConfigured ? (
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Notifications sent to your account email address.
+                  </p>
+                ) : (
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Not configured. Contact your administrator to enable email notifications.
+                  </p>
+                )}
+              </div>
+
+              <div className="shrink-0 flex items-center">
+                {emailConfigured ? (
+                  <Switch
+                    id="channel-email"
+                    checked={emailEnabled}
+                    onCheckedChange={(checked) => void setChannelEnabled("email", checked)}
+                    aria-label="Email notifications"
+                  />
+                ) : (
+                  <span className="text-xs text-muted-foreground">Unavailable</span>
+                )}
+              </div>
+            </div>
+
+            {emailConfigured && emailEnabled && (
+              <div className="mt-3 ml-14">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => void handleEmailTest()}
+                  disabled={emailTestState === "sending"}
+                  className={cn(
+                    "h-8 text-xs",
+                    emailTestState === "sent" && "text-success",
+                    emailTestState === "error" && "text-destructive",
+                  )}
+                >
+                  {emailTestState === "sending" ? (
+                    <Loader size={12} className="mr-1.5" />
+                  ) : emailTestState === "sent" ? (
+                    <CheckCircle2 className="size-3.5 mr-1.5" aria-hidden="true" />
+                  ) : (
+                    <Mail className="size-3.5 mr-1.5" aria-hidden="true" />
+                  )}
+                  {emailTestState === "sent"
+                    ? "Sent!"
+                    : emailTestState === "error"
+                      ? "Delivery failed"
+                      : "Send test email"}
+                </Button>
+              </div>
+            )}
           </div>
 
           {/* Telegram */}
@@ -248,7 +389,6 @@ export function NotificationsManager({
                 )}
               </div>
 
-              {/* Right-side actions */}
               <div className="shrink-0 flex items-center gap-2">
                 {telegramPhase === "connected" ? (
                   <>
@@ -266,7 +406,7 @@ export function NotificationsManager({
                         <Button
                           variant="ghost"
                           size="sm"
-                          onClick={() => void handleDisconnect()}
+                          onClick={() => void handleTelegramDisconnect()}
                           disabled={disconnecting}
                           className="h-8 px-2 text-xs text-destructive hover:text-destructive"
                         >
@@ -282,7 +422,7 @@ export function NotificationsManager({
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={() => void handleDisconnect()}
+                        onClick={() => void handleTelegramDisconnect()}
                         className="h-8 px-2 text-xs text-muted-foreground hover:text-destructive"
                       >
                         <Unlink className="size-3.5" aria-hidden="true" />
@@ -321,37 +461,35 @@ export function NotificationsManager({
               </div>
             </div>
 
-            {/* Sub-row: Send test message (when connected) */}
             {telegramPhase === "connected" && (
               <div className="mt-3 ml-14">
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={() => void handleSendTestMessage()}
-                  disabled={testMessageState === "sending"}
+                  onClick={() => void handleTelegramTest()}
+                  disabled={telegramTestState === "sending"}
                   className={cn(
                     "h-8 text-xs",
-                    testMessageState === "sent" && "text-success",
-                    testMessageState === "error" && "text-destructive",
+                    telegramTestState === "sent" && "text-success",
+                    telegramTestState === "error" && "text-destructive",
                   )}
                 >
-                  {testMessageState === "sending" ? (
+                  {telegramTestState === "sending" ? (
                     <Loader size={12} className="mr-1.5" />
-                  ) : testMessageState === "sent" ? (
+                  ) : telegramTestState === "sent" ? (
                     <CheckCircle2 className="size-3.5 mr-1.5" aria-hidden="true" />
                   ) : (
                     <Send className="size-3.5 mr-1.5" aria-hidden="true" />
                   )}
-                  {testMessageState === "sent"
+                  {telegramTestState === "sent"
                     ? "Sent!"
-                    : testMessageState === "error"
+                    : telegramTestState === "error"
                       ? "Delivery failed"
                       : "Send test message"}
                 </Button>
               </div>
             )}
 
-            {/* Sub-row: waiting state with fallback link */}
             {telegramPhase === "waiting" && telegramDeepLink ? (
               <div className="mt-3 ml-14 rounded-lg bg-muted px-3 py-2.5 space-y-2">
                 <p className="text-xs text-muted-foreground">
@@ -380,6 +518,168 @@ export function NotificationsManager({
                 </div>
               </div>
             ) : null}
+          </div>
+
+          {/* Slack */}
+          <div className="py-4">
+            <div className="flex items-start gap-4">
+              <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
+                <MessageSquare className="size-5 text-muted-foreground" aria-hidden="true" />
+              </div>
+
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-medium text-foreground">Slack</p>
+                {slackConnection && slackNeedsReconnect ? (
+                  <p className="text-xs text-amber-600 mt-0.5">
+                    Reconnection required to enable DM delivery.
+                  </p>
+                ) : slackConnection ? (
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Connected to {slackConnection.display_name ?? "your workspace"}
+                  </p>
+                ) : (
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Receive notifications as direct messages in Slack.
+                  </p>
+                )}
+                {slackConnectError && (
+                  <p className="text-xs text-destructive mt-0.5">
+                    Connection failed. Please try again.
+                  </p>
+                )}
+              </div>
+
+              <div className="shrink-0 flex items-center gap-2">
+                {slackConnection && slackNeedsReconnect ? (
+                  <>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => { window.location.href = "/api/notifications/slack/connect"; }}
+                      className="h-8 text-xs"
+                    >
+                      <RefreshCw className="size-3.5 mr-1.5" aria-hidden="true" />
+                      Reconnect
+                    </Button>
+                    {confirmSlackDisconnect ? (
+                      <>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setConfirmSlackDisconnect(false)}
+                          className="h-8 px-2 text-xs text-muted-foreground"
+                        >
+                          Cancel
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => void handleSlackDisconnect()}
+                          disabled={slackDisconnecting}
+                          className="h-8 px-2 text-xs text-destructive hover:text-destructive"
+                        >
+                          {slackDisconnecting ? (
+                            <Loader size={12} />
+                          ) : (
+                            <Unlink className="size-3.5" aria-hidden="true" />
+                          )}
+                          <span className="ml-1.5">Confirm</span>
+                        </Button>
+                      </>
+                    ) : (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setConfirmSlackDisconnect(true)}
+                        className="h-8 px-2 text-xs text-muted-foreground hover:text-destructive"
+                      >
+                        <Unlink className="size-3.5" aria-hidden="true" />
+                        <span className="ml-1.5">Disconnect</span>
+                      </Button>
+                    )}
+                  </>
+                ) : slackConnection ? (
+                  <>
+                    <CheckCircle2 className="size-4 text-success" aria-hidden="true" />
+                    {confirmSlackDisconnect ? (
+                      <>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setConfirmSlackDisconnect(false)}
+                          className="h-8 px-2 text-xs text-muted-foreground"
+                        >
+                          Cancel
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => void handleSlackDisconnect()}
+                          disabled={slackDisconnecting}
+                          className="h-8 px-2 text-xs text-destructive hover:text-destructive"
+                        >
+                          {slackDisconnecting ? (
+                            <Loader size={12} />
+                          ) : (
+                            <Unlink className="size-3.5" aria-hidden="true" />
+                          )}
+                          <span className="ml-1.5">Confirm</span>
+                        </Button>
+                      </>
+                    ) : (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setConfirmSlackDisconnect(true)}
+                        className="h-8 px-2 text-xs text-muted-foreground hover:text-destructive"
+                      >
+                        <Unlink className="size-3.5" aria-hidden="true" />
+                        <span className="ml-1.5">Disconnect</span>
+                      </Button>
+                    )}
+                  </>
+                ) : (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => { window.location.href = "/api/notifications/slack/connect"; }}
+                    className="h-8 text-xs"
+                  >
+                    <ExternalLink className="size-3.5 mr-1.5" aria-hidden="true" />
+                    Connect
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {slackConnection && (
+              <div className="mt-3 ml-14">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => void handleSlackTest()}
+                  disabled={slackTestState === "sending"}
+                  className={cn(
+                    "h-8 text-xs",
+                    slackTestState === "sent" && "text-success",
+                    slackTestState === "error" && "text-destructive",
+                  )}
+                >
+                  {slackTestState === "sending" ? (
+                    <Loader size={12} className="mr-1.5" />
+                  ) : slackTestState === "sent" ? (
+                    <CheckCircle2 className="size-3.5 mr-1.5" aria-hidden="true" />
+                  ) : (
+                    <MessageSquare className="size-3.5 mr-1.5" aria-hidden="true" />
+                  )}
+                  {slackTestState === "sent"
+                    ? "Sent!"
+                    : slackTestState === "error"
+                      ? "Delivery failed"
+                      : "Send test message"}
+                </Button>
+              </div>
+            )}
           </div>
         </div>
       </section>

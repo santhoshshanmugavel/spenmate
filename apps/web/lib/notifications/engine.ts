@@ -23,7 +23,7 @@ import { composeNotificationMessage, type NotificationEventType } from "@spencar
 import type { TypedSupabaseClient } from "@spencare/domain-infra";
 import { sendNotificationEmail } from "./emailProvider";
 import { sendTelegramMessage } from "./telegramProvider";
-import { sendSlackDm, buildAlertBlocks } from "./slackProvider";
+import { sendCustomerSlackDm, buildAlertBlocks } from "./slackProvider";
 import type { SlackMetadata } from "@spencare/domain-infra";
 
 function getEncryptionKey(): string {
@@ -212,7 +212,7 @@ export async function deliverNotification(
         getEncryptionKey(),
       );
 
-      if (meta?.bot_user_id) {
+      if (meta?.installer_user_id && meta?.bot_token) {
         const del = await createNotificationDelivery(serviceRoleSupabase, {
           notificationId,
           channel: "slack",
@@ -225,7 +225,7 @@ export async function deliverNotification(
           body: message.body,
           url: input.actionUrl,
         });
-        const result = await sendSlackDm(meta.bot_user_id, {
+        const result = await sendCustomerSlackDm(meta.bot_token, meta.installer_user_id, {
           text: `${message.title}: ${message.body}`,
           blocks,
         });

@@ -10,6 +10,10 @@ export async function POST() {
   const email = user.email;
   if (!email) return NextResponse.json({ error: "No email address on account" }, { status: 422 });
 
+  if (process.env.EMAIL_CHANNEL_ENABLED !== "true") {
+    return NextResponse.json({ error: "Email delivery is not enabled" }, { status: 503 });
+  }
+
   if (!process.env.RESEND_API_KEY) {
     return NextResponse.json({ error: "Email delivery is not configured yet" }, { status: 503 });
   }

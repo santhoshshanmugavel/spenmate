@@ -24,7 +24,7 @@ const infraMocks = vi.hoisted(() => ({
 const providerMocks = vi.hoisted(() => ({
   sendTelegramMessage: vi.fn(),
   sendNotificationEmail: vi.fn(),
-  sendSlackDm: vi.fn(),
+  sendCustomerSlackDm: vi.fn(),
   buildAlertBlocks: vi.fn().mockReturnValue([]),
 }));
 
@@ -35,7 +35,7 @@ vi.mock("@spencare/domain-infra", async (importOriginal) => {
 vi.mock("./telegramProvider", () => ({ sendTelegramMessage: providerMocks.sendTelegramMessage }));
 vi.mock("./emailProvider", () => ({ sendNotificationEmail: providerMocks.sendNotificationEmail }));
 vi.mock("./slackProvider", () => ({
-  sendSlackDm: providerMocks.sendSlackDm,
+  sendCustomerSlackDm: providerMocks.sendCustomerSlackDm,
   buildAlertBlocks: providerMocks.buildAlertBlocks,
 }));
 
@@ -218,15 +218,15 @@ describe("deliverNotification — idempotency (unchanged behaviour)", () => {
 });
 
 describe("deliverNotification — Slack channel", () => {
-  it("delivers via Slack DM when channel is enabled and metadata has bot_user_id", async () => {
+  it("delivers via Slack DM using workspace bot token when connected", async () => {
     infraMocks.getProfile.mockResolvedValue({ privacy_mode_enabled: false });
     infraMocks.getChannelConnectionMetadata.mockImplementation(
       (_client: unknown, _userId: unknown, channel: string) => {
-        if (channel === "slack") return Promise.resolve({ bot_user_id: "U_BOT_123", access_token: "xoxb-t", team_id: "T1", team_name: "Spencare", channel_id: "C1", channel_name: "#spencare" });
+        if (channel === "slack") return Promise.resolve({ bot_token: "xoxb-workspace-token", installer_user_id: "U_INSTALLER_123", bot_user_id: "U_BOT_123", team_id: "T1", team_name: "Spencare" });
         return Promise.resolve(null);
       },
     );
-    providerMocks.sendSlackDm.mockResolvedValueOnce({ ok: true, messageTs: "9999.0001" });
+    providerMocks.sendCustomerSlackDm.mockResolvedValueOnce({ ok: true, messageTs: "9999.0001" });
 
     const result = await deliverNotification(sb(), {
       userId: "u1",
@@ -237,7 +237,11 @@ describe("deliverNotification — Slack channel", () => {
       severity: "info",
     });
 
-    expect(providerMocks.sendSlackDm).toHaveBeenCalled();
+    expect(providerMocks.sendCustomerSlackDm).toHaveBeenCalledWith(
+      "xoxb-workspace-token",
+      "U_INSTALLER_123",
+      expect.anything(),
+    );
     expect(result.channels).toContain("slack");
   });
 
@@ -245,11 +249,11 @@ describe("deliverNotification — Slack channel", () => {
     infraMocks.getProfile.mockResolvedValue({ privacy_mode_enabled: false });
     infraMocks.getChannelConnectionMetadata.mockImplementation(
       (_client: unknown, _userId: unknown, channel: string) => {
-        if (channel === "slack") return Promise.resolve({ bot_user_id: "U_BOT_ERR", access_token: "xoxb-t", team_id: "T1", team_name: "Spencare", channel_id: "C1", channel_name: "#spencare" });
+        if (channel === "slack") return Promise.resolve({ bot_token: "xoxb-t", installer_user_id: "U_ERR", bot_user_id: "U_BOT_ERR", team_id: "T1", team_name: "Spencare" });
         return Promise.resolve(null);
       },
     );
-    providerMocks.sendSlackDm.mockResolvedValueOnce({ ok: false, error: "token_revoked" });
+    providerMocks.sendCustomerSlackDm.mockResolvedValueOnce({ ok: false, error: "token_revoked" });
 
     const result = await deliverNotification(sb(), {
       userId: "u1",

@@ -100,6 +100,35 @@ export async function sendSlackChannel(
 }
 
 /**
+ * Post a DM using a customer's workspace-specific bot token.
+ * Does NOT use the global SLACK_BOT_TOKEN — isolated per workspace.
+ */
+export async function sendCustomerSlackDm(
+  botToken: string,
+  slackUserId: string,
+  opts: Omit<SlackMessageOptions, "channel">,
+): Promise<SlackDeliveryResult> {
+  const client = new WebClient(botToken, { retryConfig: { retries: 2 } });
+  try {
+    const imRes = await client.conversations.open({ users: slackUserId });
+    if (!imRes.ok || !imRes.channel?.id) {
+      return { ok: false, error: `Could not open IM channel: ${imRes.error ?? "unknown"}` };
+    }
+    const res = await client.chat.postMessage({
+      channel: imRes.channel.id,
+      text: opts.text,
+      ...(opts.blocks && { blocks: opts.blocks }),
+    } as ChatPostMessageArguments);
+    if (!res.ok) return { ok: false, error: res.error ?? "Slack API error" };
+    return { ok: true, messageTs: typeof res.ts === "string" ? res.ts : undefined };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : "Unknown error";
+    console.warn("[slack] sendCustomerSlackDm failed:", msg);
+    return { ok: false, error: msg };
+  }
+}
+
+/**
  * Post a direct message to a Slack user by their Slack user ID.
  * Requires im:write scope. The bot must have opened an IM channel first.
  */

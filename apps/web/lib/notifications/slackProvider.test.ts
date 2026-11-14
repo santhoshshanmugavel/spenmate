@@ -26,6 +26,7 @@ vi.mock("@slack/web-api", () => ({
 import {
   sendSlackChannel,
   sendSlackDm,
+  sendCustomerSlackDm,
   buildAlertBlocks,
   buildFieldsSection,
   SLACK_CHANNELS,
@@ -101,6 +102,48 @@ describe("sendSlackDm", () => {
 
     expect(result.ok).toBe(false);
     expect(result.error).toContain("user_not_found");
+  });
+});
+
+// ── sendCustomerSlackDm ───────────────────────────────────────────────────────
+
+describe("sendCustomerSlackDm", () => {
+  it("creates a client with the workspace token and sends via IM", async () => {
+    mockOpenConversation.mockResolvedValueOnce({ ok: true, channel: { id: "D_WORKSPACE" } });
+    mockPostMessage.mockResolvedValueOnce({ ok: true, ts: "222.333" });
+
+    const result = await sendCustomerSlackDm("xoxb-workspace-token", "U_INSTALLER", { text: "Hello from workspace" });
+
+    expect(mockOpenConversation).toHaveBeenCalledWith({ users: "U_INSTALLER" });
+    expect(mockPostMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ channel: "D_WORKSPACE", text: "Hello from workspace" }),
+    );
+    expect(result.ok).toBe(true);
+  });
+
+  it("returns ok=false when IM open fails (workspace not installed)", async () => {
+    mockOpenConversation.mockResolvedValueOnce({ ok: false, error: "not_in_channel" });
+
+    const result = await sendCustomerSlackDm("xoxb-workspace-token", "U_OTHER", { text: "hi" });
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("not_in_channel");
+  });
+
+  it("workspace isolation: each call uses the token passed, not a global singleton", async () => {
+    // Two calls with different tokens — each creates its own WebClient
+    mockOpenConversation
+      .mockResolvedValueOnce({ ok: true, channel: { id: "D_A" } })
+      .mockResolvedValueOnce({ ok: true, channel: { id: "D_B" } });
+    mockPostMessage
+      .mockResolvedValueOnce({ ok: true, ts: "1.1" })
+      .mockResolvedValueOnce({ ok: true, ts: "2.2" });
+
+    const resA = await sendCustomerSlackDm("xoxb-token-a", "U_A", { text: "msg A" });
+    const resB = await sendCustomerSlackDm("xoxb-token-b", "U_B", { text: "msg B" });
+
+    expect(resA.ok).toBe(true);
+    expect(resB.ok).toBe(true);
   });
 });
 

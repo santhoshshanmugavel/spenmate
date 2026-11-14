@@ -25,12 +25,14 @@ export interface TelegramMetadata {
 }
 
 export interface SlackMetadata {
-  access_token: string;
+  /** Workspace bot token (xoxb-) — encrypted at rest, never exposed to client */
+  bot_token: string;
   team_id: string;
   team_name: string;
-  channel_id: string;
-  channel_name: string;
+  /** Slack bot's own user ID returned by OAuth */
   bot_user_id: string;
+  /** Installing user's Slack user ID — used as DM delivery target */
+  installer_user_id: string;
 }
 
 const SAFE_COLUMNS = "id, user_id, channel, status, display_name, connected_at, disconnected_at, created_at, updated_at";
