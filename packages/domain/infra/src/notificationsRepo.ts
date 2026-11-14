@@ -219,6 +219,53 @@ export async function updateNotificationDelivery(
   if (error) throw error;
 }
 
+/**
+ * Find a notification delivery by its provider-assigned message ID.
+ * Used by webhook handlers (e.g. Resend) to map delivery events back to
+ * our internal records for status updates.
+ */
+export async function getNotificationDeliveryByProviderMessageId(
+  client: TypedSupabaseClient,
+  providerMessageId: string,
+  channel: NotificationChannel,
+): Promise<NotificationDeliveryRow | null> {
+  const { data, error } = await client
+    .from("notification_deliveries")
+    .select("*")
+    .eq("provider_message_id", providerMessageId)
+    .eq("channel", channel)
+    .maybeSingle();
+
+  if (error) throw error;
+  return data as NotificationDeliveryRow | null;
+}
+
+/**
+ * Update delivery status by provider message ID.
+ * Used by webhook handlers — they know the provider ID but not our internal IDs.
+ */
+export async function updateNotificationDeliveryByProviderMessageId(
+  client: TypedSupabaseClient,
+  providerMessageId: string,
+  channel: NotificationChannel,
+  patch: { status: DeliveryStatus; errorCode?: string },
+): Promise<boolean> {
+  const now = new Date().toISOString();
+  const { error, count } = await client
+    .from("notification_deliveries")
+    .update({
+      status: patch.status,
+      delivered_at: patch.status === "delivered" ? now : null,
+      failed_at: patch.status === "failed" ? now : null,
+      error_code: patch.errorCode ?? null,
+    })
+    .eq("provider_message_id", providerMessageId)
+    .eq("channel", channel);
+
+  if (error) throw error;
+  return (count ?? 0) > 0;
+}
+
 export async function getNotificationAlertState(
   client: TypedSupabaseClient,
   userId: string,

@@ -23,6 +23,8 @@ import { composeNotificationMessage, type NotificationEventType } from "@spencar
 import type { TypedSupabaseClient } from "@spencare/domain-infra";
 import { sendNotificationEmail } from "./emailProvider";
 import { sendTelegramMessage } from "./telegramProvider";
+import { sendSlackDm, buildAlertBlocks } from "./slackProvider";
+import type { SlackMetadata } from "@spencare/domain-infra";
 
 function getEncryptionKey(): string {
   const key = process.env.CHANNEL_ENCRYPTION_KEY;
@@ -192,6 +194,57 @@ export async function deliverNotification(
       // Telegram delivery errors must not interrupt the engine
       const msg = err instanceof Error ? err.message : String(err);
       console.warn("[notifications/engine] Telegram delivery skipped:", msg);
+      if (_stats) _stats.channelDeliveryFailures++;
+    }
+  }
+
+  // slack — user-linked workspace DM (requires user to have connected Slack)
+  if (
+    isChannelEnabled(preferences, "slack") &&
+    isEventTypeEnabled(preferences, "slack", input.eventType) &&
+    !isQuietHoursActive(getQuietHours(preferences, "slack"))
+  ) {
+    try {
+      const meta = await getChannelConnectionMetadata<SlackMetadata>(
+        serviceRoleSupabase,
+        input.userId,
+        "slack",
+        getEncryptionKey(),
+      );
+
+      if (meta?.bot_user_id) {
+        const del = await createNotificationDelivery(serviceRoleSupabase, {
+          notificationId,
+          channel: "slack",
+          status: "pending",
+        });
+
+        const blocks = buildAlertBlocks({
+          emoji: "🔔",
+          title: message.title,
+          body: message.body,
+          url: input.actionUrl,
+        });
+        const result = await sendSlackDm(meta.bot_user_id, {
+          text: `${message.title}: ${message.body}`,
+          blocks,
+        });
+
+        if (del) {
+          await updateNotificationDelivery(serviceRoleSupabase, notificationId, "slack", {
+            status: result.ok ? "delivered" : "failed",
+            providerMessageId: result.messageTs,
+            errorCode: result.error,
+          });
+        }
+
+        if (result.ok) deliveredChannels.push("slack");
+        else if (_stats) _stats.channelDeliveryFailures++;
+      }
+    } catch (err) {
+      // Slack delivery errors must not interrupt the engine
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn("[notifications/engine] Slack delivery skipped:", msg);
       if (_stats) _stats.channelDeliveryFailures++;
     }
   }

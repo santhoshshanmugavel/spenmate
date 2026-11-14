@@ -24,6 +24,8 @@ const infraMocks = vi.hoisted(() => ({
 const providerMocks = vi.hoisted(() => ({
   sendTelegramMessage: vi.fn(),
   sendNotificationEmail: vi.fn(),
+  sendSlackDm: vi.fn(),
+  buildAlertBlocks: vi.fn().mockReturnValue([]),
 }));
 
 vi.mock("@spencare/domain-infra", async (importOriginal) => {
@@ -32,6 +34,10 @@ vi.mock("@spencare/domain-infra", async (importOriginal) => {
 });
 vi.mock("./telegramProvider", () => ({ sendTelegramMessage: providerMocks.sendTelegramMessage }));
 vi.mock("./emailProvider", () => ({ sendNotificationEmail: providerMocks.sendNotificationEmail }));
+vi.mock("./slackProvider", () => ({
+  sendSlackDm: providerMocks.sendSlackDm,
+  buildAlertBlocks: providerMocks.buildAlertBlocks,
+}));
 
 // Set the key the engine requires before `import` evaluates.
 process.env.CHANNEL_ENCRYPTION_KEY = "test-key-at-least-32-bytes-long-ok-for-tests";
@@ -208,5 +214,52 @@ describe("deliverNotification — idempotency (unchanged behaviour)", () => {
     expect(result.channels).toEqual([]);
     expect(infraMocks.createNotificationDelivery).not.toHaveBeenCalled();
     expect(providerMocks.sendTelegramMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe("deliverNotification — Slack channel", () => {
+  it("delivers via Slack DM when channel is enabled and metadata has bot_user_id", async () => {
+    infraMocks.getProfile.mockResolvedValue({ privacy_mode_enabled: false });
+    infraMocks.getChannelConnectionMetadata.mockImplementation(
+      (_client: unknown, _userId: unknown, channel: string) => {
+        if (channel === "slack") return Promise.resolve({ bot_user_id: "U_BOT_123", access_token: "xoxb-t", team_id: "T1", team_name: "Spencare", channel_id: "C1", channel_name: "#spencare" });
+        return Promise.resolve(null);
+      },
+    );
+    providerMocks.sendSlackDm.mockResolvedValueOnce({ ok: true, messageTs: "9999.0001" });
+
+    const result = await deliverNotification(sb(), {
+      userId: "u1",
+      userEmail: "x@test",
+      eventType: "GOAL_CONTRIBUTION",
+      financialContext: { goalName: "Trip", contributionMinor: 100000, progressPct: 10, currency: "INR" },
+      category: "goal",
+      severity: "info",
+    });
+
+    expect(providerMocks.sendSlackDm).toHaveBeenCalled();
+    expect(result.channels).toContain("slack");
+  });
+
+  it("skips Slack and does not throw when Slack DM fails", async () => {
+    infraMocks.getProfile.mockResolvedValue({ privacy_mode_enabled: false });
+    infraMocks.getChannelConnectionMetadata.mockImplementation(
+      (_client: unknown, _userId: unknown, channel: string) => {
+        if (channel === "slack") return Promise.resolve({ bot_user_id: "U_BOT_ERR", access_token: "xoxb-t", team_id: "T1", team_name: "Spencare", channel_id: "C1", channel_name: "#spencare" });
+        return Promise.resolve(null);
+      },
+    );
+    providerMocks.sendSlackDm.mockResolvedValueOnce({ ok: false, error: "token_revoked" });
+
+    const result = await deliverNotification(sb(), {
+      userId: "u1",
+      userEmail: "x@test",
+      eventType: "GOAL_CONTRIBUTION",
+      financialContext: { goalName: "Trip", contributionMinor: 100000, progressPct: 10, currency: "INR" },
+      category: "goal",
+      severity: "info",
+    });
+
+    expect(result.channels).not.toContain("slack");
   });
 });
