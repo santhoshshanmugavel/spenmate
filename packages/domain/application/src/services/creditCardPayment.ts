@@ -120,17 +120,24 @@ export async function upsertCreditCardObligation(
   }
 
   const paidMinor = existingRow.paid_minor ?? 0;
-  // If frozen, preserve existing statement_balance_minor; never overwrite it.
-  const frozenBalance = existingRow.original_statement_balance_minor != null
-    ? existingRow.statement_balance_minor
+  // If frozen OR already fully paid, preserve existing statement_balance_minor.
+  // Updating the balance on a fully-paid obligation would retroactively create
+  // artificial debt when spending in the same billing period is recomputed after
+  // a config change (e.g. switching to two-date billing model).
+  const isFullyPaid = existingRow.status === "paid";
+  // For frozen or paid obligations, preserve the stored balance.
+  // Null-coalesce to paidMinor as a safety net when statement_balance_minor is
+  // absent (can happen for legacy force_mark rows that pre-date the column).
+  const frozenBalance = existingRow.original_statement_balance_minor != null || isFullyPaid
+    ? (existingRow.statement_balance_minor ?? paidMinor)
     : statementBalanceMinor;
   const adjustmentsMinor = await fetchAdjustmentsMinor(ctx, existingRow.id);
   const remaining = Math.max(0, frozenBalance - paidMinor - adjustmentsMinor);
   const status: ObligationStatus =
     remaining === 0 ? "paid" : paidMinor > 0 ? "partial" : "unpaid";
 
-  if (existingRow.original_statement_balance_minor == null) {
-    // Not yet frozen: safe to update mutable fields.
+  if (existingRow.original_statement_balance_minor == null && !isFullyPaid) {
+    // Not yet frozen and not fully paid: safe to update mutable fields.
     await ctx.supabase
       .from("credit_card_payment_obligations" as never)
       .update({
@@ -371,11 +378,17 @@ export async function matchCreditCardPayment(
 
   const allCandidates = (candidates ?? []) as { id: string; amount_minor: number; occurred_at: string }[];
 
-  // Exclude already-applied transactions for this obligation
-  const { data: alreadyLinked } = await ctx.supabase
-    .from("credit_card_payment_links" as never)
-    .select("transaction_id")
-    .eq("obligation_id", obligationId);
+  // Exclude transactions already applied to ANY obligation (not just this one)
+  // to prevent double-allocation when the same payment was auto-matched to a
+  // parallel obligation on the same account (e.g. overlapping billing periods
+  // created by a billing config change).
+  const { data: alreadyLinked } = allCandidates.length > 0
+    ? await ctx.supabase
+        .from("credit_card_payment_links" as never)
+        .select("transaction_id")
+        .in("transaction_id" as never, allCandidates.map((t) => t.id))
+        .is("reversed_at" as never, null)
+    : { data: [] };
 
   const linkedIds = new Set((alreadyLinked ?? []).map((r: { transaction_id: string }) => r.transaction_id));
   const unapplied = allCandidates.filter((t) => !linkedIds.has(t.id));

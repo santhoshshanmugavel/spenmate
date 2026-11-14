@@ -691,11 +691,13 @@ function makeBillingStatusCtx(input: {
         if (table === "credit_card_payment_links") {
           // matchCreditCardPayment queries links to exclude already-applied transactions.
           // For billing-status tests there are no prior payments unless explicitly set.
-          return {
-            select: () => ({
-              eq: () => Promise.resolve({ data: [], error: null }),
-            }),
+          // The query uses .in().is() since the double-allocation fix.
+          const p = Promise.resolve({ data: [], error: null });
+          const chain: Record<string, unknown> = {
+            select: () => chain, eq: () => chain, in: () => chain, is: () => chain,
+            then: p.then.bind(p), catch: p.catch.bind(p), finally: p.finally.bind(p),
           };
+          return chain;
         }
         if (table === "cc_reconciliation_adjustments") {
           const p = Promise.resolve({ data: [], error: null });
@@ -1139,5 +1141,157 @@ describe("markObligationPaidExternally — regression scenarios", () => {
     expect(obl!.paidMinor).toBe(40000);
     expect(obl!.adjustmentsMinor).toBe(60000);
     expect(obl!.remainingMinor).toBe(0);
+  });
+});
+
+// ── Regression tests for P0 incident: Nov 2026 IDFC billing bug ──────────────
+//
+// Root cause: upsertCreditCardObligation updated statement_balance_minor on
+// fully-paid obligations when billing config changed (two-date model), and
+// matchCreditCardPayment only checked the CURRENT obligation's links — both
+// caused artificial overdue amounts on already-paid billing cycles.
+describe("P0 regression: upsertCreditCardObligation does not create debt on paid obligations", () => {
+  it("preserves statement_balance and paid status when called with higher balance on a paid obligation", async () => {
+    // Replicates e6a50cf1: force_mark_paid at ₹20,337.92; billing config
+    // change causes recompute to ₹33,235.64 — should NOT show ₹12,897.72 overdue.
+    const existing = {
+      id: "obl-force-paid",
+      user_id: "user-1",
+      account_id: "acct-idfc",
+      statement_date: "2026-10-20",
+      period_start: "2026-09-20",
+      period_end: "2026-10-19",
+      statement_balance_minor: 2033792,
+      paid_minor: 2033792,
+      status: "paid",
+      due_date: "2026-11-05",
+      original_statement_balance_minor: null,
+    };
+    const ctx = makeCtx("user-1", {
+      "credit_card_payment_obligations": [existing],
+      "cc_reconciliation_adjustments": [],
+    });
+
+    // Simulate billing config change: recomputed balance is now higher
+    const result = await upsertCreditCardObligation(ctx, {
+      accountId: "acct-idfc",
+      statementDate: "2026-10-20",
+      periodStart: "2026-09-20",
+      periodEnd: "2026-10-19",
+      statementBalanceMinor: 3323564,  // ₹33,235.64 — higher than paid_minor
+      dueDate: "2026-11-05",
+    });
+
+    // Must NOT create artificial debt
+    expect(result.statementBalanceMinor).toBe(2033792);
+    expect(result.paidMinor).toBe(2033792);
+    expect(result.remainingMinor).toBe(0);
+    expect(result.status).toBe("paid");
+  });
+
+  it("still updates balance on a partial (not yet fully paid) obligation", async () => {
+    const existing = {
+      id: "obl-partial",
+      user_id: "user-1",
+      account_id: "acct-idfc",
+      statement_date: "2026-11-05",
+      period_start: "2026-10-05",
+      period_end: "2026-11-04",
+      statement_balance_minor: 1673957,
+      paid_minor: 1673957,
+      status: "partial",  // partial — not yet 'paid'
+      due_date: "2026-11-05",
+      original_statement_balance_minor: null,
+    };
+    const ctx = makeCtx("user-1", {
+      "credit_card_payment_obligations": [existing],
+      "cc_reconciliation_adjustments": [],
+    });
+
+    const result = await upsertCreditCardObligation(ctx, {
+      accountId: "acct-idfc",
+      statementDate: "2026-11-05",
+      periodStart: "2026-10-05",
+      periodEnd: "2026-11-04",
+      statementBalanceMinor: 1694957,  // ₹16,949.57 — updated with new spending
+      dueDate: "2026-11-05",
+    });
+
+    // Partial obligation SHOULD reflect updated balance and remaining
+    expect(result.statementBalanceMinor).toBe(1694957);
+    expect(result.remainingMinor).toBe(21000);  // ₹210 remaining
+    expect(result.status).toBe("partial");
+  });
+});
+
+describe("P0 regression: matchCreditCardPayment prevents double-allocation across obligations", () => {
+  it("returns unmatched when candidate transaction is already linked to another obligation", async () => {
+    // Replicates scenario: ₹17,199.59 payment already applied to f2ef0a3a;
+    // matchCreditCardPayment for e6a50cf1 must NOT apply it again.
+    const obligationA = {
+      id: "obl-e6a50cf1",
+      user_id: "user-1",
+      account_id: "acct-idfc",
+      statement_date: "2026-10-20",
+      period_start: "2026-09-20",
+      period_end: "2026-10-19",
+      statement_balance_minor: 3323564,
+      paid_minor: 2033792,
+      status: "partial",
+      due_date: "2026-11-05",
+      original_statement_balance_minor: null,
+    };
+    const paymentTransaction = {
+      id: "txn-payment",
+      user_id: "user-1",
+      account_id: "acct-idfc",
+      type: "transfer",
+      amount_minor: 1719959,  // ₹17,199.59
+      occurred_at: "2026-11-01T18:30:00+00:00",
+      deleted_at: null,
+    };
+    // This link shows the payment was already applied to obligation B
+    const existingLink = {
+      id: "link-on-obl-b",
+      user_id: "user-1",
+      obligation_id: "obl-f2ef0a3a",
+      transaction_id: "txn-payment",
+      amount_applied_minor: 1673957,
+      reversed_at: null,
+    };
+
+    // Custom ctx: credit_card_payment_links query via .in() must return existingLink
+    const db: Record<string, unknown[]> = {
+      "credit_card_payment_obligations": [obligationA],
+      "transactions": [paymentTransaction],
+      "credit_card_payment_links": [existingLink],
+      "cc_reconciliation_adjustments": [],
+    };
+    const ctx = makeCtx("user-1", db);
+
+    // Patch the from() mock so the payment_links .in() query resolves to { data: [existingLink] }
+    const originalFrom = (ctx.supabase as unknown as { from: ReturnType<typeof vi.fn> }).from;
+    (ctx.supabase as unknown as { from: ReturnType<typeof vi.fn> }).from = vi.fn().mockImplementation((name: string) => {
+      if (name === "credit_card_payment_links") {
+        const chain: Record<string, unknown> = {};
+        const mockSelect = vi.fn().mockReturnValue(chain);
+        const mockIn = vi.fn().mockReturnValue(chain);
+        const mockIs = vi.fn().mockReturnValue(chain);
+        chain.select = mockSelect;
+        chain.in = mockIn;
+        chain.is = mockIs;
+        chain.eq = vi.fn().mockReturnValue(chain);
+        // Make chain thenable: resolves to all links for the account
+        const p = Promise.resolve({ data: db["credit_card_payment_links"] as unknown, error: null });
+        (chain as Record<string, unknown>).then = p.then.bind(p);
+        (chain as Record<string, unknown>).catch = p.catch.bind(p);
+        (chain as Record<string, unknown>).finally = p.finally.bind(p);
+        return chain;
+      }
+      return originalFrom(name);
+    });
+
+    const result = await matchCreditCardPayment(ctx, "obl-e6a50cf1");
+    expect(result.outcome).toBe("unmatched");
   });
 });
