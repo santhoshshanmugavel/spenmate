@@ -47,7 +47,6 @@ export async function sendNotificationEmail(opts: {
 }
 
 export async function sendRawEmail(opts: SendEmailOptions): Promise<EmailDeliveryResult> {
-  const resend = getResend();
   const fromName = process.env.NOTIFICATION_FROM_NAME ?? "Spencare";
   const fromEmail =
     process.env.NOTIFICATION_FROM_EMAIL ?? "notifications@spencare.santhoshdesign.com";
@@ -57,6 +56,7 @@ export async function sendRawEmail(opts: SendEmailOptions): Promise<EmailDeliver
   );
 
   try {
+    const resend = getResend();
     const result = await resend.emails.send({
       from: `${fromName} <${fromEmail}>`,
       to: opts.to,
@@ -97,26 +97,30 @@ interface CategoryStyle {
 }
 
 const CATEGORIES: Record<string, CategoryStyle> = {
-  budget:           { label: "Budget",        badgeBg: "#fef3c7", badgeColor: "#92400e" },
-  balance:          { label: "Account",       badgeBg: "#fef3c7", badgeColor: "#92400e" },
-  balanceDanger:    { label: "Account Alert", badgeBg: "#fee2e2", badgeColor: "#991b1b" },
-  credit:           { label: "Credit",        badgeBg: "#fef3c7", badgeColor: "#92400e" },
-  goal:             { label: "Goals",         badgeBg: "#dcfce7", badgeColor: "#166534" },
-  bill:             { label: "Bills",         badgeBg: "#fef3c7", badgeColor: "#92400e" },
-  billOverdue:      { label: "Bills",         badgeBg: "#fee2e2", badgeColor: "#991b1b" },
-  commitment:       { label: "Commitments",   badgeBg: "#fef3c7", badgeColor: "#92400e" },
-  commitmentDanger: { label: "Commitments",   badgeBg: "#fee2e2", badgeColor: "#991b1b" },
-  cc:               { label: "Credit Card",   badgeBg: "#fef3c7", badgeColor: "#92400e" },
-  ccDanger:         { label: "Credit Card",   badgeBg: "#fee2e2", badgeColor: "#991b1b" },
-  plan:             { label: "Plans",         badgeBg: "#ede9fe", badgeColor: "#5b21b6" },
-  planDanger:       { label: "Plans",         badgeBg: "#fee2e2", badgeColor: "#991b1b" },
-  transaction:      { label: "Transactions",  badgeBg: "#fef3c7", badgeColor: "#92400e" },
-  security:         { label: "Security",      badgeBg: "#fee2e2", badgeColor: "#991b1b" },
-  integration:      { label: "Integrations",  badgeBg: "#ede9fe", badgeColor: "#5b21b6" },
-  summary:          { label: "Summary",       badgeBg: "#ede9fe", badgeColor: "#5b21b6" },
-  vehicle:          { label: "Vehicle",       badgeBg: "#ede9fe", badgeColor: "#5b21b6" },
-  vehicleDoc:       { label: "Vehicle",       badgeBg: "#fef3c7", badgeColor: "#92400e" },
-  general:          { label: "Spencare",      badgeBg: "#ede9fe", badgeColor: "#5b21b6" },
+  budget:            { label: "Budget",        badgeBg: "#fef3c7", badgeColor: "#92400e" },
+  balance:           { label: "Account",       badgeBg: "#fef3c7", badgeColor: "#92400e" },
+  balanceDanger:     { label: "Account Alert", badgeBg: "#fee2e2", badgeColor: "#991b1b" },
+  credit:            { label: "Credit",        badgeBg: "#fef3c7", badgeColor: "#92400e" },
+  goal:              { label: "Goals",         badgeBg: "#dcfce7", badgeColor: "#166534" },
+  bill:              { label: "Bills",         badgeBg: "#fef3c7", badgeColor: "#92400e" },
+  billOverdue:       { label: "Bills",         badgeBg: "#fee2e2", badgeColor: "#991b1b" },
+  commitment:        { label: "Commitments",   badgeBg: "#fef3c7", badgeColor: "#92400e" },
+  commitmentPaid:    { label: "Commitments",   badgeBg: "#dcfce7", badgeColor: "#166534" },
+  commitmentDanger:  { label: "Commitments",   badgeBg: "#fee2e2", badgeColor: "#991b1b" },
+  cc:                { label: "Credit Card",   badgeBg: "#fef3c7", badgeColor: "#92400e" },
+  ccDanger:          { label: "Credit Card",   badgeBg: "#fee2e2", badgeColor: "#991b1b" },
+  plan:              { label: "Plans",         badgeBg: "#ede9fe", badgeColor: "#5b21b6" },
+  planDanger:        { label: "Plans",         badgeBg: "#fee2e2", badgeColor: "#991b1b" },
+  transaction:       { label: "Transactions",  badgeBg: "#fef3c7", badgeColor: "#92400e" },
+  security:          { label: "Security",      badgeBg: "#fee2e2", badgeColor: "#991b1b" },
+  integration:       { label: "Integrations",  badgeBg: "#ede9fe", badgeColor: "#5b21b6" },
+  integrationError:  { label: "Integrations",  badgeBg: "#fef3c7", badgeColor: "#92400e" },
+  summary:           { label: "Summary",       badgeBg: "#ede9fe", badgeColor: "#5b21b6" },
+  vehicle:           { label: "Vehicle",       badgeBg: "#ede9fe", badgeColor: "#5b21b6" },
+  vehicleOverdue:    { label: "Vehicle",       badgeBg: "#fef3c7", badgeColor: "#92400e" },
+  vehicleDoc:        { label: "Vehicle",       badgeBg: "#fef3c7", badgeColor: "#92400e" },
+  vehicleExpired:    { label: "Vehicle",       badgeBg: "#fee2e2", badgeColor: "#991b1b" },
+  general:           { label: "Spencare",      badgeBg: "#ede9fe", badgeColor: "#5b21b6" },
 };
 
 function getCategory(eventType?: string): CategoryStyle {
@@ -130,21 +134,23 @@ function getCategory(eventType?: string): CategoryStyle {
   if (eventType.startsWith("BILL_")) return CATEGORIES.bill;
   if (eventType === "COMMITMENT_OVERDUE" || eventType === "COMMITMENT_AUTO_PAY_FAILED")
     return CATEGORIES.commitmentDanger;
+  if (eventType === "COMMITMENT_AUTO_PAID") return CATEGORIES.commitmentPaid;
   if (eventType.startsWith("COMMITMENT_")) return CATEGORIES.commitment;
   if (eventType === "CC_PAYMENT_OVERDUE" || eventType === "CC_PAYMENT_TODAY")
     return CATEGORIES.ccDanger;
   if (eventType.startsWith("CC_")) return CATEGORIES.cc;
-  if (eventType === "PLAN_BUDGET_OVER") return CATEGORIES.planDanger;
+  if (eventType === "PLAN_BUDGET_OVER" || eventType === "PLAN_ITEM_OVERDUE")
+    return CATEGORIES.planDanger;
   if (eventType.startsWith("PLAN_")) return CATEGORIES.plan;
   if (eventType.startsWith("TRANSACTION_")) return CATEGORIES.transaction;
   if (eventType.startsWith("SECURITY_")) return CATEGORIES.security;
+  if (eventType === "GMAIL_CONNECTION_ERROR") return CATEGORIES.integrationError;
   if (eventType.startsWith("GMAIL_") || eventType.startsWith("MCP_")) return CATEGORIES.integration;
   if (eventType.endsWith("_SUMMARY")) return CATEGORIES.summary;
-  if (
-    eventType.startsWith("VEHICLE_DOCUMENT_EXPIR") ||
-    eventType === "VEHICLE_DOCUMENT_EXPIRED"
-  )
-    return CATEGORIES.vehicleDoc;
+  if (eventType === "VEHICLE_DOCUMENT_EXPIRED") return CATEGORIES.vehicleExpired;
+  if (eventType.startsWith("VEHICLE_DOCUMENT_EXPIR")) return CATEGORIES.vehicleDoc;
+  if (eventType === "VEHICLE_MAINTENANCE_OVERDUE" || eventType === "VEHICLE_ODOMETER_OVERDUE")
+    return CATEGORIES.vehicleOverdue;
   if (eventType.startsWith("VEHICLE_")) return CATEGORIES.vehicle;
   return CATEGORIES.general;
 }
@@ -206,7 +212,7 @@ function buildEmailHtml(
           <!-- Brand header — dark violet (#2e1065), matches app sidebar palette -->
           <tr>
             <td style="background-color:#2e1065;border-radius:12px 12px 0 0;padding:22px 32px;" class="header-pad">
-              <img src="${logoUrl}" alt="Spencare" height="28" style="display:block;height:28px;border:0;color:#ffffff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:18px;font-weight:700;" />
+              <img src="${escapeAttr(logoUrl)}" alt="Spencare" height="28" style="display:block;height:28px;border:0;color:#ffffff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:18px;font-weight:700;" />
             </td>
           </tr>
 
