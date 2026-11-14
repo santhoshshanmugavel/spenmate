@@ -285,6 +285,8 @@ export interface AiBillSummaryInput {
   expectedAmountMinor: number | null;
   currency: string;
   expectedDate: string;
+  /** Distinguishes a CC payment obligation from a recurring bill prediction. */
+  kind?: "recurring_bill" | "credit_card_payment";
 }
 
 export interface AiBillSummaryRedacted {
@@ -293,6 +295,7 @@ export interface AiBillSummaryRedacted {
   expectedAmount: MaybePrivateAmount | null;
   currency: string;
   expectedDate: string;
+  kind?: "recurring_bill" | "credit_card_payment";
 }
 
 export function redactBillSummaries(input: AiBillSummaryInput[], privacyModeEnabled: boolean): AiBillSummaryRedacted[] {
@@ -303,6 +306,7 @@ export function redactBillSummaries(input: AiBillSummaryInput[], privacyModeEnab
       b.expectedAmountMinor === null ? null : redactAmount({ amountMinor: b.expectedAmountMinor, currency: b.currency }, privacyModeEnabled),
     currency: b.currency,
     expectedDate: b.expectedDate,
+    ...(b.kind !== undefined ? { kind: b.kind } : {}),
   }));
 }
 

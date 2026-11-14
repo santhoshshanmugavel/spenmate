@@ -40,6 +40,8 @@ import {
   listUpcoming,
   // Credit card billing
   getCreditCardBillingStatus,
+  listCardStatements,
+  getCreditCardObligation,
   // Financial Plans (Gate 11)
   listPlansWithSummaries,
   getPlanDetail,
@@ -607,6 +609,8 @@ export function registerReadTools(server: McpServer, ctx: McpAuthContext): void 
       description:
         "Get the billing status for a credit card account: the most recently closed statement's balance, its payment due date and status, current outstanding, available credit, and utilization. " +
         "Use this to answer 'when is my credit card bill due?', 'when does my statement close?', or 'how much do I owe?'. " +
+        "In two-date mode (statementCloseDay is set), currentCycleEnd is the statement close date and currentBillDueDate is the payment due date -- these are different days (e.g. IDFC: statement closes 20th, payment due 6th of next month). " +
+        "nextStatementCloseDate is when the currently-open cycle's statement will generate; nextBillDueDate is when that statement's payment will be due. " +
         "Always distinguish statementBalanceMinor (the frozen amount owed for the most recently closed statement) from currentOutstandingMinor (the live running balance, which may already include newer, not-yet-billed spending) -- never conflate the two. " +
         "All dates and balances come from the canonical credit-card billing domain service -- never computed independently by this tool.",
       inputSchema: { accountId: z.string().uuid() },
@@ -664,10 +668,12 @@ export function registerReadTools(server: McpServer, ctx: McpAuthContext): void 
           accountName: account.name,
           currency: account.currency,
           billDueDay: acctRow.payment_due_day ?? null,
+          statementCloseDay: acctRow.statement_close_day ?? null,
           currentCycleStart: billing.snapshot.mostRecentClosedCycle.cycleStart,
           currentCycleEnd: billing.snapshot.mostRecentClosedCycle.cycleEnd,
           currentBillDueDate: billing.snapshot.mostRecentClosedCycle.dueDate,
-          nextBillDueDate: billing.snapshot.openCycle.cycleEnd,
+          nextStatementCloseDate: billing.snapshot.openCycle.cycleEnd,
+          nextBillDueDate: billing.snapshot.openCycle.dueDate,
           currentBillAmountMinor: privacyModeEnabled ? null : billing.statementBalanceMinor,
           billPaidMinor: privacyModeEnabled ? null : billing.obligation.paidMinor,
           billRemainingMinor: privacyModeEnabled ? null : billing.obligation.remainingMinor,
@@ -793,6 +799,168 @@ export function registerReadTools(server: McpServer, ctx: McpAuthContext): void 
           excludedItemsCount: calculations.excludedItems.length,
           lastUpdated: new Date().toISOString(),
           dataConfidence: "high",
+        };
+      }),
+  );
+
+  // ── Credit card statement read tools ─────────────────────────────────────
+  // No billing calculation happens here — all cycle dates and balances come
+  // from getCreditCardBillingStatus (open cycle) or the obligation rows
+  // (closed cycles). Transactions are fetched via searchTransactions with
+  // the cycle's period boundaries as the date range.
+
+  server.registerTool(
+    "list_credit_card_statements",
+    {
+      description:
+        "List the closed billing-cycle statements for a credit card account, newest first. Each statement includes the cycle period, the frozen statement balance, payment status, and due date. Use this to answer 'show me my HDFC card statements' or 'what were my last few CC bills?'.",
+      inputSchema: { accountId: z.string().uuid() },
+    },
+    async (rawInput: { accountId: string }) =>
+      runScopedTool(ctx, "list_credit_card_statements", "read", async () => {
+        const [account, privacyModeEnabled] = await Promise.all([
+          getAccount(ctx, rawInput.accountId),
+          isPrivacyModeEnabled(ctx),
+        ]);
+        if (!account || account.type !== "credit_card") return null;
+        const statements = await listCardStatements(ctx, rawInput.accountId);
+        return {
+          accountId: rawInput.accountId,
+          accountName: account.name,
+          currency: account.currency,
+          statements: statements.map((s) => ({
+            id: s.id,
+            periodStart: s.periodStart,
+            periodEnd: s.periodEnd,
+            statementDate: s.statementDate,
+            dueDate: s.dueDate,
+            statementBalanceMinor: privacyModeEnabled ? null : s.statementBalanceMinor,
+            paidMinor: privacyModeEnabled ? null : s.paidMinor,
+            remainingMinor: privacyModeEnabled ? null : s.remainingMinor,
+            status: s.status,
+          })),
+        };
+      }),
+  );
+
+  server.registerTool(
+    "get_credit_card_statement",
+    {
+      description:
+        "Get the full detail for a single closed billing-cycle statement by its statement ID (from list_credit_card_statements). Returns the cycle period, frozen statement balance, amount paid, amount remaining, and payment due date.",
+      inputSchema: { statementId: z.string().uuid() },
+    },
+    async (rawInput: { statementId: string }) =>
+      runScopedTool(ctx, "get_credit_card_statement", "read", async () => {
+        const [obligation, privacyModeEnabled] = await Promise.all([
+          getCreditCardObligation(ctx, rawInput.statementId),
+          isPrivacyModeEnabled(ctx),
+        ]);
+        if (!obligation) return null;
+        // Verify this obligation belongs to an account the user owns.
+        const account = await getAccount(ctx, obligation.accountId);
+        if (!account || account.type !== "credit_card") return null;
+        return {
+          id: obligation.id,
+          accountId: obligation.accountId,
+          accountName: account.name,
+          currency: account.currency,
+          periodStart: obligation.periodStart,
+          periodEnd: obligation.periodEnd,
+          statementDate: obligation.statementDate,
+          dueDate: obligation.dueDate,
+          statementBalanceMinor: privacyModeEnabled ? null : obligation.statementBalanceMinor,
+          paidMinor: privacyModeEnabled ? null : obligation.paidMinor,
+          remainingMinor: privacyModeEnabled ? null : obligation.remainingMinor,
+          status: obligation.status,
+        };
+      }),
+  );
+
+  server.registerTool(
+    "get_billed_transactions",
+    {
+      description:
+        "Get the transactions that were billed in a specific closed billing-cycle statement. Pass the statementId (from list_credit_card_statements). Returns all transactions posted to the card between the cycle's periodStart and periodEnd. These are the charges that make up that statement's balance.",
+      inputSchema: { statementId: z.string().uuid() },
+    },
+    async (rawInput: { statementId: string }) =>
+      runScopedTool(ctx, "get_billed_transactions", "read", async () => {
+        const [obligation, privacyModeEnabled] = await Promise.all([
+          getCreditCardObligation(ctx, rawInput.statementId),
+          isPrivacyModeEnabled(ctx),
+        ]);
+        if (!obligation) return null;
+        const account = await getAccount(ctx, obligation.accountId);
+        if (!account || account.type !== "credit_card") return null;
+        const result = await searchTransactions(ctx, {
+          accountId: obligation.accountId,
+          occurredFrom: obligation.periodStart,
+          occurredTo: obligation.periodEnd,
+        });
+        return {
+          statementId: obligation.id,
+          accountId: obligation.accountId,
+          accountName: account.name,
+          periodStart: obligation.periodStart,
+          periodEnd: obligation.periodEnd,
+          transactions: result.transactions.map((t) => ({
+            id: t.id,
+            type: t.type,
+            amountMinor: privacyModeEnabled ? null : t.amount_minor,
+            currency: t.currency,
+            merchant: t.merchant,
+            occurredAt: t.occurred_at,
+            categoryId: t.category_id,
+          })),
+        };
+      }),
+  );
+
+  server.registerTool(
+    "get_unbilled_transactions",
+    {
+      description:
+        "Get the transactions in the currently-open (not-yet-billed) cycle for a credit card. These are charges accumulated since the last statement closed. They will appear on the NEXT statement, not the current one — never add them to the current statement balance.",
+      inputSchema: { accountId: z.string().uuid() },
+    },
+    async (rawInput: { accountId: string }) =>
+      runScopedTool(ctx, "get_unbilled_transactions", "read", async () => {
+        const [account, privacyModeEnabled] = await Promise.all([
+          getAccount(ctx, rawInput.accountId),
+          isPrivacyModeEnabled(ctx),
+        ]);
+        if (!account || account.type !== "credit_card") return null;
+        const acctRow = account as unknown as { statement_close_day?: number | null; payment_due_day?: number | null };
+        const todayIso = new Date().toISOString().slice(0, 10);
+        const billing = await getCreditCardBillingStatus(
+          ctx,
+          { id: rawInput.accountId, statement_close_day: acctRow.statement_close_day ?? null, payment_due_day: acctRow.payment_due_day ?? null },
+          todayIso,
+        );
+        if (!billing) return { accountId: rawInput.accountId, accountName: account.name, note: "Bill due day not configured; cannot determine open cycle.", transactions: [] };
+        const openCycleStart = billing.snapshot.openCycle.cycleStart;
+        const openCycleEnd = todayIso;
+        const result = await searchTransactions(ctx, {
+          accountId: rawInput.accountId,
+          occurredFrom: openCycleStart,
+          occurredTo: openCycleEnd,
+        });
+        return {
+          accountId: rawInput.accountId,
+          accountName: account.name,
+          openCycleStart,
+          openCycleEnd: billing.snapshot.openCycle.cycleEnd,
+          openCycleBalanceMinor: privacyModeEnabled ? null : billing.openCycleBalanceMinor,
+          transactions: result.transactions.map((t) => ({
+            id: t.id,
+            type: t.type,
+            amountMinor: privacyModeEnabled ? null : t.amount_minor,
+            currency: t.currency,
+            merchant: t.merchant,
+            occurredAt: t.occurred_at,
+            categoryId: t.category_id,
+          })),
         };
       }),
   );

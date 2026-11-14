@@ -24,7 +24,7 @@ vi.mock("@spencare/domain-infra", async (importOriginal) => {
     tryMarkGmailSyncStarted: vi.fn(async () => true),
     upsertGmailCandidate: vi.fn(async () => ({}) as never),
     listPendingGmailCandidatesForMatching: vi.fn(async () => []),
-    linkTransferPair: vi.fn(async () => undefined),
+    linkGmailTransferPair: vi.fn(async () => undefined),
   };
 });
 
@@ -290,6 +290,6 @@ describe("runGmailSync — transfer-pair matching", () => {
     const { runGmailSync } = await import("./gmailSync.js");
     await runGmailSync(ctx());
 
-    expect(vi.mocked(domainInfra.linkTransferPair)).toHaveBeenCalledWith(expect.anything(), "user-1", "e1", "i1");
+    expect(vi.mocked(domainInfra.linkGmailTransferPair)).toHaveBeenCalledWith(expect.anything(), "user-1", "e1", "i1");
   });
 });

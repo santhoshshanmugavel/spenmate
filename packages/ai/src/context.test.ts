@@ -162,3 +162,121 @@ describe("buildAiContext — Phase 28: Net Worth (separate concept from Safe-to-
     expect(context.netWorth.totalLiabilities).toEqual({ amountMinor: 0, currency: "INR" });
   });
 });
+
+// ── CC payment items in bills (two-date billing, Phase 6) ────────────────────
+
+function fakeBilling(remainingMinor: number, status = "unpaid", dueDate: string | null = "2026-10-06") {
+  return {
+    openCycleBalanceMinor: 150000,
+    statementBalanceMinor: 2000000,
+    paymentStatus: status,
+    obligation: { remainingMinor, dueDate, status },
+    snapshot: { openCycle: { cycleStart: "2026-09-21", cycleEnd: "2026-10-20", dueDate: "2026-11-06" } },
+  };
+}
+
+describe("buildAiContext — CC payment items in bills", () => {
+  it("unpaid CC obligation appears in bills with kind credit_card_payment", async () => {
+    const mod = await setupMocks(false);
+    vi.mocked(mod.getCreditCardBillingStatus).mockResolvedValue(fakeBilling(2000000) as never);
+
+    const { buildAiContext } = await import("./context.js");
+    const context = await buildAiContext(ctx);
+
+    const ccBill = context.bills.find((b) => b.id === "cc-payment-cc1");
+    expect(ccBill).toBeDefined();
+    expect(ccBill!.kind).toBe("credit_card_payment");
+    expect(ccBill!.merchant).toBe("HDFC Credit Card");
+    expect(ccBill!.expectedDate).toBe("2026-10-06");
+  });
+
+  it("unpaid obligation uses obligation.remainingMinor as the bill amount, not statementBalanceMinor", async () => {
+    const mod = await setupMocks(false);
+    // Statement balance 2000000, but partially paid — only 500000 remaining
+    vi.mocked(mod.getCreditCardBillingStatus).mockResolvedValue(fakeBilling(500000) as never);
+
+    const { buildAiContext } = await import("./context.js");
+    const context = await buildAiContext(ctx);
+
+    const ccBill = context.bills.find((b) => b.id === "cc-payment-cc1");
+    expect(ccBill).toBeDefined();
+    expect(ccBill!.expectedAmount).toEqual({ amountMinor: 500000, currency: "INR" });
+  });
+
+  it("paid CC obligation (remainingMinor === 0) is NOT in bills", async () => {
+    const mod = await setupMocks(false);
+    vi.mocked(mod.getCreditCardBillingStatus).mockResolvedValue(fakeBilling(0, "paid") as never);
+
+    const { buildAiContext } = await import("./context.js");
+    const context = await buildAiContext(ctx);
+
+    expect(context.bills.find((b) => b.id === "cc-payment-cc1")).toBeUndefined();
+  });
+
+  it("overdue CC obligation (remainingMinor > 0, status overdue) IS in bills", async () => {
+    const mod = await setupMocks(false);
+    vi.mocked(mod.getCreditCardBillingStatus).mockResolvedValue(fakeBilling(2000000, "overdue") as never);
+
+    const { buildAiContext } = await import("./context.js");
+    const context = await buildAiContext(ctx);
+
+    const ccBill = context.bills.find((b) => b.id === "cc-payment-cc1");
+    expect(ccBill).toBeDefined();
+    expect(ccBill!.kind).toBe("credit_card_payment");
+  });
+
+  it("when dueDate is null, falls back to snapshot.openCycle.dueDate", async () => {
+    const mod = await setupMocks(false);
+    vi.mocked(mod.getCreditCardBillingStatus).mockResolvedValue(fakeBilling(2000000, "unpaid", null) as never);
+
+    const { buildAiContext } = await import("./context.js");
+    const context = await buildAiContext(ctx);
+
+    const ccBill = context.bills.find((b) => b.id === "cc-payment-cc1");
+    expect(ccBill).toBeDefined();
+    expect(ccBill!.expectedDate).toBe("2026-11-06"); // snapshot.openCycle.dueDate
+  });
+
+  it("recurring bills still appear with kind recurring_bill alongside CC payment items", async () => {
+    const mod = await setupMocks(false);
+    vi.mocked(mod.getCreditCardBillingStatus).mockResolvedValue(fakeBilling(2000000) as never);
+
+    const { buildAiContext } = await import("./context.js");
+    const context = await buildAiContext(ctx);
+
+    const recurringBill = context.bills.find((b) => b.id === "p1");
+    expect(recurringBill).toBeDefined();
+    expect(recurringBill!.kind).toBe("recurring_bill");
+
+    const ccBill = context.bills.find((b) => b.id === "cc-payment-cc1");
+    expect(ccBill).toBeDefined();
+    expect(ccBill!.kind).toBe("credit_card_payment");
+  });
+
+  it("under Privacy Mode, CC payment amount is redacted but merchant name is not", async () => {
+    const mod = await setupMocks(true);
+    vi.mocked(mod.getCreditCardBillingStatus).mockResolvedValue(fakeBilling(2000000) as never);
+
+    const { buildAiContext } = await import("./context.js");
+    const context = await buildAiContext(ctx);
+
+    const ccBill = context.bills.find((b) => b.id === "cc-payment-cc1");
+    expect(ccBill).toBeDefined();
+    expect(ccBill!.expectedAmount).toEqual({ private: true });
+    expect(ccBill!.merchant).toBe("HDFC Credit Card"); // non-monetary
+    const serialized = JSON.stringify(context);
+    expect(serialized).not.toContain("2000000");
+  });
+
+  it("getCreditCardBillingStatus returning null (unconfigured card) produces no CC payment item", async () => {
+    const mod = await setupMocks(false);
+    vi.mocked(mod.getCreditCardBillingStatus).mockResolvedValue(null as never);
+
+    const { buildAiContext } = await import("./context.js");
+    const context = await buildAiContext(ctx);
+
+    expect(context.bills.find((b) => b.id === "cc-payment-cc1")).toBeUndefined();
+    // Recurring bill still appears
+    expect(context.bills.find((b) => b.id === "p1")).toBeDefined();
+  });
+});

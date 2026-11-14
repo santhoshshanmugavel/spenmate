@@ -42,6 +42,9 @@ vi.mock("@spencare/domain-application", () => ({
   listUpcoming: vi.fn(),
   listPlansWithSummaries: vi.fn(),
   getPlanDetail: vi.fn(),
+  // CC statement tools (Phase two-date billing)
+  listCardStatements: vi.fn(),
+  getCreditCardObligation: vi.fn(),
 }));
 
 function fakeServer() {
@@ -433,5 +436,272 @@ describe("registerReadTools — getSafeToSpend serialization completeness", () =
     const result = await server.call("getSafeToSpend");
     expect(result.isError).toBeUndefined();
     expect((result.data as Record<string, unknown>).budgetRemainingMinor).toBeNull();
+  });
+});
+
+// ── CC statement tools (Phase two-date billing) ───────────────────────────────
+
+const fakeObligation = {
+  id: "stmt-1",
+  accountId: "cc1",
+  periodStart: "2026-09-01",
+  periodEnd: "2026-09-20",
+  statementDate: "2026-09-20",
+  dueDate: "2026-10-06",
+  statementBalanceMinor: 2000000,
+  paidMinor: 0,
+  remainingMinor: 2000000,
+  status: "unpaid",
+};
+
+const fakeCcAccount = { id: "cc1", type: "credit_card", name: "IDFC Credit Card", currency: "INR" };
+
+describe("registerReadTools — list_credit_card_statements", () => {
+  it("returns statements list for a CC account", async () => {
+    const domainApp = await import("@spencare/domain-application");
+    vi.mocked(domainApp.getProfile).mockResolvedValue({ privacy_mode_enabled: false } as never);
+    vi.mocked(domainApp.getAccount).mockResolvedValue(fakeCcAccount as never);
+    vi.mocked(domainApp.listCardStatements).mockResolvedValue([fakeObligation] as never);
+
+    const { registerReadTools } = await import("./readTools.js");
+    const server = fakeServer();
+    registerReadTools(server as never, readCtx(["read"]));
+
+    const result = await server.call("list_credit_card_statements", { accountId: "cc1" });
+    expect(result.isError).toBeUndefined();
+    expect(result.data.accountId).toBe("cc1");
+    expect(result.data.accountName).toBe("IDFC Credit Card");
+    expect(result.data.statements).toHaveLength(1);
+    expect(result.data.statements[0].id).toBe("stmt-1");
+    expect(result.data.statements[0].statementBalanceMinor).toBe(2000000);
+    expect(result.data.statements[0].dueDate).toBe("2026-10-06");
+  });
+
+  it("returns null for a non-CC account", async () => {
+    const domainApp = await import("@spencare/domain-application");
+    vi.mocked(domainApp.getProfile).mockResolvedValue({ privacy_mode_enabled: false } as never);
+    vi.mocked(domainApp.getAccount).mockResolvedValue({ id: "a1", type: "bank", name: "HDFC Bank", currency: "INR" } as never);
+
+    const { registerReadTools } = await import("./readTools.js");
+    const server = fakeServer();
+    registerReadTools(server as never, readCtx(["read"]));
+
+    const result = await server.call("list_credit_card_statements", { accountId: "a1" });
+    expect(result.data).toBeNull();
+  });
+
+  it("redacts statementBalanceMinor, paidMinor, remainingMinor under privacy mode", async () => {
+    const domainApp = await import("@spencare/domain-application");
+    vi.mocked(domainApp.getProfile).mockResolvedValue({ privacy_mode_enabled: true } as never);
+    vi.mocked(domainApp.getAccount).mockResolvedValue(fakeCcAccount as never);
+    vi.mocked(domainApp.listCardStatements).mockResolvedValue([fakeObligation] as never);
+
+    const { registerReadTools } = await import("./readTools.js");
+    const server = fakeServer();
+    registerReadTools(server as never, readCtx(["read"]));
+
+    const result = await server.call("list_credit_card_statements", { accountId: "cc1" });
+    const stmt = result.data.statements[0];
+    expect(stmt.statementBalanceMinor).toBeNull();
+    expect(stmt.paidMinor).toBeNull();
+    expect(stmt.remainingMinor).toBeNull();
+    // Non-monetary fields must still be present
+    expect(stmt.id).toBe("stmt-1");
+    expect(stmt.dueDate).toBe("2026-10-06");
+  });
+
+  it("a session with no scope cannot call list_credit_card_statements", async () => {
+    const { registerReadTools } = await import("./readTools.js");
+    const server = fakeServer();
+    registerReadTools(server as never, readCtx([]));
+
+    const result = await server.call("list_credit_card_statements", { accountId: "cc1" });
+    expect(result.isError).toBe(true);
+    expect(result.data.code).toBe("INSUFFICIENT_SCOPE");
+  });
+});
+
+describe("registerReadTools — get_credit_card_statement", () => {
+  it("returns full statement detail for a known statement ID", async () => {
+    const domainApp = await import("@spencare/domain-application");
+    vi.mocked(domainApp.getProfile).mockResolvedValue({ privacy_mode_enabled: false } as never);
+    vi.mocked(domainApp.getCreditCardObligation).mockResolvedValue(fakeObligation as never);
+    vi.mocked(domainApp.getAccount).mockResolvedValue(fakeCcAccount as never);
+
+    const { registerReadTools } = await import("./readTools.js");
+    const server = fakeServer();
+    registerReadTools(server as never, readCtx(["read"]));
+
+    const result = await server.call("get_credit_card_statement", { statementId: "stmt-1" });
+    expect(result.isError).toBeUndefined();
+    expect(result.data.id).toBe("stmt-1");
+    expect(result.data.accountId).toBe("cc1");
+    expect(result.data.statementBalanceMinor).toBe(2000000);
+    expect(result.data.remainingMinor).toBe(2000000);
+    expect(result.data.status).toBe("unpaid");
+  });
+
+  it("returns null for an unknown statement ID", async () => {
+    const domainApp = await import("@spencare/domain-application");
+    vi.mocked(domainApp.getProfile).mockResolvedValue({ privacy_mode_enabled: false } as never);
+    vi.mocked(domainApp.getCreditCardObligation).mockResolvedValue(null as never);
+
+    const { registerReadTools } = await import("./readTools.js");
+    const server = fakeServer();
+    registerReadTools(server as never, readCtx(["read"]));
+
+    const result = await server.call("get_credit_card_statement", { statementId: "nonexistent" });
+    expect(result.data).toBeNull();
+  });
+
+  it("redacts monetary fields under privacy mode", async () => {
+    const domainApp = await import("@spencare/domain-application");
+    vi.mocked(domainApp.getProfile).mockResolvedValue({ privacy_mode_enabled: true } as never);
+    vi.mocked(domainApp.getCreditCardObligation).mockResolvedValue(fakeObligation as never);
+    vi.mocked(domainApp.getAccount).mockResolvedValue(fakeCcAccount as never);
+
+    const { registerReadTools } = await import("./readTools.js");
+    const server = fakeServer();
+    registerReadTools(server as never, readCtx(["read"]));
+
+    const result = await server.call("get_credit_card_statement", { statementId: "stmt-1" });
+    expect(result.data.statementBalanceMinor).toBeNull();
+    expect(result.data.paidMinor).toBeNull();
+    expect(result.data.remainingMinor).toBeNull();
+    const serialized = JSON.stringify(result.data);
+    expect(serialized).not.toContain("2000000");
+  });
+});
+
+describe("registerReadTools — get_billed_transactions", () => {
+  const fakeTx = { id: "tx1", type: "expense", amount_minor: 50000, currency: "INR", merchant: "Swiggy", occurred_at: "2026-09-10T12:00:00Z", category_id: "c1" };
+
+  it("returns transactions within the statement period", async () => {
+    const domainApp = await import("@spencare/domain-application");
+    vi.mocked(domainApp.getProfile).mockResolvedValue({ privacy_mode_enabled: false } as never);
+    vi.mocked(domainApp.getCreditCardObligation).mockResolvedValue(fakeObligation as never);
+    vi.mocked(domainApp.getAccount).mockResolvedValue(fakeCcAccount as never);
+    vi.mocked(domainApp.searchTransactions).mockResolvedValue({ transactions: [fakeTx], hasMore: false } as never);
+
+    const { registerReadTools } = await import("./readTools.js");
+    const server = fakeServer();
+    registerReadTools(server as never, readCtx(["read"]));
+
+    const result = await server.call("get_billed_transactions", { statementId: "stmt-1" });
+    expect(result.isError).toBeUndefined();
+    expect(result.data.statementId).toBe("stmt-1");
+    expect(result.data.transactions).toHaveLength(1);
+    expect(result.data.transactions[0].id).toBe("tx1");
+    expect(result.data.transactions[0].amountMinor).toBe(50000);
+    // Verify searchTransactions was called with the statement's period boundaries
+    expect(vi.mocked(domainApp.searchTransactions)).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ accountId: "cc1", occurredFrom: "2026-09-01", occurredTo: "2026-09-20" }),
+    );
+  });
+
+  it("returns null for an unknown statement ID", async () => {
+    const domainApp = await import("@spencare/domain-application");
+    vi.mocked(domainApp.getProfile).mockResolvedValue({ privacy_mode_enabled: false } as never);
+    vi.mocked(domainApp.getCreditCardObligation).mockResolvedValue(null as never);
+
+    const { registerReadTools } = await import("./readTools.js");
+    const server = fakeServer();
+    registerReadTools(server as never, readCtx(["read"]));
+
+    const result = await server.call("get_billed_transactions", { statementId: "nonexistent" });
+    expect(result.data).toBeNull();
+  });
+
+  it("redacts transaction amounts under privacy mode", async () => {
+    const domainApp = await import("@spencare/domain-application");
+    vi.mocked(domainApp.getProfile).mockResolvedValue({ privacy_mode_enabled: true } as never);
+    vi.mocked(domainApp.getCreditCardObligation).mockResolvedValue(fakeObligation as never);
+    vi.mocked(domainApp.getAccount).mockResolvedValue(fakeCcAccount as never);
+    vi.mocked(domainApp.searchTransactions).mockResolvedValue({ transactions: [fakeTx], hasMore: false } as never);
+
+    const { registerReadTools } = await import("./readTools.js");
+    const server = fakeServer();
+    registerReadTools(server as never, readCtx(["read"]));
+
+    const result = await server.call("get_billed_transactions", { statementId: "stmt-1" });
+    expect(result.data.transactions[0].amountMinor).toBeNull();
+    expect(result.data.transactions[0].merchant).toBe("Swiggy"); // non-monetary, never masked
+    const serialized = JSON.stringify(result.data);
+    expect(serialized).not.toContain("50000");
+  });
+});
+
+describe("registerReadTools — get_unbilled_transactions", () => {
+  const fakeBilling = {
+    openCycleBalanceMinor: 150000,
+    statementBalanceMinor: 2000000,
+    paymentStatus: "unpaid",
+    obligation: { remainingMinor: 2000000, dueDate: "2026-10-06", status: "unpaid" },
+    snapshot: { openCycle: { cycleStart: "2026-09-21", cycleEnd: "2026-10-20", dueDate: "2026-11-06" } },
+  };
+  const fakeTx = { id: "tx2", type: "expense", amount_minor: 30000, currency: "INR", merchant: "Zomato", occurred_at: "2026-09-25T18:00:00Z", category_id: null };
+
+  it("returns open cycle transactions when billing config exists", async () => {
+    const domainApp = await import("@spencare/domain-application");
+    vi.mocked(domainApp.getProfile).mockResolvedValue({ privacy_mode_enabled: false } as never);
+    vi.mocked(domainApp.getAccount).mockResolvedValue({ ...fakeCcAccount, statement_close_day: 20, payment_due_day: 6 } as never);
+    vi.mocked(domainApp.getCreditCardBillingStatus).mockResolvedValue(fakeBilling as never);
+    vi.mocked(domainApp.searchTransactions).mockResolvedValue({ transactions: [fakeTx], hasMore: false } as never);
+
+    const { registerReadTools } = await import("./readTools.js");
+    const server = fakeServer();
+    registerReadTools(server as never, readCtx(["read"]));
+
+    const result = await server.call("get_unbilled_transactions", { accountId: "cc1" });
+    expect(result.isError).toBeUndefined();
+    expect(result.data.accountId).toBe("cc1");
+    expect(result.data.openCycleBalanceMinor).toBe(150000);
+    expect(result.data.transactions).toHaveLength(1);
+    expect(result.data.transactions[0].id).toBe("tx2");
+  });
+
+  it("returns empty transactions with a note when billing config is missing", async () => {
+    const domainApp = await import("@spencare/domain-application");
+    vi.mocked(domainApp.getProfile).mockResolvedValue({ privacy_mode_enabled: false } as never);
+    vi.mocked(domainApp.getAccount).mockResolvedValue({ ...fakeCcAccount, statement_close_day: null, payment_due_day: null } as never);
+    vi.mocked(domainApp.getCreditCardBillingStatus).mockResolvedValue(null as never);
+
+    const { registerReadTools } = await import("./readTools.js");
+    const server = fakeServer();
+    registerReadTools(server as never, readCtx(["read"]));
+
+    const result = await server.call("get_unbilled_transactions", { accountId: "cc1" });
+    expect(result.isError).toBeUndefined();
+    expect(result.data.transactions).toHaveLength(0);
+    expect(typeof result.data.note).toBe("string");
+    expect(result.data.note).toContain("not configured");
+  });
+
+  it("redacts openCycleBalanceMinor and transaction amounts under privacy mode", async () => {
+    const domainApp = await import("@spencare/domain-application");
+    vi.mocked(domainApp.getProfile).mockResolvedValue({ privacy_mode_enabled: true } as never);
+    vi.mocked(domainApp.getAccount).mockResolvedValue({ ...fakeCcAccount, statement_close_day: 20, payment_due_day: 6 } as never);
+    vi.mocked(domainApp.getCreditCardBillingStatus).mockResolvedValue(fakeBilling as never);
+    vi.mocked(domainApp.searchTransactions).mockResolvedValue({ transactions: [fakeTx], hasMore: false } as never);
+
+    const { registerReadTools } = await import("./readTools.js");
+    const server = fakeServer();
+    registerReadTools(server as never, readCtx(["read"]));
+
+    const result = await server.call("get_unbilled_transactions", { accountId: "cc1" });
+    expect(result.data.openCycleBalanceMinor).toBeNull();
+    expect(result.data.transactions[0].amountMinor).toBeNull();
+    expect(result.data.transactions[0].merchant).toBe("Zomato"); // non-monetary, never masked
+  });
+
+  it("a session with no scope cannot call get_unbilled_transactions", async () => {
+    const { registerReadTools } = await import("./readTools.js");
+    const server = fakeServer();
+    registerReadTools(server as never, readCtx([]));
+
+    const result = await server.call("get_unbilled_transactions", { accountId: "cc1" });
+    expect(result.isError).toBe(true);
+    expect(result.data.code).toBe("INSUFFICIENT_SCOPE");
   });
 });

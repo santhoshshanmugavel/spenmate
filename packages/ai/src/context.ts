@@ -12,7 +12,6 @@ import {
   getCreditCardBillingStatus,
   type AuthContext,
 } from "@spencare/domain-application";
-import { billingConfigFromAccount, calculateCreditCardBillCycle } from "@spencare/domain-core";
 import { lastDayOfMonth, redactFinancialSnapshot, redactBudgetSummaries, redactGoalSummaries, redactBillSummaries, redactCashFlowSummary } from "@spencare/domain-core";
 import type {
   AiFinancialSnapshotRedacted,
@@ -52,7 +51,11 @@ export interface AiCreditCardSummary {
   statementBalanceMinor: number | null;
   /** Payment status for the current obligation: paid / overdue / pending / none. */
   paymentStatus: string | null;
-  /** Next bill due date ISO string, or null if unconfigured. */
+  /** Day of month the statement closes (two-date model); null in single-date mode. */
+  statementCloseDay: number | null;
+  /** Date the currently-open cycle's statement will close (ISO). Null if unconfigured. */
+  nextStatementCloseDate: string | null;
+  /** Date the currently-open cycle's payment is due (ISO). Null if unconfigured. In two-date mode this differs from nextStatementCloseDate. */
   nextDueDate: string | null;
 }
 
@@ -159,14 +162,45 @@ export async function buildAiContext(ctx: AuthContext, uiContext?: AiContext["ui
     privacyModeEnabled,
   );
 
-  const billSummaries = redactBillSummaries(
-    upcomingBills.map((p) => ({
-      id: p.id,
-      merchant: p.bill_definitions.merchant_pattern,
-      expectedAmountMinor: p.expected_amount_minor,
+  const ccAccounts = accounts.filter((a) => a.type === "credit_card" && !a.is_archived);
+  const ccBillingResults = await Promise.all(
+    ccAccounts.map(async (a) => ({ account: a, billing: await getCreditCardBillingStatus(ctx, a, todayIso) })),
+  );
+  const creditCards: AiCreditCardSummary[] = ccBillingResults.map(({ account: a, billing }) => ({
+    accountId: a.id,
+    accountName: a.name,
+    outstandingMinor: privacyModeEnabled ? null : (a.credit_used_minor ?? 0),
+    unbilledMinor: privacyModeEnabled ? null : (billing?.openCycleBalanceMinor ?? 0),
+    statementBalanceMinor: privacyModeEnabled ? null : (billing?.statementBalanceMinor ?? 0),
+    paymentStatus: billing?.paymentStatus ?? null,
+    statementCloseDay: a.statement_close_day ?? null,
+    nextStatementCloseDate: billing?.snapshot.openCycle.cycleEnd ?? null,
+    nextDueDate: billing?.snapshot.openCycle.dueDate ?? null,
+  }));
+  // CC payment obligations with remaining balance — distinct from recurring bill predictions.
+  const ccPaymentItems = ccBillingResults
+    .filter(({ billing }) => billing !== null && billing.obligation.remainingMinor > 0)
+    .map(({ account: a, billing }) => ({
+      id: `cc-payment-${a.id}`,
+      merchant: a.name,
+      expectedAmountMinor: billing!.obligation.remainingMinor,
       currency: CURRENCY,
-      expectedDate: p.expected_date,
-    })),
+      expectedDate: billing!.obligation.dueDate ?? billing!.snapshot.openCycle.dueDate,
+      kind: "credit_card_payment" as const,
+    }));
+
+  const billSummaries = redactBillSummaries(
+    [
+      ...upcomingBills.map((p) => ({
+        id: p.id,
+        merchant: p.bill_definitions.merchant_pattern,
+        expectedAmountMinor: p.expected_amount_minor,
+        currency: CURRENCY,
+        expectedDate: p.expected_date,
+        kind: "recurring_bill" as const,
+      })),
+      ...ccPaymentItems,
+    ],
     privacyModeEnabled,
   );
 
@@ -182,24 +216,6 @@ export async function buildAiContext(ctx: AuthContext, uiContext?: AiContext["ui
         totalAssets: { amountMinor: Number(netWorthResult.totalAssets.amountMinorUnits), currency: netWorthResult.totalAssets.currencyCode },
         totalLiabilities: { amountMinor: Number(netWorthResult.totalLiabilities.amountMinorUnits), currency: netWorthResult.totalLiabilities.currencyCode },
       };
-
-  const ccAccounts = accounts.filter((a) => a.type === "credit_card" && !a.is_archived);
-  const creditCards: AiCreditCardSummary[] = await Promise.all(
-    ccAccounts.map(async (a): Promise<AiCreditCardSummary> => {
-      const billing = await getCreditCardBillingStatus(ctx, a, todayIso);
-      const config = billingConfigFromAccount(a);
-      const nextDueDate = config ? calculateCreditCardBillCycle(todayIso, config).openCycle.dueDate : null;
-      return {
-        accountId: a.id,
-        accountName: a.name,
-        outstandingMinor: privacyModeEnabled ? null : (a.credit_used_minor ?? 0),
-        unbilledMinor: privacyModeEnabled ? null : (billing?.openCycleBalanceMinor ?? 0),
-        statementBalanceMinor: privacyModeEnabled ? null : (billing?.statementBalanceMinor ?? 0),
-        paymentStatus: billing?.paymentStatus ?? null,
-        nextDueDate,
-      };
-    }),
-  );
 
   return {
     identity: { userId: ctx.userId, preferredCurrency: profile?.preferred_currency ?? CURRENCY },

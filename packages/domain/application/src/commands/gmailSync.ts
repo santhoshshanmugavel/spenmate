@@ -29,7 +29,7 @@ import {
   tryMarkGmailSyncStarted,
   upsertGmailCandidate,
   listPendingGmailCandidatesForMatching,
-  linkTransferPair,
+  linkGmailTransferPair,
   GmailApiError,
   type GmailMessageDetail,
 } from "@spencare/domain-infra";
@@ -316,6 +316,6 @@ async function runTransferPairMatching(ctx: AuthContext): Promise<void> {
 
   const pairs = findTransferPairs(matchCandidates);
   for (const pair of pairs) {
-    await linkTransferPair(ctx.serviceRoleSupabase, ctx.userId, pair.expenseCandidateId, pair.incomeCandidateId);
+    await linkGmailTransferPair(ctx.serviceRoleSupabase, ctx.userId, pair.expenseCandidateId, pair.incomeCandidateId);
   }
 }
