@@ -1,32 +1,12 @@
-/**
- * Email delivery via Resend.
- * Domain: spencare.santhoshdesign.com
- * Sender: Spencare <notifications@spencare.santhoshdesign.com>
- *
- * sendNotificationEmail — user notification emails (HTML + plain text)
- * sendRawEmail          — escape hatch for custom subject/template
- *
- * Delivery tracking: Resend webhooks hit /api/webhooks/resend and update
- * notification_deliveries via the Svix-signed payload.
- */
-
 import { Resend } from "resend";
 
 let _resend: Resend | null = null;
 
 function getResend(): Resend {
-  if (!_resend) {
-    const key = process.env.RESEND_API_KEY;
-    if (!key) throw new Error("RESEND_API_KEY is not configured.");
-    // Validate key is pure ASCII — non-ASCII chars (e.g. emoji from clipboard)
-    // cause a ByteString crash in Node.js fetch headers.
-    if (/[^\x20-\x7E]/.test(key)) {
-      throw new Error(
-        "RESEND_API_KEY contains invalid characters. Re-copy the key from the Resend dashboard (plain text only).",
-      );
-    }
-    _resend = new Resend(key);
-  }
+  const key = process.env.RESEND_API_KEY;
+  if (!key) throw new Error("RESEND_API_KEY is not set");
+  if (/[^\x20-\x7E]/.test(key)) throw new Error("RESEND_API_KEY contains non-ASCII characters");
+  if (!_resend) _resend = new Resend(key);
   return _resend;
 }
 
@@ -44,6 +24,7 @@ export interface SendEmailOptions {
   actionUrl?: string;
   actionLabel?: string;
   replyTo?: string;
+  eventType?: string;
 }
 
 export async function sendNotificationEmail(opts: {
@@ -52,6 +33,7 @@ export async function sendNotificationEmail(opts: {
   body: string;
   actionUrl?: string;
   actionLabel?: string;
+  eventType?: string;
 }): Promise<EmailDeliveryResult> {
   return sendRawEmail({
     to: opts.to,
@@ -59,123 +41,218 @@ export async function sendNotificationEmail(opts: {
     title: opts.title,
     body: opts.body,
     actionUrl: opts.actionUrl,
-    actionLabel: opts.actionLabel,
+    actionLabel: opts.actionLabel ?? (opts.actionUrl ? "View in Spencare" : undefined),
+    eventType: opts.eventType,
   });
 }
 
 export async function sendRawEmail(opts: SendEmailOptions): Promise<EmailDeliveryResult> {
+  const resend = getResend();
   const fromName = process.env.NOTIFICATION_FROM_NAME ?? "Spencare";
   const fromEmail =
     process.env.NOTIFICATION_FROM_EMAIL ?? "notifications@spencare.santhoshdesign.com";
-  const replyTo = opts.replyTo ?? process.env.EMAIL_REPLY_TO;
-
-  const html = buildEmailHtml(opts.title, opts.body, opts.actionUrl, opts.actionLabel);
-  const text = buildPlainText(opts.title, opts.body, opts.actionUrl);
+  const appUrl = (process.env.NEXT_PUBLIC_APP_URL ?? "https://spencare.vercel.app").replace(
+    /\/$/,
+    "",
+  );
 
   try {
-    const resend = getResend();
-    const payload: Parameters<typeof resend.emails.send>[0] = {
+    const result = await resend.emails.send({
       from: `${fromName} <${fromEmail}>`,
       to: opts.to,
       subject: opts.subject,
-      html,
-      text,
-    };
-    if (replyTo) payload.replyTo = replyTo;
+      html: buildEmailHtml(
+        opts.title,
+        opts.body,
+        appUrl,
+        opts.actionUrl,
+        opts.actionLabel,
+        opts.eventType,
+      ),
+      text: buildPlainText(opts.title, opts.body, opts.actionUrl),
+      ...(opts.replyTo ? { reply_to: opts.replyTo } : {}),
+    });
 
-    const { data, error } = await resend.emails.send(payload);
-
-    if (error) {
-      return { ok: false, error: error.message };
+    if (result.error) {
+      return { ok: false, error: result.error.message };
     }
-    return { ok: true, messageId: data?.id };
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "Unknown error" };
+    return { ok: true, messageId: result.data?.id };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
 }
 
-// ── HTML template ──────────────────────────────────────────────────────────────
-// Spencare brand: dark teal (#0d6b6e) primary, clean sans-serif, responsive.
+// ── Category system ──────────────────────────────────────────────────────────
+// Colors derived from globals.css design tokens (oklch → sRGB):
+//   --primary:     oklch(0.55 0.24 296) ≈ #7c3aed  violet-600
+//   --tinted:      oklch(0.96 0.015 296) ≈ #ede9fe  violet-100
+//   --success:     oklch(0.52 0.14 155)  ≈ #16a34a  green-600
+//   --warning:     oklch(0.64 0.14 75)   ≈ #d97706  amber-600
+//   --destructive: oklch(0.58 0.22 27)   ≈ #dc2626  red-600
+
+interface CategoryStyle {
+  label: string;
+  badgeBg: string;
+  badgeColor: string;
+}
+
+const CATEGORIES: Record<string, CategoryStyle> = {
+  budget:           { label: "Budget",        badgeBg: "#fef3c7", badgeColor: "#92400e" },
+  balance:          { label: "Account",       badgeBg: "#fef3c7", badgeColor: "#92400e" },
+  balanceDanger:    { label: "Account Alert", badgeBg: "#fee2e2", badgeColor: "#991b1b" },
+  credit:           { label: "Credit",        badgeBg: "#fef3c7", badgeColor: "#92400e" },
+  goal:             { label: "Goals",         badgeBg: "#dcfce7", badgeColor: "#166534" },
+  bill:             { label: "Bills",         badgeBg: "#fef3c7", badgeColor: "#92400e" },
+  billOverdue:      { label: "Bills",         badgeBg: "#fee2e2", badgeColor: "#991b1b" },
+  commitment:       { label: "Commitments",   badgeBg: "#fef3c7", badgeColor: "#92400e" },
+  commitmentDanger: { label: "Commitments",   badgeBg: "#fee2e2", badgeColor: "#991b1b" },
+  cc:               { label: "Credit Card",   badgeBg: "#fef3c7", badgeColor: "#92400e" },
+  ccDanger:         { label: "Credit Card",   badgeBg: "#fee2e2", badgeColor: "#991b1b" },
+  plan:             { label: "Plans",         badgeBg: "#ede9fe", badgeColor: "#5b21b6" },
+  planDanger:       { label: "Plans",         badgeBg: "#fee2e2", badgeColor: "#991b1b" },
+  transaction:      { label: "Transactions",  badgeBg: "#fef3c7", badgeColor: "#92400e" },
+  security:         { label: "Security",      badgeBg: "#fee2e2", badgeColor: "#991b1b" },
+  integration:      { label: "Integrations",  badgeBg: "#ede9fe", badgeColor: "#5b21b6" },
+  summary:          { label: "Summary",       badgeBg: "#ede9fe", badgeColor: "#5b21b6" },
+  vehicle:          { label: "Vehicle",       badgeBg: "#ede9fe", badgeColor: "#5b21b6" },
+  vehicleDoc:       { label: "Vehicle",       badgeBg: "#fef3c7", badgeColor: "#92400e" },
+  general:          { label: "Spencare",      badgeBg: "#ede9fe", badgeColor: "#5b21b6" },
+};
+
+function getCategory(eventType?: string): CategoryStyle {
+  if (!eventType) return CATEGORIES.general;
+  if (eventType.startsWith("BUDGET_")) return CATEGORIES.budget;
+  if (eventType === "BALANCE_NEGATIVE") return CATEGORIES.balanceDanger;
+  if (eventType.startsWith("BALANCE_")) return CATEGORIES.balance;
+  if (eventType.startsWith("CREDIT_")) return CATEGORIES.credit;
+  if (eventType.startsWith("GOAL_")) return CATEGORIES.goal;
+  if (eventType === "BILL_OVERDUE") return CATEGORIES.billOverdue;
+  if (eventType.startsWith("BILL_")) return CATEGORIES.bill;
+  if (eventType === "COMMITMENT_OVERDUE" || eventType === "COMMITMENT_AUTO_PAY_FAILED")
+    return CATEGORIES.commitmentDanger;
+  if (eventType.startsWith("COMMITMENT_")) return CATEGORIES.commitment;
+  if (eventType === "CC_PAYMENT_OVERDUE" || eventType === "CC_PAYMENT_TODAY")
+    return CATEGORIES.ccDanger;
+  if (eventType.startsWith("CC_")) return CATEGORIES.cc;
+  if (eventType === "PLAN_BUDGET_OVER") return CATEGORIES.planDanger;
+  if (eventType.startsWith("PLAN_")) return CATEGORIES.plan;
+  if (eventType.startsWith("TRANSACTION_")) return CATEGORIES.transaction;
+  if (eventType.startsWith("SECURITY_")) return CATEGORIES.security;
+  if (eventType.startsWith("GMAIL_") || eventType.startsWith("MCP_")) return CATEGORIES.integration;
+  if (eventType.endsWith("_SUMMARY")) return CATEGORIES.summary;
+  if (
+    eventType.startsWith("VEHICLE_DOCUMENT_EXPIR") ||
+    eventType === "VEHICLE_DOCUMENT_EXPIRED"
+  )
+    return CATEGORIES.vehicleDoc;
+  if (eventType.startsWith("VEHICLE_")) return CATEGORIES.vehicle;
+  return CATEGORIES.general;
+}
+
+// ── HTML builder ─────────────────────────────────────────────────────────────
 
 function buildEmailHtml(
   title: string,
   body: string,
+  appUrl: string,
   actionUrl?: string,
   actionLabel?: string,
+  eventType?: string,
 ): string {
-  const ctaBlock = actionUrl
+  const cat = getCategory(eventType);
+  const logoUrl = `${appUrl}/spencare-logo.svg`;
+  const manageUrl = `${appUrl}/settings/notifications`;
+  const label = escapeHtml(actionLabel ?? "View in Spencare");
+
+  const ctaRow = actionUrl
     ? `<tr>
-         <td style="padding:0 32px 32px">
-           <a href="${escapeAttr(actionUrl)}"
-              style="display:inline-block;padding:12px 24px;background:#0d6b6e;color:#fff;
-                     text-decoration:none;border-radius:8px;font-size:14px;font-weight:600;
-                     letter-spacing:0.01em">
-             ${escapeHtml(actionLabel ?? "Open in Spencare")}
-           </a>
-         </td>
-       </tr>`
+        <td style="padding:24px 32px 0 32px;" class="content-pad">
+          <!--[if mso]><v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word" href="${escapeAttr(actionUrl)}" style="height:44px;v-text-anchor:middle;width:220px;" arcsize="18%" stroke="f" fillcolor="#7c3aed"><w:anchorlock/><center style="color:#ffffff;font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:14px;font-weight:600;">${label}</center></v:roundrect><![endif]-->
+          <!--[if !mso]><!-->
+          <a href="${escapeAttr(actionUrl)}" target="_blank" style="display:inline-block;background-color:#7c3aed;color:#ffffff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:14px;font-weight:600;text-decoration:none;padding:12px 24px;border-radius:8px;letter-spacing:0.01em;">
+            ${label}
+          </a>
+          <!--<![endif]-->
+        </td>
+      </tr>`
     : "";
 
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "https://spencare.vercel.app";
-  const settingsUrl = `${appUrl}/settings/notifications`;
-
   return `<!DOCTYPE html>
-<html lang="en">
+<html lang="en" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>${escapeHtml(title)}</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="X-UA-Compatible" content="IE=edge">
+  <meta name="x-apple-disable-message-reformatting">
   <!--[if mso]><noscript><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml></noscript><![endif]-->
+  <title>${escapeHtml(title)}</title>
+  <style>
+    @media only screen and (max-width:620px) {
+      .email-container { width:100% !important; }
+      .content-pad { padding-left:20px !important; padding-right:20px !important; }
+      .header-pad { padding-left:20px !important; padding-right:20px !important; }
+      .footer-pad { padding-left:20px !important; padding-right:20px !important; }
+    }
+  </style>
 </head>
-<body style="margin:0;padding:0;background:#f0f4f4;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;-webkit-text-size-adjust:100%">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f0f4f4;padding:40px 16px">
+<body style="margin:0;padding:0;word-spacing:normal;background-color:#ede9fe;">
+  <div style="display:none;max-height:0;overflow:hidden;mso-hide:all;">${escapeHtml(body.slice(0, 100))}&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;</div>
+
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#ede9fe;">
     <tr>
-      <td align="center">
-        <!-- Card -->
-        <table role="presentation" width="100%" style="max-width:560px" cellpadding="0" cellspacing="0">
+      <td align="center" style="padding:28px 16px;">
+        <table role="presentation" class="email-container" width="600" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;width:100%;">
 
-          <!-- Header / wordmark -->
+          <!-- Brand header — dark violet (#2e1065), matches app sidebar palette -->
           <tr>
-            <td style="padding:0 0 20px">
-              <table role="presentation" cellpadding="0" cellspacing="0">
-                <tr>
-                  <td style="background:#0d6b6e;border-radius:10px;padding:8px 14px">
-                    <span style="font-size:15px;font-weight:700;color:#fff;letter-spacing:-0.02em">Spencare</span>
-                  </td>
-                </tr>
-              </table>
+            <td style="background-color:#2e1065;border-radius:12px 12px 0 0;padding:22px 32px;" class="header-pad">
+              <img src="${logoUrl}" alt="Spencare" height="28" style="display:block;height:28px;border:0;color:#ffffff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:18px;font-weight:700;" />
             </td>
           </tr>
 
-          <!-- Body card -->
+          <!-- White content card -->
           <tr>
-            <td style="background:#ffffff;border-radius:14px;overflow:hidden;box-shadow:0 1px 6px rgba(0,0,0,.07)">
+            <td style="background-color:#ffffff;border-radius:0 0 12px 12px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
 
-              <!-- Title stripe -->
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                <!-- Category badge -->
                 <tr>
-                  <td style="padding:28px 32px 20px;border-bottom:1px solid #f0f0f0">
-                    <h1 style="margin:0;font-size:19px;font-weight:600;color:#0d1117;line-height:1.35">${escapeHtml(title)}</h1>
+                  <td style="padding:24px 32px 0 32px;" class="content-pad">
+                    <span style="display:inline-block;background-color:${cat.badgeBg};color:${cat.badgeColor};font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:11px;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;padding:4px 10px;border-radius:20px;line-height:1.5;">${escapeHtml(cat.label)}</span>
                   </td>
                 </tr>
+
+                <!-- Title -->
                 <tr>
-                  <td style="padding:20px 32px ${actionUrl ? "16px" : "28px"}">
-                    <p style="margin:0;font-size:15px;color:#3d4451;line-height:1.65">${escapeHtml(body)}</p>
+                  <td style="padding:14px 32px 0 32px;" class="content-pad">
+                    <h1 style="margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:22px;font-weight:700;color:#0f0a1e;line-height:1.3;">${escapeHtml(title)}</h1>
                   </td>
                 </tr>
-                ${ctaBlock}
+
+                <!-- Body -->
+                <tr>
+                  <td style="padding:12px 32px 0 32px;" class="content-pad">
+                    <p style="margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:15px;color:#4a4860;line-height:1.65;">${escapeHtml(body)}</p>
+                  </td>
+                </tr>
+
+                <!-- CTA button (only when actionUrl provided) -->
+                ${ctaRow}
+
+                <!-- Spacer before footer -->
+                <tr><td style="height:32px;"></td></tr>
+
+                <!-- Footer -->
+                <tr>
+                  <td style="background-color:#f9f8ff;border-top:1px solid #ede9fe;border-radius:0 0 12px 12px;padding:18px 32px;" class="footer-pad">
+                    <p style="margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:12px;color:#9ca3af;text-align:center;line-height:1.6;">
+                      You're receiving this because notifications are enabled on your Spencare account.<br>
+                      <a href="${escapeAttr(manageUrl)}" target="_blank" style="color:#7c3aed;text-decoration:none;font-weight:500;">Manage notifications</a>
+                    </p>
+                  </td>
+                </tr>
+
               </table>
-
-            </td>
-          </tr>
-
-          <!-- Footer -->
-          <tr>
-            <td style="padding:20px 4px 0">
-              <p style="margin:0;font-size:12px;color:#8a9099;line-height:1.6">
-                You're receiving this because email notifications are enabled in your Spencare account.
-                <a href="${escapeAttr(settingsUrl)}" style="color:#0d6b6e;text-decoration:none">Manage your preferences</a>.
-              </p>
             </td>
           </tr>
 
@@ -187,29 +264,22 @@ function buildEmailHtml(
 </html>`;
 }
 
-// ── Plain-text alternative ────────────────────────────────────────────────────
-
 function buildPlainText(title: string, body: string, actionUrl?: string): string {
-  const lines = [`Spencare`, ``, title, `─`.repeat(Math.min(title.length, 60)), ``, body];
-  if (actionUrl) {
-    lines.push(``, `Open in Spencare:`, actionUrl);
-  }
-  lines.push(``, `—`, `Manage notifications: ${process.env.NEXT_PUBLIC_APP_URL ?? "https://spencare.vercel.app"}/settings/notifications`);
+  const lines = [title, "", body];
+  if (actionUrl) lines.push("", `→ ${actionUrl}`);
   return lines.join("\n");
 }
-
-// ── Escape helpers ─────────────────────────────────────────────────────────────
 
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 function escapeAttr(url: string): string {
-  // Allow only http/https URLs in href/action attributes
-  if (!/^https?:\/\//i.test(url)) return "#";
-  return url.replace(/"/g, "%22");
+  if (!/^https?:\/\//i.test(url)) return "";
+  return url.replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }

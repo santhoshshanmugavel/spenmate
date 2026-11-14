@@ -141,6 +141,7 @@ export async function deliverNotification(
       title: message.title,
       body: message.body,
       actionUrl: input.actionUrl,
+      eventType: input.eventType,
     });
 
     if (del) {
