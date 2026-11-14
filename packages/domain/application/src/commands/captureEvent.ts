@@ -161,6 +161,7 @@ export async function processCaptureEvent(
     extractedOccurredAt: isIgnored ? null : (parsed.occurredAt ?? null),
     extractedReferenceId: isIgnored ? null : (parsed.referenceId ?? null),
     extractedAccountHint: isIgnored ? null : (parsed.accountHint ?? null),
+    extractedBank: isIgnored ? null : (parsed.bank ?? null),
     confidence: isIgnored ? null : parsed.confidence,
     processingStatus,
     parserVersion: NOTIFICATION_PARSER_VERSION,
@@ -182,8 +183,16 @@ export async function processCaptureEvent(
 
   // Phase 3: inline promotion — create a capture_candidate immediately so
   // the user sees it in the review inbox without manual intervention.
+  // Promotion failure (e.g. migration not yet applied) must not lose the event:
+  // the event is already stored in "extracted" status and can be re-promoted
+  // by a background sweep; we still return ok:true to the Android client so
+  // WorkManager does not retry indefinitely.
   if (processingStatus === "extracted") {
-    await promoteCaptureEvent(ctx.serviceRoleSupabase, row);
+    try {
+      await promoteCaptureEvent(ctx.serviceRoleSupabase, row);
+    } catch (err) {
+      console.error("[capture] promotion failed for event", row.id, err);
+    }
   }
 
   return {

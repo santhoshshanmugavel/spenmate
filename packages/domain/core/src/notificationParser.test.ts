@@ -12,6 +12,7 @@ import {
   isFailedTransaction,
   scoreNotificationConfidence,
   KNOWN_FINANCIAL_PACKAGES,
+  extractBank,
 } from "./notificationParser.js";
 
 // ============================================================
@@ -216,15 +217,22 @@ describe("classifyNotification", () => {
     )).toBe("non_financial");
   });
 
-  it("classifies HDFC/IDFC transaction-alert format as financial (no debited/paid keyword)", () => {
-    expect(classifyNotification(
-      "HDFC Bank",
-      "HDFC Bank: Rs.500 transaction on A/c XX1234. Info: SWIGGY. Avl Bal: Rs.10000."
-    )).toBe("financial");
+  it("classifies IDFC 'transacted' (verb) alert format as financial", () => {
+    // "transacted" (past tense) still matches /\btransact(?:ed|ing)\b/i — verb form preserved.
     expect(classifyNotification(
       "IDFC FIRST Bank",
       "Transaction Alert! INR 250.00 transacted at ZOMATO on 01-Nov-26."
     )).toBe("financial");
+  });
+
+  it("classifies HDFC 'transaction' (noun-only) format as non_financial", () => {
+    // "transaction" noun no longer triggers hasDirection (Bug 2 fix).
+    // Real HDFC Bank notifications include "debited" or "credited"; noun-only format
+    // has no direction signal and is correctly gated as non_financial.
+    expect(classifyNotification(
+      "HDFC Bank",
+      "HDFC Bank: Rs.500 transaction on A/c XX1234. Info: SWIGGY. Avl Bal: Rs.10000."
+    )).toBe("non_financial");
   });
 
   it("classifies IDFC credit card 'used at' format as financial", () => {
@@ -461,4 +469,266 @@ describe("FIXTURE 9 — Credit-card bill payment (extracted as expense; transfer
   // Transfer reclassification is intentionally not done by the parser.
   // acceptCaptureCandidate prevents accepting direction='transfer'; user must
   // dismiss and record manually as a transfer via the regular UI.
+});
+
+// ============================================================
+// extractBank — Part 3 bug-fix coverage
+// ============================================================
+
+describe("extractBank", () => {
+  it("extracts HDFC Bank", () => {
+    expect(extractBank("HDFC Bank: INR 500 debited from A/c **1234")).toBe("HDFC Bank");
+  });
+
+  it("extracts IDFC FIRST Bank", () => {
+    expect(extractBank("IDFC FIRST Bank Transaction Alert! INR 10 credited.")).toBe("IDFC FIRST Bank");
+  });
+
+  it("extracts IDFC Bank (without 'FIRST')", () => {
+    expect(extractBank("IDFC Bank: Rs.200 debited")).toBe("IDFC Bank");
+  });
+
+  it("extracts ICICI Bank", () => {
+    expect(extractBank("ICICI Bank: Your a/c XX5678 credited with Rs.1000")).toBe("ICICI Bank");
+  });
+
+  it("extracts SBI via abbreviation", () => {
+    expect(extractBank("SBI: Rs.500 debited from your account")).toBe("SBI");
+  });
+
+  it("extracts Axis Bank", () => {
+    expect(extractBank("Axis Bank: INR 300 debited from your account")).toBe("Axis Bank");
+  });
+
+  it("returns null when no bank name present", () => {
+    expect(extractBank("You paid ₹500 via Google Pay")).toBeNull();
+  });
+
+  it("is case-insensitive", () => {
+    expect(extractBank("hdfc bank alert: rs.100 debited")).toBe("HDFC Bank");
+  });
+});
+
+// ============================================================
+// KNOWN_FINANCIAL_PACKAGES — bug-fix for missing IDFC/HDFC packages
+// (root cause of the missing self-transfer capture event)
+// ============================================================
+
+describe("KNOWN_FINANCIAL_PACKAGES — bug-fix packages added in v2", () => {
+  it("includes com.idfcfirstbank.optimus (IDFC FIRST Bank official app)", () => {
+    expect(KNOWN_FINANCIAL_PACKAGES.has("com.idfcfirstbank.optimus")).toBe(true);
+  });
+
+  it("includes com.hdfcbank.android.now (HDFC Bank official app)", () => {
+    expect(KNOWN_FINANCIAL_PACKAGES.has("com.hdfcbank.android.now")).toBe(true);
+  });
+});
+
+// ============================================================
+// extractNotification — bank field populated (Part 3)
+// ============================================================
+
+describe("extractNotification — bank field populated from notification text", () => {
+  it("populates bank for an HDFC notification", () => {
+    const result = extractNotification(
+      "com.snapwork.HDFCBank",
+      "HDFC Bank Alert",
+      "HDFC Bank: INR 500.00 debited from A/c **1234 at SWIGGY on 11-10-2026."
+    );
+    expect(result.bank).toBe("HDFC Bank");
+  });
+
+  it("populates bank for an IDFC FIRST Bank notification", () => {
+    const result = extractNotification(
+      "com.idfcfirstbank.optimus",
+      "IDFC FIRST Bank",
+      "IDFC FIRST Bank Transaction Alert! INR 10.00 credited to A/c **8584 on 09-Nov-2026."
+    );
+    expect(result.bank).toBe("IDFC FIRST Bank");
+  });
+
+  it("confidence >= 0.70 for IDFC credit notification in Transaction Alert format (Bug 2 regression)", () => {
+    // Regression test for direction-detection Bug 2:
+    // "Transaction" (noun) in subject must NOT match the verb-only /\btransact(?:ed|ing)\b/i pattern.
+    // Before the fix, "Transaction" triggered the debit pattern → ambiguous direction → confidence 0.66 < 0.70 → ignored.
+    // After the fix: only "credited" matches → income direction → 0.25+0.30+0.20+0.10+0.01 = 0.86 >= 0.70.
+    const result = extractNotification(
+      "com.idfcfirstbank.optimus",
+      "IDFC FIRST Bank",
+      "IDFC FIRST Bank Transaction Alert! INR 10.00 credited to A/c **8584 on 09-Nov-2026."
+    );
+    expect(result.type).toBe("income");
+    expect(result.confidence).toBeGreaterThanOrEqual(0.70);
+  });
+
+  it("bank is null for a notification with no bank name in text", () => {
+    const result = extractNotification(
+      "com.google.android.apps.nbu.paisa.user",
+      "Payment Successful",
+      "You paid ₹500 to Swiggy on 11-Nov-2026. UPI Ref 123456789"
+    );
+    expect(result.bank).toBeNull();
+  });
+});
+
+// ============================================================
+// Capture Reliability Gate — direction-detection regression suite
+// Covers the exact ambiguity scenarios from the ₹10 self-transfer
+// investigation. All fixtures use synthetic data.
+// ============================================================
+
+describe("direction-detection regression — IDFC credit formats", () => {
+  it("R1: Transaction Alert + credited → income (Bug 2 fix)", () => {
+    const r = extractNotification(
+      "com.idfcfirstbank.optimus",
+      "IDFC FIRST Bank",
+      "IDFC FIRST Bank Transaction Alert! INR 10.00 credited to A/c **8584 on 09-Nov-2026."
+    );
+    expect(r.type).toBe("income");
+    expect(r.confidence).toBeGreaterThanOrEqual(0.70);
+  });
+
+  it("R2: Transaction Alert + debited → expense", () => {
+    const r = extractNotification(
+      "com.idfcfirstbank.optimus",
+      "IDFC FIRST Bank",
+      "IDFC FIRST Bank Transaction Alert! INR 10.00 debited from A/c **9999 on 09-Nov-2026."
+    );
+    expect(r.type).toBe("expense");
+    expect(r.confidence).toBeGreaterThanOrEqual(0.70);
+  });
+
+  it("R3: Transactions (plural noun) + credited → income, no ambiguity", () => {
+    const r = extractNotification(
+      "com.idfcfirstbank.optimus",
+      "IDFC FIRST Bank",
+      "IDFC FIRST Bank Transactions Summary: INR 10.00 credited to A/c **8584."
+    );
+    expect(r.type).toBe("income");
+    expect(r.confidence).toBeGreaterThanOrEqual(0.70);
+  });
+
+  it("R4: 'transacted at MERCHANT' → expense (verb form preserved)", () => {
+    // "transacted" (past tense) still matches /\btransact(?:ed|ing)\b/i after Bug 2 fix.
+    // Fixture deliberately avoids "Credit Card" (the word "credit" triggers CREDIT_PATTERNS → ambiguity).
+    const r = extractNotification(
+      "com.idfcfirstbank.optimus",
+      "IDFC FIRST Bank",
+      "INR 500.00 transacted at TESTMART PVT LTD on 09-Nov-2026 via IDFC FIRST Bank A/c **1234."
+    );
+    expect(r.type).toBe("expense");
+    expect(r.confidence).toBeGreaterThanOrEqual(0.70);
+  });
+
+  it("R5: 'transacting' verb form → expense", () => {
+    const r = extractNotification(
+      "com.idfcfirstbank.optimus",
+      "IDFC FIRST Bank",
+      "You are transacting INR 250.00 at TESTMERCHANT. Approve in app."
+    );
+    expect(r.type).toBe("expense");
+  });
+});
+
+describe("direction-detection regression — HDFC credit formats", () => {
+  it("R6: HDFC credited notification → income", () => {
+    const r = extractNotification(
+      "com.hdfcbank.android.now",
+      "HDFC Bank Alert",
+      "HDFC Bank: INR 10.00 credited to your A/c **1234 on 09-Nov-2026 via NEFT."
+    );
+    expect(r.type).toBe("income");
+    expect(r.confidence).toBeGreaterThanOrEqual(0.70);
+  });
+
+  it("R7: HDFC debited notification → expense", () => {
+    const r = extractNotification(
+      "com.hdfcbank.android.now",
+      "HDFC Bank Alert",
+      "HDFC Bank: INR 10.00 debited from your A/c **5678 on 09-Nov-2026 to VPA testupi@upi."
+    );
+    expect(r.type).toBe("expense");
+    expect(r.confidence).toBeGreaterThanOrEqual(0.70);
+  });
+
+  it("R8: HDFC 'transferred to' → expense", () => {
+    const r = extractNotification(
+      "com.hdfcbank.android.now",
+      "HDFC Bank Alert",
+      "INR 10.00 transferred to IDFC FIRST A/c **8584 on 09-Nov-2026 from HDFC A/c **1234."
+    );
+    expect(r.type).toBe("expense");
+    expect(r.confidence).toBeGreaterThanOrEqual(0.70);
+  });
+
+  it("R9: HDFC 'transferred from' → income", () => {
+    const r = extractNotification(
+      "com.idfcfirstbank.optimus",
+      "IDFC FIRST Bank",
+      "INR 10.00 transferred from HDFC A/c **1234 to IDFC A/c **8584 on 09-Nov-2026."
+    );
+    expect(r.type).toBe("income");
+    expect(r.confidence).toBeGreaterThanOrEqual(0.70);
+  });
+});
+
+describe("direction-detection regression — ambiguity and edge cases", () => {
+  it("R10: subject 'Transaction Alert' alone does NOT force debit direction", () => {
+    const r = extractNotification(
+      "com.idfcfirstbank.optimus",
+      "Transaction Alert",
+      "INR 50.00 credited to A/c **9999."
+    );
+    expect(r.type).toBe("income");
+  });
+
+  it("R11: genuinely ambiguous (both debited and credited in body) → null direction, confidence below threshold", () => {
+    // classifyNotification uses OR (hasDebit || hasCredit), so classification is still "financial",
+    // but extractDirection returns null (both match) → no +0.20 → confidence < 0.70 → event "ignored".
+    const r = extractNotification(
+      "com.hdfcbank.android.now",
+      "HDFC Bank",
+      "INR 100 debited and INR 200 credited in your HDFC A/c today."
+    );
+    expect(r.type).toBeNull();
+    expect(r.confidence).toBeLessThan(0.70);
+  });
+
+  it("R12: OTP notification classified as OTP even if amount present", () => {
+    const r = extractNotification(
+      "com.idfcfirstbank.optimus",
+      "IDFC FIRST Bank",
+      "Your OTP is 123456 for transaction of INR 500. Do not share."
+    );
+    expect(r.classification).toBe("otp");
+    expect(r.confidence).toBe(0);
+  });
+
+  it("R13: failed transaction → failed_transaction, not stored as expense", () => {
+    const r = extractNotification(
+      "com.hdfcbank.android.now",
+      "HDFC Bank",
+      "HDFC Bank: INR 500.00 transaction failed. Amount debited will be reversed."
+    );
+    expect(r.classification).toBe("failed_transaction");
+  });
+
+  it("R14: promotional cashback (no amount) → non_financial", () => {
+    const r = extractNotification(
+      "net.one97.paytm",
+      "Paytm",
+      "Congratulations! You earned cashback on your last transaction. Check Paytm Inbox."
+    );
+    expect(r.classification).toBe("non_financial");
+  });
+
+  it("R15: HDFC PayZapp debit → classified (known package)", () => {
+    const r = extractNotification(
+      "com.hdfcbank.payzapp",
+      "PayZapp",
+      "Rs.299.00 debited for subscription at TESTSERVICE on 09-Nov-2026."
+    );
+    expect(r.classification).toBe("financial");
+    expect(r.type).toBe("expense");
+  });
 });

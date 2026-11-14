@@ -49,6 +49,7 @@ export interface CaptureEventRow {
   extracted_occurred_at: string | null;
   extracted_reference_id: string | null;
   extracted_account_hint: string | null;
+  extracted_bank: string | null;
   confidence: number | null;
   raw_content: string | null;
   raw_content_expires_at: string | null;
@@ -93,6 +94,7 @@ export interface InsertCaptureEventInput {
   extractedOccurredAt?: string | null;
   extractedReferenceId?: string | null;
   extractedAccountHint?: string | null;
+  extractedBank?: string | null;
   confidence?: number | null;
   rawContent?: string | null;
   processingStatus?: CaptureProcessingStatus;
@@ -144,6 +146,7 @@ export async function insertCaptureEvent(
       extracted_occurred_at: input.extractedOccurredAt ?? null,
       extracted_reference_id: input.extractedReferenceId ?? null,
       extracted_account_hint: input.extractedAccountHint ?? null,
+      extracted_bank: input.extractedBank ?? null,
       confidence: input.confidence ?? null,
       raw_content: input.rawContent ?? null,
       raw_content_expires_at: rawContentExpiresAt,

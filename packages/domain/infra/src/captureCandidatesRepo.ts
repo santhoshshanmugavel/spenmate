@@ -15,9 +15,13 @@ export interface CaptureCandidateRow {
   occurred_at: string | null;    // YYYY-MM-DD
   date_source: CaptureDateSource | null;
   merchant: string | null;
+  bank: string | null;
+  account_hint: string | null;
   description: string | null;
   account_id: string | null;
   category_id: string | null;
+  linked_transfer_candidate_id: string | null;
+  transfer_confidence: number | null;
   review_status: CaptureCandidateReviewStatus;
   created_transaction_id: string | null;
   created_at: string;
@@ -33,6 +37,9 @@ export interface InsertCaptureCandidateInput {
   occurredAt: string | null;
   dateSource?: CaptureDateSource | null;
   merchant: string | null;
+  bank?: string | null;
+  accountHint?: string | null;
+  accountId?: string | null;
 }
 
 export interface UpdateCaptureCandidateInput {
@@ -64,6 +71,9 @@ export async function insertCaptureCandidate(
       occurred_at: input.occurredAt,
       date_source: input.dateSource ?? null,
       merchant: input.merchant,
+      bank: input.bank ?? null,
+      account_hint: input.accountHint ?? null,
+      account_id: input.accountId ?? null,
     })
     .select()
     .single();
@@ -190,4 +200,61 @@ export async function claimCaptureCandidate(
     .select()
     .maybeSingle();
   return (data as unknown as CaptureCandidateRow) ?? null;
+}
+
+/**
+ * Finds a pending transfer counterpart: same user, same amount, opposite
+ * direction, not yet linked, created within the last 30 minutes.
+ * Returns the first match or null.
+ */
+export async function findTransferCounterpart(
+  client: TypedSupabaseClient,
+  userId: string,
+  amountMinor: number,
+  direction: string,
+  excludeId: string,
+): Promise<CaptureCandidateRow | null> {
+  const oppositeDirection = direction === "expense" ? "income" : "expense";
+  const windowStart = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data, error } = await (client as any)
+    .from("capture_candidates")
+    .select()
+    .eq("user_id", userId)
+    .eq("amount_minor", amountMinor)
+    .eq("direction", oppositeDirection)
+    .eq("review_status", "pending")
+    .is("linked_transfer_candidate_id", null)
+    .gte("created_at", windowStart)
+    .neq("id", excludeId)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw error;
+  return (data as unknown as CaptureCandidateRow) ?? null;
+}
+
+/**
+ * Links two capture candidates as a transfer pair.
+ * Updates both rows with each other's ID and the given confidence score.
+ */
+export async function linkTransferPair(
+  client: TypedSupabaseClient,
+  idA: string,
+  idB: string,
+  confidence: number,
+): Promise<void> {
+  const now = new Date().toISOString();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const c = client as any;
+  const [resA, resB] = await Promise.all([
+    c.from("capture_candidates")
+      .update({ linked_transfer_candidate_id: idB, transfer_confidence: confidence, updated_at: now })
+      .eq("id", idA),
+    c.from("capture_candidates")
+      .update({ linked_transfer_candidate_id: idA, transfer_confidence: confidence, updated_at: now })
+      .eq("id", idB),
+  ]);
+  if (resA.error) throw resA.error;
+  if (resB.error) throw resB.error;
 }

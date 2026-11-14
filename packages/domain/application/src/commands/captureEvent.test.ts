@@ -390,7 +390,7 @@ describe("processCaptureEvent", () => {
 
     expect(vi.mocked(insertCaptureEvent)).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ parserVersion: "android-notif-v1" }),
+      expect.objectContaining({ parserVersion: "android-notif-v3" }),
     );
   });
 });

@@ -101,7 +101,7 @@ const DEBIT_PATTERNS: RegExp[] = [
   /\bdeducted\b/i,
   /\btransferred\s+to\b/i,    // "transferred to AXIS BANK"
   /\byou\s+sent\b/i,
-  /\btransact\w*\b/i,         // transaction, transacted, transacting (HDFC/IDFC alert format)
+  /\btransact(?:ed|ing)\b/i,  // verb forms only ("transacted", "transacting") — NOT the noun "Transaction" in bank alert subjects
   /\bused\b/i,               // "INR 500 used at MERCHANT" (IDFC credit card format)
   /\bauthori[sz]ed?\b/i,     // authorised/authorized
 ];
@@ -311,12 +311,47 @@ export function scoreNotificationConfidence(input: NotificationConfidenceInput):
 // Top-level extraction result
 // ============================================================
 
+// ============================================================
+// Bank extraction
+// ============================================================
+
+/**
+ * Maps a regex pattern to a canonical bank display name.
+ * Checked in order; first match wins.
+ */
+const BANK_PATTERNS: Array<[RegExp, string]> = [
+  [/\bidfc\s*first\s*bank\b/i, "IDFC FIRST Bank"],
+  [/\bidfc\s*bank\b/i, "IDFC Bank"],
+  [/\bhdfc\s*bank\b/i, "HDFC Bank"],
+  [/\bicici\s*bank\b/i, "ICICI Bank"],
+  [/\bsbi\b|\bstate\s*bank\b/i, "SBI"],
+  [/\baxis\s*bank\b/i, "Axis Bank"],
+  [/\bkotak\s*(mahindra|bank)\b/i, "Kotak Bank"],
+  [/\byes\s*bank\b/i, "Yes Bank"],
+  [/\bindusind\s*bank\b/i, "IndusInd Bank"],
+  [/\bpunjab\s*national\s*bank\b|\bpnb\b/i, "PNB"],
+  [/\bbank\s*of\s*baroda\b/i, "Bank of Baroda"],
+  [/\bcanara\s*bank\b/i, "Canara Bank"],
+  [/\bunion\s*bank\b/i, "Union Bank"],
+  [/\bfederal\s*bank\b/i, "Federal Bank"],
+  [/\bpaytm\s*bank\b/i, "Paytm Payments Bank"],
+];
+
+/** Extracts a canonical bank name from notification text, or null if not found. */
+export function extractBank(text: string): string | null {
+  for (const [pattern, name] of BANK_PATTERNS) {
+    if (pattern.test(text)) return name;
+  }
+  return null;
+}
+
 export interface NotificationExtractionResult {
   classification: NotificationClass;
   amountMinor: number | null;
   currency: string | null;
   type: StagedTransactionType | null;
   merchant: string | null;
+  bank: string | null;
   occurredAt: string | null;
   referenceId: string | null;
   accountHint: string | null;
@@ -324,7 +359,7 @@ export interface NotificationExtractionResult {
   parserVersion: string;
 }
 
-export const NOTIFICATION_PARSER_VERSION = "android-notif-v1";
+export const NOTIFICATION_PARSER_VERSION = "android-notif-v3";
 
 /**
  * Main entry point for the notification parser. Call this on the server
@@ -352,6 +387,7 @@ export function extractNotification(
       currency: null,
       type: null,
       merchant: null,
+      bank: null,
       occurredAt: null,
       referenceId: null,
       accountHint: null,
@@ -363,6 +399,7 @@ export function extractNotification(
   const amountResult = extractAmount(combined);
   const direction = extractDirection(combined);
   const merchant = extractMerchant(combined);
+  const bank = extractBank(combined);
   const occurredAt = extractDate(combined);
   const referenceId = extractReferenceId(combined);
   const accountHint = extractAccountHint(combined);
@@ -383,6 +420,7 @@ export function extractNotification(
     currency: amountResult?.currency ?? null,
     type: direction,
     merchant,
+    bank,
     occurredAt,
     referenceId,
     accountHint,
@@ -420,11 +458,13 @@ export const KNOWN_FINANCIAL_PACKAGES = new Set([
   "com.isgec.iMobile",                       // HDFC iMobile
   "com.snapwork.HDFCBank",
   "com.hdfcbank.payzapp",                    // HDFC PayZapp (wallet)
+  "com.hdfcbank.android.now",               // HDFC Bank official app
   "com.csam.icici.bank.imobile",             // ICICI iMobile Pay
   "com.axis.mobile",                         // Axis Bank
   "com.kotak.mahindra.kotak",                // Kotak Mobile Banking
   "com.sbi.SBIFreedomPlus",                  // SBI YONO
   "com.sbi.upi",                             // BHIM SBI Pay
+  "com.idfcfirstbank.optimus",               // IDFC FIRST Bank
   "com.freecharge.android",                  // Freecharge
   "com.swiggy.android",                      // Swiggy (receipt notifications)
   "app.zomato",                              // Zomato

@@ -52,7 +52,7 @@ object NotificationParser {
         Regex("\\bpurchase(?:d|s)?\\b", RegexOption.IGNORE_CASE),
         Regex("\\bdeducted\\b", RegexOption.IGNORE_CASE),
         Regex("\\btransferred\\s+to\\b", RegexOption.IGNORE_CASE),
-        Regex("\\btransact\\w*\\b", RegexOption.IGNORE_CASE),
+        Regex("\\btransact(?:ed|ing)\\b", RegexOption.IGNORE_CASE), // verb forms only — NOT "Transaction" noun in alert subjects
         Regex("\\bused\\b", RegexOption.IGNORE_CASE),
         Regex("\\bauthori[sz]ed?\\b", RegexOption.IGNORE_CASE),
     )
