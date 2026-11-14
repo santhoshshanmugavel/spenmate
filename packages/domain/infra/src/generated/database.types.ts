@@ -383,53 +383,68 @@ export type Database = {
       }
       capture_candidates: {
         Row: {
+          account_hint: string | null
           account_id: string | null
           amount_minor: number | null
+          bank: string | null
           capture_event_id: string
           category_id: string | null
           created_at: string
           created_transaction_id: string | null
           currency: string
+          date_source: string | null
           description: string | null
           direction: string | null
           id: string
+          linked_transfer_candidate_id: string | null
           merchant: string | null
           occurred_at: string | null
           review_status: Database["public"]["Enums"]["staged_review_status"]
+          transfer_confidence: number | null
           updated_at: string
           user_id: string
         }
         Insert: {
+          account_hint?: string | null
           account_id?: string | null
           amount_minor?: number | null
+          bank?: string | null
           capture_event_id: string
           category_id?: string | null
           created_at?: string
           created_transaction_id?: string | null
           currency?: string
+          date_source?: string | null
           description?: string | null
           direction?: string | null
           id?: string
+          linked_transfer_candidate_id?: string | null
           merchant?: string | null
           occurred_at?: string | null
           review_status?: Database["public"]["Enums"]["staged_review_status"]
+          transfer_confidence?: number | null
           updated_at?: string
           user_id: string
         }
         Update: {
+          account_hint?: string | null
           account_id?: string | null
           amount_minor?: number | null
+          bank?: string | null
           capture_event_id?: string
           category_id?: string | null
           created_at?: string
           created_transaction_id?: string | null
           currency?: string
+          date_source?: string | null
           description?: string | null
           direction?: string | null
           id?: string
+          linked_transfer_candidate_id?: string | null
           merchant?: string | null
           occurred_at?: string | null
           review_status?: Database["public"]["Enums"]["staged_review_status"]
+          transfer_confidence?: number | null
           updated_at?: string
           user_id?: string
         }
@@ -474,6 +489,7 @@ export type Database = {
           error_message: string | null
           extracted_account_hint: string | null
           extracted_amount_minor: number | null
+          extracted_bank: string | null
           extracted_currency: string | null
           extracted_merchant: string | null
           extracted_occurred_at: string | null
@@ -501,6 +517,7 @@ export type Database = {
           error_message?: string | null
           extracted_account_hint?: string | null
           extracted_amount_minor?: number | null
+          extracted_bank?: string | null
           extracted_currency?: string | null
           extracted_merchant?: string | null
           extracted_occurred_at?: string | null
@@ -528,6 +545,7 @@ export type Database = {
           error_message?: string | null
           extracted_account_hint?: string | null
           extracted_amount_minor?: number | null
+          extracted_bank?: string | null
           extracted_currency?: string | null
           extracted_merchant?: string | null
           extracted_occurred_at?: string | null

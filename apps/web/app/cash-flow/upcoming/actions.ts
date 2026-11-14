@@ -16,7 +16,7 @@ import {
   predictNextOccurrence,
   getCreditCardBillingStatus,
   matchCreditCardPayment,
-  forceMarkCreditCardObligationPaid,
+  markObligationPaidExternally,
   listAccounts,
   type AuthContext,
   type RecurrenceInterval,
@@ -380,7 +380,7 @@ export async function markCreditCardBillPaidAction(input: {
     revalidateAll();
     return { ok: true as const };
   }
-  const result = await forceMarkCreditCardObligationPaid(ctx, billing.obligation.id);
+  const result = await markObligationPaidExternally(ctx, billing.obligation.id);
   if (!result.ok) return { ok: false as const, error: { message: result.reason ?? "Could not mark bill as paid." } };
   revalidateAll();
   revalidatePath("/cash-flow/transactions");

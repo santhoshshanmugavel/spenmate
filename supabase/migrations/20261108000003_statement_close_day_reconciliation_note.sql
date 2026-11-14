@@ -1,0 +1,21 @@
+-- Reconciliation note: statement_close_day data gap from the Slice B period.
+--
+-- FINDING (2026-11-08): The Slice B commit (a6b7ab5, 2026-10-03) collapsed the
+-- credit-card billing model to single-date. The application commands
+-- (createAccount / updateAccount) explicitly wrote statement_close_day = NULL
+-- on every CC account create or update during the period 2026-10-03 to
+-- 2026-11-08. Any two-date card that was created or had its billing days
+-- edited during that window had its statement_close_day permanently overwritten
+-- with NULL.
+--
+-- RESTORATION: Not possible from migration history. The overwritten values are
+-- not recorded in any DB-level audit trail. No application-level restore is safe.
+--
+-- RECONCILIATION REQUIREMENT: Users who configured two-date billing before
+-- 2026-10-03 must re-enter their statement_close_day via the account settings
+-- screen. Cards currently showing payment_due_day IS NOT NULL AND
+-- statement_close_day IS NULL may have been two-date before the Slice B period.
+-- No automated detection is possible (they are indistinguishable from cards that
+-- were always single-date).
+--
+-- This migration is a no-op DDL marker so the migration history records the gap.

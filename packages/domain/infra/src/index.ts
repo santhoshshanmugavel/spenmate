@@ -110,9 +110,13 @@ export {
   CAPTURE_CANDIDATES_BATCH_SIZE,
   updateCaptureCandidate,
   claimCaptureCandidate,
+  findTransferCounterpart,
+  linkTransferPair,
   type CaptureCandidateRow,
   type CaptureCandidateReviewStatus,
   type CaptureDateSource,
   type InsertCaptureCandidateInput,
   type UpdateCaptureCandidateInput,
 } from "./captureCandidatesRepo.js";
+
+export { linkTransferPair as linkGmailTransferPair } from "./gmailFinancialCandidatesRepo.js";

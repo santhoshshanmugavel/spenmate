@@ -16,10 +16,9 @@ const creditCard: AccountRow = {
   is_archived: false,
   created_at: "2026-01-01T00:00:00Z",
   updated_at: "2026-01-01T00:00:00Z",
-  // Deprecated in the single-date billing model: statement_close_day is
-  // ignored by the UI regardless of what the row says. Kept here to prove
-  // the component does not read it.
-  statement_close_day: 20,
+  // Single-date model: statement_close_day=null; component checks both fields
+  // to determine isTwoDate, so null here keeps single-date rendering.
+  statement_close_day: null,
   payment_due_day: 5,
 };
 
@@ -37,11 +36,17 @@ function baseProps() {
 
 describe("<AccountDetailsSheet> — credit card billing (single-date model)", () => {
   it("shows current outstanding and the single Bill section with next bill due computed from billDueDay (payment_due_day)", () => {
-    render(<AccountDetailsSheet account={creditCard} {...baseProps()} />);
+    render(
+      <AccountDetailsSheet
+        account={creditCard}
+        {...baseProps()}
+        billingStatus={{ statementBalanceMinor: 2000000, paymentStatus: "due_soon", obligationStatus: "unpaid" }}
+      />,
+    );
     expect(screen.getByText("Current outstanding")).toBeInTheDocument();
     expect(screen.getByText("Credit limit")).toBeInTheDocument();
     expect(screen.getByText("Available credit")).toBeInTheDocument();
-    // Single Bill section replaces the old Statement/Billing-Cycle split.
+    // Single Bill section (statement_close_day=null → isTwoDate=false).
     expect(screen.getByText("Bill")).toBeInTheDocument();
     expect(screen.getByText("Bill due")).toBeInTheDocument();
     expect(screen.getByText("Next bill due")).toBeInTheDocument();

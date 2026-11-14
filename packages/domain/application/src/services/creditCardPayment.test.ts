@@ -5,6 +5,8 @@ import {
   matchCreditCardPayment,
   getCreditCardBillingStatus,
   batchListCardStatements,
+  getCreditCardObligation,
+  markObligationPaidExternally,
 } from "./creditCardPayment.js";
 
 // Minimal AuthContext builder for unit tests
@@ -62,7 +64,74 @@ function makeCtx(userId: string, db: Record<string, unknown[]>) {
     userId,
     email: "test@example.com",
     supabase: {
-      from: vi.fn().mockImplementation((name: string) => makeTable(name)),
+      from: vi.fn().mockImplementation((name: string) => {
+        if (name === "cc_reconciliation_adjustments") {
+          // fetchAdjustmentsMinor / fetchAdjustmentsMinorBatch: list query, no terminal.
+          // Make it a thenable that resolves to the full table data (filtering is implicit
+          // since tests keep data for a single obligation).
+          const p = Promise.resolve({ data: (tableStore["cc_reconciliation_adjustments"] ?? []) as unknown, error: null });
+          const chain: Record<string, unknown> = { select: () => chain, eq: () => chain, in: () => chain };
+          chain.then = p.then.bind(p);
+          chain.catch = p.catch.bind(p);
+          chain.finally = p.finally.bind(p);
+          return chain;
+        }
+        return makeTable(name);
+      }),
+      rpc: vi.fn().mockImplementation((fn: string, args: Record<string, unknown>) => {
+        if (fn === "apply_payment_to_obligation") {
+          const obl = (db["credit_card_payment_obligations"] ?? []).find(
+            (r) => (r as Record<string, unknown>).id === args.p_obligation_id && (r as Record<string, unknown>).user_id === args.p_user_id,
+          ) as Record<string, unknown> | undefined;
+          if (!obl) return Promise.resolve({ data: { outcome: "unmatched", reason: "Obligation not found." }, error: null });
+          if (obl.status === "paid") return Promise.resolve({ data: { outcome: "already_paid", obligation_id: args.p_obligation_id, remaining_minor: 0 }, error: null });
+          const txn = (db["transactions"] ?? []).find(
+            (r) => (r as Record<string, unknown>).id === args.p_transaction_id && (r as Record<string, unknown>).account_id === obl.account_id && (r as Record<string, unknown>).type === "transfer" && !(r as Record<string, unknown>).deleted_at,
+          ) as Record<string, unknown> | undefined;
+          if (!txn) return Promise.resolve({ data: { outcome: "unmatched", reason: "Transaction not found." }, error: null });
+          const links = db["credit_card_payment_links"] ?? [];
+          if (links.some((l) => (l as Record<string, unknown>).obligation_id === args.p_obligation_id && (l as Record<string, unknown>).transaction_id === args.p_transaction_id && !(l as Record<string, unknown>).reversed_at))
+            return Promise.resolve({ data: { outcome: "already_paid", obligation_id: args.p_obligation_id, reason: "Transaction already applied." }, error: null });
+          const remaining = Math.max(0, (obl.statement_balance_minor as number) - (obl.paid_minor as number));
+          const amount = Math.min(txn.amount_minor as number, remaining);
+          if (amount <= 0) return Promise.resolve({ data: { outcome: "already_paid", obligation_id: args.p_obligation_id, remaining_minor: 0 }, error: null });
+          const linkId = `link-${Date.now()}`;
+          links.push({ id: linkId, user_id: userId, obligation_id: args.p_obligation_id, transaction_id: args.p_transaction_id, amount_applied_minor: amount, reversed_at: null });
+          db["credit_card_payment_links"] = links;
+          const newPaid = (obl.paid_minor as number) + amount;
+          const newRemaining = Math.max(0, (obl.statement_balance_minor as number) - newPaid);
+          const newStatus = newRemaining === 0 ? "paid" : "partial";
+          const oblIdx = (db["credit_card_payment_obligations"] ?? []).findIndex((r) => (r as Record<string, unknown>).id === args.p_obligation_id);
+          if (oblIdx >= 0) {
+            const rows = db["credit_card_payment_obligations"]!;
+            (rows[oblIdx] as Record<string, unknown>).paid_minor = newPaid;
+            (rows[oblIdx] as Record<string, unknown>).status = newStatus;
+          }
+          return Promise.resolve({ data: { outcome: "matched", obligation_id: args.p_obligation_id, link_id: linkId, amount_applied_minor: amount, new_status: newStatus, remaining_minor: newRemaining }, error: null });
+        }
+        if (fn === "mark_obligation_paid_externally") {
+          const obl = (db["credit_card_payment_obligations"] ?? []).find(
+            (r) => (r as Record<string, unknown>).id === args.p_obligation_id && (r as Record<string, unknown>).user_id === args.p_user_id,
+          ) as Record<string, unknown> | undefined;
+          if (!obl) return Promise.resolve({ data: { ok: false, reason: "Obligation not found." }, error: null });
+          if (obl.status === "paid") return Promise.resolve({ data: { ok: true }, error: null });
+          const adjs = (db["cc_reconciliation_adjustments"] ?? []).filter(
+            (r) => (r as Record<string, unknown>).obligation_id === args.p_obligation_id
+              && (r as Record<string, unknown>).user_id === args.p_user_id
+              && (r as Record<string, unknown>).source_evidence === "user_confirmed",
+          );
+          const existingTotal = adjs.reduce<number>((s, r) => s + ((r as Record<string, unknown>).amount_minor as number), 0);
+          const netRemaining = (obl.statement_balance_minor as number) - (obl.paid_minor as number) - existingTotal;
+          if (netRemaining <= 0) return Promise.resolve({ data: { ok: true }, error: null });
+          if (adjs.length === 0) {
+            const rows = db["cc_reconciliation_adjustments"] ?? [];
+            rows.push({ id: `adj-${rows.length + 1}`, user_id: args.p_user_id, account_id: obl.account_id, obligation_id: args.p_obligation_id, amount_minor: netRemaining, adjustment_type: "balance_correction", source_evidence: "user_confirmed", note: args.p_note });
+            db["cc_reconciliation_adjustments"] = rows;
+          }
+          return Promise.resolve({ data: { ok: true }, error: null });
+        }
+        return Promise.resolve({ data: null, error: null });
+      }),
     } as unknown,
     serviceRoleSupabase: {} as unknown,
   } as Parameters<typeof upsertCreditCardObligation>[0];
@@ -178,6 +247,131 @@ describe("upsertCreditCardObligation", () => {
     expect(result.status).toBe("paid");
     expect(result.remainingMinor).toBe(0);
   });
+
+  // ── F1 regression: frozen obligation due-date consistency (Phase 7H.2) ──────
+
+  it("F1: frozen obligation returns persisted due_date, not the caller's new config value", async () => {
+    // Simulates: user changes payment_due_day from 5 to 15 after a payment has
+    // been applied (original_statement_balance_minor IS NOT NULL = frozen).
+    // The returned dueDate must reflect the original Oct 5 deadline, not Oct 15.
+    const frozen = {
+      id: "obl-frozen",
+      user_id: "user-1",
+      account_id: "acct-cc",
+      statement_date: "2026-09-20",
+      period_start: "2026-08-20",
+      period_end: "2026-09-19",
+      statement_balance_minor: 500000,
+      original_statement_balance_minor: 500000, // frozen
+      paid_minor: 500000,
+      status: "paid",
+      due_date: "2026-10-05", // original due date
+    };
+    const ctx = makeCtx("user-1", {
+      "credit_card_payment_obligations": [frozen],
+    });
+    const result = await upsertCreditCardObligation(ctx, {
+      accountId: "acct-cc",
+      statementDate: "2026-09-20",
+      periodStart: "2026-08-20",
+      periodEnd: "2026-09-19",
+      statementBalanceMinor: 500000,
+      dueDate: "2026-10-15", // new config's due date — must NOT win
+    });
+    expect(result.dueDate).toBe("2026-10-05"); // DB row value preserved
+    expect(result.statementBalanceMinor).toBe(500000);
+    expect(result.status).toBe("paid");
+  });
+
+  it("F1: frozen partial-payment obligation returns persisted due_date", async () => {
+    const frozen = {
+      id: "obl-frozen-partial",
+      user_id: "user-1",
+      account_id: "acct-cc",
+      statement_date: "2026-09-20",
+      period_start: "2026-08-20",
+      period_end: "2026-09-19",
+      statement_balance_minor: 500000,
+      original_statement_balance_minor: 500000,
+      paid_minor: 200000,
+      status: "partial",
+      due_date: "2026-10-05",
+    };
+    const ctx = makeCtx("user-1", {
+      "credit_card_payment_obligations": [frozen],
+    });
+    const result = await upsertCreditCardObligation(ctx, {
+      accountId: "acct-cc",
+      statementDate: "2026-09-20",
+      periodStart: "2026-08-20",
+      periodEnd: "2026-09-19",
+      statementBalanceMinor: 500000,
+      dueDate: "2026-10-15",
+    });
+    expect(result.dueDate).toBe("2026-10-05");
+    expect(result.paidMinor).toBe(200000);
+    expect(result.remainingMinor).toBe(300000);
+    expect(result.status).toBe("partial");
+  });
+
+  it("F1: unfrozen obligation accepts updated due_date from new config", async () => {
+    // Unfrozen (original_statement_balance_minor IS NULL): due_date may change
+    // when the account's payment_due_day is updated before any payment.
+    const unfrozen = {
+      id: "obl-unfrozen",
+      user_id: "user-1",
+      account_id: "acct-cc",
+      statement_date: "2026-09-20",
+      period_start: "2026-08-20",
+      period_end: "2026-09-19",
+      statement_balance_minor: 500000,
+      original_statement_balance_minor: null, // not frozen
+      paid_minor: 0,
+      status: "unpaid",
+      due_date: "2026-10-05",
+    };
+    const ctx = makeCtx("user-1", {
+      "credit_card_payment_obligations": [unfrozen],
+    });
+    const result = await upsertCreditCardObligation(ctx, {
+      accountId: "acct-cc",
+      statementDate: "2026-09-20",
+      periodStart: "2026-08-20",
+      periodEnd: "2026-09-19",
+      statementBalanceMinor: 500000,
+      dueDate: "2026-10-15", // new config — allowed for unfrozen
+    });
+    expect(result.dueDate).toBe("2026-10-15"); // new value accepted
+    expect(result.status).toBe("unpaid");
+  });
+
+  it("F1: frozen obligation with null due_date in DB returns null, not new config value", async () => {
+    const frozen = {
+      id: "obl-frozen-null-due",
+      user_id: "user-1",
+      account_id: "acct-cc",
+      statement_date: "2026-09-20",
+      period_start: "2026-08-20",
+      period_end: "2026-09-19",
+      statement_balance_minor: 500000,
+      original_statement_balance_minor: 500000,
+      paid_minor: 500000,
+      status: "paid",
+      due_date: null, // edge: original obligation had no due date
+    };
+    const ctx = makeCtx("user-1", {
+      "credit_card_payment_obligations": [frozen],
+    });
+    const result = await upsertCreditCardObligation(ctx, {
+      accountId: "acct-cc",
+      statementDate: "2026-09-20",
+      periodStart: "2026-08-20",
+      periodEnd: "2026-09-19",
+      statementBalanceMinor: 500000,
+      dueDate: "2026-10-15",
+    });
+    expect(result.dueDate).toBeNull();
+  });
 });
 
 describe("matchCreditCardPayment - outcome logic", () => {
@@ -245,6 +439,7 @@ describe("matchCreditCardPayment - outcome logic", () => {
       periodEnd: "2026-10-04",
       statementBalanceMinor: 500000,
       paidMinor: 500000,
+      adjustmentsMinor: 0,
       remainingMinor: 0,
       status: "paid",
       dueDate: "2026-10-05",
@@ -262,55 +457,32 @@ describe("matchCreditCardPayment - outcome logic", () => {
     expect(result.outcome).toBe("already_paid");
   });
 
-  it("preloaded obligation's accountId is forwarded to the transaction query (account-scoping preserved)", async () => {
-    // applyPaymentToObligation must build the transaction SELECT with
-    // .eq("account_id", obligation.accountId) even when the obligation is
-    // pre-loaded. We verify this by recording every eq call and asserting
-    // that the obligation's accountId appears in the query, not any other value.
-    // (SQL filtering itself is enforced by Supabase at runtime; this test
-    // verifies the correct value is sent, which is the testable boundary here.)
-    const obligation: import("./creditCardPayment.js").CreditCardObligation = {
-      id: "obl-card-a",
-      accountId: "card-a",
-      statementDate: "2026-10-05",
-      periodStart: "2026-09-06",
-      periodEnd: "2026-10-04",
-      statementBalanceMinor: 500000,
-      paidMinor: 0,
-      remainingMinor: 500000,
-      status: "unpaid",
-      dueDate: "2026-10-05",
-    };
-    const capturedEqCalls: Array<{ field: string; value: unknown }> = [];
-    // Recording mock that captures every eq(field, value) call.
-    const makeChain = (): Record<string, unknown> => {
-      const chain: Record<string, unknown> = {};
-      chain["select"] = () => chain;
-      chain["eq"] = (field: string, value: unknown) => {
-        capturedEqCalls.push({ field, value });
-        return chain;
-      };
-      chain["is"] = () => chain;
-      chain["insert"] = () => chain;
-      chain["maybeSingle"] = () => Promise.resolve({ data: null, error: null });
-      chain["single"] = () => Promise.resolve({ data: null, error: { message: "no row" } });
-      return chain;
-    };
+  it("delegates to apply_payment_to_obligation RPC with correct obligation and transaction IDs (account-scoping enforced by SQL)", async () => {
+    // The TypeScript layer delegates to an RPC that enforces account isolation
+    // via a locked SELECT … WHERE account_id = v_obligation.account_id. We
+    // verify the testable boundary: the RPC receives the exact IDs passed in,
+    // and the right user_id. The SQL-level isolation is integration-tested
+    // via the migration.
+    const capturedRpcArgs: Record<string, unknown>[] = [];
     const ctx = {
       userId: "user-1",
       email: "t@example.com",
-      supabase: { from: () => makeChain() } as unknown,
+      supabase: {
+        from: () => { throw new Error("from() must not be called — RPC path only"); },
+        rpc: (_fn: string, args: Record<string, unknown>) => {
+          capturedRpcArgs.push(args);
+          return Promise.resolve({ data: { outcome: "unmatched", reason: "no-op mock" }, error: null });
+        },
+      } as unknown,
       serviceRoleSupabase: {} as unknown,
     } as Parameters<typeof applyPaymentToObligation>[0];
 
-    await applyPaymentToObligation(ctx, obligation.id, "txn-any", obligation);
+    await applyPaymentToObligation(ctx, "obl-card-a", "txn-any");
 
-    // The transaction lookup MUST include account_id = obligation.accountId.
-    const accountIdEq = capturedEqCalls.find((c) => c.field === "account_id");
-    expect(accountIdEq?.value).toBe("card-a");
-    // And user_id = ctx.userId (tenant isolation).
-    const userIdEq = capturedEqCalls.find((c) => c.field === "user_id");
-    expect(userIdEq?.value).toBe("user-1");
+    expect(capturedRpcArgs).toHaveLength(1);
+    expect(capturedRpcArgs[0]!.p_obligation_id).toBe("obl-card-a");
+    expect(capturedRpcArgs[0]!.p_transaction_id).toBe("txn-any");
+    expect(capturedRpcArgs[0]!.p_user_id).toBe("user-1");
   });
 });
 
@@ -525,6 +697,11 @@ function makeBillingStatusCtx(input: {
             }),
           };
         }
+        if (table === "cc_reconciliation_adjustments") {
+          const p = Promise.resolve({ data: [], error: null });
+          const chain: Record<string, unknown> = { select: () => chain, eq: () => chain, in: () => chain, then: p.then.bind(p), catch: p.catch.bind(p), finally: p.finally.bind(p) };
+          return chain;
+        }
         throw new Error(`makeBillingStatusCtx: unexpected table "${table}"`);
       }),
     } as unknown,
@@ -548,17 +725,20 @@ describe("getCreditCardBillingStatus -- mandatory acceptance scenario (Slice B s
     expect(result).toBeNull();
   });
 
-  it("ignores a stale statement_close_day: the single-date model derives everything from payment_due_day only", async () => {
+  it("two-date model: statement_close_day=20, payment_due_day=5, today Oct 10 → closed cycle ends Sep 20, due Oct 5", async () => {
+    // Phase 7H: statement_close_day IS used when non-null. The closed cycle ends on
+    // the statement close date (Sep 20), and the payment is due on Oct 5 (shifted
+    // because 5 <= 20). The open cycle runs Sep 20 → Oct 20.
     const ctx = makeBillingStatusCtx({ transactions: [] });
     const result = await getCreditCardBillingStatus(
       ctx,
       { id: "acct-1", statement_close_day: 20, payment_due_day: 5 },
       "2026-10-10",
     );
-    // The snapshot's cycle boundaries are driven by billDueDay=5 (not the
-    // ignored statement_close_day=20), so the just-closed cycle ends 10-05.
     expect(result).not.toBeNull();
-    expect(result!.snapshot.mostRecentClosedCycle.cycleEnd).toBe("2026-10-05");
+    expect(result!.snapshot.mostRecentClosedCycle.cycleEnd).toBe("2026-09-20");
+    expect(result!.snapshot.mostRecentClosedCycle.dueDate).toBe("2026-10-05");
+    expect(result!.snapshot.openCycle.cycleEnd).toBe("2026-10-20");
   });
 
   it("freezes the just-closed bill from its own cycle's transactions (acceptance example: four in-cycle txns = ₹60k)", async () => {
@@ -823,5 +1003,141 @@ describe("batchListCardStatements", () => {
     // acct-A was requested; acct-OTHER was not. The other-account row is ignored.
     expect(result.get("acct-A")).toEqual([]);
     expect(result.has("acct-OTHER")).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Phase 7E — External settlement idempotency regression tests
+// ---------------------------------------------------------------------------
+
+describe("markObligationPaidExternally — regression scenarios", () => {
+  function makeExternalSettlementCtx(opts: {
+    userId?: string;
+    statementBalanceMinor: number;
+    paidMinor: number;
+    status?: string;
+    existingAdjustments?: number;
+    obligationId?: string;
+  }) {
+    const userId = opts.userId ?? "user-1";
+    const oblId = opts.obligationId ?? "obl-1";
+    const db: Record<string, unknown[]> = {
+      "credit_card_payment_obligations": [{
+        id: oblId,
+        user_id: userId,
+        account_id: "acct-1",
+        statement_date: "2026-10-05",
+        period_start: "2026-09-05",
+        period_end: "2026-10-04",
+        statement_balance_minor: opts.statementBalanceMinor,
+        paid_minor: opts.paidMinor,
+        status: opts.status ?? "unpaid",
+        due_date: "2026-10-25",
+      }],
+      "cc_reconciliation_adjustments": opts.existingAdjustments != null
+        ? [{
+            id: "adj-pre",
+            user_id: userId,
+            account_id: "acct-1",
+            obligation_id: oblId,
+            amount_minor: opts.existingAdjustments,
+            adjustment_type: "balance_correction",
+            source_evidence: "user_confirmed",
+          }]
+        : [],
+    };
+    return { ctx: makeCtx(userId, db), db, oblId, userId };
+  }
+
+  it("T1 – full external settlement: ok:true and one adjustment inserted", async () => {
+    const { ctx, db, oblId, userId } = makeExternalSettlementCtx({
+      statementBalanceMinor: 100000, paidMinor: 0,
+    });
+    const result = await markObligationPaidExternally(ctx, oblId);
+    expect(result.ok).toBe(true);
+    const adjs = db["cc_reconciliation_adjustments"]!.filter(
+      (r) => (r as Record<string, unknown>).obligation_id === oblId,
+    );
+    expect(adjs).toHaveLength(1);
+    expect((adjs[0]! as Record<string, unknown>).amount_minor).toBe(100000);
+  });
+
+  it("T2 – idempotency: calling twice inserts only one adjustment", async () => {
+    const { ctx, db, oblId } = makeExternalSettlementCtx({
+      statementBalanceMinor: 100000, paidMinor: 0,
+    });
+    await markObligationPaidExternally(ctx, oblId);
+    const result2 = await markObligationPaidExternally(ctx, oblId);
+    expect(result2.ok).toBe(true);
+    const adjs = db["cc_reconciliation_adjustments"]!.filter(
+      (r) => (r as Record<string, unknown>).obligation_id === oblId,
+    );
+    expect(adjs).toHaveLength(1);
+  });
+
+  it("T3 – partial cash payment + external settlement: adjustment covers only remaining", async () => {
+    const { ctx, db, oblId } = makeExternalSettlementCtx({
+      statementBalanceMinor: 100000, paidMinor: 50000, status: "partial",
+    });
+    const result = await markObligationPaidExternally(ctx, oblId);
+    expect(result.ok).toBe(true);
+    const adjs = db["cc_reconciliation_adjustments"]!.filter(
+      (r) => (r as Record<string, unknown>).obligation_id === oblId,
+    );
+    expect(adjs).toHaveLength(1);
+    expect((adjs[0]! as Record<string, unknown>).amount_minor).toBe(50000);
+  });
+
+  it("T4 – already fully covered by prior adjustment: no new adjustment, ok:true", async () => {
+    const { ctx, db, oblId } = makeExternalSettlementCtx({
+      statementBalanceMinor: 100000, paidMinor: 0, existingAdjustments: 100000,
+    });
+    const result = await markObligationPaidExternally(ctx, oblId);
+    expect(result.ok).toBe(true);
+    const adjs = db["cc_reconciliation_adjustments"]!.filter(
+      (r) => (r as Record<string, unknown>).obligation_id === oblId,
+    );
+    expect(adjs).toHaveLength(1); // the pre-existing one only
+  });
+
+  it("T5 – obligation not found: ok:false with reason", async () => {
+    const { ctx } = makeExternalSettlementCtx({
+      statementBalanceMinor: 100000, paidMinor: 0,
+    });
+    const result = await markObligationPaidExternally(ctx, "nonexistent-obl");
+    expect(result.ok).toBe(false);
+    expect(result.reason).toBeTruthy();
+  });
+
+  it("T6 – status=paid: ok:true immediately without inserting", async () => {
+    const { ctx, db, oblId } = makeExternalSettlementCtx({
+      statementBalanceMinor: 100000, paidMinor: 100000, status: "paid",
+    });
+    const result = await markObligationPaidExternally(ctx, oblId);
+    expect(result.ok).toBe(true);
+    expect(db["cc_reconciliation_adjustments"]).toHaveLength(0);
+  });
+
+  it("T7 – getCreditCardObligation returns corrected remainingMinor after adjustment", async () => {
+    const { ctx, oblId, userId } = makeExternalSettlementCtx({
+      statementBalanceMinor: 100000, paidMinor: 0,
+    });
+    await markObligationPaidExternally(ctx, oblId);
+    const obl = await getCreditCardObligation(ctx, oblId);
+    expect(obl).not.toBeNull();
+    expect(obl!.adjustmentsMinor).toBe(100000);
+    expect(obl!.remainingMinor).toBe(0);
+  });
+
+  it("T8 – mixed cash+external: getCreditCardObligation remainingMinor accounts for both", async () => {
+    const { ctx, oblId } = makeExternalSettlementCtx({
+      statementBalanceMinor: 100000, paidMinor: 40000, status: "partial",
+    });
+    await markObligationPaidExternally(ctx, oblId);
+    const obl = await getCreditCardObligation(ctx, oblId);
+    expect(obl).not.toBeNull();
+    expect(obl!.paidMinor).toBe(40000);
+    expect(obl!.adjustmentsMinor).toBe(60000);
+    expect(obl!.remainingMinor).toBe(0);
   });
 });

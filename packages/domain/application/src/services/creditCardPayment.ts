@@ -30,6 +30,7 @@ export interface CreditCardObligation {
   periodEnd: string;
   statementBalanceMinor: number;
   paidMinor: number;
+  adjustmentsMinor: number;
   remainingMinor: number;
   status: ObligationStatus;
   dueDate: string | null;
@@ -91,6 +92,7 @@ export async function upsertCreditCardObligation(
       periodEnd,
       statementBalanceMinor,
       paidMinor: 0,
+      adjustmentsMinor: 0,
       remainingMinor: statementBalanceMinor,
       status: "unpaid",
       dueDate,
@@ -100,7 +102,7 @@ export async function upsertCreditCardObligation(
   // Row already exists (or INSERT failed for another reason): fetch it and update.
   const { data: existing } = await ctx.supabase
     .from("credit_card_payment_obligations" as never)
-    .select("id, paid_minor, status, statement_balance_minor")
+    .select("id, paid_minor, status, statement_balance_minor, original_statement_balance_minor, due_date")
     .eq("user_id", ctx.userId)
     .eq("account_id", accountId)
     .eq("statement_date", statementDate)
@@ -109,6 +111,8 @@ export async function upsertCreditCardObligation(
   const existingRow = existing as {
     id: string; paid_minor: number; status: string;
     statement_balance_minor: number;
+    original_statement_balance_minor: number | null;
+    due_date: string | null;
   } | null;
 
   if (!existingRow) {
@@ -116,21 +120,35 @@ export async function upsertCreditCardObligation(
   }
 
   const paidMinor = existingRow.paid_minor ?? 0;
-  const remaining = Math.max(0, statementBalanceMinor - paidMinor);
+  // If frozen, preserve existing statement_balance_minor; never overwrite it.
+  const frozenBalance = existingRow.original_statement_balance_minor != null
+    ? existingRow.statement_balance_minor
+    : statementBalanceMinor;
+  const adjustmentsMinor = await fetchAdjustmentsMinor(ctx, existingRow.id);
+  const remaining = Math.max(0, frozenBalance - paidMinor - adjustmentsMinor);
   const status: ObligationStatus =
     remaining === 0 ? "paid" : paidMinor > 0 ? "partial" : "unpaid";
 
-  await ctx.supabase
-    .from("credit_card_payment_obligations" as never)
-    .update({
-      statement_balance_minor: statementBalanceMinor,
-      period_start: periodStart,
-      period_end: periodEnd,
-      due_date: dueDate,
-      status,
-      updated_at: new Date().toISOString(),
-    } as never)
-    .eq("id", existingRow.id);
+  if (existingRow.original_statement_balance_minor == null) {
+    // Not yet frozen: safe to update mutable fields.
+    await ctx.supabase
+      .from("credit_card_payment_obligations" as never)
+      .update({
+        statement_balance_minor: statementBalanceMinor,
+        period_start: periodStart,
+        period_end: periodEnd,
+        due_date: dueDate,
+        status,
+        updated_at: new Date().toISOString(),
+      } as never)
+      .eq("id", existingRow.id);
+  }
+
+  // When frozen, return the persisted due_date from DB — never the caller's
+  // current config value, which may have changed since the statement was closed.
+  const effectiveDueDate = existingRow.original_statement_balance_minor != null
+    ? existingRow.due_date
+    : dueDate;
 
   return {
     id: existingRow.id,
@@ -138,11 +156,12 @@ export async function upsertCreditCardObligation(
     statementDate,
     periodStart,
     periodEnd,
-    statementBalanceMinor,
+    statementBalanceMinor: frozenBalance,
     paidMinor,
+    adjustmentsMinor,
     remainingMinor: remaining,
     status,
-    dueDate,
+    dueDate: effectiveDueDate,
   };
 }
 
@@ -167,7 +186,7 @@ export async function getCreditCardObligation(
     statement_balance_minor: number; paid_minor: number;
     status: string; due_date: string | null;
   };
-  const remaining = Math.max(0, r.statement_balance_minor - r.paid_minor);
+  const adjustmentsMinor = await fetchAdjustmentsMinor(ctx, r.id);
   return {
     id: r.id,
     accountId: r.account_id,
@@ -176,7 +195,8 @@ export async function getCreditCardObligation(
     periodEnd: r.period_end,
     statementBalanceMinor: r.statement_balance_minor,
     paidMinor: r.paid_minor,
-    remainingMinor: remaining,
+    adjustmentsMinor,
+    remainingMinor: Math.max(0, r.statement_balance_minor - r.paid_minor - adjustmentsMinor),
     status: r.status as ObligationStatus,
     dueDate: r.due_date,
   };
@@ -206,6 +226,7 @@ export async function getActiveObligationForAccount(
     statement_balance_minor: number; paid_minor: number;
     status: string; due_date: string | null;
   };
+  const adjustmentsMinor = await fetchAdjustmentsMinor(ctx, r.id);
   return {
     id: r.id,
     accountId: r.account_id,
@@ -214,7 +235,8 @@ export async function getActiveObligationForAccount(
     periodEnd: r.period_end,
     statementBalanceMinor: r.statement_balance_minor,
     paidMinor: r.paid_minor,
-    remainingMinor: Math.max(0, r.statement_balance_minor - r.paid_minor),
+    adjustmentsMinor,
+    remainingMinor: Math.max(0, r.statement_balance_minor - r.paid_minor - adjustmentsMinor),
     status: r.status as ObligationStatus,
     dueDate: r.due_date,
   };
@@ -223,98 +245,92 @@ export async function getActiveObligationForAccount(
 /**
  * Attempts to match a specific transfer transaction to an obligation.
  *
- * Matching rules:
- * - Transaction must be type=transfer, account_id=credit_card
- * - Must belong to the same user as the obligation
- * - Transaction must not already be applied to this obligation
- * - Amount applied must not exceed obligation remaining
+ * Delegates entirely to the apply_payment_to_obligation PostgreSQL RPC which
+ * holds a row lock for the full duration, eliminating the crash window and
+ * the concurrent paid_minor race that existed in the previous read-modify-write
+ * implementation.
+ *
+ * The preloadedObligation parameter is accepted for interface compatibility but
+ * is not used: the RPC re-reads the locked row from the DB.
  */
 export async function applyPaymentToObligation(
   ctx: AuthContext,
   obligationId: string,
   transactionId: string,
-  preloadedObligation?: CreditCardObligation,
+  _preloadedObligation?: CreditCardObligation,
 ): Promise<PaymentMatchResult> {
-  // Load obligation — use the pre-loaded value when the caller already holds it
-  // to avoid a redundant DB round-trip.
-  const obligation = preloadedObligation ?? await getCreditCardObligation(ctx, obligationId);
-  if (!obligation) {
-    return { outcome: "unmatched", reason: "Obligation not found." };
+  const { data, error } = await (ctx.supabase as unknown as {
+    rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }>;
+  }).rpc("apply_payment_to_obligation", {
+    p_user_id:        ctx.userId,
+    p_obligation_id:  obligationId,
+    p_transaction_id: transactionId,
+  });
+
+  if (error) {
+    return { outcome: "unmatched", reason: `RPC error: ${(error as { message?: string }).message ?? String(error)}` };
   }
 
-  if (obligation.status === "paid") {
-    return { outcome: "already_paid", obligationId, remainingMinor: 0 };
-  }
-
-  // Load transaction and verify it belongs to the correct user + account
-  const { data: txnRow } = await ctx.supabase
-    .from("transactions")
-    .select("id, user_id, account_id, type, amount_minor")
-    .eq("id", transactionId)
-    .eq("user_id", ctx.userId)
-    .eq("account_id", obligation.accountId)
-    .eq("type", "transfer")
-    .is("deleted_at", null)
-    .maybeSingle();
-
-  if (!txnRow) {
-    return { outcome: "unmatched", reason: "Transaction not found or does not match obligation account." };
-  }
-
-  const txn = txnRow as { id: string; user_id: string; account_id: string; type: string; amount_minor: number };
-
-  // Check existing link for this obligation+transaction pair
-  const { data: existingLink } = await ctx.supabase
-    .from("credit_card_payment_links" as never)
-    .select("id, amount_applied_minor")
-    .eq("obligation_id", obligationId)
-    .eq("transaction_id", transactionId)
-    .maybeSingle();
-
-  if (existingLink) {
-    return { outcome: "already_paid", obligationId, reason: "Transaction already applied to this obligation." };
-  }
-
-  const amountToApply = Math.min(txn.amount_minor, obligation.remainingMinor);
-  if (amountToApply <= 0) {
-    return { outcome: "already_paid", obligationId, remainingMinor: 0 };
-  }
-
-  // Insert payment link
-  const { data: linkRow, error: linkError } = await ctx.supabase
-    .from("credit_card_payment_links" as never)
-    .insert({
-      user_id: ctx.userId,
-      obligation_id: obligationId,
-      transaction_id: transactionId,
-      amount_applied_minor: amountToApply,
-    } as never)
-    .select("id")
-    .single();
-
-  if (linkError || !linkRow) {
-    return { outcome: "unmatched", reason: `Failed to create payment link: ${linkError?.message}` };
-  }
-
-  // Update obligation paid_minor + status
-  const newPaidMinor = obligation.paidMinor + amountToApply;
-  const newRemaining = Math.max(0, obligation.statementBalanceMinor - newPaidMinor);
-  const newStatus: ObligationStatus =
-    newRemaining === 0 ? "paid" : "partial";
-
-  await ctx.supabase
-    .from("credit_card_payment_obligations" as never)
-    .update({ paid_minor: newPaidMinor, status: newStatus, updated_at: new Date().toISOString() } as never)
-    .eq("id", obligationId);
-
-  return {
-    outcome: "matched",
-    obligationId,
-    linkId: (linkRow as { id: string }).id,
-    amountAppliedMinor: amountToApply,
-    newStatus,
-    remainingMinor: newRemaining,
+  const result = data as {
+    outcome: string;
+    obligation_id?: string;
+    link_id?: string;
+    amount_applied_minor?: number;
+    new_status?: string;
+    remaining_minor?: number;
+    reason?: string;
   };
+
+  if (result.outcome === "matched") {
+    return {
+      outcome: "matched",
+      obligationId: result.obligation_id ?? obligationId,
+      linkId: result.link_id,
+      amountAppliedMinor: result.amount_applied_minor,
+      newStatus: result.new_status as ObligationStatus,
+      remainingMinor: result.remaining_minor ?? 0,
+    };
+  }
+  if (result.outcome === "already_paid") {
+    return { outcome: "already_paid", obligationId, remainingMinor: result.remaining_minor ?? 0, reason: result.reason };
+  }
+  return { outcome: "unmatched", reason: result.reason ?? "Payment could not be applied." };
+}
+
+/**
+ * Reverses all non-reversed payment link allocations for a given transfer
+ * transaction. Called when a transfer transaction is deleted or reassigned
+ * to a different account.
+ *
+ * Uses the reverse_payment_allocation PostgreSQL RPC which locks each
+ * affected obligation row, marks the link reversed (audit trail preserved),
+ * decrements paid_minor, and recalculates obligation status — all atomically.
+ *
+ * Returns the list of reversed link records. Returns an empty array when the
+ * transaction has no active allocations (safe to call unconditionally).
+ */
+export async function reversePaymentAllocation(
+  ctx: AuthContext,
+  transactionId: string,
+): Promise<Array<{ linkId: string; obligationId: string; amountReversedMinor: number; newObligationStatus: string }>> {
+  const { data, error } = await (ctx.supabase as unknown as {
+    rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }>;
+  }).rpc("reverse_payment_allocation_v2", {
+    p_user_id:        ctx.userId,
+    p_transaction_id: transactionId,
+  });
+
+  if (error) {
+    // Fatal: throw so callers (delete/update) abort the mutation and preserve the allocation.
+    throw new Error(`reversal_failed: ${(error as { message?: string }).message ?? String(error)}`);
+  }
+
+  const payload = data as { outcome: string; total_reversed?: number; obligations_affected?: number };
+  // v2 returns a summary; return a compatible shape (empty array signals "already reversed")
+  if (!payload || payload.outcome === "already_reversed" || payload.outcome === "no_active_links") {
+    return [];
+  }
+  return [{ linkId: "", obligationId: "", amountReversedMinor: payload.total_reversed ?? 0, newObligationStatus: "unknown" }];
 }
 
 /**
@@ -402,11 +418,10 @@ export interface CreditCardBillingStatus {
  * cycle accumulates spending), upserts its obligation row, and derives
  * a deterministic payment status.
  *
- * Single-date billing model (Slice B): the user configures ONE
- * `bill due day` -- stored in payment_due_day -- and the cycle, due
- * date, and status all derive from that. `statement_close_day` is
- * deprecated and ignored. Returns null when the card has no bill due
- * day configured.
+ * Supports both billing models:
+ * - Single-date: payment_due_day only (cycle closes = day bill is due)
+ * - Two-date: statement_close_day + payment_due_day (cycle closes on close day, bill due on due day)
+ * Returns null when the card has no payment_due_day configured.
  */
 export async function getCreditCardBillingStatus(
   ctx: AuthContext,
@@ -416,27 +431,34 @@ export async function getCreditCardBillingStatus(
   const config = billingConfigFromAccount(account);
   if (!config) return null;
 
-  const snapshot = calculateCreditCardBillCycle(todayIso, config);
+  // calculateCreditCardBillCycle handles both models: when config.statementCloseDay
+  // is set (two-date), it routes through the two-date engine and adapts the result;
+  // otherwise it uses the single-date model unchanged.
+  const singleSnap = calculateCreditCardBillCycle(todayIso, config);
+  const snapshot: CreditCardBillSnapshot = singleSnap;
+  const closedCycleStart = singleSnap.mostRecentClosedCycle.cycleStart;
+  const closedCycleEnd = singleSnap.mostRecentClosedCycle.cycleEnd;
+  const closedDueDate = singleSnap.mostRecentClosedCycle.dueDate;
+  const openCycleStart = singleSnap.openCycle.cycleStart;
+  const openCycleEnd = singleSnap.openCycle.cycleEnd;
 
-  const cycleStart = snapshot.mostRecentClosedCycle.cycleStart;
-  const cycleEndExclusive = snapshot.mostRecentClosedCycle.cycleEnd;
-  const periodEndInclusive = subtractOneDay(cycleEndExclusive);
+  const periodEndInclusive = subtractOneDay(closedCycleEnd);
 
   const openCycleBalanceMinor = await computeStatementBalanceForPeriod(
-    ctx, account.id, snapshot.openCycle.cycleStart, subtractOneDay(snapshot.openCycle.cycleEnd),
+    ctx, account.id, openCycleStart, subtractOneDay(openCycleEnd),
   );
 
   const statementBalanceMinor = await computeStatementBalanceForPeriod(
-    ctx, account.id, cycleStart, periodEndInclusive,
+    ctx, account.id, closedCycleStart, periodEndInclusive,
   );
 
   let obligation = await upsertCreditCardObligation(ctx, {
     accountId: account.id,
-    statementDate: cycleEndExclusive,
-    periodStart: cycleStart,
+    statementDate: closedCycleEnd,
+    periodStart: closedCycleStart,
     periodEnd: periodEndInclusive,
     statementBalanceMinor,
-    dueDate: snapshot.mostRecentClosedCycle.dueDate,
+    dueDate: closedDueDate,
   });
 
   // Auto-match: if the obligation is still unpaid or partial, attempt to
@@ -460,7 +482,7 @@ export async function getCreditCardBillingStatus(
 
   const paymentStatus = deriveCreditCardPaymentStatus({
     todayIso,
-    dueDate: snapshot.mostRecentClosedCycle.dueDate,
+    dueDate: closedDueDate,
     obligationStatus: obligation.status,
     statementBalanceMinor: obligation.statementBalanceMinor,
   });
@@ -469,33 +491,110 @@ export async function getCreditCardBillingStatus(
 }
 
 /**
- * Directly marks an obligation as fully paid without requiring a transfer
- * transaction. Use when the user has paid outside Spencare (bank transfer,
- * UPI, NEFT) and wants to clear the overdue status without double-recording
- * the transaction.
+ * Calls the allocate_cc_transfer RPC: automatic, oldest-first allocation of
+ * a transfer transaction to unpaid/partial CC obligations. Overpayment goes
+ * to cc_advance_pool. Idempotent via cc_transfer_state.
+ */
+export async function allocateCcTransfer(
+  ctx: AuthContext,
+  transactionId: string,
+): Promise<{ outcome: string; totalToLinks?: number; totalToPool?: number; reason?: string }> {
+  const { data, error } = await (ctx.supabase as unknown as {
+    rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }>;
+  }).rpc("allocate_cc_transfer", {
+    p_user_id:        ctx.userId,
+    p_transaction_id: transactionId,
+  });
+  if (error) throw new Error(`allocate_cc_transfer_failed: ${(error as { message?: string }).message ?? String(error)}`);
+  const p = data as { outcome: string; total_to_links?: number; total_to_pool?: number; reason?: string };
+  return { outcome: p.outcome, totalToLinks: p.total_to_links, totalToPool: p.total_to_pool, reason: p.reason };
+}
+
+/**
+ * Calls the pay_specific_obligation RPC: user-directed payment of one named
+ * obligation. Overpayment goes to cc_advance_pool. Idempotent via
+ * cc_transfer_state.
+ */
+export async function paySpecificObligation(
+  ctx: AuthContext,
+  transactionId: string,
+  obligationId: string,
+): Promise<{ outcome: string; amountApplied?: number; totalToPool?: number; reason?: string }> {
+  const { data, error } = await (ctx.supabase as unknown as {
+    rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }>;
+  }).rpc("pay_specific_obligation", {
+    p_user_id:        ctx.userId,
+    p_transaction_id: transactionId,
+    p_obligation_id:  obligationId,
+  });
+  if (error) throw new Error(`pay_specific_obligation_failed: ${(error as { message?: string }).message ?? String(error)}`);
+  const p = data as { outcome: string; amount_applied?: number; total_to_pool?: number; reason?: string };
+  return { outcome: p.outcome, amountApplied: p.amount_applied, totalToPool: p.total_to_pool, reason: p.reason };
+}
+
+/**
+ * Records a user-confirmed reconciliation adjustment for an obligation.
+ * Replaces forceMarkCreditCardObligationPaid: uses a cc_reconciliation_adjustment
+ * row instead of directly writing paid_minor, preserving audit trail.
  *
- * Idempotent: returns ok=true silently when the obligation is already paid.
+ * The adjustment amount equals (statement_balance_minor - paid_minor) so that
+ * remaining_due becomes zero.
+ */
+export async function markObligationPaidExternally(
+  ctx: AuthContext,
+  obligationId: string,
+  note?: string,
+): Promise<{ ok: boolean; reason?: string }> {
+  const { data, error } = await (ctx.supabase as unknown as {
+    rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }>;
+  }).rpc("mark_obligation_paid_externally", {
+    p_user_id:       ctx.userId,
+    p_obligation_id: obligationId,
+    p_note:          note ?? "Marked paid externally by user",
+  });
+  if (error) return { ok: false, reason: (error as { message?: string }).message ?? String(error) };
+  const r = data as { ok: boolean; reason?: string };
+  return { ok: r.ok, reason: r.reason };
+}
+
+/**
+ * @deprecated Use markObligationPaidExternally instead.
+ * Directly setting paid_minor without a link row breaks the allocation engine.
  */
 export async function forceMarkCreditCardObligationPaid(
   ctx: AuthContext,
   obligationId: string,
 ): Promise<{ ok: boolean; reason?: string }> {
-  const obligation = await getCreditCardObligation(ctx, obligationId);
-  if (!obligation) return { ok: false, reason: "Obligation not found." };
-  if (obligation.status === "paid") return { ok: true };
+  return markObligationPaidExternally(ctx, obligationId);
+}
 
-  const { error } = await ctx.supabase
-    .from("credit_card_payment_obligations" as never)
-    .update({
-      paid_minor: obligation.statementBalanceMinor,
-      status: "paid",
-      updated_at: new Date().toISOString(),
-    } as never)
-    .eq("id", obligationId)
-    .eq("user_id", ctx.userId);
+async function fetchAdjustmentsMinor(ctx: AuthContext, obligationId: string): Promise<number> {
+  const { data: adjs } = await (ctx.supabase
+    .from("cc_reconciliation_adjustments" as never)
+    .select("amount_minor" as never)
+    .eq("user_id" as never, ctx.userId as never)
+    .eq("obligation_id" as never, obligationId as never)
+    .eq("source_evidence" as never, "user_confirmed" as never)) as unknown as {
+    data: { amount_minor: number }[] | null;
+  };
+  return (adjs ?? []).reduce((s, r) => s + r.amount_minor, 0);
+}
 
-  if (error) return { ok: false, reason: error.message };
-  return { ok: true };
+async function fetchAdjustmentsMinorBatch(ctx: AuthContext, oblIds: string[]): Promise<Map<string, number>> {
+  const map = new Map<string, number>();
+  if (oblIds.length === 0) return map;
+  const { data: adjs } = await (ctx.supabase
+    .from("cc_reconciliation_adjustments" as never)
+    .select("obligation_id,amount_minor" as never)
+    .eq("user_id" as never, ctx.userId as never)
+    .eq("source_evidence" as never, "user_confirmed" as never)
+    .in("obligation_id" as never, oblIds as never)) as unknown as {
+    data: { obligation_id: string; amount_minor: number }[] | null;
+  };
+  for (const adj of adjs ?? []) {
+    map.set(adj.obligation_id, (map.get(adj.obligation_id) ?? 0) + adj.amount_minor);
+  }
+  return map;
 }
 
 function subtractOneDay(iso: string): string {
@@ -521,23 +620,29 @@ export async function listCardStatements(
     .eq("account_id", accountId)
     .order("statement_date", { ascending: false });
 
-  return ((rows ?? []) as Array<{
+  const typedRows = (rows ?? []) as Array<{
     id: string; account_id: string; statement_date: string;
     period_start: string; period_end: string;
     statement_balance_minor: number; paid_minor: number;
     status: string; due_date: string | null;
-  }>).map((r) => ({
-    id: r.id,
-    accountId: r.account_id,
-    statementDate: r.statement_date,
-    periodStart: r.period_start,
-    periodEnd: r.period_end,
-    statementBalanceMinor: r.statement_balance_minor,
-    paidMinor: r.paid_minor,
-    remainingMinor: Math.max(0, r.statement_balance_minor - r.paid_minor),
-    status: r.status as ObligationStatus,
-    dueDate: r.due_date,
-  }));
+  }>;
+  const adjByObl = await fetchAdjustmentsMinorBatch(ctx, typedRows.map(r => r.id));
+  return typedRows.map((r) => {
+    const adjustmentsMinor = adjByObl.get(r.id) ?? 0;
+    return {
+      id: r.id,
+      accountId: r.account_id,
+      statementDate: r.statement_date,
+      periodStart: r.period_start,
+      periodEnd: r.period_end,
+      statementBalanceMinor: r.statement_balance_minor,
+      paidMinor: r.paid_minor,
+      adjustmentsMinor,
+      remainingMinor: Math.max(0, r.statement_balance_minor - r.paid_minor - adjustmentsMinor),
+      status: r.status as ObligationStatus,
+      dueDate: r.due_date,
+    };
+  });
 }
 
 /**
@@ -573,11 +678,14 @@ export async function batchListCardStatements(
       }> | null;
     }>);
 
-  for (const r of rows ?? []) {
+  const typedRows = rows ?? [];
+  const adjByObl = await fetchAdjustmentsMinorBatch(ctx, typedRows.map(r => r.id));
+  for (const r of typedRows) {
     const arr = result.get(r.account_id);
     // Rows for account IDs not in the input (e.g. from another user slipping
     // through despite the user_id filter) are silently ignored.
     if (arr) {
+      const adjustmentsMinor = adjByObl.get(r.id) ?? 0;
       arr.push({
         id: r.id,
         accountId: r.account_id,
@@ -586,7 +694,8 @@ export async function batchListCardStatements(
         periodEnd: r.period_end,
         statementBalanceMinor: r.statement_balance_minor,
         paidMinor: r.paid_minor,
-        remainingMinor: Math.max(0, r.statement_balance_minor - r.paid_minor),
+        adjustmentsMinor,
+        remainingMinor: Math.max(0, r.statement_balance_minor - r.paid_minor - adjustmentsMinor),
         status: r.status as ObligationStatus,
         dueDate: r.due_date,
       });
@@ -621,8 +730,8 @@ export async function getStatementTransactions(
     .eq("user_id", ctx.userId)
     .eq("account_id", obligation.accountId)
     .eq("type", "expense")
-    .gte("occurred_at", obligation.periodStart + "T00:00:00Z")
-    .lte("occurred_at", obligation.periodEnd + "T23:59:59Z")
+    .gte("occurred_at", obligation.periodStart + "T00:00:00+05:30")
+    .lte("occurred_at", obligation.periodEnd + "T23:59:59+05:30")
     .is("deleted_at", null)
     .order("occurred_at", { ascending: false });
 
@@ -637,5 +746,106 @@ export async function getStatementTransactions(
     occurredAt: r.occurred_at.slice(0, 10),
     categoryId: r.category_id,
   }));
+}
+
+// ── Data integrity ───────────────────────────────────────────────────────────
+
+export interface PaymentLinkInconsistency {
+  obligationId: string;
+  kind:
+    | "paid_minor_mismatch"    // obligation.paid_minor ≠ sum of active links
+    | "link_to_deleted_txn"    // link points to a soft-deleted transaction
+    | "link_to_missing_txn"    // link points to a transaction row that doesn't exist
+    | "duplicate_active_link"; // same (obligation, transaction) has multiple active links
+  details: string;
+}
+
+/**
+ * Scans all obligations and their payment links for data inconsistencies.
+ * Does NOT modify any rows — read-only diagnostic.
+ *
+ * Detects:
+ * 1. paid_minor_mismatch: obligation.paid_minor ≠ sum of active (non-reversed) links.
+ *    Note: forceMarkCreditCardObligationPaid sets paid_minor with no links — those show
+ *    as mismatches here and require manual review.
+ * 2. link_to_deleted_txn: active link references a soft-deleted transaction.
+ * 3. link_to_missing_txn: active link references a transaction row that no longer exists.
+ * 4. duplicate_active_link: same (obligation, transaction) has >1 active link.
+ *    Should not occur with the partial unique index from migration 20261108000006, but
+ *    detected here as defense-in-depth.
+ */
+export async function reconcilePaymentAllocations(
+  ctx: AuthContext,
+): Promise<PaymentLinkInconsistency[]> {
+  const issues: PaymentLinkInconsistency[] = [];
+
+  const { data: obligations } = await ctx.supabase
+    .from("credit_card_payment_obligations" as never)
+    .select("id, paid_minor, statement_balance_minor, status")
+    .eq("user_id", ctx.userId);
+
+  if (!obligations) return issues;
+
+  for (const obl of obligations as Array<{ id: string; paid_minor: number; statement_balance_minor: number; status: string }>) {
+    const { data: links } = await ctx.supabase
+      .from("credit_card_payment_links" as never)
+      .select("id, transaction_id, amount_applied_minor, reversed_at")
+      .eq("obligation_id", obl.id)
+      .eq("user_id", ctx.userId);
+
+    const allLinks = (links ?? []) as Array<{
+      id: string; transaction_id: string; amount_applied_minor: number; reversed_at: string | null;
+    }>;
+    const nonReversed = allLinks.filter((l) => !l.reversed_at);
+
+    // Check 1: paid_minor must equal sum of active links exactly
+    const sumFromLinks = nonReversed.reduce((s, l) => s + l.amount_applied_minor, 0);
+    if (sumFromLinks !== obl.paid_minor) {
+      issues.push({
+        obligationId: obl.id,
+        kind: "paid_minor_mismatch",
+        details: `paid_minor=${obl.paid_minor} but sum of active links=${sumFromLinks}`,
+      });
+    }
+
+    // Check 4: duplicate active links for the same (obligation, transaction) pair
+    const seenTxnIds = new Set<string>();
+    for (const link of nonReversed) {
+      if (seenTxnIds.has(link.transaction_id)) {
+        issues.push({
+          obligationId: obl.id,
+          kind: "duplicate_active_link",
+          details: `Transaction ${link.transaction_id} has multiple active links for this obligation`,
+        });
+      }
+      seenTxnIds.add(link.transaction_id);
+    }
+
+    // Checks 2 + 3: active links pointing to deleted or missing transactions
+    for (const link of nonReversed) {
+      const { data: txn } = await ctx.supabase
+        .from("transactions")
+        .select("id, deleted_at")
+        .eq("id", link.transaction_id)
+        .maybeSingle();
+
+      const t = txn as { id: string; deleted_at: string | null } | null;
+      if (!t) {
+        issues.push({
+          obligationId: obl.id,
+          kind: "link_to_missing_txn",
+          details: `Link ${link.id} references non-existent transaction ${link.transaction_id}`,
+        });
+      } else if (t.deleted_at) {
+        issues.push({
+          obligationId: obl.id,
+          kind: "link_to_deleted_txn",
+          details: `Link ${link.id} references deleted transaction ${link.transaction_id}`,
+        });
+      }
+    }
+  }
+
+  return issues;
 }
 

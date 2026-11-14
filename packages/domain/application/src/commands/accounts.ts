@@ -43,11 +43,7 @@ export const createAccount: Command<CreateAccountInput, AccountRow> = {
           ? {
               creditLimitMinor: data.creditLimitMinor,
               creditUsedMinor: data.creditUsedMinor,
-              // The single-date billing model stores the user's bill-due-day
-              // in payment_due_day. statement_close_day is deprecated: we
-              // always write NULL for it so existing-but-dead data cannot
-              // creep back into new rows.
-              statementCloseDay: null,
+              statementCloseDay: data.statementCloseDay ?? null,
               paymentDueDay: data.paymentDueDay ?? null,
             }
           : {}),
@@ -96,15 +92,7 @@ export const updateAccount: Command<UpdateAccountCommandInput, AccountRow> = {
       }
     }
     try {
-      // Defensive: on any CC account update, also NULL out statement_close_day.
-      // No consumer or UI reads it anymore (single-date billing), and
-      // explicitly nulling it here keeps the deprecated column from drifting
-      // out of alignment with the active model.
-      const patch = { ...parsed.data } as typeof parsed.data & { statementCloseDay?: number | null };
-      if (parsed.data.paymentDueDay !== undefined) {
-        patch.statementCloseDay = null;
-      }
-      const row = await updateAccountRow(ctx.supabase, ctx.userId, accountId, patch);
+      const row = await updateAccountRow(ctx.supabase, ctx.userId, accountId, parsed.data);
       return ok(row);
     } catch {
       return err({ code: "update_failed", message: "Couldn't save your changes. Try again." });

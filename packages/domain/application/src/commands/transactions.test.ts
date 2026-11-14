@@ -339,6 +339,30 @@ describe("updateTransaction", () => {
     expect(result.ok).toBe(false);
   });
 
+  it("rejects updating a transfer — transfers must be deleted and recreated", async () => {
+    // Create a transfer so we have a transfer leg in txns
+    const t = await transfer.execute(makeCtx(), {
+      fromAccountId: "f0e737b3-cf51-4c1d-ae4e-07dd507dd2f5",
+      toAccountId: "60cf560c-47e4-413a-8a58-1e52bf8009ac",
+      amountMinor: 5000,
+      occurredAt: "2026-08-25",
+    });
+    if (!t.ok) throw new Error("setup failed");
+
+    const result = await updateTransaction.execute(makeCtx(), {
+      transactionId: t.value.fromLeg.id,
+      accountId: "f0e737b3-cf51-4c1d-ae4e-07dd507dd2f5",
+      categoryId: "8cad1f12-3b01-4a55-9aa9-3ce1fef58491",
+      amountMinor: 9000,
+      occurredAt: "2026-08-25",
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe("unsupported_operation");
+    // balance must be untouched
+    expect(accounts.get("f0e737b3-cf51-4c1d-ae4e-07dd507dd2f5")!.balance_minor).toBe(95_000);
+  });
+
   it("is marked consequential", () => {
     expect(updateTransaction.consequential).toBe(true);
   });

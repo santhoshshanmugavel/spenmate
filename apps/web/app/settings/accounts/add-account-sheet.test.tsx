@@ -110,20 +110,19 @@ describe("<AddAccountSheet> — credit card tab", () => {
     );
   });
 
-  it("uses a day-of-month selector for the single Bill due input and shows a live preview once chosen", async () => {
+  it("uses a day-of-month selector for the Payment due input and shows a live preview once chosen", async () => {
     const { createAccountAction } = await import("./actions");
     const user = userEvent.setup();
     render(<AddAccountSheet open onOpenChange={() => {}} onCreated={() => {}} />);
     await user.click(screen.getByRole("tab", { name: "Credit card" }));
     await user.type(screen.getByLabelText("Card provider"), "HDFC");
 
-    // The old two-input form is gone -- there is no "Statement closes" input anymore.
-    expect(screen.queryByLabelText("Statement closes")).not.toBeInTheDocument();
-    expect(screen.queryByText("Next statement closes")).not.toBeInTheDocument();
-    // The preview starts hidden; appears once a bill due day is picked.
+    // Two-date form: "Statement closes" and "Payment due" are both present.
+    expect(screen.getByLabelText("Statement closes")).toBeInTheDocument();
+    // The preview starts hidden; appears once a due day is picked.
     expect(screen.queryByText("Next bill due")).not.toBeInTheDocument();
 
-    await user.click(screen.getByLabelText("Bill due"));
+    await user.click(screen.getByLabelText("Payment due"));
     await user.click(await screen.findByRole("option", { name: "5th" }));
     expect(await screen.findByText("Next bill due")).toBeInTheDocument();
     expect(screen.getByText("Following bill due")).toBeInTheDocument();
@@ -132,7 +131,7 @@ describe("<AddAccountSheet> — credit card tab", () => {
     expect(createAccountAction).toHaveBeenCalledWith(
       expect.objectContaining({ paymentDueDay: 5 }),
     );
-    // statement_close_day isn't part of the create payload anymore.
+    // statementCloseDay is optional; null when not chosen by the user.
     expect(createAccountAction).toHaveBeenCalledWith(
       expect.not.objectContaining({ statementCloseDay: expect.anything() }),
     );

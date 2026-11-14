@@ -568,9 +568,14 @@ export {
   getCreditCardObligation,
   getActiveObligationForAccount,
   applyPaymentToObligation,
+  reversePaymentAllocation,
+  reconcilePaymentAllocations,
   matchCreditCardPayment,
   getCreditCardBillingStatus,
   forceMarkCreditCardObligationPaid,
+  allocateCcTransfer,
+  paySpecificObligation,
+  markObligationPaidExternally,
   listCardStatements,
   batchListCardStatements,
   getStatementTransactions,
@@ -579,6 +584,7 @@ export {
   type PaymentMatchResult,
   type CreditCardBillingStatus,
   type StatementTransaction,
+  type PaymentLinkInconsistency,
 } from "./services/creditCardPayment.js";
 
 export {

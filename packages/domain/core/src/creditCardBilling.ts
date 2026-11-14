@@ -389,6 +389,13 @@ export interface CreditCardBillConfig {
    * day of the month" regardless of length.
    */
   billDueDay: number;
+  /**
+   * When set, the two-date billing model is active: the cycle closes on
+   * this day each month and the payment is due on `billDueDay`. When
+   * absent, `billDueDay` both closes the cycle and is the payment due date
+   * (the original single-date model, kept for backward compatibility).
+   */
+  statementCloseDay?: number;
 }
 
 /**
@@ -501,6 +508,15 @@ export function calculateCreditCardBillCycle(
   todayIso: string,
   config: CreditCardBillConfig,
 ): CreditCardBillSnapshot {
+  // Two-date path: cycle closes on statementCloseDay, payment is due on billDueDay.
+  if (config.statementCloseDay != null) {
+    return twoDateSnapshotToBillSnapshot(
+      calculateCreditCardBillingCycle(todayIso, {
+        statementCloseDay: config.statementCloseDay,
+        paymentDueDay: config.billDueDay,
+      }),
+    );
+  }
   const open = getCurrentBillCycle(todayIso, config.billDueDay);
   const mostRecentClosed = getMostRecentClosedBillCycle(todayIso, config.billDueDay);
 
@@ -544,15 +560,61 @@ export function isTransactionInBillCycle(
  * is not yet configured. Lives here (next to the calculator) rather than
  * in @spencare/domain-application so the adapter and the calculator can
  * never drift apart. The input is deliberately a tiny structural type --
- * callers pass `{ payment_due_day: … }` from any AccountRow without
- * importing the heavier application-package types.
+ * callers pass `{ payment_due_day: …, statement_close_day: … }` from
+ * any AccountRow without importing the heavier application-package types.
+ *
+ * When both `statement_close_day` and `payment_due_day` are set, the
+ * two-date billing model is active: the cycle closes on
+ * `statement_close_day` and the payment is due on `payment_due_day`
+ * (resolved by `resolvePaymentDueDate`). When only `payment_due_day` is
+ * set, the legacy single-date model applies.
  */
 export function billingConfigFromAccount(
-  account: { payment_due_day: number | null | undefined },
+  account: {
+    payment_due_day: number | null | undefined;
+    statement_close_day?: number | null | undefined;
+  },
 ): CreditCardBillConfig | null {
   const day = account.payment_due_day;
   if (day == null) return null;
-  return { billDueDay: day };
+  const cfg: CreditCardBillConfig = { billDueDay: day };
+  if (account.statement_close_day != null) cfg.statementCloseDay = account.statement_close_day;
+  return cfg;
+}
+
+/**
+ * Adapts a CreditCardBillingSnapshot (two-date model) to the
+ * CreditCardBillSnapshot shape (single-date model) so callers that
+ * consume CreditCardBillingStatus.snapshot remain compatible with both
+ * billing configurations.
+ *
+ * Mapping rationale:
+ *  - mostRecentClosedCycle.cycleStart/End → closed period start/statement date
+ *  - mostRecentClosedCycle.dueDate        → resolved payment due date
+ *  - openCycle.cycleEnd/dueDate          → next statement close / payment due
+ *  - daysUntilNextDue                     → days to open cycle's statement close
+ *    (the natural "how long until the cycle closes" date in the two-date world)
+ */
+export function twoDateSnapshotToBillSnapshot(snap: CreditCardBillingSnapshot): CreditCardBillSnapshot {
+  return {
+    mostRecentClosedCycle: {
+      cycleStart: snap.mostRecentClosedPeriodStart,
+      cycleEnd: snap.mostRecentClosedStatementDate,
+      dueDate: snap.mostRecentClosedDueDate ?? snap.mostRecentClosedStatementDate,
+    },
+    openCycle: {
+      cycleStart: snap.openCycleStart,
+      cycleEnd: snap.openCycleEnd,
+      dueDate: snap.openCycleDueDate ?? snap.openCycleEnd,
+    },
+    nextCycle: {
+      cycleStart: snap.nextCycleStart,
+      cycleEnd: snap.nextCycleEnd,
+      dueDate: snap.nextCycleDueDate ?? snap.nextCycleEnd,
+    },
+    daysUntilMostRecentDue: snap.daysUntilMostRecentDue ?? 0,
+    daysUntilNextDue: snap.daysUntilOpenCycleClose,
+  };
 }
 
 const SHORT_MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];

@@ -1,5 +1,5 @@
 import { getAccount as getAccountRow, listAccounts as listAccountsRow, type AccountRow } from "@spencare/domain-infra";
-import { billingConfigFromAccount, getCurrentBillCycle } from "@spencare/domain-core";
+import { billingConfigFromAccount, getCurrentBillCycle, getCurrentStatementPeriod, resolvePaymentDueDate } from "@spencare/domain-core";
 import type { AuthContext } from "../types.js";
 
 export async function listAccounts(
@@ -29,6 +29,8 @@ export type AccountBalance =
       creditLimitMinor: number;
       creditUsedMinor: number;
       availableCreditMinor: number;
+      /** GREATEST(0, -credit_used_minor): non-cash credit balance owed to card holder. */
+      creditBalanceMinor: number;
     }
   | { type: "investment"; currency: string; marketValueMinor: number }
   // EPFO: totalMinor is derived from the EPFO ledger (never from a cached
@@ -70,8 +72,8 @@ export async function computeStatementBalanceForPeriod(
     .eq("user_id", ctx.userId)
     .eq("account_id", accountId)
     .eq("type", "expense")
-    .gte("occurred_at", periodStart + "T00:00:00Z")
-    .lte("occurred_at", periodEnd + "T23:59:59Z")
+    .gte("occurred_at", periodStart + "T00:00:00+05:30")
+    .lte("occurred_at", periodEnd + "T23:59:59+05:30")
     .is("deleted_at", null);
 
   return (txns ?? []).reduce((sum, t) => sum + Math.abs(t.amount_minor ?? 0), 0);
@@ -105,19 +107,34 @@ export async function getCreditCardStatementSummary(
   const config = billingConfigFromAccount(account);
   if (!config) return null;
 
-  const todayIso = new Date().toISOString().slice(0, 10);
-  const open = getCurrentBillCycle(todayIso, config.billDueDay);
+  // IST date: UTC+5:30. Using UTC date here causes a 5h30m drift window where
+  // the wrong cycle is selected near midnight IST.
+  const nowIST = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+  const todayIso = nowIST.toISOString().slice(0, 10);
 
-  // The open cycle is half-open [cycleStart, cycleEnd). The SQL path uses
-  // inclusive-on-both-sides bounds, so cycleEnd shifts back one day for
-  // the balance sum (identical adapter as creditCardPayment.ts). The
-  // exposed `periodEnd`/`statementDate` keep the cycleEnd (= next bill
-  // due date) that UI copy actually wants to display.
-  const periodEndInclusive = subtractOneDay(open.cycleEnd);
+  let openStart: string;
+  let openEndExclusive: string; // statement close date
+  let paymentDueDate: string;
+
+  if (config.statementCloseDay != null) {
+    // Two-date model: cycle closes on statementCloseDay, payment due on billDueDay.
+    const open = getCurrentStatementPeriod(todayIso, config.statementCloseDay);
+    openStart = open.periodStart;
+    openEndExclusive = open.statementDate;
+    paymentDueDate = resolvePaymentDueDate(open.statementDate, config.billDueDay);
+  } else {
+    // Single-date model.
+    const open = getCurrentBillCycle(todayIso, config.billDueDay);
+    openStart = open.cycleStart;
+    openEndExclusive = open.cycleEnd;
+    paymentDueDate = open.cycleEnd;
+  }
+
+  const periodEndInclusive = subtractOneDay(openEndExclusive);
   const statementBalanceMinor = await computeStatementBalanceForPeriod(
     ctx,
     accountId,
-    open.cycleStart,
+    openStart,
     periodEndInclusive,
   );
 
@@ -125,11 +142,11 @@ export async function getCreditCardStatementSummary(
     accountId,
     accountName: account.name,
     currency: account.currency,
-    periodStart: open.cycleStart,
+    periodStart: openStart,
     periodEnd: periodEndInclusive,
-    statementDate: open.cycleEnd,
+    statementDate: openEndExclusive,
     statementBalanceMinor,
-    paymentDueDate: open.cycleEnd,
+    paymentDueDate,
   };
 }
 
@@ -156,6 +173,7 @@ export async function getAccountBalance(
       creditLimitMinor: limit,
       creditUsedMinor: used,
       availableCreditMinor: limit - used,
+      creditBalanceMinor: Math.max(0, -used),
     };
   }
   if (account.type === "investment") {

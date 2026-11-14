@@ -71,6 +71,8 @@ export default function AccountsScreen(): React.JSX.Element {
   const [newBalance, setNewBalance] = useState("");
   const [newCreditLimit, setNewCreditLimit] = useState("");
   const [newCreditUsed, setNewCreditUsed] = useState("");
+  const [newStatementCloseDay, setNewStatementCloseDay] = useState("");
+  const [newPaymentDueDay, setNewPaymentDueDay] = useState("");
   const [savingNew, setSavingNew] = useState(false);
 
   const loadAccounts = useCallback(async () => {
@@ -93,6 +95,8 @@ export default function AccountsScreen(): React.JSX.Element {
     setNewBalance("");
     setNewCreditLimit("");
     setNewCreditUsed("");
+    setNewStatementCloseDay("");
+    setNewPaymentDueDay("");
     setNewCurrency("INR");
     setNewType("bank");
     setFormError(null);
@@ -122,12 +126,16 @@ export default function AccountsScreen(): React.JSX.Element {
       if (isNaN(limit) || limit <= 0) { setFormError("Enter a valid credit limit."); return; }
       if (isNaN(used) || used < 0) { setFormError("Credit used cannot be negative."); return; }
       if (used > limit) { setFormError("Credit used cannot exceed the limit."); return; }
+      const closeDay = parseInt(newStatementCloseDay, 10);
+      const dueDay = parseInt(newPaymentDueDay, 10);
       body = {
         type: "credit_card",
         name: newName.trim(),
         currency: newCurrency,
         creditLimitMinor: Math.round(limit * 100),
         creditUsedMinor: Math.round(used * 100),
+        statementCloseDay: !isNaN(closeDay) && closeDay >= 1 && closeDay <= 32 ? closeDay : null,
+        paymentDueDay: !isNaN(dueDay) && dueDay >= 1 && dueDay <= 32 ? dueDay : null,
       };
     } else {
       const parsed = parseFloat(newBalance.replace(/,/g, ""));
@@ -317,6 +325,26 @@ export default function AccountsScreen(): React.JSX.Element {
                   value={newCreditUsed}
                   onChangeText={(v) => setNewCreditUsed(v)}
                   keyboardType="decimal-pad"
+                  returnKeyType="next"
+                />
+                <Text style={styles.label}>Statement closes (day 1–32, optional)</Text>
+                <TextInput
+                  style={styles.input}
+                  placeholder="e.g. 20"
+                  placeholderTextColor={t.foregroundSubtle}
+                  value={newStatementCloseDay}
+                  onChangeText={(v) => setNewStatementCloseDay(v.replace(/[^0-9]/g, ""))}
+                  keyboardType="number-pad"
+                  returnKeyType="next"
+                />
+                <Text style={styles.label}>Payment due (day 1–32, optional)</Text>
+                <TextInput
+                  style={styles.input}
+                  placeholder="e.g. 6"
+                  placeholderTextColor={t.foregroundSubtle}
+                  value={newPaymentDueDay}
+                  onChangeText={(v) => setNewPaymentDueDay(v.replace(/[^0-9]/g, ""))}
+                  keyboardType="number-pad"
                   returnKeyType="done"
                 />
               </>

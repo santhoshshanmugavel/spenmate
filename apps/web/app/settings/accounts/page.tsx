@@ -81,6 +81,8 @@ export default async function AccountsSettingsPage() {
         remainingMinor: status.obligation.remainingMinor,
         // openCycle.dueDate is the next bill actually coming up; nextCycle.dueDate is the one after that
         nextBillDueDate: status.snapshot.openCycle.dueDate,
+        // In two-date mode this differs from nextBillDueDate (statement closes before payment is due).
+        nextStatementCloseDate: status.snapshot.openCycle.cycleEnd,
         openCycleBalanceMinor: status.openCycleBalanceMinor,
       };
     }

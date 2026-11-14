@@ -2,8 +2,6 @@
 
 import { useState } from "react";
 import {
-  calculateCreditCardBillCycle,
-  billingConfigFromAccount,
   derivePreparationStatus,
   Money as DomainMoney,
   type CreditCardPaymentStatus,
@@ -39,13 +37,6 @@ const PAYMENT_STATUS_LABELS: Record<CreditCardPaymentStatus, string> = {
   paid: "Paid",
 };
 
-function dueDateHint(daysUntilDue: number): string {
-  if (daysUntilDue === 0) return "Due today";
-  if (daysUntilDue === 1) return "Due tomorrow";
-  if (daysUntilDue > 0) return `Due in ${daysUntilDue} days`;
-  if (daysUntilDue === -1) return "Overdue by 1 day";
-  return `Overdue by ${Math.abs(daysUntilDue)} days`;
-}
 
 function formatDate(iso: string): string {
   const parts = iso.split("-").map(Number);
@@ -79,6 +70,8 @@ export interface CreditCardBillingStatusView {
   remainingMinor?: number;
   /** Due date of the next billing cycle, shown as "Next due 5 Nov" after payment. */
   nextBillDueDate?: string | null;
+  /** ISO date when the currently-open cycle's statement closes (two-date model; equals nextBillDueDate in single-date mode). */
+  nextStatementCloseDate?: string | null;
   /** Running balance of the currently-open billing cycle (0 = nothing spent yet). */
   openCycleBalanceMinor?: number;
 }
@@ -305,20 +298,14 @@ export function AccountDetailsSheet({
           const outstanding = account.credit_used_minor ?? 0;
           const limit = account.credit_limit_minor ?? 0;
           const available = Math.max(0, limit - outstanding);
-          // Single-date billing model: payment_due_day IS the card's bill
-          // due day. statement_close_day is deprecated and ignored here.
-          const billConfig = billingConfigFromAccount(account);
-          const snapshot = billConfig ? calculateCreditCardBillCycle(todayIsoLocal(), billConfig) : null;
-          // The "bill now owed" = the cycle that most recently closed. Its
-          // amount is the obligation's statement balance (if we have one),
-          // minus whatever the user has already paid against it.
-          // Use the obligation row's authoritative paid/remaining, not a
-          // re-derivation from credit_used_minor (which includes open-cycle
-          // spending and gives wrong answers once the user starts the next cycle).
+          // Use obligation row's authoritative paid/remaining; credit_used_minor includes
+          // open-cycle spending and gives wrong answers once the user starts the next cycle.
           const paidMinor = billingStatus?.paidMinor ?? 0;
           const remainingMinor = billingStatus?.remainingMinor ?? outstanding;
           const bankSources = allAccounts.filter((a) => a.type === "bank" || a.type === "cash");
           const canPayBill = bankSources.length > 0 && remainingMinor > 0;
+          // Two-date mode: statement_close_day differs from payment_due_day.
+          const isTwoDate = account.statement_close_day != null && account.payment_due_day != null;
 
           return (
             <>
@@ -343,62 +330,68 @@ export function AccountDetailsSheet({
                 </Row>
               </div>
 
-              {snapshot && (
+              {billingStatus && (
                 <>
                   <SectionHeading>Bill</SectionHeading>
                   <div className="divide-y divide-border rounded-xl border bg-card px-4">
-                    <Row label="Bill due">
-                      <span className="text-muted-foreground">
-                        {billConfig!.billDueDay === 32
-                          ? "Last day of month"
-                          : `${billConfig!.billDueDay}th of month`}
-                      </span>
-                    </Row>
-                    <Row label="Next bill due" highlighted>
-                      <span>{formatDate(snapshot.openCycle.cycleEnd)}</span>
-                    </Row>
-                    {billingStatus ? (
+                    {isTwoDate ? (
                       <>
-                        <Row label="Bill amount">
-                          <Money
-                            value={money(billingStatus.statementBalanceMinor, account.currency)}
-                            masked={masked}
-                            size="numeric"
-                            className="text-muted-foreground"
-                          />
+                        <Row label="Statement closes">
+                          <span className="text-muted-foreground">{account.statement_close_day}th of month</span>
                         </Row>
-                        <Row label="Paid">
-                          <Money
-                            value={money(paidMinor, account.currency)}
-                            masked={masked}
-                            size="numeric"
-                            className="text-muted-foreground"
-                          />
+                        <Row label="Payment due">
+                          <span className="text-muted-foreground">
+                            {account.payment_due_day === 32 ? "Last day of month" : `${account.payment_due_day}th of month`}
+                          </span>
                         </Row>
-                        <Row label="Remaining" highlighted>
-                          <Money value={money(remainingMinor, account.currency)} masked={masked} size="numeric" />
-                        </Row>
-                        <Row label="Status" highlighted>
-                          <span>{PAYMENT_STATUS_LABELS[billingStatus.paymentStatus]}</span>
-                        </Row>
-                        {(billingStatus.openCycleBalanceMinor ?? 0) > 0 && (
-                          <Row label="Unbilled spending">
-                            <span className="flex items-center gap-1">
-                              <Money
-                                value={money(billingStatus.openCycleBalanceMinor!, account.currency)}
-                                masked={masked}
-                                size="numeric"
-                                className="text-muted-foreground"
-                              />
-                              <span className="text-xs text-muted-foreground">not in this bill</span>
-                            </span>
+                        {billingStatus.nextStatementCloseDate && (
+                          <Row label="Next statement closes">
+                            <span>{formatDate(billingStatus.nextStatementCloseDate)}</span>
                           </Row>
                         )}
                       </>
                     ) : (
-                      <Row label="Status">
+                      <Row label="Bill due">
                         <span className="text-muted-foreground">
-                          {dueDateHint(snapshot.daysUntilMostRecentDue)}
+                          {account.payment_due_day === 32 ? "Last day of month" : `${account.payment_due_day}th of month`}
+                        </span>
+                      </Row>
+                    )}
+                    <Row label="Next bill due" highlighted>
+                      <span>{billingStatus.nextBillDueDate ? formatDate(billingStatus.nextBillDueDate) : "—"}</span>
+                    </Row>
+                    <Row label="Bill amount">
+                      <Money
+                        value={money(billingStatus.statementBalanceMinor, account.currency)}
+                        masked={masked}
+                        size="numeric"
+                        className="text-muted-foreground"
+                      />
+                    </Row>
+                    <Row label="Paid">
+                      <Money
+                        value={money(paidMinor, account.currency)}
+                        masked={masked}
+                        size="numeric"
+                        className="text-muted-foreground"
+                      />
+                    </Row>
+                    <Row label="Remaining" highlighted>
+                      <Money value={money(remainingMinor, account.currency)} masked={masked} size="numeric" />
+                    </Row>
+                    <Row label="Status" highlighted>
+                      <span>{PAYMENT_STATUS_LABELS[billingStatus.paymentStatus]}</span>
+                    </Row>
+                    {(billingStatus.openCycleBalanceMinor ?? 0) > 0 && (
+                      <Row label="Unbilled spending">
+                        <span className="flex items-center gap-1">
+                          <Money
+                            value={money(billingStatus.openCycleBalanceMinor!, account.currency)}
+                            masked={masked}
+                            size="numeric"
+                            className="text-muted-foreground"
+                          />
+                          <span className="text-xs text-muted-foreground">not in this bill</span>
                         </span>
                       </Row>
                     )}

@@ -109,6 +109,66 @@ function makeCtx(userId: string, tableStore: Record<string, Row[]>) {
     email: "test@example.com",
     supabase: {
       from: vi.fn().mockImplementation((name: string) => makeQueryBuilder(name)),
+      rpc: vi.fn().mockImplementation((fn: string, args: Record<string, unknown>) => {
+        if (fn === "apply_payment_to_obligation") {
+          const obl = (tableStore["credit_card_payment_obligations"] ?? []).find(
+            (r) => r.id === args.p_obligation_id && r.user_id === args.p_user_id,
+          ) as Record<string, unknown> | undefined;
+          if (!obl) return Promise.resolve({ data: { outcome: "unmatched", reason: "Obligation not found." }, error: null });
+          if (obl.status === "paid") return Promise.resolve({ data: { outcome: "already_paid", obligation_id: args.p_obligation_id, remaining_minor: 0 }, error: null });
+          const txn = (tableStore["transactions"] ?? []).find(
+            (r) => r.id === args.p_transaction_id && r.user_id === args.p_user_id && r.account_id === obl.account_id && r.type === "transfer" && !r.deleted_at,
+          ) as Record<string, unknown> | undefined;
+          if (!txn) return Promise.resolve({ data: { outcome: "unmatched", reason: "Transaction not found." }, error: null });
+          const links = (tableStore["credit_card_payment_links"] ?? []) as Row[];
+          if (links.some((l) => l.obligation_id === args.p_obligation_id && l.transaction_id === args.p_transaction_id && !l.reversed_at))
+            return Promise.resolve({ data: { outcome: "already_paid", obligation_id: args.p_obligation_id, reason: "Transaction already applied." }, error: null });
+          const remaining = Math.max(0, (obl.statement_balance_minor as number) - (obl.paid_minor as number));
+          const amount = Math.min(txn.amount_minor as number, remaining);
+          if (amount <= 0) return Promise.resolve({ data: { outcome: "already_paid", obligation_id: args.p_obligation_id, remaining_minor: 0 }, error: null });
+          const linkId = `link-${Date.now()}`;
+          links.push({ id: linkId, user_id: userId, obligation_id: args.p_obligation_id, transaction_id: args.p_transaction_id, amount_applied_minor: amount, reversed_at: null });
+          tableStore["credit_card_payment_links"] = links;
+          const newPaid = (obl.paid_minor as number) + amount;
+          const newRemaining = Math.max(0, (obl.statement_balance_minor as number) - newPaid);
+          const newStatus = newRemaining === 0 ? "paid" : "partial";
+          const oblIdx = (tableStore["credit_card_payment_obligations"] ?? []).findIndex((r) => r.id === args.p_obligation_id);
+          if (oblIdx >= 0) {
+            const rows = tableStore["credit_card_payment_obligations"]!;
+            rows[oblIdx]!.paid_minor = newPaid;
+            rows[oblIdx]!.status = newStatus;
+          }
+          return Promise.resolve({ data: { outcome: "matched", obligation_id: args.p_obligation_id, link_id: linkId, amount_applied_minor: amount, new_status: newStatus, remaining_minor: newRemaining }, error: null });
+        }
+        if (fn === "reverse_payment_allocation_v2") {
+          const links = (tableStore["credit_card_payment_links"] ?? []) as Row[];
+          const toReverse = links.filter((l) => l.transaction_id === args.p_transaction_id && l.user_id === args.p_user_id && !l.reversed_at);
+          if (toReverse.length === 0) {
+            return Promise.resolve({ data: { outcome: "already_reversed", total_reversed: 0, obligations_affected: 0 }, error: null });
+          }
+          let totalReversed = 0;
+          const oblIds = new Set<unknown>();
+          for (const link of toReverse) {
+            link.reversed_at = new Date().toISOString();
+            totalReversed += link.amount_applied_minor as number;
+            oblIds.add(link.obligation_id);
+          }
+          // Recompute paid_minor for affected obligations from remaining active links
+          for (const oblId of oblIds) {
+            const rows = tableStore["credit_card_payment_obligations"] ?? [];
+            const obl = rows.find((r) => r.id === oblId);
+            if (!obl) continue;
+            const activePaid = links
+              .filter((l) => l.obligation_id === oblId && l.user_id === args.p_user_id && !l.reversed_at)
+              .reduce((s, l) => s + (l.amount_applied_minor as number), 0);
+            const newRemaining = Math.max(0, (obl.statement_balance_minor as number) - activePaid);
+            obl.paid_minor = activePaid;
+            obl.status = activePaid <= 0 ? "unpaid" : newRemaining <= 0 ? "paid" : "partial";
+          }
+          return Promise.resolve({ data: { outcome: "reversed", total_reversed: totalReversed, obligations_affected: oblIds.size }, error: null });
+        }
+        return Promise.resolve({ data: null, error: null });
+      }),
     } as unknown,
     serviceRoleSupabase: {} as unknown,
   };

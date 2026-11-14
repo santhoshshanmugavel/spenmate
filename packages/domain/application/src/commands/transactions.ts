@@ -15,6 +15,7 @@ import {
   type TransferResult,
 } from "@spencare/domain-infra";
 import { err, ok, type AuthContext, type Command, type Result } from "../types.js";
+import { reversePaymentAllocation } from "../services/creditCardPayment.js";
 
 /**
  * api-architecture.md §9: "packages/domain/application/transactions.ts
@@ -120,6 +121,13 @@ export const updateTransaction: Command<UpdateTransactionCommandInput, Transacti
       });
     }
     try {
+      // Transfers are edited via delete + recreate, not in-place update.
+      // Rejecting here prevents amount/account changes that would leave
+      // payment allocations silently stale.
+      const existing = await getTransactionRow(ctx.supabase, ctx.userId, transactionId);
+      if (existing?.type === "transfer") {
+        return err({ code: "unsupported_operation", message: "Transfers cannot be edited. Delete and recreate instead." });
+      }
       const row = await callUpdateTransaction(ctx.supabase, ctx.userId, transactionId, parsed.data);
       return ok(row);
     } catch (e) {
@@ -154,6 +162,11 @@ export const deleteTransaction: Command<DeleteTransactionInput, void> = {
       return err({ code: "not_found", message: "That transaction no longer exists." });
     }
     try {
+      // Reverse any CC payment allocations before the transaction is soft-deleted.
+      // reversePaymentAllocation is a no-op when the transaction has no links.
+      if (existing.type === "transfer") {
+        await reversePaymentAllocation(ctx, input.transactionId);
+      }
       await callDeleteTransaction(ctx.supabase, ctx.userId, input.transactionId);
       return ok(undefined);
     } catch (e) {
@@ -171,5 +184,6 @@ function mapTransactionError(e: unknown, fallback: string): string {
   if (msg.includes("currency_mismatch")) return "Both accounts must use the same currency.";
   if (msg.includes("transaction_not_found")) return "That transaction no longer exists.";
   if (msg.includes("not_authorized")) return "You don't have permission to do that.";
+  if (msg.includes("reversal_failed")) return "Couldn't undo the payment link. The transaction was not changed.";
   return fallback;
 }

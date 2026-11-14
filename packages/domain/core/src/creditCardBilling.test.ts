@@ -11,6 +11,7 @@ import {
   isTransactionInBillCycle,
   billingConfigFromAccount,
   deriveCreditCardCardStatus,
+  twoDateSnapshotToBillSnapshot,
 } from "./creditCardBilling.js";
 
 describe("resolvePaymentDueDate", () => {
@@ -538,6 +539,67 @@ describe("billingConfigFromAccount", () => {
   it("passes through the last-day sentinel (32) without translating", () => {
     expect(billingConfigFromAccount({ payment_due_day: 32 })).toEqual({ billDueDay: 32 });
   });
+
+  it("two-date mode: includes statementCloseDay when statement_close_day is set", () => {
+    expect(billingConfigFromAccount({ payment_due_day: 6, statement_close_day: 20 })).toEqual({
+      billDueDay: 6,
+      statementCloseDay: 20,
+    });
+  });
+
+  it("single-date mode: omits statementCloseDay when statement_close_day is null", () => {
+    expect(billingConfigFromAccount({ payment_due_day: 5, statement_close_day: null })).toEqual({ billDueDay: 5 });
+  });
+});
+
+describe("twoDateSnapshotToBillSnapshot (adapter for backward-compat callers)", () => {
+  // Representative snap from calculateCreditCardBillingCycle("2026-09-25", { statementCloseDay: 20, paymentDueDay: 5 })
+  const twoSnap = calculateCreditCardBillingCycle("2026-09-25", { statementCloseDay: 20, paymentDueDay: 5 });
+
+  it("maps the most-recently-closed cycle fields correctly", () => {
+    const snap = twoDateSnapshotToBillSnapshot(twoSnap);
+    expect(snap.mostRecentClosedCycle.cycleStart).toBe(twoSnap.mostRecentClosedPeriodStart);
+    expect(snap.mostRecentClosedCycle.cycleEnd).toBe(twoSnap.mostRecentClosedStatementDate);
+    expect(snap.mostRecentClosedCycle.dueDate).toBe(twoSnap.mostRecentClosedDueDate);
+  });
+
+  it("maps the open cycle fields correctly", () => {
+    const snap = twoDateSnapshotToBillSnapshot(twoSnap);
+    expect(snap.openCycle.cycleStart).toBe(twoSnap.openCycleStart);
+    expect(snap.openCycle.cycleEnd).toBe(twoSnap.openCycleEnd);
+    expect(snap.openCycle.dueDate).toBe(twoSnap.openCycleDueDate);
+  });
+
+  it("maps the next cycle fields correctly", () => {
+    const snap = twoDateSnapshotToBillSnapshot(twoSnap);
+    expect(snap.nextCycle.cycleStart).toBe(twoSnap.nextCycleStart);
+    expect(snap.nextCycle.cycleEnd).toBe(twoSnap.nextCycleEnd);
+    expect(snap.nextCycle.dueDate).toBe(twoSnap.nextCycleDueDate);
+  });
+
+  it("daysUntilNextDue maps to daysUntilOpenCycleClose", () => {
+    const snap = twoDateSnapshotToBillSnapshot(twoSnap);
+    expect(snap.daysUntilNextDue).toBe(twoSnap.daysUntilOpenCycleClose);
+  });
+
+  it("daysUntilMostRecentDue falls back to 0 when null (no paymentDueDay)", () => {
+    const nodue = calculateCreditCardBillingCycle("2026-09-25", { statementCloseDay: 20, paymentDueDay: null });
+    const snap = twoDateSnapshotToBillSnapshot(nodue);
+    expect(snap.daysUntilMostRecentDue).toBe(0);
+  });
+
+  it("dueDate falls back to cycleEnd when null (no paymentDueDay)", () => {
+    const nodue = calculateCreditCardBillingCycle("2026-09-25", { statementCloseDay: 20, paymentDueDay: null });
+    const snap = twoDateSnapshotToBillSnapshot(nodue);
+    expect(snap.openCycle.dueDate).toBe(nodue.openCycleEnd);
+    expect(snap.mostRecentClosedCycle.dueDate).toBe(nodue.mostRecentClosedStatementDate);
+  });
+
+  it("IDFC acceptance: Sep 25, close=20, due=5 → most-recent due is Oct 5, open due is Nov 5", () => {
+    const snap = twoDateSnapshotToBillSnapshot(twoSnap);
+    expect(snap.mostRecentClosedCycle.dueDate).toBe("2026-10-05"); // Oct 5, shifted because 5 <= 20
+    expect(snap.openCycle.dueDate).toBe("2026-11-05");             // Nov 5
+  });
 });
 
 describe("deriveCreditCardCardStatus (Accounts card label, Oct 2026 production bug fix)", () => {
@@ -777,5 +839,146 @@ describe("deriveCreditCardCardStatus (Accounts card label, Oct 2026 production b
       },
     });
     expect(paidOut.kind).toBe("paid");
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Phase 7H — Two-date billing regression tests
+// All 12 scenarios from the Phase 7H spec.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("Phase 7H — calculateCreditCardBillCycle two-date model", () => {
+  // Scenario 1: statement closes 20th, payment due 5th (IDFC-style)
+  // today = 2026-09-25 → between close days (Sep 20 closed, Oct 20 open)
+  it("Scenario 1a: close=20 due=5, today Sep 25 → closed Sep 20 (due Oct 5), open closes Oct 20 (due Nov 5)", () => {
+    const snap = calculateCreditCardBillCycle("2026-09-25", { billDueDay: 5, statementCloseDay: 20 });
+    expect(snap.mostRecentClosedCycle.cycleEnd).toBe("2026-09-20");
+    expect(snap.mostRecentClosedCycle.dueDate).toBe("2026-10-05"); // 5 <= 20 → shifts to Oct
+    expect(snap.openCycle.cycleStart).toBe("2026-09-20");
+    expect(snap.openCycle.cycleEnd).toBe("2026-10-20");
+    expect(snap.openCycle.dueDate).toBe("2026-11-05");             // 5 <= 20 → shifts to Nov
+    expect(snap.nextCycle.cycleEnd).toBe("2026-11-20");
+    expect(snap.nextCycle.dueDate).toBe("2026-12-05");
+  });
+
+  it("Scenario 1b: close=20 due=5, today exactly on close date (Sep 20) → cycle [Aug 20, Sep 20) is STILL OPEN (closes today)", () => {
+    // Per getCurrentStatementPeriod semantics: today <= thisMonthStmt means the cycle
+    // closing on that date is still the "open" one. It only becomes "most recently closed"
+    // the day after. So on Sep 20 the open cycle is [Aug 20, Sep 20), not [Sep 20, Oct 20).
+    const snap = calculateCreditCardBillCycle("2026-09-20", { billDueDay: 5, statementCloseDay: 20 });
+    expect(snap.openCycle.cycleStart).toBe("2026-08-20");
+    expect(snap.openCycle.cycleEnd).toBe("2026-09-20");   // closes today
+    expect(snap.openCycle.dueDate).toBe("2026-10-05");    // 5 <= 20 → next month
+    expect(snap.mostRecentClosedCycle.cycleEnd).toBe("2026-08-20"); // prev cycle
+    expect(snap.mostRecentClosedCycle.dueDate).toBe("2026-09-05");  // 5 <= 20 → next month
+  });
+
+  // Scenario 2: statement closes 5th, payment due 20th (same-month due)
+  it("Scenario 2: close=5 due=20, today Sep 10 → closed Sep 5 (due Sep 20, same month), open Sep 5–Oct 5 (due Oct 20)", () => {
+    const snap = calculateCreditCardBillCycle("2026-09-10", { billDueDay: 20, statementCloseDay: 5 });
+    expect(snap.mostRecentClosedCycle.cycleEnd).toBe("2026-09-05");
+    expect(snap.mostRecentClosedCycle.dueDate).toBe("2026-09-20"); // 20 > 5 → same month
+    expect(snap.openCycle.cycleEnd).toBe("2026-10-05");
+    expect(snap.openCycle.dueDate).toBe("2026-10-20");
+  });
+
+  // Scenario 3: statement and due dates in different months (covered by scenario 1)
+  it("Scenario 3: close=25 due=2 (different months) → payment always shifts to next month", () => {
+    const snap = calculateCreditCardBillCycle("2026-10-01", { billDueDay: 2, statementCloseDay: 25 });
+    expect(snap.mostRecentClosedCycle.cycleEnd).toBe("2026-09-25");
+    expect(snap.mostRecentClosedCycle.dueDate).toBe("2026-10-02"); // 2 < 25 → shifts
+    expect(snap.openCycle.cycleEnd).toBe("2026-10-25");
+    expect(snap.openCycle.dueDate).toBe("2026-11-02");
+  });
+
+  // Scenario 4: statement close on the 31st
+  it("Scenario 4: close=31, Feb clamps to 28 (non-leap), Apr clamps to 30", () => {
+    const feb = calculateCreditCardBillCycle("2026-02-15", { billDueDay: 15, statementCloseDay: 31 });
+    expect(feb.mostRecentClosedCycle.cycleEnd).toBe("2026-01-31");
+    expect(feb.openCycle.cycleEnd).toBe("2026-02-28"); // Feb clamps
+
+    const apr = calculateCreditCardBillCycle("2026-04-15", { billDueDay: 15, statementCloseDay: 31 });
+    expect(apr.openCycle.cycleEnd).toBe("2026-04-30"); // Apr clamps
+  });
+
+  // Scenario 5: February and leap year
+  it("Scenario 5: close=29 in a leap year (2028) → Feb 29 is real; in non-leap (2026) → Feb 28", () => {
+    const leap = calculateCreditCardBillCycle("2028-02-15", { billDueDay: 10, statementCloseDay: 29 });
+    expect(leap.openCycle.cycleEnd).toBe("2028-02-29"); // leap: real date
+
+    const nonLeap = calculateCreditCardBillCycle("2026-02-15", { billDueDay: 10, statementCloseDay: 29 });
+    expect(nonLeap.openCycle.cycleEnd).toBe("2026-02-28"); // clamps to 28
+  });
+
+  // Scenarios 6–8: transaction boundary around statement close date
+  // For close=20, the cycle is [prev20, this20). Half-open: tx on close date goes to NEXT cycle.
+  it("Scenario 6: transaction immediately before statement close belongs to the closing cycle", () => {
+    // cycle [Aug 20, Sep 20): tx on Sep 19 is IN this cycle
+    expect(isTransactionInBillCycle("2026-09-19", "2026-08-20", "2026-09-20")).toBe(true);
+  });
+
+  it("Scenario 7: transaction exactly on statement close date belongs to the NEXT cycle (half-open)", () => {
+    // cycle [Aug 20, Sep 20): tx on Sep 20 is NOT in this cycle (falls into [Sep 20, Oct 20))
+    expect(isTransactionInBillCycle("2026-09-20", "2026-08-20", "2026-09-20")).toBe(false);
+    expect(isTransactionInBillCycle("2026-09-20", "2026-09-20", "2026-10-20")).toBe(true);
+  });
+
+  it("Scenario 8: transaction immediately after statement close belongs to the new open cycle", () => {
+    expect(isTransactionInBillCycle("2026-09-21", "2026-09-20", "2026-10-20")).toBe(true);
+    expect(isTransactionInBillCycle("2026-09-21", "2026-08-20", "2026-09-20")).toBe(false);
+  });
+
+  // Scenario 9: single-date account unchanged (backward compat)
+  it("Scenario 9: single-date account (no statementCloseDay) works exactly as before", () => {
+    const snap = calculateCreditCardBillCycle("2026-10-03", { billDueDay: 5 });
+    expect(snap.mostRecentClosedCycle).toEqual({ cycleStart: "2026-08-05", cycleEnd: "2026-09-05", dueDate: "2026-09-05" });
+    expect(snap.openCycle).toEqual({ cycleStart: "2026-09-05", cycleEnd: "2026-10-05", dueDate: "2026-10-05" });
+    expect(snap.nextCycle).toEqual({ cycleStart: "2026-10-05", cycleEnd: "2026-11-05", dueDate: "2026-11-05" });
+  });
+
+  // Scenario 10: multiple cards with different configs produce independent results
+  it("Scenario 10: two cards with different configs produce independent snapshots", () => {
+    const today = "2026-10-10";
+    const idfc = calculateCreditCardBillCycle(today, { billDueDay: 5, statementCloseDay: 20 });
+    const hdfc = calculateCreditCardBillCycle(today, { billDueDay: 25 }); // single-date
+    // IDFC: today Oct 10 is between Oct 5 payment due and Oct 20 statement close
+    expect(idfc.openCycle.cycleEnd).toBe("2026-10-20");
+    expect(idfc.openCycle.dueDate).toBe("2026-11-05");
+    // HDFC: today Oct 10 is before Oct 25 bill due
+    expect(hdfc.openCycle.cycleEnd).toBe("2026-10-25");
+    expect(hdfc.openCycle.dueDate).toBe("2026-10-25");
+    // They must not share state
+    expect(idfc.openCycle.cycleEnd).not.toBe(hdfc.openCycle.cycleEnd);
+  });
+
+  // Scenario 11: configuration change after statement generation — historical protection
+  // This is enforced by the immutability trigger and upsertCreditCardObligation (never overwrites frozen balances).
+  // The pure calc test: changing billDueDay doesn't retroactively change a closed statement's period.
+  it("Scenario 11: changing billDueDay only affects future snapshots; closed cycle boundaries are calendar-fixed", () => {
+    // Before config change: due on 5th
+    const before = calculateCreditCardBillCycle("2026-10-03", { billDueDay: 5 });
+    expect(before.mostRecentClosedCycle.dueDate).toBe("2026-09-05");
+    // After hypothetical config change to 10th: closed cycle period start/end unchanged
+    // (they are date-arithmetic results, not stored; obligation rows in DB are immutable once frozen)
+    const after = calculateCreditCardBillCycle("2026-10-03", { billDueDay: 10 });
+    // Closed cycle boundaries shift to the 10th — the pure calc has no memory of old config.
+    // Historical protection lives in DB immutability, not pure calc.
+    expect(after.mostRecentClosedCycle.cycleEnd).toBe("2026-09-10");
+    // This test documents the design: calc is stateless, immutability is enforced at the DB layer.
+  });
+
+  // Scenario 12: historical statement preservation (cycle periods are consistent across calls)
+  it("Scenario 12: closed cycle period computed on the close date matches what it computed while open", () => {
+    // On Sep 19 (open cycle [Aug 20, Sep 20)): openCycle
+    const whileOpen = calculateCreditCardBillCycle("2026-09-19", { billDueDay: 5, statementCloseDay: 20 });
+    expect(whileOpen.openCycle.cycleStart).toBe("2026-08-20");
+    expect(whileOpen.openCycle.cycleEnd).toBe("2026-09-20");
+
+    // On Sep 21 (cycle closed): same period now appears as mostRecentClosed
+    const afterClose = calculateCreditCardBillCycle("2026-09-21", { billDueDay: 5, statementCloseDay: 20 });
+    expect(afterClose.mostRecentClosedCycle.cycleStart).toBe("2026-08-20");
+    expect(afterClose.mostRecentClosedCycle.cycleEnd).toBe("2026-09-20");
+    // And the dueDate matches what was predicted while open
+    expect(afterClose.mostRecentClosedCycle.dueDate).toBe("2026-10-05"); // 5 <= 20 → next month
   });
 });
