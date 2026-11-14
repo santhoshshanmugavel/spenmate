@@ -499,6 +499,27 @@ this directory to the correct Vercel project without re-running `vercel link`.
 - **Attribution footer:** every Claude-authored commit ends with:
   `Co-Authored-By: Claude Sonnet 4.6 <noreply@anthropic.com>`
 
+### Git identity — MANDATORY
+
+Every commit in this repository must use the following author and committer identity:
+
+- **Name:** `Santhosh`
+- **Email:** `hello@santhoshdesign.com`
+
+This email is verified on the GitHub repository owner's account (`santhoshshanmugavel`) and is
+required for Vercel Hobby plan deployments to be accepted.
+
+The repository-local config enforces this:
+```bash
+git config --local user.name "Santhosh"
+git config --local user.email "hello@santhoshdesign.com"
+```
+
+**Rules:**
+- Never commit as `heymesanthosh-rgb`, `hey.me.santhosh@gmail.com`, or any other identity.
+- Before every commit, verify: `git config --local --get user.name` and `git config --local --get user.email`.
+- Do not amend or rewrite existing commits to change their identity.
+
 ---
 
 ## 21. Migration Rules
