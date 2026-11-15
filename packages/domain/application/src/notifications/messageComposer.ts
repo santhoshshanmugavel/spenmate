@@ -91,6 +91,12 @@ const NEVER_MASKED_EVENTS: ReadonlySet<NotificationEventType> = new Set([
   "GMAIL_CONNECTION_ERROR",
   "MCP_CONNECTED",
   "MCP_REVOKED",
+  // Summaries aggregate data the user has already seen; they must always
+  // include real financial data to be useful. Generic "ready in Spencare"
+  // text is worse than useless when the user has actual transactions.
+  "DAILY_SUMMARY",
+  "WEEKLY_SUMMARY",
+  "MONTHLY_SUMMARY",
 ]);
 
 export function isFinanciallySensitiveEvent(eventType: NotificationEventType): boolean {

@@ -26,7 +26,10 @@ describe("isFinanciallySensitiveEvent", () => {
     expect(isFinanciallySensitiveEvent("GOAL_CONTRIBUTION")).toBe(true);
     expect(isFinanciallySensitiveEvent("COMMITMENT_1_DAY")).toBe(true);
     expect(isFinanciallySensitiveEvent("CC_PAYMENT_OVERDUE")).toBe(true);
-    expect(isFinanciallySensitiveEvent("DAILY_SUMMARY")).toBe(true);
+    // Summaries are NOT masked — they need real data to be useful
+    expect(isFinanciallySensitiveEvent("DAILY_SUMMARY")).toBe(false);
+    expect(isFinanciallySensitiveEvent("WEEKLY_SUMMARY")).toBe(false);
+    expect(isFinanciallySensitiveEvent("MONTHLY_SUMMARY")).toBe(false);
   });
 
   it("exempts security + integration events", () => {
@@ -190,7 +193,7 @@ describe("composeNotificationMessage — privacy ON masking", () => {
     expect(m.body).not.toMatch(/₹|10,000|Diwali|Clothes/);
   });
 
-  it("masks DAILY_SUMMARY: no amounts in telegramBody either", () => {
+  it("DAILY_SUMMARY with privacyMode still shows real amounts (summaries are never masked)", () => {
     const m = composeNotificationMessage(
       "DAILY_SUMMARY",
       {
@@ -205,9 +208,11 @@ describe("composeNotificationMessage — privacy ON masking", () => {
       },
       { privacyMode: true },
     );
-    expect(m.body).not.toMatch(/₹|1,500|5,000|Food/);
+    // Summaries must always include actual data — generic text is useless
+    expect(m.body).toMatch(/₹/);
+    expect(m.body).toContain("1,500");
     const tgText = m.telegramBody ?? m.body;
-    expect(tgText).not.toMatch(/₹|1,500|5,000|Food/);
+    expect(tgText).toContain("Food");
   });
 });
 

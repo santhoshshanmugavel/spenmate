@@ -41,22 +41,50 @@ export async function upsertNotificationPreference(
   client: TypedSupabaseClient,
   input: UpsertPreferenceInput,
 ): Promise<NotificationPreferenceRow> {
-  const { data, error } = await client
+  // The unique index on notification_preferences uses coalesce(event_type, ''),
+  // which is an expression index that PostgREST cannot reference by column name.
+  // Using onConflict: "user_id,channel,event_type" produces error 42P10.
+  // Fix: select first, then update or insert.
+  const eventType = input.eventType ?? null;
+
+  let findQuery = client
     .from("notification_preferences")
-    .upsert(
-      {
-        user_id: input.userId,
-        channel: input.channel,
-        event_type: input.eventType ?? null,
+    .select(COLUMNS)
+    .eq("user_id", input.userId)
+    .eq("channel", input.channel);
+  findQuery = eventType === null
+    ? findQuery.is("event_type", null)
+    : findQuery.eq("event_type", eventType);
+
+  const { data: existing } = await findQuery.maybeSingle();
+
+  if (existing) {
+    const { data, error } = await client
+      .from("notification_preferences")
+      .update({
         enabled: input.enabled,
         quiet_hours_start: input.quietHoursStart ?? null,
         quiet_hours_end: input.quietHoursEnd ?? null,
-      },
-      { onConflict: "user_id,channel,event_type" },
-    )
+      })
+      .eq("id", (existing as NotificationPreferenceRow).id)
+      .select(COLUMNS)
+      .single();
+    if (error) throw error;
+    return data as NotificationPreferenceRow;
+  }
+
+  const { data, error } = await client
+    .from("notification_preferences")
+    .insert({
+      user_id: input.userId,
+      channel: input.channel,
+      event_type: eventType,
+      enabled: input.enabled,
+      quiet_hours_start: input.quietHoursStart ?? null,
+      quiet_hours_end: input.quietHoursEnd ?? null,
+    })
     .select(COLUMNS)
     .single();
-
   if (error) throw error;
   return data as NotificationPreferenceRow;
 }
@@ -68,13 +96,13 @@ export function isChannelEnabled(
   const globalPref = preferences.find(
     (p) => p.channel === channel && p.event_type === null,
   );
-  // Default: all channels enabled except slack (no implementation yet).
-  // Telegram is gated by getChannelConnectionMetadata in the engine -- if no
-  // active connection exists, meta.chat_id is null and nothing is sent anyway.
-  // Defaulting to true means connecting Telegram is sufficient without also
-  // requiring a separate preference row.
+  // Channel defaults when no preference row exists:
+  //   email:    OFF — user must explicitly opt in (privacy / spam prevention)
+  //   slack:    ON  — gated by channel_connection metadata; connecting Slack is sufficient
+  //   telegram: ON  — gated by channel_connection metadata; connecting Telegram is sufficient
+  //   in_app:   ON  — always available
   if (!globalPref) {
-    return channel !== "slack";
+    return channel !== "email";
   }
   return globalPref.enabled;
 }
