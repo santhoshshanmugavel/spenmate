@@ -252,7 +252,7 @@ export function NotificationsManager({
 
   // ── Derived preference lookups ────────────────────────────────────────────
   const emailPref = prefs.find((p) => p.channel === "email" && p.event_type === null);
-  const emailEnabled = emailPref?.enabled ?? true;
+  const emailEnabled = emailPref?.enabled ?? false;
 
   return (
     <div className="space-y-8">

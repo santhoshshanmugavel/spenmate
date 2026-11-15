@@ -47,6 +47,10 @@ export async function sendNotificationEmail(opts: {
 }
 
 export async function sendRawEmail(opts: SendEmailOptions): Promise<EmailDeliveryResult> {
+  if (!opts.to || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(opts.to)) {
+    return { ok: false, error: `Invalid recipient address: ${opts.to ?? "(empty)"}` };
+  }
+
   const fromName = process.env.NOTIFICATION_FROM_NAME ?? "Spencare";
   const fromEmail =
     process.env.NOTIFICATION_FROM_EMAIL ?? "notifications@spencare.santhoshdesign.com";
