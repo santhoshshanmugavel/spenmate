@@ -150,7 +150,7 @@ export async function checkBalanceThreshold(input: BalanceRuleInput, _stats?: No
     severity,
     entityType: "account",
     entityId: accountId,
-    actionUrl: `/accounts/${accountId}`,
+    actionUrl: "/settings/accounts",
     dedupeKey: `balance_${eventType.toLowerCase()}_${accountId}_${Math.floor(balanceMinor / 10000)}`,
   }, _stats);
 }
@@ -435,7 +435,7 @@ export async function checkCreditUtilization(input: CreditRuleInput, _stats?: No
     severity: highestCrossed.severity,
     entityType: "account",
     entityId: accountId,
-    actionUrl: `/accounts/${accountId}`,
+    actionUrl: "/settings/accounts",
     dedupeKey: `credit_${highestCrossed.pct}_${accountId}_${new Date().toISOString().slice(0, 7)}`,
   }, _stats);
 }
@@ -504,7 +504,7 @@ export async function checkCreditCardBillingReminder(input: CreditCardBillingRul
     severity: isOverdue ? "critical" : daysUntilDue === 0 ? "warning" : "info",
     entityType: "account",
     entityId: accountId,
-    actionUrl: `/accounts/${accountId}`,
+    actionUrl: "/settings/accounts",
     dedupeKey,
   }, _stats);
 }

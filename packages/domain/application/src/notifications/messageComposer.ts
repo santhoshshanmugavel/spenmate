@@ -977,7 +977,7 @@ function composeCore(
         title: "New sign-in to Spencare",
         body: `Someone signed in to your account${location ? ` from ${location}` : ""}. If this wasn't you, secure your account now.`,
         emailSubject: "New sign-in to your Spencare account",
-        telegramBody: `🔒 <b>New sign-in to Spencare</b>\n\n${location ? `Location: ${location}\n\n` : ""}If this wasn't you, secure your account now.\n\n<a href="https://spencare.vercel.app/settings/security">Review security settings</a>`,
+        telegramBody: `🔒 <b>New sign-in to Spencare</b>\n\n${location ? `Location: ${escapeHtml(location)}\n\n` : ""}If this wasn't you, secure your account now.\n\n<a href="https://spencare.vercel.app/settings/security">Review security settings</a>`,
       };
     }
     case "SECURITY_2FA_CHANGED": {
@@ -1042,7 +1042,9 @@ function composeCore(
         title: "Your weekly summary",
         body: bodyText,
         emailSubject: "Your week in review",
-        slackBody: `*Spent:* ${fmt(spentMinor, currency)}\n*Received:* ${fmt(incomeMinor, currency)}${typeof netMinor === "number" ? `\n*Net:* ${netMinor >= 0 ? "+" : ""}${fmt(Math.abs(netMinor), currency)}` : ""}${topCategoryName ? `\n*Top category:* ${topCategoryName}` : ""}`,
+        slackBody: spentMinor === 0 && incomeMinor > 0
+          ? `*Received:* ${fmt(incomeMinor, currency)}\n*Expenses:* None recorded${typeof netMinor === "number" ? `\n*Net:* +${fmt(netMinor, currency)}` : ""}${topCategoryName ? `\n*Top category:* ${topCategoryName}` : ""}`
+          : `*Spent:* ${fmt(spentMinor, currency)}\n*Received:* ${fmt(incomeMinor, currency)}${typeof netMinor === "number" ? `\n*Net:* ${netMinor >= 0 ? "+" : ""}${fmt(Math.abs(netMinor), currency)}` : ""}${topCategoryName ? `\n*Top category:* ${topCategoryName}` : ""}`,
         telegramBody: `📈 <b>Your weekly summary</b>\n\n${tgSpentLine}\n• Received: ${fmt(incomeMinor, currency)}${tgNet}${tgCount}${tgTopCat}\n\n<a href="https://spencare.vercel.app">Open Spencare</a>`,
       };
     }
@@ -1064,7 +1066,9 @@ function composeCore(
         title: `${monthName} summary`,
         body: bodyText,
         emailSubject: `${monthName} financial summary`,
-        slackBody: `*Month:* ${monthName}\n*Spent:* ${fmt(spentMinor, currency)}\n*Received:* ${fmt(incomeMinor, currency)}${savingsRatePct !== null ? `\n*Savings rate:* ${savingsRatePct}%` : ""}`,
+        slackBody: spentMinor === 0 && incomeMinor > 0
+          ? `*Month:* ${monthName}\n*Received:* ${fmt(incomeMinor, currency)}\n*Expenses:* None recorded${savingsRatePct !== null ? `\n*Savings rate:* ${savingsRatePct}%` : ""}`
+          : `*Month:* ${monthName}\n*Spent:* ${fmt(spentMinor, currency)}\n*Received:* ${fmt(incomeMinor, currency)}${savingsRatePct !== null ? `\n*Savings rate:* ${savingsRatePct}%` : ""}`,
         telegramBody: `📈 <b>${escapeHtml(monthName)} summary</b>\n\n${tgSpentLine}\n• Received: ${fmt(incomeMinor, currency)}${tgSavings}${tgCount}\n\n<a href="https://spencare.vercel.app">Open Spencare</a>`,
       };
     }
@@ -1122,10 +1126,10 @@ function composeCore(
       ).filter((l): l is string => l !== null);
 
       if (topCategoryName) {
-        lines.push("", "<b>Worth knowing</b>", `• ${topCategoryName} was your largest spending category today.`);
+        lines.push("", "<b>Worth knowing</b>", `• ${escapeHtml(topCategoryName)} was your largest spending category today.`);
       }
       if (insight) {
-        lines.push("", `<i>${insight}</i>`);
+        lines.push("", `<i>${escapeHtml(insight)}</i>`);
       }
       lines.push("", `<a href="https://spencare.vercel.app">Open Spencare</a>`);
 
