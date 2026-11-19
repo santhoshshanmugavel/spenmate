@@ -92,6 +92,22 @@ export interface DailySummaryContext {
   insight: string | null;
   hasActivity: boolean;
   currency: string;
+  // Rich context for email rendering
+  categoryBreakdown: Array<{ name: string; totalMinor: number }>;
+  topExpenses: Array<{ description: string; amountMinor: number; categoryName: string | null }>;
+  topIncomes: Array<{ description: string; amountMinor: number }>;
+  expenseCount: number;
+  incomeCount: number;
+  formattedDate: string;
+}
+
+/** Formats a local date string "YYYY-MM-DD" as e.g. "19 November" using en-IN locale. */
+export function formatLocalDate(localDate: string): string {
+  return new Date(localDate + "T00:00:00Z").toLocaleDateString("en-IN", {
+    day: "numeric",
+    month: "long",
+    timeZone: "UTC",
+  });
 }
 
 /**
@@ -111,10 +127,13 @@ async function buildDailySummaryContext(
   userId: string,
   utcBounds: UtcBounds,
   preferredCurrency: string,
+  localDate: string,
 ): Promise<DailySummaryContext> {
+  const formattedDate = formatLocalDate(localDate);
+
   const { data: txRows } = await supabase
     .from("transactions")
-    .select("amount_minor, currency, category_id, type")
+    .select("amount_minor, currency, category_id, type, description")
     .eq("user_id", userId)
     .in("type", ["expense", "income"])
     .is("deleted_at", null)
@@ -132,6 +151,12 @@ async function buildDailySummaryContext(
       insight: null,
       hasActivity: false,
       currency: preferredCurrency,
+      categoryBreakdown: [],
+      topExpenses: [],
+      topIncomes: [],
+      expenseCount: 0,
+      incomeCount: 0,
+      formattedDate,
     };
   }
 
@@ -140,6 +165,9 @@ async function buildDailySummaryContext(
   const categorySpend: Record<string, number> = {};
   const currency = txRows[0]?.currency ?? preferredCurrency;
 
+  const expenseRows: Array<{ description: string; amountMinor: number; category_id: string | null }> = [];
+  const incomeRows: Array<{ description: string; amountMinor: number }> = [];
+
   for (const tx of txRows) {
     const abs = Math.abs(tx.amount_minor);
     if (tx.type === "expense") {
@@ -147,24 +175,61 @@ async function buildDailySummaryContext(
       if (tx.category_id) {
         categorySpend[tx.category_id] = (categorySpend[tx.category_id] ?? 0) + abs;
       }
+      expenseRows.push({
+        description: (tx as unknown as { description?: string | null }).description ?? "",
+        amountMinor: abs,
+        category_id: tx.category_id ?? null,
+      });
     } else if (tx.type === "income") {
       incomeMinor += abs;
+      incomeRows.push({
+        description: (tx as unknown as { description?: string | null }).description ?? "",
+        amountMinor: abs,
+      });
     }
   }
 
   const netMinor = incomeMinor - spentMinor;
 
-  // Resolve top spending category name (single DB call, only when there is spend)
-  let topCategoryName: string | null = null;
-  const topCategoryId = Object.entries(categorySpend).sort((a, b) => b[1] - a[1])[0]?.[0];
-  if (topCategoryId) {
-    const { data: cat } = await supabase
+  // Resolve all category names in a single DB call
+  const categoryIds = Object.keys(categorySpend);
+  const categoryNameMap: Record<string, string> = {};
+  if (categoryIds.length > 0) {
+    const { data: cats } = await supabase
       .from("categories")
-      .select("name")
-      .eq("id", topCategoryId)
-      .single();
-    topCategoryName = cat?.name ?? null;
+      .select("id, name")
+      .in("id", categoryIds);
+    for (const cat of cats ?? []) {
+      if (cat.id && cat.name) categoryNameMap[cat.id] = cat.name;
+    }
   }
+
+  // Category breakdown sorted by spend descending
+  const categoryBreakdown = Object.entries(categorySpend)
+    .sort((a, b) => b[1] - a[1])
+    .map(([catId, totalMinor]) => ({
+      name: categoryNameMap[catId] ?? "Other",
+      totalMinor,
+    }));
+
+  const topCategoryName = categoryBreakdown[0]?.name ?? null;
+
+  const topExpenses = expenseRows
+    .sort((a, b) => b.amountMinor - a.amountMinor)
+    .slice(0, 5)
+    .map(row => ({
+      description: row.description,
+      amountMinor: row.amountMinor,
+      categoryName: row.category_id ? (categoryNameMap[row.category_id] ?? null) : null,
+    }));
+
+  const topIncomes = incomeRows
+    .sort((a, b) => b.amountMinor - a.amountMinor)
+    .slice(0, 3)
+    .map(row => ({
+      description: row.description,
+      amountMinor: row.amountMinor,
+    }));
 
   return {
     spentMinor,
@@ -175,6 +240,12 @@ async function buildDailySummaryContext(
     insight: null,
     hasActivity: true,
     currency,
+    categoryBreakdown,
+    topExpenses,
+    topIncomes,
+    expenseCount: expenseRows.length,
+    incomeCount: incomeRows.length,
+    formattedDate,
   };
 }
 
@@ -221,7 +292,7 @@ async function runDailySummaryForUser(
 
   try {
     const utcBounds = getLocalDateBoundsUtc(localDate, timezone);
-    const ctx = await buildDailySummaryContext(supabase, user.id, utcBounds, user.preferredCurrency);
+    const ctx = await buildDailySummaryContext(supabase, user.id, utcBounds, user.preferredCurrency, localDate);
 
     const result = await deliverNotification(supabase, {
       userId: user.id,
