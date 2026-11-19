@@ -47,6 +47,8 @@ export interface NotificationMessage {
   telegramBody?: string;
   /** Optional subject override for email channel; falls back to `title` if absent. */
   emailSubject?: string;
+  /** Optional structured mrkdwn body for Slack section text; falls back to `body` if absent. */
+  slackBody?: string;
 }
 
 export interface ComposeOptions {
@@ -76,6 +78,14 @@ function daysLabel(days: number): string {
   if (days === 1) return "tomorrow";
   if (days === 0) return "today";
   return `in ${days} days`;
+}
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }
 
 /**
@@ -377,7 +387,7 @@ function composeCore(
       return {
         title: `${budgetName} budget at halfway`,
         body: `You've used ${fmt(spentMinor, currency)} of your ${fmt(limitMinor, currency)} ${budgetName} budget, with ${daysLeft} day${daysLeft === 1 ? "" : "s"} left this month.`,
-        telegramBody: `💸 <b>${budgetName} budget at halfway</b>\n\nSpent: ${fmt(spentMinor, currency)} of ${fmt(limitMinor, currency)}\nDays left this month: ${daysLeft}\n\n<a href="https://spencare.vercel.app/cash-flow">View budgets</a>`,
+        telegramBody: `💸 <b>${escapeHtml(budgetName)} budget at halfway</b>\n\nSpent: ${fmt(spentMinor, currency)} of ${fmt(limitMinor, currency)}\nDays left this month: ${daysLeft}\n\n<a href="https://spencare.vercel.app/cash-flow">View budgets</a>`,
       };
     }
     case "BUDGET_80": {
@@ -387,7 +397,9 @@ function composeCore(
       return {
         title: `${budgetName} budget getting close`,
         body: `You've used ${fmt(spentMinor, currency)} of your ${fmt(limitMinor, currency)} ${budgetName} budget. ${daysLeft} day${daysLeft === 1 ? "" : "s"} left.`,
-        telegramBody: `💸 <b>${budgetName} budget getting close</b>\n\nSpent: ${fmt(spentMinor, currency)} of ${fmt(limitMinor, currency)}\nDays left: ${daysLeft}\n\n<a href="https://spencare.vercel.app/cash-flow">View budgets</a>`,
+        emailSubject: `${budgetName} budget — ${fmt(spentMinor, currency)} of ${fmt(limitMinor, currency)} used`,
+        slackBody: `*Budget:* ${budgetName}\n*Spent:* ${fmt(spentMinor, currency)} of ${fmt(limitMinor, currency)}\n*Days left:* ${daysLeft}`,
+        telegramBody: `💸 <b>${escapeHtml(budgetName)} budget getting close</b>\n\nSpent: ${fmt(spentMinor, currency)} of ${fmt(limitMinor, currency)}\nDays left: ${daysLeft}\n\n<a href="https://spencare.vercel.app/cash-flow">View budgets</a>`,
       };
     }
     case "BUDGET_90": {
@@ -397,7 +409,8 @@ function composeCore(
       return {
         title: `${budgetName} budget almost gone`,
         body: `Only ${fmt(remainingMinor, currency)} left in your ${budgetName} budget, and you still have ${daysLeft} day${daysLeft === 1 ? "" : "s"} to go.`,
-        telegramBody: `💸 <b>${budgetName} budget almost gone</b>\n\nRemaining: ${fmt(remainingMinor, currency)}\nDays left: ${daysLeft}\n\n<a href="https://spencare.vercel.app/cash-flow">View budgets</a>`,
+        emailSubject: `${budgetName} budget almost gone — ${fmt(remainingMinor, currency)} left`,
+        telegramBody: `💸 <b>${escapeHtml(budgetName)} budget almost gone</b>\n\nRemaining: ${fmt(remainingMinor, currency)}\nDays left: ${daysLeft}\n\n<a href="https://spencare.vercel.app/cash-flow">View budgets</a>`,
       };
     }
     case "BUDGET_100": {
@@ -405,7 +418,8 @@ function composeCore(
       return {
         title: `${budgetName} budget reached`,
         body: `You've hit your ${budgetName} budget limit. ${daysLeft} day${daysLeft === 1 ? "" : "s"} remaining this month.`,
-        telegramBody: `💸 <b>${budgetName} budget reached</b>\n\nYou've hit the limit with ${daysLeft} day${daysLeft === 1 ? "" : "s"} left this month.\n\n<a href="https://spencare.vercel.app/cash-flow">View budgets</a>`,
+        emailSubject: `${budgetName} budget limit reached`,
+        telegramBody: `💸 <b>${escapeHtml(budgetName)} budget reached</b>\n\nYou've hit the limit with ${daysLeft} day${daysLeft === 1 ? "" : "s"} left this month.\n\n<a href="https://spencare.vercel.app/cash-flow">View budgets</a>`,
       };
     }
     case "BUDGET_OVER": {
@@ -414,7 +428,8 @@ function composeCore(
         title: `${budgetName} budget exceeded`,
         body: `Your ${budgetName} spending is ${fmt(overByMinor, currency)} over the limit this month.`,
         emailSubject: `${budgetName} budget exceeded — ${fmt(overByMinor, currency)} over`,
-        telegramBody: `💸 <b>${budgetName} budget exceeded</b>\n\nOver by: ${fmt(overByMinor, currency)}\n\n<a href="https://spencare.vercel.app/cash-flow">View budgets</a>`,
+        slackBody: `*Budget:* ${budgetName}\n*Over by:* ${fmt(overByMinor, currency)}`,
+        telegramBody: `💸 <b>${escapeHtml(budgetName)} budget exceeded</b>\n\nOver by: ${fmt(overByMinor, currency)}\n\n<a href="https://spencare.vercel.app/cash-flow">View budgets</a>`,
       };
     }
 
@@ -424,7 +439,9 @@ function composeCore(
       return {
         title: `${accountName} balance is low`,
         body: `Your ${accountName} balance is down to ${fmt(balanceMinor, currency)}.`,
-        telegramBody: `🏦 <b>${accountName} balance is low</b>\n\nCurrent balance: ${fmt(balanceMinor, currency)}\n\n<a href="https://spencare.vercel.app/home">View account</a>`,
+        emailSubject: `${accountName} balance low — ${fmt(balanceMinor, currency)} remaining`,
+        slackBody: `*Account:* ${accountName}\n*Balance:* ${fmt(balanceMinor, currency)}`,
+        telegramBody: `🏦 <b>${escapeHtml(accountName)} balance is low</b>\n\nCurrent balance: ${fmt(balanceMinor, currency)}\n\n<a href="https://spencare.vercel.app/home">View account</a>`,
       };
     }
     case "BALANCE_ZERO": {
@@ -432,7 +449,8 @@ function composeCore(
       return {
         title: `${accountName} is at zero`,
         body: `Your ${accountName} account has reached zero. Any upcoming transactions may not go through.`,
-        telegramBody: `🏦 <b>${accountName} is at zero</b>\n\nYour account has no funds. Upcoming transactions may not go through.\n\n<a href="https://spencare.vercel.app/home">View account</a>`,
+        emailSubject: `${accountName} balance is zero`,
+        telegramBody: `🏦 <b>${escapeHtml(accountName)} is at zero</b>\n\nYour account has no funds. Upcoming transactions may not go through.\n\n<a href="https://spencare.vercel.app/home">View account</a>`,
       };
     }
     case "BALANCE_NEGATIVE": {
@@ -440,7 +458,9 @@ function composeCore(
       return {
         title: `${accountName} balance is negative`,
         body: `Your ${accountName} account is ${fmt(Math.abs(balanceMinor), currency)} in the negative.`,
-        telegramBody: `🚨 <b>${accountName} balance is negative</b>\n\nBalance: −${fmt(Math.abs(balanceMinor), currency)}\n\n<a href="https://spencare.vercel.app/home">View account</a>`,
+        emailSubject: `${accountName} balance is negative`,
+        slackBody: `*Account:* ${accountName}\n*Balance:* −${fmt(Math.abs(balanceMinor), currency)}`,
+        telegramBody: `🚨 <b>${escapeHtml(accountName)} balance is negative</b>\n\nBalance: −${fmt(Math.abs(balanceMinor), currency)}\n\n<a href="https://spencare.vercel.app/home">View account</a>`,
       };
     }
 
@@ -452,7 +472,7 @@ function composeCore(
       return {
         title: `${accountName} at ${utilizationPct}% utilization`,
         body: `You've used ${fmt(usedMinor, currency)} of your ${fmt(limitMinor, currency)} ${accountName} limit.`,
-        telegramBody: `💳 <b>${accountName} at ${utilizationPct}% utilization</b>\n\nUsed: ${fmt(usedMinor, currency)} of ${fmt(limitMinor, currency)}\n\n<a href="https://spencare.vercel.app/home">View card</a>`,
+        telegramBody: `💳 <b>${escapeHtml(accountName)} at ${utilizationPct}% utilization</b>\n\nUsed: ${fmt(usedMinor, currency)} of ${fmt(limitMinor, currency)}\n\n<a href="https://spencare.vercel.app/home">View card</a>`,
       };
     }
     case "CREDIT_80": {
@@ -462,7 +482,7 @@ function composeCore(
       return {
         title: `${accountName} credit getting tight`,
         body: `${accountName} is at ${utilizationPct}% utilization. ${fmt(remainingMinor, currency)} remaining.`,
-        telegramBody: `💳 <b>${accountName} credit getting tight</b>\n\nUtilization: ${utilizationPct}%\nRemaining: ${fmt(remainingMinor, currency)}\n\n<a href="https://spencare.vercel.app/home">View card</a>`,
+        telegramBody: `💳 <b>${escapeHtml(accountName)} credit getting tight</b>\n\nUtilization: ${utilizationPct}%\nRemaining: ${fmt(remainingMinor, currency)}\n\n<a href="https://spencare.vercel.app/home">View card</a>`,
       };
     }
     case "CREDIT_90": {
@@ -472,7 +492,7 @@ function composeCore(
       return {
         title: `${accountName} almost at limit`,
         body: `${accountName} is ${utilizationPct}% used. Only ${fmt(remainingMinor, currency)} left on the card.`,
-        telegramBody: `💳 <b>${accountName} almost at limit</b>\n\nUtilization: ${utilizationPct}%\nRemaining: ${fmt(remainingMinor, currency)}\n\n<a href="https://spencare.vercel.app/home">View card</a>`,
+        telegramBody: `💳 <b>${escapeHtml(accountName)} almost at limit</b>\n\nUtilization: ${utilizationPct}%\nRemaining: ${fmt(remainingMinor, currency)}\n\n<a href="https://spencare.vercel.app/home">View card</a>`,
       };
     }
     case "CREDIT_100": {
@@ -480,7 +500,7 @@ function composeCore(
       return {
         title: `${accountName} credit limit reached`,
         body: `Your ${accountName} card has hit its credit limit.`,
-        telegramBody: `🚨 <b>${accountName} credit limit reached</b>\n\nYour card is at 100% utilization.\n\n<a href="https://spencare.vercel.app/home">View card</a>`,
+        telegramBody: `🚨 <b>${escapeHtml(accountName)} credit limit reached</b>\n\nYour card is at 100% utilization.\n\n<a href="https://spencare.vercel.app/home">View card</a>`,
       };
     }
 
@@ -492,7 +512,9 @@ function composeCore(
       return {
         title: `${goalName} progress`,
         body: `${fmt(contributionMinor, currency)} added to ${goalName}. You're now ${progressPct}% of the way there.`,
-        telegramBody: `🎯 <b>${goalName} progress</b>\n\nAdded: ${fmt(contributionMinor, currency)}\nProgress: ${progressPct}%\n\n<a href="https://spencare.vercel.app/goals">View goals</a>`,
+        emailSubject: `${goalName} — contribution recorded`,
+        slackBody: `*Goal:* ${goalName}\n*Added:* ${fmt(contributionMinor, currency)}\n*Progress:* ${progressPct}%`,
+        telegramBody: `🎯 <b>${escapeHtml(goalName)} progress</b>\n\nAdded: ${fmt(contributionMinor, currency)}\nProgress: ${progressPct}%\n\n<a href="https://spencare.vercel.app/goals">View goals</a>`,
       };
     }
     case "GOAL_25": {
@@ -502,7 +524,7 @@ function composeCore(
       return {
         title: `${goalName} at 25%`,
         body: `${fmt(savedMinor, currency)} saved toward ${goalName}. ${fmt(targetMinor - savedMinor, currency)} to go.`,
-        telegramBody: `🎯 <b>${goalName} at 25%</b>\n\nSaved: ${fmt(savedMinor, currency)}\nRemaining: ${fmt(targetMinor - savedMinor, currency)}\n\n<a href="https://spencare.vercel.app/goals">View goals</a>`,
+        telegramBody: `🎯 <b>${escapeHtml(goalName)} at 25%</b>\n\nSaved: ${fmt(savedMinor, currency)}\nRemaining: ${fmt(targetMinor - savedMinor, currency)}\n\n<a href="https://spencare.vercel.app/goals">View goals</a>`,
       };
     }
     case "GOAL_50": {
@@ -512,7 +534,7 @@ function composeCore(
       return {
         title: `Halfway to ${goalName}`,
         body: `You're at the halfway point for ${goalName}. ${fmt(targetMinor - savedMinor, currency)} left to reach the target.`,
-        telegramBody: `🎯 <b>Halfway to ${goalName}</b>\n\nSaved: ${fmt(savedMinor, currency)}\nRemaining: ${fmt(targetMinor - savedMinor, currency)}\n\n<a href="https://spencare.vercel.app/goals">View goals</a>`,
+        telegramBody: `🎯 <b>Halfway to ${escapeHtml(goalName)}</b>\n\nSaved: ${fmt(savedMinor, currency)}\nRemaining: ${fmt(targetMinor - savedMinor, currency)}\n\n<a href="https://spencare.vercel.app/goals">View goals</a>`,
       };
     }
     case "GOAL_75": {
@@ -522,7 +544,7 @@ function composeCore(
       return {
         title: `${goalName} at 75%`,
         body: `Three quarters of the way to ${goalName}. ${fmt(targetMinor - savedMinor, currency)} remaining.`,
-        telegramBody: `🎯 <b>${goalName} at 75%</b>\n\nThree quarters of the way there.\nRemaining: ${fmt(targetMinor - savedMinor, currency)}\n\n<a href="https://spencare.vercel.app/goals">View goals</a>`,
+        telegramBody: `🎯 <b>${escapeHtml(goalName)} at 75%</b>\n\nThree quarters of the way there.\nRemaining: ${fmt(targetMinor - savedMinor, currency)}\n\n<a href="https://spencare.vercel.app/goals">View goals</a>`,
       };
     }
     case "GOAL_90": {
@@ -530,7 +552,7 @@ function composeCore(
       return {
         title: `${goalName} is almost there`,
         body: `Only ${fmt(remainingMinor, currency)} more and ${goalName} is complete.`,
-        telegramBody: `🎯 <b>${goalName} is almost there</b>\n\nJust ${fmt(remainingMinor, currency)} to go.\n\n<a href="https://spencare.vercel.app/goals">View goals</a>`,
+        telegramBody: `🎯 <b>${escapeHtml(goalName)} is almost there</b>\n\nJust ${fmt(remainingMinor, currency)} to go.\n\n<a href="https://spencare.vercel.app/goals">View goals</a>`,
       };
     }
     case "GOAL_COMPLETED": {
@@ -539,7 +561,8 @@ function composeCore(
         title: `${goalName} complete`,
         body: `You made it. ${goalName} has reached its ${fmt(targetMinor, currency)} target.`,
         emailSubject: `${goalName} complete — goal reached`,
-        telegramBody: `🎯 <b>${goalName} complete</b>\n\nYou made it. ${fmt(targetMinor, currency)} target reached.\n\n<a href="https://spencare.vercel.app/goals">View goals</a>`,
+        slackBody: `*Goal:* ${goalName}\n*Target:* ${fmt(targetMinor, currency)}\n*Status:* Complete ✓`,
+        telegramBody: `🎯 <b>${escapeHtml(goalName)} complete</b>\n\nYou made it. ${fmt(targetMinor, currency)} target reached.\n\n<a href="https://spencare.vercel.app/goals">View goals</a>`,
       };
     }
 
@@ -551,7 +574,7 @@ function composeCore(
       return {
         title: `${goalName} contribution coming up`,
         body: `Your ${frequencyLabel.toLowerCase()} ${fmt(amountMinor, currency)} contribution for ${goalName} is due in 3 days. Head to Goals to record it.`,
-        telegramBody: `🎯 <b>${goalName} contribution coming up</b>\n\nAmount: ${fmt(amountMinor, currency)} (${frequencyLabel.toLowerCase()})\nDue in 3 days\n\n<a href="https://spencare.vercel.app/goals">Record contribution</a>`,
+        telegramBody: `🎯 <b>${escapeHtml(goalName)} contribution coming up</b>\n\nAmount: ${fmt(amountMinor, currency)} (${frequencyLabel.toLowerCase()})\nDue in 3 days\n\n<a href="https://spencare.vercel.app/goals">Record contribution</a>`,
       };
     }
     case "GOAL_PLAN_DUE": {
@@ -559,7 +582,7 @@ function composeCore(
       return {
         title: `Time to save for ${goalName}`,
         body: `Today's the day for your ${fmt(amountMinor, currency)} contribution to ${goalName}. Record it in Goals when you're ready.`,
-        telegramBody: `🎯 <b>Time to save for ${goalName}</b>\n\nContribution due today: ${fmt(amountMinor, currency)}\n\n<a href="https://spencare.vercel.app/goals">Record contribution</a>`,
+        telegramBody: `🎯 <b>Time to save for ${escapeHtml(goalName)}</b>\n\nContribution due today: ${fmt(amountMinor, currency)}\n\n<a href="https://spencare.vercel.app/goals">Record contribution</a>`,
       };
     }
     case "GOAL_PLAN_MISSED": {
@@ -569,7 +592,7 @@ function composeCore(
       return {
         title: `${goalName} contribution is overdue`,
         body: `Your planned ${fmt(amountMinor, currency)} contribution for ${goalName} is ${daysOverdue} day${daysOverdue === 1 ? "" : "s"} overdue. You can still record it whenever you're ready.`,
-        telegramBody: `🎯 <b>${goalName} contribution is overdue</b>\n\nAmount: ${fmt(amountMinor, currency)}\nOverdue by: ${daysOverdue} day${daysOverdue === 1 ? "" : "s"}\n\n<a href="https://spencare.vercel.app/goals">Record contribution</a>`,
+        telegramBody: `🎯 <b>${escapeHtml(goalName)} contribution is overdue</b>\n\nAmount: ${fmt(amountMinor, currency)}\nOverdue by: ${daysOverdue} day${daysOverdue === 1 ? "" : "s"}\n\n<a href="https://spencare.vercel.app/goals">Record contribution</a>`,
       };
     }
 
@@ -581,7 +604,7 @@ function composeCore(
       return {
         title: `${billName} due in 7 days`,
         body: `Your ${billName} payment${amountPart} is expected next week.`,
-        telegramBody: `📋 <b>${billName} due in 7 days</b>${tgAmount}\n\n<a href="https://spencare.vercel.app/cash-flow">View bills</a>`,
+        telegramBody: `📋 <b>${escapeHtml(billName)} due in 7 days</b>${tgAmount}\n\n<a href="https://spencare.vercel.app/cash-flow">View bills</a>`,
       };
     }
     case "BILL_3_DAYS": {
@@ -591,7 +614,7 @@ function composeCore(
       return {
         title: `${billName} due in 3 days`,
         body: `Your ${billName} payment${amountPart} is expected in 3 days.`,
-        telegramBody: `📋 <b>${billName} due in 3 days</b>${tgAmount}\n\n<a href="https://spencare.vercel.app/cash-flow">View bills</a>`,
+        telegramBody: `📋 <b>${escapeHtml(billName)} due in 3 days</b>${tgAmount}\n\n<a href="https://spencare.vercel.app/cash-flow">View bills</a>`,
       };
     }
     case "BILL_1_DAY": {
@@ -603,7 +626,8 @@ function composeCore(
         title: `${billName} due tomorrow`,
         body: `Your ${billName} payment${amountPart} is expected tomorrow.`,
         emailSubject: `${billName} due tomorrow${emailAmountPart}`,
-        telegramBody: `📋 <b>${billName} due tomorrow</b>${tgAmount}\n\n<a href="https://spencare.vercel.app/cash-flow">View bills</a>`,
+        slackBody: `*Bill:* ${billName}${expectedAmountMinor ? `\n*Amount:* ${fmt(expectedAmountMinor, currency)}` : ""}\n*Due:* Tomorrow`,
+        telegramBody: `📋 <b>${escapeHtml(billName)} due tomorrow</b>${tgAmount}\n\n<a href="https://spencare.vercel.app/cash-flow">View bills</a>`,
       };
     }
     case "BILL_DUE_TODAY": {
@@ -615,7 +639,8 @@ function composeCore(
         title: `${billName} due today`,
         body: `Your ${billName} payment${amountPart} is expected today.`,
         emailSubject: `${billName} due today${emailAmountPart}`,
-        telegramBody: `📋 <b>${billName} due today</b>${tgAmount}\n\n<a href="https://spencare.vercel.app/cash-flow">Record payment</a>`,
+        slackBody: `*Bill:* ${billName}${expectedAmountMinor ? `\n*Amount:* ${fmt(expectedAmountMinor, currency)}` : ""}\n*Due:* Today`,
+        telegramBody: `📋 <b>${escapeHtml(billName)} due today</b>${tgAmount}\n\n<a href="https://spencare.vercel.app/cash-flow">Record payment</a>`,
       };
     }
     case "BILL_OVERDUE": {
