@@ -221,6 +221,33 @@ describe("deliverNotification — idempotency (unchanged behaviour)", () => {
   });
 });
 
+describe("deliverNotification — slackBody usage", () => {
+  it("passes slackBody to buildAlertBlocks when present", async () => {
+    infraMocks.getProfile.mockResolvedValue({ privacy_mode_enabled: false });
+    infraMocks.getChannelConnectionMetadata.mockImplementation(
+      (_client: unknown, _userId: unknown, channel: string) => {
+        if (channel === "slack") return Promise.resolve({ bot_token: "xoxb-t", installer_user_id: "U1", bot_user_id: "U_BOT", team_id: "T1", team_name: "Test" });
+        return Promise.resolve(null);
+      },
+    );
+    providerMocks.sendCustomerSlackDm.mockResolvedValueOnce({ ok: true, messageTs: "1234.0001" });
+
+    await deliverNotification(sb(), {
+      userId: "u1",
+      userEmail: "x@test",
+      eventType: "GOAL_CONTRIBUTION",
+      financialContext: { goalName: "Emergency Fund", contributionMinor: 2000000, progressPct: 42, currency: "INR" },
+      category: "goal",
+      severity: "info",
+    });
+
+    const blocksCall = providerMocks.buildAlertBlocks.mock.calls[0]![0];
+    // slackBody is richer than plain body — it contains mrkdwn bold markers
+    expect(blocksCall.body).toContain("*");
+    expect(blocksCall.body).toContain("Emergency Fund");
+  });
+});
+
 describe("deliverNotification — Slack channel", () => {
   it("delivers via Slack DM using workspace bot token when connected", async () => {
     infraMocks.getProfile.mockResolvedValue({ privacy_mode_enabled: false });

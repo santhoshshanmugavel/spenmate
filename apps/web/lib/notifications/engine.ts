@@ -50,6 +50,10 @@ function getSlackEmoji(eventType: NotificationEventType): string {
   return "🔔";
 }
 
+function escHtml(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
 function toAbsoluteUrl(relativeOrAbsolute: string | undefined): string | undefined {
   if (!relativeOrAbsolute) return relativeOrAbsolute;
   if (relativeOrAbsolute.startsWith("http")) return relativeOrAbsolute;
@@ -204,7 +208,7 @@ export async function deliverNotification(
           status: "pending",
         });
 
-        const telegramText = message.telegramBody ?? `<b>${message.title}</b>\n\n${message.body}`;
+        const telegramText = message.telegramBody ?? `<b>${escHtml(message.title)}</b>\n\n${message.body}`;
         const result = await sendTelegramMessage(meta.chat_id, telegramText);
 
         if (del) {
@@ -250,7 +254,7 @@ export async function deliverNotification(
         const blocks = buildAlertBlocks({
           emoji: getSlackEmoji(input.eventType),
           title: message.title,
-          body: message.body,
+          body: message.slackBody ?? message.body,
           url: toAbsoluteUrl(input.actionUrl),
         });
         const result = await sendCustomerSlackDm(meta.bot_token, meta.installer_user_id, {

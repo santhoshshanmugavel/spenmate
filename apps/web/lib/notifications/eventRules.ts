@@ -504,7 +504,7 @@ export async function checkCreditCardBillingReminder(input: CreditCardBillingRul
     severity: isOverdue ? "critical" : daysUntilDue === 0 ? "warning" : "info",
     entityType: "account",
     entityId: accountId,
-    actionUrl: "/settings/accounts",
+    actionUrl: `/accounts/${accountId}`,
     dedupeKey,
   }, _stats);
 }

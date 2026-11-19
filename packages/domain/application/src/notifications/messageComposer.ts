@@ -648,7 +648,8 @@ function composeCore(
       return {
         title: `${billName} may be overdue`,
         body: `${billName} was expected ${daysPast} day${daysPast === 1 ? "" : "s"} ago and hasn't been recorded yet.`,
-        telegramBody: `📋 <b>${billName} may be overdue</b>\n\nExpected ${daysPast} day${daysPast === 1 ? "" : "s"} ago and not yet recorded.\n\n<a href="https://spencare.vercel.app/cash-flow">View bills</a>`,
+        emailSubject: `${billName} may be overdue`,
+        telegramBody: `📋 <b>${escapeHtml(billName)} may be overdue</b>\n\nExpected ${daysPast} day${daysPast === 1 ? "" : "s"} ago and not yet recorded.\n\n<a href="https://spencare.vercel.app/cash-flow">View bills</a>`,
       };
     }
     case "BILL_AMOUNT_CHANGED": {
@@ -658,7 +659,7 @@ function composeCore(
       return {
         title: `${billName} amount updated`,
         body: `${billName} was updated from ${fmt(oldAmountMinor, currency)} to ${fmt(newAmountMinor, currency)}.`,
-        telegramBody: `📋 <b>${billName} amount updated</b>\n\nWas: ${fmt(oldAmountMinor, currency)}\nNow: ${fmt(newAmountMinor, currency)}\n\n<a href="https://spencare.vercel.app/cash-flow">View bills</a>`,
+        telegramBody: `📋 <b>${escapeHtml(billName)} amount updated</b>\n\nWas: ${fmt(oldAmountMinor, currency)}\nNow: ${fmt(newAmountMinor, currency)}\n\n<a href="https://spencare.vercel.app/cash-flow">View bills</a>`,
       };
     }
 
@@ -673,7 +674,7 @@ function composeCore(
       return {
         title: `${commitmentName} due in 7 days`,
         body: `${fmt(amountMinor, currency)} due next week.${shortfallPart}`,
-        telegramBody: `🔔 <b>${commitmentName} due in 7 days</b>\n\nAmount: ${fmt(amountMinor, currency)}\n${tgStatus}\n\n<a href="https://spencare.vercel.app/cash-flow/upcoming">View commitments</a>`,
+        telegramBody: `🔔 <b>${escapeHtml(commitmentName)} due in 7 days</b>\n\nAmount: ${fmt(amountMinor, currency)}\n${tgStatus}\n\n<a href="https://spencare.vercel.app/cash-flow/upcoming">View commitments</a>`,
       };
     }
     case "COMMITMENT_3_DAYS": {
@@ -686,7 +687,7 @@ function composeCore(
       return {
         title: `${commitmentName} due in 3 days`,
         body: `${fmt(amountMinor, currency)} due in 3 days.${shortfallPart}`,
-        telegramBody: `🔔 <b>${commitmentName} due in 3 days</b>\n\nAmount: ${fmt(amountMinor, currency)}\n${tgStatus}\n\n<a href="https://spencare.vercel.app/cash-flow/upcoming">View commitments</a>`,
+        telegramBody: `🔔 <b>${escapeHtml(commitmentName)} due in 3 days</b>\n\nAmount: ${fmt(amountMinor, currency)}\n${tgStatus}\n\n<a href="https://spencare.vercel.app/cash-flow/upcoming">View commitments</a>`,
       };
     }
     case "COMMITMENT_1_DAY": {
@@ -700,7 +701,8 @@ function composeCore(
         title: `${commitmentName} due tomorrow`,
         body: `${fmt(amountMinor, currency)} due tomorrow.${shortfallPart}`,
         emailSubject: `${commitmentName} due tomorrow — ${fmt(amountMinor, currency)}`,
-        telegramBody: `🔔 <b>${commitmentName} due tomorrow</b>\n\nAmount: ${fmt(amountMinor, currency)}\n${tgStatus}\n\n<a href="https://spencare.vercel.app/cash-flow/upcoming">View commitments</a>`,
+        slackBody: `*Commitment:* ${commitmentName}\n*Amount:* ${fmt(amountMinor, currency)}\n*Due:* Tomorrow`,
+        telegramBody: `🔔 <b>${escapeHtml(commitmentName)} due tomorrow</b>\n\nAmount: ${fmt(amountMinor, currency)}\n${tgStatus}\n\n<a href="https://spencare.vercel.app/cash-flow/upcoming">View commitments</a>`,
       };
     }
     case "COMMITMENT_DUE_TODAY": {
@@ -709,7 +711,8 @@ function composeCore(
         title: `${commitmentName} due today`,
         body: `Your ${commitmentName} payment of ${fmt(amountMinor, currency)} is due today.`,
         emailSubject: `${commitmentName} due today — ${fmt(amountMinor, currency)}`,
-        telegramBody: `🔔 <b>${commitmentName} due today</b>\n\nAmount: ${fmt(amountMinor, currency)}\n\n<a href="https://spencare.vercel.app/cash-flow/upcoming">Record payment</a>`,
+        slackBody: `*Commitment:* ${commitmentName}\n*Amount:* ${fmt(amountMinor, currency)}\n*Due:* Today`,
+        telegramBody: `🔔 <b>${escapeHtml(commitmentName)} due today</b>\n\nAmount: ${fmt(amountMinor, currency)}\n\n<a href="https://spencare.vercel.app/cash-flow/upcoming">Record payment</a>`,
       };
     }
     case "COMMITMENT_OVERDUE": {
@@ -717,7 +720,8 @@ function composeCore(
       return {
         title: `${commitmentName} is overdue`,
         body: `${commitmentName} was due ${daysPast} day${daysPast === 1 ? "" : "s"} ago and hasn't been recorded as paid yet.`,
-        telegramBody: `🔔 <b>${commitmentName} is overdue</b>\n\nDue ${daysPast} day${daysPast === 1 ? "" : "s"} ago and not yet recorded.\n\n<a href="https://spencare.vercel.app/cash-flow/upcoming">View commitments</a>`,
+        emailSubject: `${commitmentName} payment is overdue`,
+        telegramBody: `🔔 <b>${escapeHtml(commitmentName)} is overdue</b>\n\nDue ${daysPast} day${daysPast === 1 ? "" : "s"} ago and not yet recorded.\n\n<a href="https://spencare.vercel.app/cash-flow/upcoming">View commitments</a>`,
       };
     }
     case "COMMITMENT_SHORTFALL": {
@@ -730,7 +734,8 @@ function composeCore(
       return {
         title: `${commitmentName} needs more saved`,
         body: `${fmt(shortfall, currency)} still needed for ${commitmentName}, due in ${daysLeft} day${daysLeft === 1 ? "" : "s"}.`,
-        telegramBody: `🔔 <b>${commitmentName} needs more saved</b>\n\nShortfall: ${fmt(shortfall, currency)}\nDue in: ${daysLeft} day${daysLeft === 1 ? "" : "s"}\n\n<a href="https://spencare.vercel.app/cash-flow/upcoming">View commitments</a>`,
+        emailSubject: `${commitmentName} needs more saved`,
+        telegramBody: `🔔 <b>${escapeHtml(commitmentName)} needs more saved</b>\n\nShortfall: ${fmt(shortfall, currency)}\nDue in: ${daysLeft} day${daysLeft === 1 ? "" : "s"}\n\n<a href="https://spencare.vercel.app/cash-flow/upcoming">View commitments</a>`,
       };
     }
 
@@ -748,7 +753,7 @@ function composeCore(
       return {
         title: `${commitmentName} payment recorded automatically`,
         body: `${fmt(amountMinor, currency)} was recorded via ${accountName}.${nextPart}`,
-        telegramBody: `🔔 <b>${commitmentName} payment recorded</b>\n\nAmount: ${fmt(amountMinor, currency)}\nAccount: ${accountName}${tgNextPart}\n\n<a href="https://spencare.vercel.app/cash-flow/upcoming">View commitments</a>`,
+        telegramBody: `🔔 <b>${escapeHtml(commitmentName)} payment recorded</b>\n\nAmount: ${fmt(amountMinor, currency)}\nAccount: ${escapeHtml(accountName)}${tgNextPart}\n\n<a href="https://spencare.vercel.app/cash-flow/upcoming">View commitments</a>`,
       };
     }
     case "COMMITMENT_AUTO_PAY_FAILED": {
@@ -758,7 +763,7 @@ function composeCore(
       return {
         title: `${commitmentName} auto-record could not complete`,
         body: `The ${fmt(amountMinor, currency)} payment for ${commitmentName} could not be recorded automatically. ${reason}`,
-        telegramBody: `🔔 <b>${commitmentName} auto-record failed</b>\n\nAmount: ${fmt(amountMinor, currency)}\nReason: ${reason}\n\n<a href="https://spencare.vercel.app/cash-flow/upcoming">View commitments</a>`,
+        telegramBody: `🔔 <b>${escapeHtml(commitmentName)} auto-record failed</b>\n\nAmount: ${fmt(amountMinor, currency)}\nReason: ${escapeHtml(reason)}\n\n<a href="https://spencare.vercel.app/cash-flow/upcoming">View commitments</a>`,
       };
     }
     case "COMMITMENT_AUTO_PROTECTED": {
@@ -768,7 +773,7 @@ function composeCore(
       return {
         title: `${fmt(protectedMinor, currency)} protected for ${commitmentName}`,
         body: `Spencare automatically protected ${fmt(protectedMinor, currency)} for ${commitmentName}. Total protected: ${fmt(Math.min(totalMinor, protectedMinor), currency)} of ${fmt(totalMinor, currency)}.`,
-        telegramBody: `🔔 <b>Funds protected for ${commitmentName}</b>\n\nProtected: ${fmt(protectedMinor, currency)}\nTotal: ${fmt(totalMinor, currency)}\n\n<a href="https://spencare.vercel.app/cash-flow/upcoming">View commitments</a>`,
+        telegramBody: `🔔 <b>Funds protected for ${escapeHtml(commitmentName)}</b>\n\nProtected: ${fmt(protectedMinor, currency)}\nTotal: ${fmt(totalMinor, currency)}\n\n<a href="https://spencare.vercel.app/cash-flow/upcoming">View commitments</a>`,
       };
     }
     case "COMMITMENT_PREPARATION": {
@@ -780,7 +785,7 @@ function composeCore(
       return {
         title: `Time to set aside money for ${commitmentName}`,
         body: `${fmt(savingAmountMinor, currency)} is planned for ${commitmentName} today. Payment is due ${payLabel}.`,
-        telegramBody: `🔔 <b>Time to set aside money for ${commitmentName}</b>\n\nSave today: ${fmt(savingAmountMinor, currency)}\nPayment due: ${payLabel}\n\n<a href="https://spencare.vercel.app/cash-flow/upcoming">View commitments</a>`,
+        telegramBody: `🔔 <b>Time to set aside money for ${escapeHtml(commitmentName)}</b>\n\nSave today: ${fmt(savingAmountMinor, currency)}\nPayment due: ${payLabel}\n\n<a href="https://spencare.vercel.app/cash-flow/upcoming">View commitments</a>`,
       };
     }
 
@@ -790,7 +795,7 @@ function composeCore(
       return {
         title: `${accountName} statement in 7 days`,
         body: `Your ${accountName} statement will be generated in 7 days. Make sure your recent spending is accounted for.`,
-        telegramBody: `💳 <b>${accountName} statement in 7 days</b>\n\nMake sure your recent spending is accounted for.\n\n<a href="https://spencare.vercel.app/cash-flow">View transactions</a>`,
+        telegramBody: `💳 <b>${escapeHtml(accountName)} statement in 7 days</b>\n\nMake sure your recent spending is accounted for.\n\n<a href="https://spencare.vercel.app/cash-flow">View transactions</a>`,
       };
     }
     case "CC_STATEMENT_TODAY": {
@@ -798,7 +803,7 @@ function composeCore(
       return {
         title: `${accountName} statement generated today`,
         body: `Your ${accountName} statement is being cut today. Current outstanding: ${fmt(usedMinor, currency)}.`,
-        telegramBody: `💳 <b>${accountName} statement today</b>\n\nOutstanding: ${fmt(usedMinor, currency)}\n\n<a href="https://spencare.vercel.app/cash-flow">View transactions</a>`,
+        telegramBody: `💳 <b>${escapeHtml(accountName)} statement today</b>\n\nOutstanding: ${fmt(usedMinor, currency)}\n\n<a href="https://spencare.vercel.app/cash-flow">View transactions</a>`,
       };
     }
     case "CC_PAYMENT_7_DAYS": {
@@ -806,7 +811,7 @@ function composeCore(
       return {
         title: `${accountName} payment due in 7 days`,
         body: `Your ${accountName} credit card payment of ${fmt(outstandingMinor, currency)} is due next week.`,
-        telegramBody: `💳 <b>${accountName} payment due in 7 days</b>\n\nAmount: ${fmt(outstandingMinor, currency)}\n\n<a href="https://spencare.vercel.app/cash-flow">View card</a>`,
+        telegramBody: `💳 <b>${escapeHtml(accountName)} payment due in 7 days</b>\n\nAmount: ${fmt(outstandingMinor, currency)}\n\n<a href="https://spencare.vercel.app/cash-flow">View card</a>`,
       };
     }
     case "CC_PAYMENT_3_DAYS": {
@@ -814,7 +819,7 @@ function composeCore(
       return {
         title: `${accountName} payment due in 3 days`,
         body: `${fmt(outstandingMinor, currency)} due on ${accountName} in 3 days. Make the payment to avoid interest.`,
-        telegramBody: `💳 <b>${accountName} payment due in 3 days</b>\n\nAmount: ${fmt(outstandingMinor, currency)}\n\n<a href="https://spencare.vercel.app/cash-flow">View card</a>`,
+        telegramBody: `💳 <b>${escapeHtml(accountName)} payment due in 3 days</b>\n\nAmount: ${fmt(outstandingMinor, currency)}\n\n<a href="https://spencare.vercel.app/cash-flow">View card</a>`,
       };
     }
     case "CC_PAYMENT_TODAY": {
@@ -823,7 +828,8 @@ function composeCore(
         title: `${accountName} payment due today`,
         body: `Your ${accountName} credit card payment of ${fmt(outstandingMinor, currency)} is due today.`,
         emailSubject: `${accountName} payment due today — ${fmt(outstandingMinor, currency)}`,
-        telegramBody: `💳 <b>${accountName} payment due today</b>\n\nAmount: ${fmt(outstandingMinor, currency)}\n\n<a href="https://spencare.vercel.app/cash-flow">Make payment</a>`,
+        slackBody: `*Card:* ${accountName}\n*Amount:* ${fmt(outstandingMinor, currency)}\n*Due:* Today`,
+        telegramBody: `💳 <b>${escapeHtml(accountName)} payment due today</b>\n\nAmount: ${fmt(outstandingMinor, currency)}\n\n<a href="https://spencare.vercel.app/cash-flow">Make payment</a>`,
       };
     }
     case "CC_PAYMENT_1_DAY": {
@@ -832,7 +838,7 @@ function composeCore(
         title: `${accountName} payment due tomorrow`,
         body: `Your ${accountName} credit card payment of ${fmt(outstandingMinor, currency)} is due tomorrow.`,
         emailSubject: `${accountName} payment due tomorrow — ${fmt(outstandingMinor, currency)}`,
-        telegramBody: `💳 <b>${accountName} payment due tomorrow</b>\n\nAmount: ${fmt(outstandingMinor, currency)}\n\n<a href="https://spencare.vercel.app/cash-flow">View card</a>`,
+        telegramBody: `💳 <b>${escapeHtml(accountName)} payment due tomorrow</b>\n\nAmount: ${fmt(outstandingMinor, currency)}\n\n<a href="https://spencare.vercel.app/cash-flow">View card</a>`,
       };
     }
     case "CC_PAYMENT_OVERDUE": {
@@ -841,7 +847,8 @@ function composeCore(
         title: `${accountName} payment overdue`,
         body: `Your ${accountName} credit card payment of ${fmt(outstandingMinor, currency)} is ${daysOverdue} day${daysOverdue === 1 ? "" : "s"} overdue.`,
         emailSubject: `${accountName} payment overdue — ${fmt(outstandingMinor, currency)}`,
-        telegramBody: `🚨 <b>${accountName} payment overdue</b>\n\nAmount: ${fmt(outstandingMinor, currency)}\nOverdue by: ${daysOverdue} day${daysOverdue === 1 ? "" : "s"}\n\n<a href="https://spencare.vercel.app/cash-flow">Make payment</a>`,
+        slackBody: `*Card:* ${accountName}\n*Amount:* ${fmt(outstandingMinor, currency)}\n*Overdue by:* ${daysOverdue} day${daysOverdue === 1 ? "" : "s"}`,
+        telegramBody: `🚨 <b>${escapeHtml(accountName)} payment overdue</b>\n\nAmount: ${fmt(outstandingMinor, currency)}\nOverdue by: ${daysOverdue} day${daysOverdue === 1 ? "" : "s"}\n\n<a href="https://spencare.vercel.app/cash-flow">Make payment</a>`,
       };
     }
 
@@ -856,7 +863,7 @@ function composeCore(
       return {
         title: `${itemName} due in 7 days`,
         body: `Your ${statusWord} ${planName} item${amountPart} is expected in 7 days.`,
-        telegramBody: `📊 <b>${itemName} due in 7 days</b>\n\nPlan: ${planName}${tgAmount}\n\n<a href="https://spencare.vercel.app/cash-flow">View plan</a>`,
+        telegramBody: `📊 <b>${escapeHtml(itemName)} due in 7 days</b>\n\nPlan: ${escapeHtml(planName)}${tgAmount}\n\n<a href="https://spencare.vercel.app/cash-flow">View plan</a>`,
       };
     }
     case "PLAN_ITEM_3_DAYS": {
@@ -869,7 +876,7 @@ function composeCore(
       return {
         title: `${itemName} due in 3 days`,
         body: `Your ${statusWord} ${planName} item${amountPart} is expected in 3 days.`,
-        telegramBody: `📊 <b>${itemName} due in 3 days</b>\n\nPlan: ${planName}${tgAmount}\n\n<a href="https://spencare.vercel.app/cash-flow">View plan</a>`,
+        telegramBody: `📊 <b>${escapeHtml(itemName)} due in 3 days</b>\n\nPlan: ${escapeHtml(planName)}${tgAmount}\n\n<a href="https://spencare.vercel.app/cash-flow">View plan</a>`,
       };
     }
     case "PLAN_ITEM_1_DAY": {
@@ -882,7 +889,7 @@ function composeCore(
       return {
         title: `${itemName} due tomorrow`,
         body: `Your ${statusWord} ${planName} item${amountPart} is expected tomorrow.`,
-        telegramBody: `📊 <b>${itemName} due tomorrow</b>\n\nPlan: ${planName}${tgAmount}\n\n<a href="https://spencare.vercel.app/cash-flow">View plan</a>`,
+        telegramBody: `📊 <b>${escapeHtml(itemName)} due tomorrow</b>\n\nPlan: ${escapeHtml(planName)}${tgAmount}\n\n<a href="https://spencare.vercel.app/cash-flow">View plan</a>`,
       };
     }
     case "PLAN_ITEM_DUE_TODAY": {
@@ -895,7 +902,7 @@ function composeCore(
       return {
         title: `${itemName} due today`,
         body: `Your ${statusWord} ${planName} item${amountPart} is expected today.`,
-        telegramBody: `📊 <b>${itemName} due today</b>\n\nPlan: ${planName}${tgAmount}\n\n<a href="https://spencare.vercel.app/cash-flow">View plan</a>`,
+        telegramBody: `📊 <b>${escapeHtml(itemName)} due today</b>\n\nPlan: ${escapeHtml(planName)}${tgAmount}\n\n<a href="https://spencare.vercel.app/cash-flow">View plan</a>`,
       };
     }
     case "PLAN_ITEM_OVERDUE": {
@@ -903,7 +910,7 @@ function composeCore(
       return {
         title: `${itemName} may be overdue`,
         body: `${itemName} in your ${planName} plan was expected ${daysPast} day${daysPast === 1 ? "" : "s"} ago and hasn't been recorded yet.`,
-        telegramBody: `📊 <b>${itemName} may be overdue</b>\n\nPlan: ${planName}\nExpected ${daysPast} day${daysPast === 1 ? "" : "s"} ago\n\n<a href="https://spencare.vercel.app/cash-flow">View plan</a>`,
+        telegramBody: `📊 <b>${escapeHtml(itemName)} may be overdue</b>\n\nPlan: ${escapeHtml(planName)}\nExpected ${daysPast} day${daysPast === 1 ? "" : "s"} ago\n\n<a href="https://spencare.vercel.app/cash-flow">View plan</a>`,
       };
     }
 
@@ -915,7 +922,7 @@ function composeCore(
       return {
         title: `${planName} budget getting close`,
         body: `You've used ${fmt(actualSpendMinor, currency)} of your ${fmt(budgetMinor, currency)} ${planName} budget.`,
-        telegramBody: `📊 <b>${planName} budget getting close</b>\n\nSpent: ${fmt(actualSpendMinor, currency)} of ${fmt(budgetMinor, currency)}\n\n<a href="https://spencare.vercel.app/cash-flow">View plan</a>`,
+        telegramBody: `📊 <b>${escapeHtml(planName)} budget getting close</b>\n\nSpent: ${fmt(actualSpendMinor, currency)} of ${fmt(budgetMinor, currency)}\n\n<a href="https://spencare.vercel.app/cash-flow">View plan</a>`,
       };
     }
     case "PLAN_BUDGET_OVER": {
@@ -923,7 +930,7 @@ function composeCore(
       return {
         title: `${planName} budget exceeded`,
         body: `Your ${planName} spending is ${fmt(overByMinor, currency)} over the plan's budget.`,
-        telegramBody: `📊 <b>${planName} budget exceeded</b>\n\nOver by: ${fmt(overByMinor, currency)}\n\n<a href="https://spencare.vercel.app/cash-flow">View plan</a>`,
+        telegramBody: `📊 <b>${escapeHtml(planName)} budget exceeded</b>\n\nOver by: ${fmt(overByMinor, currency)}\n\n<a href="https://spencare.vercel.app/cash-flow">View plan</a>`,
       };
     }
     case "PLAN_COMPLETED": {
@@ -931,7 +938,7 @@ function composeCore(
       return {
         title: `${planName} complete`,
         body: `You completed your ${planName} plan.`,
-        telegramBody: `📊 <b>${planName} complete</b>\n\nYou completed this plan.\n\n<a href="https://spencare.vercel.app/cash-flow">View plans</a>`,
+        telegramBody: `📊 <b>${escapeHtml(planName)} complete</b>\n\nYou completed this plan.\n\n<a href="https://spencare.vercel.app/cash-flow">View plans</a>`,
       };
     }
 
@@ -941,7 +948,9 @@ function composeCore(
       return {
         title: "Large transaction recorded",
         body: `A ${fmt(amountMinor, currency)} expense${merchant ? ` at ${merchant}` : ""} was added. Check that it looks right.`,
-        telegramBody: `⚡ <b>Large transaction recorded</b>\n\nAmount: ${fmt(amountMinor, currency)}${merchant ? `\nMerchant: ${merchant}` : ""}\n\n<a href="https://spencare.vercel.app/cash-flow">View transactions</a>`,
+        emailSubject: `Large transaction recorded — ${fmt(amountMinor, currency)}`,
+        slackBody: `*Amount:* ${fmt(amountMinor, currency)}${merchant ? `\n*Merchant:* ${merchant}` : ""}`,
+        telegramBody: `⚡ <b>Large transaction recorded</b>\n\nAmount: ${fmt(amountMinor, currency)}${merchant ? `\nMerchant: ${escapeHtml(merchant)}` : ""}\n\n<a href="https://spencare.vercel.app/cash-flow">View transactions</a>`,
       };
     }
     case "TRANSACTION_UNUSUAL": {
@@ -949,7 +958,7 @@ function composeCore(
       return {
         title: "Unusual transaction",
         body: `A ${fmt(amountMinor, currency)} transaction${categoryName ? ` in ${categoryName}` : ""} looks outside your normal patterns.`,
-        telegramBody: `⚡ <b>Unusual transaction</b>\n\nAmount: ${fmt(amountMinor, currency)}${categoryName ? `\nCategory: ${categoryName}` : ""}\n\n<a href="https://spencare.vercel.app/cash-flow">View transactions</a>`,
+        telegramBody: `⚡ <b>Unusual transaction</b>\n\nAmount: ${fmt(amountMinor, currency)}${categoryName ? `\nCategory: ${escapeHtml(categoryName)}` : ""}\n\n<a href="https://spencare.vercel.app/cash-flow">View transactions</a>`,
       };
     }
 
@@ -958,6 +967,7 @@ function composeCore(
       return {
         title: "Password changed",
         body: "Your Spencare password was changed. If this wasn't you, contact support immediately.",
+        emailSubject: "Your Spencare password was changed",
         telegramBody: `🔒 <b>Password changed</b>\n\nYour Spencare password was changed. If this wasn't you, secure your account immediately.\n\n<a href="https://spencare.vercel.app/settings/security">Review security settings</a>`,
       };
     }
@@ -966,6 +976,7 @@ function composeCore(
       return {
         title: "New sign-in to Spencare",
         body: `Someone signed in to your account${location ? ` from ${location}` : ""}. If this wasn't you, secure your account now.`,
+        emailSubject: "New sign-in to your Spencare account",
         telegramBody: `🔒 <b>New sign-in to Spencare</b>\n\n${location ? `Location: ${location}\n\n` : ""}If this wasn't you, secure your account now.\n\n<a href="https://spencare.vercel.app/settings/security">Review security settings</a>`,
       };
     }
@@ -973,6 +984,7 @@ function composeCore(
       return {
         title: "Two-factor authentication changed",
         body: "Your two-factor authentication settings were updated. If this wasn't you, secure your account now.",
+        emailSubject: "Your two-factor authentication was changed",
         telegramBody: `🔒 <b>Two-factor authentication changed</b>\n\nYour 2FA settings were updated. If this wasn't you, secure your account now.\n\n<a href="https://spencare.vercel.app/settings/security">Review security settings</a>`,
       };
     }
@@ -997,7 +1009,7 @@ function composeCore(
       return {
         title: `MCP session connected`,
         body: `${clientName} connected to your Spencare account. Revoke it in Settings if this wasn't you.`,
-        telegramBody: `🔗 <b>MCP session connected</b>\n\n${clientName} connected to your Spencare account. Revoke it in Settings if this wasn't you.\n\n<a href="https://spencare.vercel.app/settings">Review MCP sessions</a>`,
+        telegramBody: `🔗 <b>MCP session connected</b>\n\n${escapeHtml(clientName)} connected to your Spencare account. Revoke it in Settings if this wasn't you.\n\n<a href="https://spencare.vercel.app/settings">Review MCP sessions</a>`,
       };
     }
     case "MCP_REVOKED": {
@@ -1005,35 +1017,55 @@ function composeCore(
       return {
         title: `MCP session revoked`,
         body: `${clientName} has been disconnected from your Spencare account.`,
-        telegramBody: `🔗 <b>MCP session revoked</b>\n\n${clientName} has been disconnected from your Spencare account.\n\n<a href="https://spencare.vercel.app/settings">View MCP settings</a>`,
+        telegramBody: `🔗 <b>MCP session revoked</b>\n\n${escapeHtml(clientName)} has been disconnected from your Spencare account.\n\n<a href="https://spencare.vercel.app/settings">View MCP settings</a>`,
       };
     }
 
     // ---- Summary reports ----
     case "WEEKLY_SUMMARY": {
-      const { spentMinor, incomeMinor, topCategoryName } = c as {
+      const { spentMinor, incomeMinor, topCategoryName, netMinor, transactionCount } = c as {
         spentMinor: number; incomeMinor: number; topCategoryName: string | null;
+        netMinor?: number; transactionCount?: number;
       };
       const topCat = topCategoryName ? ` Most spending went to ${topCategoryName}.` : "";
-      const tgTopCat = topCategoryName ? `\n• Top category: ${topCategoryName}` : "";
+      const tgTopCat = topCategoryName ? `\n• Top category: ${escapeHtml(topCategoryName)}` : "";
+      const netPart = typeof netMinor === "number" ? ` Net: ${netMinor >= 0 ? "+" : ""}${fmt(Math.abs(netMinor), currency)}.` : "";
+      const tgNet = typeof netMinor === "number" ? `\n• Net: ${netMinor >= 0 ? "+" : ""}${fmt(Math.abs(netMinor), currency)}` : "";
+      const tgCount = typeof transactionCount === "number" ? `\n• Transactions: ${transactionCount}` : "";
+      const bodyText = spentMinor === 0 && incomeMinor > 0
+        ? `This week: ${fmt(incomeMinor, currency)} received. No expenses recorded.${netPart}${topCat}`
+        : `This week: ${fmt(spentMinor, currency)} spent, ${fmt(incomeMinor, currency)} received.${netPart}${topCat}`;
+      const tgSpentLine = spentMinor === 0 && incomeMinor > 0
+        ? `• No expenses recorded`
+        : `• Spent: ${fmt(spentMinor, currency)}`;
       return {
         title: "Your weekly summary",
-        body: `This week: ${fmt(spentMinor, currency)} spent, ${fmt(incomeMinor, currency)} received.${topCat}`,
+        body: bodyText,
         emailSubject: "Your week in review",
-        telegramBody: `📈 <b>Your weekly summary</b>\n\n• Spent: ${fmt(spentMinor, currency)}\n• Received: ${fmt(incomeMinor, currency)}${tgTopCat}\n\n<a href="https://spencare.vercel.app">Open Spencare</a>`,
+        slackBody: `*Spent:* ${fmt(spentMinor, currency)}\n*Received:* ${fmt(incomeMinor, currency)}${typeof netMinor === "number" ? `\n*Net:* ${netMinor >= 0 ? "+" : ""}${fmt(Math.abs(netMinor), currency)}` : ""}${topCategoryName ? `\n*Top category:* ${topCategoryName}` : ""}`,
+        telegramBody: `📈 <b>Your weekly summary</b>\n\n${tgSpentLine}\n• Received: ${fmt(incomeMinor, currency)}${tgNet}${tgCount}${tgTopCat}\n\n<a href="https://spencare.vercel.app">Open Spencare</a>`,
       };
     }
     case "MONTHLY_SUMMARY": {
-      const { monthName, spentMinor, incomeMinor, savingsRatePct } = c as {
+      const { monthName, spentMinor, incomeMinor, savingsRatePct, netMinor, transactionCount } = c as {
         monthName: string; spentMinor: number; incomeMinor: number; savingsRatePct: number | null;
+        netMinor?: number; transactionCount?: number;
       };
       const savingsPart = savingsRatePct !== null ? ` Savings rate: ${savingsRatePct}%.` : "";
       const tgSavings = savingsRatePct !== null ? `\n• Savings rate: ${savingsRatePct}%` : "";
+      const tgCount = typeof transactionCount === "number" ? `\n• Transactions: ${transactionCount}` : "";
+      const bodyText = spentMinor === 0 && incomeMinor > 0
+        ? `${monthName}: ${fmt(incomeMinor, currency)} received. No expenses recorded.${savingsPart}`
+        : `${monthName}: ${fmt(spentMinor, currency)} spent, ${fmt(incomeMinor, currency)} received.${savingsPart}`;
+      const tgSpentLine = spentMinor === 0 && incomeMinor > 0
+        ? `• No expenses recorded`
+        : `• Spent: ${fmt(spentMinor, currency)}`;
       return {
         title: `${monthName} summary`,
-        body: `${monthName}: ${fmt(spentMinor, currency)} spent, ${fmt(incomeMinor, currency)} received.${savingsPart}`,
+        body: bodyText,
         emailSubject: `${monthName} financial summary`,
-        telegramBody: `📈 <b>${monthName} summary</b>\n\n• Spent: ${fmt(spentMinor, currency)}\n• Received: ${fmt(incomeMinor, currency)}${tgSavings}\n\n<a href="https://spencare.vercel.app">Open Spencare</a>`,
+        slackBody: `*Month:* ${monthName}\n*Spent:* ${fmt(spentMinor, currency)}\n*Received:* ${fmt(incomeMinor, currency)}${savingsRatePct !== null ? `\n*Savings rate:* ${savingsRatePct}%` : ""}`,
+        telegramBody: `📈 <b>${escapeHtml(monthName)} summary</b>\n\n${tgSpentLine}\n• Received: ${fmt(incomeMinor, currency)}${tgSavings}${tgCount}\n\n<a href="https://spencare.vercel.app">Open Spencare</a>`,
       };
     }
 
@@ -1063,20 +1095,31 @@ function composeCore(
       }
 
       const netSign = netMinor >= 0 ? "+" : "";
-      const inAppBody = [
-        `Spending: ${fmt(spentMinor, currency)}`,
-        incomeMinor > 0 ? `Income: ${fmt(incomeMinor, currency)}` : null,
-        `Net: ${netSign}${fmt(netMinor, currency)}`,
-        transactionCount > 0 ? `${transactionCount} transaction${transactionCount === 1 ? "" : "s"}` : null,
-      ].filter(Boolean).join(" · ");
+      const inAppBody = spentMinor === 0 && incomeMinor > 0
+        ? `${fmt(incomeMinor, currency)} received today. No expenses recorded.`
+        : [
+            spentMinor > 0 ? `Spending: ${fmt(spentMinor, currency)}` : null,
+            incomeMinor > 0 ? `Income: ${fmt(incomeMinor, currency)}` : null,
+            `Net: ${netSign}${fmt(Math.abs(netMinor), currency)}`,
+            transactionCount > 0 ? `${transactionCount} transaction${transactionCount === 1 ? "" : "s"}` : null,
+          ].filter(Boolean).join(" · ");
 
-      const lines: string[] = [
-        "<b>Today</b>",
-        `• Spending: ${fmt(spentMinor, currency)}`,
-        incomeMinor > 0 ? `• Income: ${fmt(incomeMinor, currency)}` : null,
-        `• Net cash flow: ${netSign}${fmt(netMinor, currency)}`,
-        `• Transactions: ${transactionCount}`,
-      ].filter((l): l is string => l !== null);
+      const lines: string[] = (spentMinor === 0 && incomeMinor > 0
+        ? [
+            "<b>Today</b>",
+            `• Income: ${fmt(incomeMinor, currency)}`,
+            `• No expenses recorded`,
+            `• Net cash flow: ${netSign}${fmt(Math.abs(netMinor), currency)}`,
+            transactionCount > 0 ? `• Transactions: ${transactionCount}` : null,
+          ]
+        : [
+            "<b>Today</b>",
+            spentMinor > 0 ? `• Spending: ${fmt(spentMinor, currency)}` : null,
+            incomeMinor > 0 ? `• Income: ${fmt(incomeMinor, currency)}` : null,
+            `• Net cash flow: ${netSign}${fmt(Math.abs(netMinor), currency)}`,
+            `• Transactions: ${transactionCount}`,
+          ]
+      ).filter((l): l is string => l !== null);
 
       if (topCategoryName) {
         lines.push("", "<b>Worth knowing</b>", `• ${topCategoryName} was your largest spending category today.`);
@@ -1104,7 +1147,7 @@ function composeCore(
       return {
         title: `${serviceTitle} due`,
         body: `${serviceTitle} is due${when} for ${vehicleName}.`,
-        telegramBody: `🔧 <b>Maintenance due for ${vehicleName}</b>\n\n${serviceTitle} is scheduled${when}.\n\n<a href="https://spencare.vercel.app/vehicles">Open Spencare</a>`,
+        telegramBody: `🔧 <b>Maintenance due for ${escapeHtml(vehicleName)}</b>\n\n${escapeHtml(serviceTitle)} is scheduled${when}.\n\n<a href="https://spencare.vercel.app/vehicles">Open Spencare</a>`,
       };
     }
     case "VEHICLE_MAINTENANCE_OVERDUE": {
@@ -1112,7 +1155,7 @@ function composeCore(
       return {
         title: `${serviceTitle} overdue`,
         body: `${serviceTitle} is overdue on ${vehicleName}.`,
-        telegramBody: `⚠️ <b>Maintenance overdue for ${vehicleName}</b>\n\n${serviceTitle} is past due.\n\n<a href="https://spencare.vercel.app/vehicles">Open Spencare</a>`,
+        telegramBody: `⚠️ <b>Maintenance overdue for ${escapeHtml(vehicleName)}</b>\n\n${escapeHtml(serviceTitle)} is past due.\n\n<a href="https://spencare.vercel.app/vehicles">Open Spencare</a>`,
       };
     }
     case "VEHICLE_ODOMETER_DUE": {
@@ -1122,7 +1165,7 @@ function composeCore(
       return {
         title: `${serviceTitle} due in ${kmRemaining} km`,
         body: `${serviceTitle} is due in ${kmRemaining} km for ${vehicleName}.`,
-        telegramBody: `🔧 <b>Service due for ${vehicleName}</b>\n\n${serviceTitle} is scheduled in ${kmRemaining} km.\n\n<a href="https://spencare.vercel.app/vehicles">Open Spencare</a>`,
+        telegramBody: `🔧 <b>Service due for ${escapeHtml(vehicleName)}</b>\n\n${escapeHtml(serviceTitle)} is scheduled in ${kmRemaining} km.\n\n<a href="https://spencare.vercel.app/vehicles">Open Spencare</a>`,
       };
     }
     case "VEHICLE_ODOMETER_OVERDUE": {
@@ -1133,7 +1176,7 @@ function composeCore(
       return {
         title: `${serviceTitle} overdue by ${overdue} km`,
         body: `${serviceTitle} on ${vehicleName} is ${overdue} km overdue.`,
-        telegramBody: `⚠️ <b>Service overdue for ${vehicleName}</b>\n\n${serviceTitle} is ${overdue} km past its service interval.\n\n<a href="https://spencare.vercel.app/vehicles">Open Spencare</a>`,
+        telegramBody: `⚠️ <b>Service overdue for ${escapeHtml(vehicleName)}</b>\n\n${escapeHtml(serviceTitle)} is ${overdue} km past its service interval.\n\n<a href="https://spencare.vercel.app/vehicles">Open Spencare</a>`,
       };
     }
     case "VEHICLE_DOCUMENT_EXPIRING_30": {
@@ -1143,7 +1186,7 @@ function composeCore(
       return {
         title: `${documentTitle} expiring in 30 days`,
         body: `${documentTitle} for ${vehicleName} expires on ${expiryDate}.`,
-        telegramBody: `📄 <b>${documentTitle} expiring soon</b>\n\nVehicle: ${vehicleName}\nExpiry: ${expiryDate}\n\n<a href="https://spencare.vercel.app/vehicles">Open Spencare</a>`,
+        telegramBody: `📄 <b>${escapeHtml(documentTitle)} expiring soon</b>\n\nVehicle: ${escapeHtml(vehicleName)}\nExpiry: ${expiryDate}\n\n<a href="https://spencare.vercel.app/vehicles">Open Spencare</a>`,
       };
     }
     case "VEHICLE_DOCUMENT_EXPIRING_7": {
@@ -1153,7 +1196,7 @@ function composeCore(
       return {
         title: `${documentTitle} expiring in 7 days`,
         body: `${documentTitle} for ${vehicleName} expires on ${expiryDate}.`,
-        telegramBody: `📄 <b>${documentTitle} expiring in 7 days</b>\n\nVehicle: ${vehicleName}\nExpiry: ${expiryDate}\n\n<a href="https://spencare.vercel.app/vehicles">Open Spencare</a>`,
+        telegramBody: `📄 <b>${escapeHtml(documentTitle)} expiring in 7 days</b>\n\nVehicle: ${escapeHtml(vehicleName)}\nExpiry: ${expiryDate}\n\n<a href="https://spencare.vercel.app/vehicles">Open Spencare</a>`,
       };
     }
     case "VEHICLE_DOCUMENT_EXPIRING_1": {
@@ -1163,7 +1206,7 @@ function composeCore(
       return {
         title: `${documentTitle} expires tomorrow`,
         body: `${documentTitle} for ${vehicleName} expires tomorrow (${expiryDate}).`,
-        telegramBody: `🚨 <b>${documentTitle} expires tomorrow</b>\n\nVehicle: ${vehicleName}\nExpiry: ${expiryDate}\n\n<a href="https://spencare.vercel.app/vehicles">Open Spencare</a>`,
+        telegramBody: `🚨 <b>${escapeHtml(documentTitle)} expires tomorrow</b>\n\nVehicle: ${escapeHtml(vehicleName)}\nExpiry: ${expiryDate}\n\n<a href="https://spencare.vercel.app/vehicles">Open Spencare</a>`,
       };
     }
     case "VEHICLE_DOCUMENT_EXPIRED": {
@@ -1171,7 +1214,7 @@ function composeCore(
       return {
         title: `${documentTitle} expired`,
         body: `${documentTitle} for ${vehicleName} has expired. Renew it now.`,
-        telegramBody: `🚨 <b>${documentTitle} expired</b>\n\nVehicle: ${vehicleName}\nPlease renew immediately.\n\n<a href="https://spencare.vercel.app/vehicles">Open Spencare</a>`,
+        telegramBody: `🚨 <b>${escapeHtml(documentTitle)} expired</b>\n\nVehicle: ${escapeHtml(vehicleName)}\nPlease renew immediately.\n\n<a href="https://spencare.vercel.app/vehicles">Open Spencare</a>`,
       };
     }
     case "VEHICLE_FUEL_LOGGED": {
@@ -1182,7 +1225,7 @@ function composeCore(
       return {
         title: "Fuel logged",
         body: `${fuelLitres.toFixed(2)} L added to ${vehicleName}${costPart}.`,
-        telegramBody: `⛽ <b>Fuel logged for ${vehicleName}</b>\n\n${fuelLitres.toFixed(2)} L${costPart}\n\n<a href="https://spencare.vercel.app/vehicles">Open Spencare</a>`,
+        telegramBody: `⛽ <b>Fuel logged for ${escapeHtml(vehicleName)}</b>\n\n${fuelLitres.toFixed(2)} L${costPart}\n\n<a href="https://spencare.vercel.app/vehicles">Open Spencare</a>`,
       };
     }
 
