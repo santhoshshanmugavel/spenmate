@@ -2,10 +2,13 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   checkCommitmentReminder,
   checkBillReminder,
+  checkBudgetThreshold,
   checkCreditCardBillingReminder,
   checkPlanItemReminder,
   checkPlanBudgetRisk,
   checkPlanCompletion,
+  checkBalanceThreshold,
+  checkCreditUtilization,
 } from "./eventRules";
 
 // ---- mock engine so tests stay pure (no network / DB) ----
@@ -469,5 +472,138 @@ describe("checkPlanCompletion", () => {
     const calls = vi.mocked(deliverNotification).mock.calls;
     const call = calls.find((c) => c[1].eventType === "PLAN_COMPLETED");
     expect(call?.[1].dedupeKey).toContain("2026-10-01T00:00:00Z");
+  });
+});
+
+// ============================================================
+// Action URL regression — Finding 4
+// Rules for balance, credit utilization, and CC billing must all
+// send "/settings/accounts" (a real route). The nonexistent
+// "/accounts/:id" route that caused 404s on notification click
+// must never appear.
+// ============================================================
+describe("action URL regression — balance, credit, and CC events point to /settings/accounts", () => {
+  it("checkBalanceThreshold sends actionUrl '/settings/accounts' for BALANCE_LOW", async () => {
+    await checkBalanceThreshold({
+      ...makeBase(),
+      accountId: "acct1",
+      accountName: "SBI Savings",
+      balanceMinor: 500000,
+      lowThresholdMinor: 1000000,
+      currency: "INR",
+    });
+    const call = vi.mocked(deliverNotification).mock.calls[0];
+    expect(call?.[1].actionUrl).toBe("/settings/accounts");
+    expect(call?.[1].actionUrl).not.toMatch(/\/accounts\/acct/);
+  });
+
+  it("checkBalanceThreshold sends actionUrl '/settings/accounts' for BALANCE_NEGATIVE", async () => {
+    await checkBalanceThreshold({
+      ...makeBase(),
+      accountId: "acct2",
+      accountName: "Current Account",
+      balanceMinor: -100000,
+      lowThresholdMinor: 1000000,
+      currency: "INR",
+    });
+    const call = vi.mocked(deliverNotification).mock.calls[0];
+    expect(call?.[1].actionUrl).toBe("/settings/accounts");
+  });
+
+  it("checkCreditUtilization sends actionUrl '/settings/accounts' for CREDIT_80", async () => {
+    await checkCreditUtilization({
+      ...makeBase(),
+      accountId: "cc1",
+      accountName: "HDFC Regalia",
+      creditUsedMinor: 8000000,
+      creditLimitMinor: 10000000,
+      currency: "INR",
+    });
+    const call = vi.mocked(deliverNotification).mock.calls[0];
+    expect(call?.[1].actionUrl).toBe("/settings/accounts");
+    expect(call?.[1].actionUrl).not.toMatch(/\/accounts\/cc/);
+  });
+
+  it("checkCreditCardBillingReminder sends actionUrl '/settings/accounts' for CC_PAYMENT_TODAY", async () => {
+    await checkCreditCardBillingReminder({
+      ...makeBase(),
+      accountId: "cc2",
+      accountName: "Axis Magnus",
+      dueDateIso: "2026-09-20",
+      kind: "payment",
+      outstandingMinor: 1500000,
+      currency: "INR",
+      todayIso: "2026-09-20",
+    });
+    const call = vi.mocked(deliverNotification).mock.calls[0];
+    expect(call?.[1].actionUrl).toBe("/settings/accounts");
+    expect(call?.[1].actionUrl).not.toMatch(/\/accounts\/cc/);
+  });
+
+  it("checkCreditCardBillingReminder sends actionUrl '/settings/accounts' for CC_PAYMENT_OVERDUE", async () => {
+    await checkCreditCardBillingReminder({
+      ...makeBase(),
+      accountId: "cc3",
+      accountName: "ICICI Coral",
+      dueDateIso: "2026-09-17",
+      kind: "payment",
+      outstandingMinor: 500000,
+      currency: "INR",
+      todayIso: "2026-09-20",
+    });
+    const call = vi.mocked(deliverNotification).mock.calls[0];
+    expect(call?.[1].actionUrl).toBe("/settings/accounts");
+  });
+});
+
+describe("action URL regression — budget and bill events use correct routes", () => {
+  it("checkBudgetThreshold sends actionUrl '/cash-flow/budgets' for BUDGET_80", async () => {
+    vi.mocked(getNotificationAlertState).mockResolvedValueOnce(null);
+    await checkBudgetThreshold({
+      ...makeBase(),
+      budgetId: "b1",
+      budgetName: "Groceries",
+      spentMinor: 8000000,
+      limitMinor: 10000000,
+      daysLeft: 10,
+      currency: "INR",
+    });
+    const calls = vi.mocked(deliverNotification).mock.calls;
+    const budgetCall = calls.find((c) => String(c[1].actionUrl).includes("budget"));
+    expect(budgetCall?.[1].actionUrl).toBe("/cash-flow/budgets");
+    expect(budgetCall?.[1].actionUrl).not.toBe("/budgets");
+  });
+
+  it("checkBudgetThreshold sends actionUrl '/cash-flow/budgets' for BUDGET_OVER", async () => {
+    vi.mocked(getNotificationAlertState).mockResolvedValueOnce(null);
+    await checkBudgetThreshold({
+      ...makeBase(),
+      budgetId: "b2",
+      budgetName: "Dining",
+      spentMinor: 11000000,
+      limitMinor: 10000000,
+      daysLeft: 5,
+      currency: "INR",
+    });
+    const calls = vi.mocked(deliverNotification).mock.calls;
+    expect(calls.length).toBeGreaterThan(0);
+    for (const c of calls) {
+      expect(c[1].actionUrl).not.toBe("/budgets");
+    }
+  });
+
+  it("checkBillReminder sends actionUrl '/cash-flow/bills' not '/bills'", async () => {
+    await checkBillReminder({
+      ...makeBase(),
+      billId: "bill1",
+      billName: "Electricity",
+      dueDateIso: "2026-09-27",
+      expectedAmountMinor: 500000,
+      currency: "INR",
+      todayIso: "2026-09-20",
+    });
+    const call = vi.mocked(deliverNotification).mock.calls[0];
+    expect(call?.[1].actionUrl).toBe("/cash-flow/bills");
+    expect(call?.[1].actionUrl).not.toBe("/bills");
   });
 });

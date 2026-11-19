@@ -4,6 +4,7 @@ import {
   getLocalHour,
   localDatetimeToUtcMs,
   getLocalDateBoundsUtc,
+  formatLocalDate,
 } from "./dailySummary";
 
 // ─── localDatetimeToUtcMs ─────────────────────────────────────────────────────
@@ -239,18 +240,40 @@ describe("getLocalHour — delivery window (hour 23 = should send)", () => {
     const now = new Date("2026-09-14T00:00:00.000Z");
     expect(getLocalHour("UTC", now)).toBe(0);
   });
+});
 
-  // DST: spring-forward for America/New_York on 2026-03-08 02:00 → 03:00
-  // After spring-forward: 23:00 EDT = 03:00 UTC (UTC-4)
-  it("America/New_York: 03:00 UTC on spring-forward day → hour 23 EDT → should send", () => {
-    const now = new Date("2026-03-09T03:00:00.000Z");
-    expect(getLocalHour("America/New_York", now)).toBe(23);
+// ─── formatLocalDate ──────────────────────────────────────────────────────────
+
+describe("formatLocalDate", () => {
+  it("formats 2026-11-19 as '19 November'", () => {
+    expect(formatLocalDate("2026-11-19")).toBe("19 November");
   });
 
-  // DST: fall-back for America/New_York on 2026-11-01 02:00 → 01:00
-  // After fall-back: 23:00 EST = 04:00 UTC (UTC-5)
-  it("America/New_York: 04:00 UTC on fall-back day → hour 23 EST → should send", () => {
-    const now = new Date("2026-11-02T04:00:00.000Z");
-    expect(getLocalHour("America/New_York", now)).toBe(23);
+  it("formats 2026-01-01 as '1 January'", () => {
+    expect(formatLocalDate("2026-01-01")).toBe("1 January");
   });
+
+  it("formats 2026-03-08 as '8 March'", () => {
+    expect(formatLocalDate("2026-03-08")).toBe("8 March");
+  });
+
+  it("returns a non-empty string for any valid date", () => {
+    const result = formatLocalDate("2026-07-14");
+    expect(result).toBeTruthy();
+    expect(result.length).toBeGreaterThan(0);
+  });
+});
+
+// DST: spring-forward for America/New_York on 2026-03-08 02:00 → 03:00
+// After spring-forward: 23:00 EDT = 03:00 UTC (UTC-4)
+it("America/New_York: 03:00 UTC on spring-forward day → hour 23 EDT → should send", () => {
+  const now = new Date("2026-03-09T03:00:00.000Z");
+  expect(getLocalHour("America/New_York", now)).toBe(23);
+});
+
+// DST: fall-back for America/New_York on 2026-11-01 02:00 → 01:00
+// After fall-back: 23:00 EST = 04:00 UTC (UTC-5)
+it("America/New_York: 04:00 UTC on fall-back day → hour 23 EST → should send", () => {
+  const now = new Date("2026-11-02T04:00:00.000Z");
+  expect(getLocalHour("America/New_York", now)).toBe(23);
 });

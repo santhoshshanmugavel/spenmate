@@ -25,6 +25,7 @@ export interface SendEmailOptions {
   actionLabel?: string;
   replyTo?: string;
   eventType?: string;
+  financialContext?: Record<string, unknown>;
 }
 
 export async function sendNotificationEmail(opts: {
@@ -34,15 +35,18 @@ export async function sendNotificationEmail(opts: {
   actionUrl?: string;
   actionLabel?: string;
   eventType?: string;
+  financialContext?: Record<string, unknown>;
+  emailSubject?: string;
 }): Promise<EmailDeliveryResult> {
   return sendRawEmail({
     to: opts.to,
-    subject: opts.title,
+    subject: opts.emailSubject ?? opts.title,
     title: opts.title,
     body: opts.body,
     actionUrl: opts.actionUrl,
     actionLabel: opts.actionLabel ?? (opts.actionUrl ? "View in Spencare" : undefined),
     eventType: opts.eventType,
+    financialContext: opts.financialContext,
   });
 }
 
@@ -61,18 +65,15 @@ export async function sendRawEmail(opts: SendEmailOptions): Promise<EmailDeliver
 
   try {
     const resend = getResend();
+    const html =
+      opts.eventType === "DAILY_SUMMARY" && opts.financialContext
+        ? buildDailySummaryEmailHtml(opts.title, appUrl, opts.actionUrl, opts.financialContext)
+        : buildEmailHtml(opts.title, opts.body, appUrl, opts.actionUrl, opts.actionLabel, opts.eventType);
     const result = await resend.emails.send({
       from: `${fromName} <${fromEmail}>`,
       to: opts.to,
       subject: opts.subject,
-      html: buildEmailHtml(
-        opts.title,
-        opts.body,
-        appUrl,
-        opts.actionUrl,
-        opts.actionLabel,
-        opts.eventType,
-      ),
+      html,
       text: buildPlainText(opts.title, opts.body, opts.actionUrl),
       ...(opts.replyTo ? { reply_to: opts.replyTo } : {}),
     });
@@ -253,6 +254,210 @@ function buildEmailHtml(
                 <tr><td style="height:32px;"></td></tr>
 
                 <!-- Footer -->
+                <tr>
+                  <td style="background-color:#f9f8ff;border-top:1px solid #ede9fe;border-radius:0 0 12px 12px;padding:18px 32px;" class="footer-pad">
+                    <p style="margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:12px;color:#9ca3af;text-align:center;line-height:1.6;">
+                      You're receiving this because notifications are enabled on your Spencare account.<br>
+                      <a href="${escapeAttr(manageUrl)}" target="_blank" style="color:#7c3aed;text-decoration:none;font-weight:500;">Manage notifications</a>
+                    </p>
+                  </td>
+                </tr>
+
+              </table>
+            </td>
+          </tr>
+
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+}
+
+// ── Daily summary rich email ──────────────────────────────────────────────────
+
+function buildDailySummaryEmailHtml(
+  title: string,
+  appUrl: string,
+  actionUrl: string | undefined,
+  ctx: Record<string, unknown>,
+): string {
+  const logoUrl = `${appUrl}/spencare-logo.svg`;
+  const manageUrl = `${appUrl}/settings/notifications`;
+  const ctaUrl = escapeAttr(actionUrl ?? `${appUrl}/cash-flow`);
+
+  const hasActivity = ctx.hasActivity as boolean | undefined;
+  const currency = (ctx.currency as string | undefined) ?? "INR";
+  const formattedDate = (ctx.formattedDate as string | undefined) ?? "";
+  const spentMinor = (ctx.spentMinor as number | undefined) ?? 0;
+  const incomeMinor = (ctx.incomeMinor as number | undefined) ?? 0;
+  const netMinor = (ctx.netMinor as number | undefined) ?? 0;
+  const categoryBreakdown = (ctx.categoryBreakdown as Array<{ name: string; totalMinor: number }> | undefined) ?? [];
+  const topExpenses = (ctx.topExpenses as Array<{ description: string; amountMinor: number; categoryName: string | null }> | undefined) ?? [];
+  const topIncomes = (ctx.topIncomes as Array<{ description: string; amountMinor: number }> | undefined) ?? [];
+
+  function fmtAmt(minor: number): string {
+    const major = minor / 100;
+    if (currency === "INR") return `₹${major.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
+    return `${major.toLocaleString("en-US", { maximumFractionDigits: 0 })} ${currency}`;
+  }
+
+  const preheader = hasActivity
+    ? `${fmtAmt(spentMinor)} spent${incomeMinor > 0 ? ` · ${fmtAmt(incomeMinor)} received` : ""} · ${formattedDate}`
+    : `No activity recorded · ${formattedDate}`;
+
+  const headline = hasActivity ? "Your day in money" : "No activity today";
+
+  // Build metric cells
+  const metricCells: string[] = [];
+  if (incomeMinor > 0) {
+    metricCells.push(`<td style="text-align:center;padding:14px 12px;border-right:1px solid #ede9fe;">
+      <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:11px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:#9ca3af;margin-bottom:4px;">Income</div>
+      <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:18px;font-weight:700;color:#16a34a;">${escapeHtml(fmtAmt(incomeMinor))}</div>
+    </td>`);
+  }
+  metricCells.push(`<td style="text-align:center;padding:14px 12px;${incomeMinor > 0 || netMinor !== -spentMinor ? "border-right:1px solid #ede9fe;" : ""}">
+    <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:11px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:#9ca3af;margin-bottom:4px;">Spent</div>
+    <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:18px;font-weight:700;color:#dc2626;">${escapeHtml(fmtAmt(spentMinor))}</div>
+  </td>`);
+  const netSign = netMinor >= 0 ? "+" : "";
+  const netColor = netMinor >= 0 ? "#16a34a" : "#dc2626";
+  metricCells.push(`<td style="text-align:center;padding:14px 12px;">
+    <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:11px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:#9ca3af;margin-bottom:4px;">Net</div>
+    <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:18px;font-weight:700;color:${netColor};">${escapeHtml(netSign + fmtAmt(Math.abs(netMinor)))}</div>
+  </td>`);
+
+  const metricsSection = hasActivity ? `
+    <tr>
+      <td style="padding:20px 32px 0 32px;" class="content-pad">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #ede9fe;border-radius:8px;">
+          <tr>${metricCells.join("")}</tr>
+        </table>
+      </td>
+    </tr>` : `
+    <tr>
+      <td style="padding:16px 32px 0 32px;" class="content-pad">
+        <p style="margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:15px;color:#4a4860;line-height:1.65;">No spending or income was recorded for ${escapeHtml(formattedDate)}.</p>
+      </td>
+    </tr>`;
+
+  const categorySection = hasActivity && categoryBreakdown.length > 0 ? `
+    <tr>
+      <td style="padding:24px 32px 0 32px;" class="content-pad">
+        <p style="margin:0 0 10px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:13px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;color:#6b7280;">Where your money went</p>
+        ${categoryBreakdown.map(cat => `
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:6px;">
+          <tr>
+            <td style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:14px;color:#1f2937;">${escapeHtml(cat.name)}</td>
+            <td style="text-align:right;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:14px;font-weight:600;color:#1f2937;">${escapeHtml(fmtAmt(cat.totalMinor))}</td>
+          </tr>
+        </table>`).join("")}
+      </td>
+    </tr>` : "";
+
+  const expensesSection = hasActivity && topExpenses.length > 0 ? `
+    <tr>
+      <td style="padding:20px 32px 0 32px;" class="content-pad">
+        <p style="margin:0 0 10px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:13px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;color:#6b7280;">Today's spending</p>
+        ${topExpenses.map(tx => `
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:6px;">
+          <tr>
+            <td>
+              <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:14px;color:#1f2937;">${escapeHtml(tx.description || "Transaction")}</div>
+              ${tx.categoryName ? `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:11px;color:#9ca3af;">${escapeHtml(tx.categoryName)}</div>` : ""}
+            </td>
+            <td style="text-align:right;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:14px;font-weight:600;color:#dc2626;white-space:nowrap;">${escapeHtml(fmtAmt(tx.amountMinor))}</td>
+          </tr>
+        </table>`).join("")}
+      </td>
+    </tr>` : "";
+
+  const incomesSection = hasActivity && topIncomes.length > 0 ? `
+    <tr>
+      <td style="padding:20px 32px 0 32px;" class="content-pad">
+        <p style="margin:0 0 10px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:13px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;color:#6b7280;">Money received</p>
+        ${topIncomes.map(tx => `
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:6px;">
+          <tr>
+            <td style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:14px;color:#1f2937;">${escapeHtml(tx.description || "Income")}</td>
+            <td style="text-align:right;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:14px;font-weight:600;color:#16a34a;white-space:nowrap;">${escapeHtml(fmtAmt(tx.amountMinor))}</td>
+          </tr>
+        </table>`).join("")}
+      </td>
+    </tr>` : "";
+
+  const ctaLabel = hasActivity ? "Review today's activity" : "Open Spencare";
+  const ctaRow = ctaUrl ? `
+    <tr>
+      <td style="padding:24px 32px 0 32px;" class="content-pad">
+        <!--[if !mso]><!-->
+        <a href="${ctaUrl}" target="_blank" style="display:inline-block;background-color:#7c3aed;color:#ffffff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:14px;font-weight:600;text-decoration:none;padding:12px 24px;border-radius:8px;letter-spacing:0.01em;">${escapeHtml(ctaLabel)}</a>
+        <!--<![endif]-->
+      </td>
+    </tr>` : "";
+
+  return `<!DOCTYPE html>
+<html lang="en" xmlns="http://www.w3.org/1999/xhtml">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="X-UA-Compatible" content="IE=edge">
+  <meta name="x-apple-disable-message-reformatting">
+  <title>${escapeHtml(title)}</title>
+  <style>
+    @media only screen and (max-width:620px) {
+      .email-container { width:100% !important; }
+      .content-pad { padding-left:20px !important; padding-right:20px !important; }
+      .header-pad { padding-left:20px !important; padding-right:20px !important; }
+      .footer-pad { padding-left:20px !important; padding-right:20px !important; }
+    }
+  </style>
+</head>
+<body style="margin:0;padding:0;word-spacing:normal;background-color:#ede9fe;">
+  <div style="display:none;max-height:0;overflow:hidden;mso-hide:all;">${escapeHtml(preheader)}&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;</div>
+
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#ede9fe;">
+    <tr>
+      <td align="center" style="padding:28px 16px;">
+        <table role="presentation" class="email-container" width="600" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;width:100%;">
+
+          <tr>
+            <td style="background-color:#2e1065;border-radius:12px 12px 0 0;padding:22px 32px;" class="header-pad">
+              <img src="${escapeAttr(logoUrl)}" alt="Spencare" height="28" style="display:block;height:28px;border:0;color:#ffffff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:18px;font-weight:700;" />
+            </td>
+          </tr>
+
+          <tr>
+            <td style="background-color:#ffffff;border-radius:0 0 12px 12px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+
+                <tr>
+                  <td style="padding:24px 32px 0 32px;" class="content-pad">
+                    <span style="display:inline-block;background-color:#ede9fe;color:#5b21b6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:11px;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;padding:4px 10px;border-radius:20px;line-height:1.5;">Summary</span>
+                  </td>
+                </tr>
+
+                <tr>
+                  <td style="padding:14px 32px 0 32px;" class="content-pad">
+                    <h1 style="margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:22px;font-weight:700;color:#0f0a1e;line-height:1.3;">${escapeHtml(headline)}</h1>
+                  </td>
+                </tr>
+
+                ${formattedDate ? `<tr>
+                  <td style="padding:4px 32px 0 32px;" class="content-pad">
+                    <p style="margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:13px;color:#9ca3af;">${escapeHtml(formattedDate)}</p>
+                  </td>
+                </tr>` : ""}
+
+                ${metricsSection}
+                ${categorySection}
+                ${expensesSection}
+                ${incomesSection}
+                ${ctaRow}
+
+                <tr><td style="height:32px;"></td></tr>
+
                 <tr>
                   <td style="background-color:#f9f8ff;border-top:1px solid #ede9fe;border-radius:0 0 12px 12px;padding:18px 32px;" class="footer-pad">
                     <p style="margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:12px;color:#9ca3af;text-align:center;line-height:1.6;">

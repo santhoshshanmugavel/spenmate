@@ -108,11 +108,13 @@ describe("deliverNotification — privacy mode", () => {
     });
 
     const notifCall = infraMocks.createNotification.mock.calls[0]![1];
-    expect(notifCall.title).toBe("Goal contribution recorded");
-    expect(notifCall.body).not.toMatch(/₹|20,000|Emergency Fund/);
+    // Entity name is shown in privacy mode; only amounts are hidden
+    expect(notifCall.title).toBe("Emergency Fund contribution recorded");
+    expect(notifCall.body).not.toMatch(/₹|20,000/);
+    expect(notifCall.body).toContain("Emergency Fund");
 
     const tgText = providerMocks.sendTelegramMessage.mock.calls[0]![1];
-    expect(tgText).not.toMatch(/₹|20,000|Emergency Fund/);
+    expect(tgText).not.toMatch(/₹|20,000/);
   });
 
   it("defaults to PRIVACY ON when profile read fails (safer than leaking)", async () => {
@@ -133,7 +135,9 @@ describe("deliverNotification — privacy mode", () => {
     });
 
     const notifCall = infraMocks.createNotification.mock.calls[0]![1];
-    expect(notifCall.body).not.toMatch(/₹|649|Netflix/);
+    // Entity name is shown even when privacy is ON; only amounts are hidden
+    expect(notifCall.body).not.toMatch(/₹|649/);
+    expect(notifCall.body).toContain("Netflix");
   });
 
   it("keeps SECURITY events detailed regardless of privacy mode", async () => {
@@ -214,6 +218,33 @@ describe("deliverNotification — idempotency (unchanged behaviour)", () => {
     expect(result.channels).toEqual([]);
     expect(infraMocks.createNotificationDelivery).not.toHaveBeenCalled();
     expect(providerMocks.sendTelegramMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe("deliverNotification — slackBody usage", () => {
+  it("passes slackBody to buildAlertBlocks when present", async () => {
+    infraMocks.getProfile.mockResolvedValue({ privacy_mode_enabled: false });
+    infraMocks.getChannelConnectionMetadata.mockImplementation(
+      (_client: unknown, _userId: unknown, channel: string) => {
+        if (channel === "slack") return Promise.resolve({ bot_token: "xoxb-t", installer_user_id: "U1", bot_user_id: "U_BOT", team_id: "T1", team_name: "Test" });
+        return Promise.resolve(null);
+      },
+    );
+    providerMocks.sendCustomerSlackDm.mockResolvedValueOnce({ ok: true, messageTs: "1234.0001" });
+
+    await deliverNotification(sb(), {
+      userId: "u1",
+      userEmail: "x@test",
+      eventType: "GOAL_CONTRIBUTION",
+      financialContext: { goalName: "Emergency Fund", contributionMinor: 2000000, progressPct: 42, currency: "INR" },
+      category: "goal",
+      severity: "info",
+    });
+
+    const blocksCall = providerMocks.buildAlertBlocks.mock.calls[0]![0];
+    // slackBody is richer than plain body — it contains mrkdwn bold markers
+    expect(blocksCall.body).toContain("*");
+    expect(blocksCall.body).toContain("Emergency Fund");
   });
 });
 
