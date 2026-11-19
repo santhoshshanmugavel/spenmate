@@ -32,6 +32,31 @@ function getEncryptionKey(): string {
   return key;
 }
 
+function getSlackEmoji(eventType: NotificationEventType): string {
+  if (eventType.startsWith("BUDGET_")) return "💸";
+  if (eventType.startsWith("BALANCE_")) return "🏦";
+  if (eventType.startsWith("CREDIT_")) return "💳";
+  if (eventType.startsWith("GOAL_")) return "🎯";
+  if (eventType.startsWith("BILL_")) return "📋";
+  if (eventType.startsWith("COMMITMENT_")) return "🔔";
+  if (eventType.startsWith("CC_")) return "💳";
+  if (eventType.startsWith("PLAN_")) return "📊";
+  if (eventType.startsWith("TRANSACTION_")) return "⚡";
+  if (eventType.startsWith("SECURITY_")) return "🔒";
+  if (eventType.startsWith("GMAIL_")) return "📧";
+  if (eventType.startsWith("MCP_")) return "🔗";
+  if (eventType.endsWith("_SUMMARY")) return "📈";
+  if (eventType.startsWith("VEHICLE_")) return "🚗";
+  return "🔔";
+}
+
+function toAbsoluteUrl(relativeOrAbsolute: string | undefined): string | undefined {
+  if (!relativeOrAbsolute) return relativeOrAbsolute;
+  if (relativeOrAbsolute.startsWith("http")) return relativeOrAbsolute;
+  const base = (process.env.NEXT_PUBLIC_APP_URL ?? "https://spencare.vercel.app").replace(/\/$/, "");
+  return `${base}${relativeOrAbsolute}`;
+}
+
 export interface NotificationRunStats {
   eventsDetected: number;
   notificationsCreated: number;
@@ -223,10 +248,10 @@ export async function deliverNotification(
         });
 
         const blocks = buildAlertBlocks({
-          emoji: "🔔",
+          emoji: getSlackEmoji(input.eventType),
           title: message.title,
           body: message.body,
-          url: input.actionUrl,
+          url: toAbsoluteUrl(input.actionUrl),
         });
         const result = await sendCustomerSlackDm(meta.bot_token, meta.installer_user_id, {
           text: `${message.title}: ${message.body}`,

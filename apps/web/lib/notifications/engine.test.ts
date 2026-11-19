@@ -108,11 +108,13 @@ describe("deliverNotification — privacy mode", () => {
     });
 
     const notifCall = infraMocks.createNotification.mock.calls[0]![1];
-    expect(notifCall.title).toBe("Goal contribution recorded");
-    expect(notifCall.body).not.toMatch(/₹|20,000|Emergency Fund/);
+    // Entity name is shown in privacy mode; only amounts are hidden
+    expect(notifCall.title).toBe("Emergency Fund contribution recorded");
+    expect(notifCall.body).not.toMatch(/₹|20,000/);
+    expect(notifCall.body).toContain("Emergency Fund");
 
     const tgText = providerMocks.sendTelegramMessage.mock.calls[0]![1];
-    expect(tgText).not.toMatch(/₹|20,000|Emergency Fund/);
+    expect(tgText).not.toMatch(/₹|20,000/);
   });
 
   it("defaults to PRIVACY ON when profile read fails (safer than leaking)", async () => {
@@ -133,7 +135,9 @@ describe("deliverNotification — privacy mode", () => {
     });
 
     const notifCall = infraMocks.createNotification.mock.calls[0]![1];
-    expect(notifCall.body).not.toMatch(/₹|649|Netflix/);
+    // Entity name is shown even when privacy is ON; only amounts are hidden
+    expect(notifCall.body).not.toMatch(/₹|649/);
+    expect(notifCall.body).toContain("Netflix");
   });
 
   it("keeps SECURITY events detailed regardless of privacy mode", async () => {
