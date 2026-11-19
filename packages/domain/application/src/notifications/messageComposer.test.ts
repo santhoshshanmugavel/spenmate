@@ -107,7 +107,7 @@ describe("composeNotificationMessage — privacy OFF regression", () => {
 });
 
 describe("composeNotificationMessage — privacy ON masking", () => {
-  it("masks GOAL_CONTRIBUTION: no amount, no goal name", () => {
+  it("masks GOAL_CONTRIBUTION: amount hidden, goal name shown", () => {
     const m = composeNotificationMessage(
       "GOAL_CONTRIBUTION",
       {
@@ -118,8 +118,9 @@ describe("composeNotificationMessage — privacy ON masking", () => {
       },
       { privacyMode: true },
     );
-    expect(m.title).toBe("Goal contribution recorded");
-    expect(m.body).not.toMatch(/₹|20,000|Emergency Fund/);
+    expect(m.title).toBe("Emergency Fund contribution recorded");
+    expect(m.body).not.toMatch(/₹|20,000/);
+    expect(m.body).toContain("Emergency Fund");
   });
 
   it("masks BUDGET_80: no amount, no budget name", () => {
@@ -137,7 +138,7 @@ describe("composeNotificationMessage — privacy ON masking", () => {
     expect(m.body).not.toMatch(/₹|8,000|Food/);
   });
 
-  it("masks COMMITMENT_1_DAY: no amount, no commitment name", () => {
+  it("masks COMMITMENT_1_DAY: amount hidden, commitment name shown", () => {
     const m = composeNotificationMessage(
       "COMMITMENT_1_DAY",
       {
@@ -148,7 +149,24 @@ describe("composeNotificationMessage — privacy ON masking", () => {
       },
       { privacyMode: true },
     );
-    expect(m.body).not.toMatch(/₹|649|Netflix/);
+    expect(m.body).not.toMatch(/₹|649/);
+    expect(m.body).toContain("Netflix");
+  });
+
+  it("masks COMMITMENT_SHORTFALL: amount hidden, commitment name shown", () => {
+    const m = composeNotificationMessage(
+      "COMMITMENT_SHORTFALL",
+      {
+        commitmentName: "Netflix",
+        amountMinor: 64900,
+        reservedMinor: 0,
+        dueDateIso: "2026-12-01",
+        currency: "INR",
+      },
+      { privacyMode: true },
+    );
+    expect(m.body).not.toMatch(/₹|649/);
+    expect(m.body).toContain("Netflix");
   });
 
   it("masks CC_PAYMENT_OVERDUE: no amount, no account name", () => {
@@ -248,6 +266,49 @@ describe("composeNotificationMessage — privacy ON does NOT mask security/integ
       { privacyMode: true },
     );
     expect(m.body).toContain("Claude");
+  });
+});
+
+describe("composeNotificationMessage — DAILY_SUMMARY emailSubject", () => {
+  it("produces date-specific emailSubject when formattedDate provided", () => {
+    const m = composeNotificationMessage("DAILY_SUMMARY", {
+      spentMinor: 150000,
+      incomeMinor: 0,
+      netMinor: -150000,
+      transactionCount: 2,
+      topCategoryName: null,
+      insight: null,
+      hasActivity: true,
+      currency: "INR",
+      formattedDate: "19 November",
+      categoryBreakdown: [],
+      topExpenses: [],
+      topIncomes: [],
+      expenseCount: 2,
+      incomeCount: 0,
+    });
+    expect(m.emailSubject).toBe("Your money update — 19 November");
+  });
+
+  it("falls back to 'Your daily summary' when formattedDate absent", () => {
+    const m = composeNotificationMessage("DAILY_SUMMARY", {
+      spentMinor: 150000, incomeMinor: 0, netMinor: -150000,
+      transactionCount: 1, topCategoryName: null, insight: null,
+      hasActivity: true, currency: "INR",
+    });
+    expect(m.emailSubject).toBe("Your daily summary");
+  });
+
+  it("no-activity state produces 'No activity today' emailSubject with date", () => {
+    const m = composeNotificationMessage("DAILY_SUMMARY", {
+      spentMinor: 0, incomeMinor: 0, netMinor: 0,
+      transactionCount: 0, topCategoryName: null, insight: null,
+      hasActivity: false, currency: "INR",
+      formattedDate: "19 November",
+      categoryBreakdown: [], topExpenses: [], topIncomes: [],
+      expenseCount: 0, incomeCount: 0,
+    });
+    expect(m.emailSubject).toBe("No activity today — 19 November");
   });
 });
 

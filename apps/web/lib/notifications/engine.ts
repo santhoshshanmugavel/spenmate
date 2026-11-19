@@ -142,6 +142,8 @@ export async function deliverNotification(
       body: message.body,
       actionUrl: input.actionUrl,
       eventType: input.eventType,
+      financialContext: input.financialContext,
+      emailSubject: message.emailSubject,
     });
 
     if (del) {

@@ -45,6 +45,8 @@ export interface NotificationMessage {
   body: string;
   /** Optional richer body used only for Telegram; falls back to `body` if absent. */
   telegramBody?: string;
+  /** Optional subject override for email channel; falls back to `title` if absent. */
+  emailSubject?: string;
 }
 
 export interface ComposeOptions {
@@ -130,7 +132,7 @@ export function composeNotificationMessage(
   // same stripped payload reaches in-app + Telegram, and templates below
   // never need to remember to check privacyMode themselves.
   if (options?.privacyMode && isFinanciallySensitiveEvent(eventType)) {
-    return composePrivateMessage(eventType);
+    return composePrivateMessage(eventType, context);
   }
 
   const message = composeCore(eventType, context);
@@ -159,7 +161,7 @@ export function composeNotificationMessage(
  * `telegramBody` is intentionally identical to `body` here -- there is
  * nothing extra to say in Telegram when the point is to say less.
  */
-function composePrivateMessage(eventType: NotificationEventType): NotificationMessage {
+function composePrivateMessage(eventType: NotificationEventType, context: Record<string, unknown> = {}): NotificationMessage {
   switch (eventType) {
     // ---- Budget ----
     case "BUDGET_50":
@@ -182,51 +184,111 @@ function composePrivateMessage(eventType: NotificationEventType): NotificationMe
     case "CREDIT_100":
       return { title: "Credit utilization alert", body: "A credit card is approaching its limit." };
 
-    // ---- Goal ----
-    case "GOAL_CONTRIBUTION":
-      return { title: "Goal contribution recorded", body: "A contribution was added to a goal." };
+    // ---- Goal ---- (entity name shown in privacy mode; amounts hidden)
+    case "GOAL_CONTRIBUTION": {
+      const gName = context.goalName as string | undefined;
+      return gName
+        ? { title: `${gName} contribution recorded`, body: `A contribution was added to ${gName}.` }
+        : { title: "Goal contribution recorded", body: "A contribution was added to a goal." };
+    }
     case "GOAL_25":
     case "GOAL_50":
     case "GOAL_75":
-    case "GOAL_90":
-      return { title: "Goal progress", body: "One of your goals made progress." };
-    case "GOAL_COMPLETED":
-      return { title: "Goal complete", body: "One of your goals reached its target." };
+    case "GOAL_90": {
+      const gName = context.goalName as string | undefined;
+      return gName
+        ? { title: `${gName} progress`, body: `${gName} made progress. Open Spencare to see how far you've come.` }
+        : { title: "Goal progress", body: "One of your goals made progress." };
+    }
+    case "GOAL_COMPLETED": {
+      const gName = context.goalName as string | undefined;
+      return gName
+        ? { title: `${gName} complete`, body: `You reached your target for ${gName}.` }
+        : { title: "Goal complete", body: "One of your goals reached its target." };
+    }
     case "GOAL_PLAN_UPCOMING":
-    case "GOAL_PLAN_DUE":
-      return { title: "Goal contribution reminder", body: "A planned goal contribution is coming up." };
-    case "GOAL_PLAN_MISSED":
-      return { title: "Goal contribution overdue", body: "A planned goal contribution is overdue." };
+    case "GOAL_PLAN_DUE": {
+      const gName = context.goalName as string | undefined;
+      return gName
+        ? { title: `${gName} contribution coming up`, body: `A planned contribution to ${gName} is due.` }
+        : { title: "Goal contribution reminder", body: "A planned goal contribution is coming up." };
+    }
+    case "GOAL_PLAN_MISSED": {
+      const gName = context.goalName as string | undefined;
+      return gName
+        ? { title: `${gName} contribution overdue`, body: `A planned contribution to ${gName} is overdue.` }
+        : { title: "Goal contribution overdue", body: "A planned goal contribution is overdue." };
+    }
 
-    // ---- Bills ----
+    // ---- Bills ---- (entity name shown in privacy mode; amounts hidden)
     case "BILL_7_DAYS":
     case "BILL_3_DAYS":
     case "BILL_1_DAY":
-    case "BILL_DUE_TODAY":
-      return { title: "Bill reminder", body: "An upcoming bill is on the way." };
-    case "BILL_OVERDUE":
-      return { title: "Bill may be overdue", body: "A bill was expected and hasn't been recorded." };
-    case "BILL_AMOUNT_CHANGED":
-      return { title: "Bill updated", body: "The expected amount on a bill changed." };
+    case "BILL_DUE_TODAY": {
+      const bName = context.billName as string | undefined;
+      return bName
+        ? { title: `${bName} coming up`, body: `${bName} is due soon. Open Spencare to record the payment.` }
+        : { title: "Bill reminder", body: "An upcoming bill is on the way." };
+    }
+    case "BILL_OVERDUE": {
+      const bName = context.billName as string | undefined;
+      return bName
+        ? { title: `${bName} may be overdue`, body: `${bName} was expected and hasn't been recorded yet.` }
+        : { title: "Bill may be overdue", body: "A bill was expected and hasn't been recorded." };
+    }
+    case "BILL_AMOUNT_CHANGED": {
+      const bName = context.billName as string | undefined;
+      return bName
+        ? { title: `${bName} amount updated`, body: `The expected amount for ${bName} changed.` }
+        : { title: "Bill updated", body: "The expected amount on a bill changed." };
+    }
 
-    // ---- Commitments ----
+    // ---- Commitments ---- (entity name shown in privacy mode; amounts hidden)
     case "COMMITMENT_7_DAYS":
     case "COMMITMENT_3_DAYS":
     case "COMMITMENT_1_DAY":
-    case "COMMITMENT_DUE_TODAY":
-      return { title: "Commitment reminder", body: "An upcoming commitment is on the way." };
-    case "COMMITMENT_OVERDUE":
-      return { title: "Commitment overdue", body: "A commitment is overdue." };
-    case "COMMITMENT_SHORTFALL":
-      return { title: "Commitment needs more saved", body: "A commitment still needs funding." };
-    case "COMMITMENT_AUTO_PAID":
-      return { title: "Commitment payment recorded", body: "A commitment payment was auto-recorded." };
-    case "COMMITMENT_AUTO_PAY_FAILED":
-      return { title: "Commitment auto-record failed", body: "A commitment payment could not be recorded automatically." };
-    case "COMMITMENT_AUTO_PROTECTED":
-      return { title: "Commitment funds protected", body: "Spencare automatically protected funds for a commitment." };
-    case "COMMITMENT_PREPARATION":
-      return { title: "Commitment preparation reminder", body: "Time to set aside funds for an upcoming commitment." };
+    case "COMMITMENT_DUE_TODAY": {
+      const cName = context.commitmentName as string | undefined;
+      return cName
+        ? { title: `${cName} coming up`, body: `${cName} is due soon. Open Spencare for details.` }
+        : { title: "Commitment reminder", body: "An upcoming commitment is on the way." };
+    }
+    case "COMMITMENT_OVERDUE": {
+      const cName = context.commitmentName as string | undefined;
+      return cName
+        ? { title: `${cName} is overdue`, body: `${cName} is overdue. Open Spencare to record it.` }
+        : { title: "Commitment overdue", body: "A commitment is overdue." };
+    }
+    case "COMMITMENT_SHORTFALL": {
+      const cName = context.commitmentName as string | undefined;
+      return cName
+        ? { title: `${cName} needs more saved`, body: `${cName} still needs funding. Open Spencare to review.` }
+        : { title: "Commitment needs more saved", body: "A commitment still needs funding." };
+    }
+    case "COMMITMENT_AUTO_PAID": {
+      const cName = context.commitmentName as string | undefined;
+      return cName
+        ? { title: `${cName} payment recorded`, body: `${cName} was automatically recorded.` }
+        : { title: "Commitment payment recorded", body: "A commitment payment was auto-recorded." };
+    }
+    case "COMMITMENT_AUTO_PAY_FAILED": {
+      const cName = context.commitmentName as string | undefined;
+      return cName
+        ? { title: `${cName} auto-record failed`, body: `${cName} payment could not be recorded automatically.` }
+        : { title: "Commitment auto-record failed", body: "A commitment payment could not be recorded automatically." };
+    }
+    case "COMMITMENT_AUTO_PROTECTED": {
+      const cName = context.commitmentName as string | undefined;
+      return cName
+        ? { title: `${cName} funds protected`, body: `Funds were automatically protected for ${cName}.` }
+        : { title: "Commitment funds protected", body: "Spencare automatically protected funds for a commitment." };
+    }
+    case "COMMITMENT_PREPARATION": {
+      const cName = context.commitmentName as string | undefined;
+      return cName
+        ? { title: `Time to save for ${cName}`, body: `${cName} is coming up. Set aside funds now.` }
+        : { title: "Commitment preparation reminder", body: "Time to set aside funds for an upcoming commitment." };
+    }
 
     // ---- Credit card billing ----
     case "CC_STATEMENT_7_DAYS":
@@ -873,10 +935,12 @@ function composeCore(
       };
 
       if (!hasActivity) {
+        const formattedDate = c.formattedDate as string | undefined;
         const quietBody = "No spending or income was recorded today. Your financial picture is steady.";
         return {
           title: "Your daily summary",
           body: quietBody,
+          emailSubject: formattedDate ? `No activity today — ${formattedDate}` : "Your daily summary",
           telegramBody: `No spending or income recorded today.\n\nYour financial picture is steady.\n\n<a href="https://spencare.vercel.app">Open Spencare</a>`,
         };
       }
@@ -905,9 +969,11 @@ function composeCore(
       }
       lines.push("", `<a href="https://spencare.vercel.app">Open Spencare</a>`);
 
+      const formattedDate = c.formattedDate as string | undefined;
       return {
         title: "Your daily summary",
         body: inAppBody,
+        emailSubject: formattedDate ? `Your money update — ${formattedDate}` : "Your daily summary",
         telegramBody: lines.join("\n"),
       };
     }
