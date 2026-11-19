@@ -528,6 +528,112 @@ describe("composeNotificationMessage — weekly/monthly richer content", () => {
   });
 });
 
+// ============================================================
+// Telegram escaping regression — Findings 2 & 3
+// ============================================================
+describe("composeNotificationMessage — Telegram escaping regression", () => {
+  it("DAILY_SUMMARY topCategoryName with HTML-special chars is escaped in telegramBody", () => {
+    const m = composeNotificationMessage("DAILY_SUMMARY", {
+      spentMinor: 200000,
+      incomeMinor: 0,
+      netMinor: -200000,
+      transactionCount: 3,
+      topCategoryName: "Food & <Drink>",
+      insight: null,
+      hasActivity: true,
+      currency: "INR",
+    });
+    const tg = m.telegramBody ?? "";
+    expect(tg).toContain("Food &amp; &lt;Drink&gt;");
+    expect(tg).not.toContain("<Drink>");
+  });
+
+  it("DAILY_SUMMARY insight with HTML-special chars is escaped in telegramBody", () => {
+    const m = composeNotificationMessage("DAILY_SUMMARY", {
+      spentMinor: 200000,
+      incomeMinor: 0,
+      netMinor: -200000,
+      transactionCount: 3,
+      topCategoryName: null,
+      insight: 'Spending was <higher> than "usual" & last week',
+      hasActivity: true,
+      currency: "INR",
+    });
+    const tg = m.telegramBody ?? "";
+    expect(tg).toContain("&lt;higher&gt;");
+    expect(tg).toContain("&quot;usual&quot;");
+    expect(tg).toContain("&amp; last week");
+    expect(tg).not.toContain("<higher>");
+  });
+
+  it("SECURITY_NEW_LOGIN location with HTML-special chars is escaped in telegramBody", () => {
+    const m = composeNotificationMessage("SECURITY_NEW_LOGIN", {
+      location: "<script>Mumbai</script> & nearby",
+    });
+    const tg = m.telegramBody ?? "";
+    expect(tg).toContain("&lt;script&gt;Mumbai&lt;/script&gt;");
+    expect(tg).toContain("&amp; nearby");
+    expect(tg).not.toContain("<script>");
+  });
+});
+
+// ============================================================
+// WEEKLY_SUMMARY and MONTHLY_SUMMARY Slack income-only — Finding 4
+// ============================================================
+describe("composeNotificationMessage — slackBody income-only (WEEKLY and MONTHLY)", () => {
+  it("WEEKLY_SUMMARY with spentMinor=0 and incomeMinor>0: slackBody shows received income, no 'Spent: ₹0'", () => {
+    const m = composeNotificationMessage("WEEKLY_SUMMARY", {
+      spentMinor: 0,
+      incomeMinor: 2000000,
+      topCategoryName: null,
+      currency: "INR",
+    });
+    expect(m.slackBody).toContain("₹20,000");
+    expect(m.slackBody).toContain("None recorded");
+    expect(m.slackBody).not.toMatch(/\*Spent:\*/);
+    expect(m.slackBody).not.toContain("₹0");
+  });
+
+  it("WEEKLY_SUMMARY normal spending still shows *Spent:* in slackBody", () => {
+    const m = composeNotificationMessage("WEEKLY_SUMMARY", {
+      spentMinor: 300000,
+      incomeMinor: 500000,
+      topCategoryName: null,
+      currency: "INR",
+    });
+    expect(m.slackBody).toContain("*Spent:*");
+    expect(m.slackBody).toContain("₹3,000");
+    expect(m.slackBody).toContain("₹5,000");
+  });
+
+  it("MONTHLY_SUMMARY with spentMinor=0 and incomeMinor>0: slackBody shows received income, no 'Spent: ₹0'", () => {
+    const m = composeNotificationMessage("MONTHLY_SUMMARY", {
+      monthName: "November",
+      spentMinor: 0,
+      incomeMinor: 5000000,
+      savingsRatePct: null,
+      currency: "INR",
+    });
+    expect(m.slackBody).toContain("₹50,000");
+    expect(m.slackBody).toContain("None recorded");
+    expect(m.slackBody).not.toMatch(/\*Spent:\*/);
+    expect(m.slackBody).not.toContain("₹0");
+  });
+
+  it("MONTHLY_SUMMARY normal spending still shows *Spent:* in slackBody", () => {
+    const m = composeNotificationMessage("MONTHLY_SUMMARY", {
+      monthName: "October",
+      spentMinor: 1200000,
+      incomeMinor: 3000000,
+      savingsRatePct: 60,
+      currency: "INR",
+    });
+    expect(m.slackBody).toContain("*Spent:*");
+    expect(m.slackBody).toContain("₹12,000");
+    expect(m.slackBody).toContain("₹30,000");
+  });
+});
+
 /**
  * Sweep: every financial-event type (that is, every event type NOT in
  * NEVER_MASKED_EVENTS) must render through a non-default private
