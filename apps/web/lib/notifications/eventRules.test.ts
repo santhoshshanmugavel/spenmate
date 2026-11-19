@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   checkCommitmentReminder,
   checkBillReminder,
+  checkBudgetThreshold,
   checkCreditCardBillingReminder,
   checkPlanItemReminder,
   checkPlanBudgetRisk,
@@ -552,5 +553,57 @@ describe("action URL regression — balance, credit, and CC events point to /set
     });
     const call = vi.mocked(deliverNotification).mock.calls[0];
     expect(call?.[1].actionUrl).toBe("/settings/accounts");
+  });
+});
+
+describe("action URL regression — budget and bill events use correct routes", () => {
+  it("checkBudgetThreshold sends actionUrl '/cash-flow/budgets' for BUDGET_80", async () => {
+    vi.mocked(getNotificationAlertState).mockResolvedValueOnce(null);
+    await checkBudgetThreshold({
+      ...makeBase(),
+      budgetId: "b1",
+      budgetName: "Groceries",
+      spentMinor: 8000000,
+      limitMinor: 10000000,
+      daysLeft: 10,
+      currency: "INR",
+    });
+    const calls = vi.mocked(deliverNotification).mock.calls;
+    const budgetCall = calls.find((c) => String(c[1].actionUrl).includes("budget"));
+    expect(budgetCall?.[1].actionUrl).toBe("/cash-flow/budgets");
+    expect(budgetCall?.[1].actionUrl).not.toBe("/budgets");
+  });
+
+  it("checkBudgetThreshold sends actionUrl '/cash-flow/budgets' for BUDGET_OVER", async () => {
+    vi.mocked(getNotificationAlertState).mockResolvedValueOnce(null);
+    await checkBudgetThreshold({
+      ...makeBase(),
+      budgetId: "b2",
+      budgetName: "Dining",
+      spentMinor: 11000000,
+      limitMinor: 10000000,
+      daysLeft: 5,
+      currency: "INR",
+    });
+    const calls = vi.mocked(deliverNotification).mock.calls;
+    expect(calls.length).toBeGreaterThan(0);
+    for (const c of calls) {
+      expect(c[1].actionUrl).not.toBe("/budgets");
+    }
+  });
+
+  it("checkBillReminder sends actionUrl '/cash-flow/bills' not '/bills'", async () => {
+    await checkBillReminder({
+      ...makeBase(),
+      billId: "bill1",
+      billName: "Electricity",
+      dueDateIso: "2026-09-27",
+      expectedAmountMinor: 500000,
+      currency: "INR",
+      todayIso: "2026-09-20",
+    });
+    const call = vi.mocked(deliverNotification).mock.calls[0];
+    expect(call?.[1].actionUrl).toBe("/cash-flow/bills");
+    expect(call?.[1].actionUrl).not.toBe("/bills");
   });
 });

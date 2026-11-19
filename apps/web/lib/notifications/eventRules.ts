@@ -64,7 +64,7 @@ export async function checkBudgetThreshold(input: BudgetRuleInput, _stats?: Noti
         severity: "critical",
         entityType: "budget",
         entityId: budgetId,
-        actionUrl: "/budgets",
+        actionUrl: "/cash-flow/budgets",
         dedupeKey: `budget_over_${budgetId}_${Math.floor(overByMinor / 100000)}`,
       }, _stats);
     }
@@ -99,7 +99,7 @@ export async function checkBudgetThreshold(input: BudgetRuleInput, _stats?: Noti
     severity: highestCrossed.severity,
     entityType: "budget",
     entityId: budgetId,
-    actionUrl: "/budgets",
+    actionUrl: "/cash-flow/budgets",
     dedupeKey: `budget_${highestCrossed.pct}_${budgetId}_${new Date().toISOString().slice(0, 7)}`,
   }, _stats);
 }
@@ -265,7 +265,7 @@ export async function checkBillReminder(input: BillRuleInput, _stats?: Notificat
     severity: daysUntilDue <= 1 ? "warning" : "info",
     entityType: "bill",
     entityId: billId,
-    actionUrl: "/bills",
+    actionUrl: "/cash-flow/bills",
     dedupeKey,
   }, _stats);
 }
