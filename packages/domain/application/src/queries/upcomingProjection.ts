@@ -638,10 +638,34 @@ export async function getUpcomingProjection(
     ),
   );
 
+  // After upserts above, load every unpaid/partial obligation for CC accounts
+  // in one shot. This ensures obligations from a prior billing-cycle config
+  // ("orphaned" when the due-day boundary moves) still show their real
+  // remaining balance instead of falling back to credit_used_minor.
+  const ccAccountIds = activeCreditCardAccounts.map((a) => a.id);
+  const { data: knownOblRows } = ccAccountIds.length > 0
+    ? await ctx.supabase
+        .from("credit_card_payment_obligations" as never)
+        .select("account_id, due_date, statement_balance_minor, paid_minor, status")
+        .in("account_id" as never, ccAccountIds)
+        .in("status" as never, ["unpaid", "partial"])
+    : { data: [] as never[] };
+
+  type OblSummary = { remainingMinor: number; status: string };
+  const obligationsByAccount = new Map<string, Map<string, OblSummary>>();
+  for (const r of (knownOblRows as Array<{ account_id: string; due_date: string; statement_balance_minor: number; paid_minor: number; status: string }> | null) ?? []) {
+    let byDate = obligationsByAccount.get(r.account_id);
+    if (!byDate) { byDate = new Map(); obligationsByAccount.set(r.account_id, byDate); }
+    const remaining = r.statement_balance_minor - r.paid_minor;
+    const prev = byDate.get(r.due_date);
+    if (!prev || remaining > prev.remainingMinor) byDate.set(r.due_date, { remainingMinor: remaining, status: r.status });
+  }
+
   for (const account of activeCreditCardAccounts) {
     const outstanding = account.credit_used_minor ?? 0;
     const billingStatus = billingStatusByAccountId.get(account.id) ?? null;
     const nearestDueDate = billingStatus?.snapshot.mostRecentClosedCycle.dueDate ?? null;
+    const knownObligations = obligationsByAccount.get(account.id) ?? new Map<string, OblSummary>();
 
     // Iterate every month that overlaps `[startDate, endDate]`. Start one
     // month before the window so a bill due early in the first visible
@@ -667,25 +691,19 @@ export async function getUpcomingProjection(
 
       if (billDueDate < startDate || billDueDate > endDate) continue;
 
-      // The nearest unpaid bill's due date gets its real, frozen remaining
-      // balance. Any further-future, not-yet-closed cycle in the window
-      // shows the account's current outstanding instead, explicitly
-      // labeled rather than mislabeled as a bill amount it isn't yet.
+      // Use a real obligation when one exists for this exact due date
+      // (covers orphaned obligations from billing config changes), then fall
+      // back to the nearest-cycle heuristic, then to current outstanding.
       const isNearest = nearestDueDate != null && billDueDate === nearestDueDate;
-      const amountMinor = isNearest ? billingStatus!.obligation.remainingMinor : outstanding;
+      const knownObl = knownObligations.get(billDueDate) ??
+        (isNearest ? { remainingMinor: billingStatus!.obligation.remainingMinor, status: billingStatus!.obligation.status } : null);
 
-      // Skip the event entirely when nothing is owed. A paid or zero-
-      // activity bill must not appear as an unpaid obligation in
-      // Upcoming (totals or list); doing so is what caused the
-      // production Accounts card to also inherit a bogus "overdue"
-      // state. The user's spec is explicit: a paid obligation should
-      // not appear as "amount due."
+      const amountMinor = knownObl ? knownObl.remainingMinor : outstanding;
+
       if (amountMinor <= 0) continue;
 
-      const subtitle = isNearest
-        ? billingStatus!.obligation.status === "partial"
-          ? "Remaining balance"
-          : "Bill amount"
+      const subtitle = knownObl
+        ? (knownObl.status === "partial" ? "Remaining balance" : "Bill amount")
         : "Current outstanding (cycle not yet closed)";
 
       allEvents.push({
@@ -699,7 +717,7 @@ export async function getUpcomingProjection(
         sourceId: account.id,
         projected: true,
       });
-      if (isNearest) creditCardPaymentDueMinor_acc.push(amountMinor);
+      if (knownObl) creditCardPaymentDueMinor_acc.push(amountMinor);
     }
   }
 
