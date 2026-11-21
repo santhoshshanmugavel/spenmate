@@ -117,8 +117,8 @@ describe("<AddAccountSheet> — credit card tab", () => {
     await user.click(screen.getByRole("tab", { name: "Credit card" }));
     await user.type(screen.getByLabelText("Card provider"), "HDFC");
 
-    // Two-date form: "Statement closes" and "Payment due" are both present.
-    expect(screen.getByLabelText("Statement closes")).toBeInTheDocument();
+    // Only "Payment due" is shown; "Statement closes" has been removed.
+    expect(screen.queryByLabelText("Statement closes")).not.toBeInTheDocument();
     // The preview starts hidden; appears once a due day is picked.
     expect(screen.queryByText("Next bill due")).not.toBeInTheDocument();
 

@@ -540,11 +540,8 @@ describe("billingConfigFromAccount", () => {
     expect(billingConfigFromAccount({ payment_due_day: 32 })).toEqual({ billDueDay: 32 });
   });
 
-  it("two-date mode: includes statementCloseDay when statement_close_day is set", () => {
-    expect(billingConfigFromAccount({ payment_due_day: 6, statement_close_day: 20 })).toEqual({
-      billDueDay: 6,
-      statementCloseDay: 20,
-    });
+  it("ignores statement_close_day — single-date model only", () => {
+    expect(billingConfigFromAccount({ payment_due_day: 6, statement_close_day: 20 })).toEqual({ billDueDay: 6 });
   });
 
   it("single-date mode: omits statementCloseDay when statement_close_day is null", () => {

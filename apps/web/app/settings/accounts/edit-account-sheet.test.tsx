@@ -94,9 +94,8 @@ describe("<EditAccountSheet> — field scope by account type", () => {
   });
 });
 
-describe("<EditAccountSheet> — credit card billing (two-date form)", () => {
-  // Phase 7G: edit sheet always shows both "Statement closes" and "Payment due"
-  // selectors. statement_close_day=null leaves it unset (single-date behaviour).
+describe("<EditAccountSheet> — credit card billing", () => {
+  // Only "Payment due" is shown; "Statement closes" has been removed.
   const creditCardWithBilling: AccountRow = { ...creditCard, statement_close_day: null, payment_due_day: 5 };
   const creditCardUnset: AccountRow = { ...creditCard, statement_close_day: null, payment_due_day: null };
 
@@ -104,8 +103,8 @@ describe("<EditAccountSheet> — credit card billing (two-date form)", () => {
     render(<EditAccountSheet account={creditCardUnset} open onOpenChange={() => {}} onSaved={() => {}} />);
     const trigger = screen.getByLabelText("Payment due");
     expect(trigger.tagName).not.toBe("INPUT");
-    // Both Statement closes and Payment due selectors are present.
-    expect(screen.getByLabelText("Statement closes")).toBeInTheDocument();
+    // Only "Payment due" is present; "Statement closes" is gone.
+    expect(screen.queryByLabelText("Statement closes")).not.toBeInTheDocument();
   });
 
   it("selecting a payment due day shows a live preview computed from the canonical calculator", async () => {

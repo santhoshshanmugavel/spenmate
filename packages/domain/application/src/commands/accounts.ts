@@ -43,7 +43,6 @@ export const createAccount: Command<CreateAccountInput, AccountRow> = {
           ? {
               creditLimitMinor: data.creditLimitMinor,
               creditUsedMinor: data.creditUsedMinor,
-              statementCloseDay: data.statementCloseDay ?? null,
               paymentDueDay: data.paymentDueDay ?? null,
             }
           : {}),

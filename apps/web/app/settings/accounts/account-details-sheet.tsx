@@ -304,9 +304,6 @@ export function AccountDetailsSheet({
           const remainingMinor = billingStatus?.remainingMinor ?? outstanding;
           const bankSources = allAccounts.filter((a) => a.type === "bank" || a.type === "cash");
           const canPayBill = bankSources.length > 0 && remainingMinor > 0;
-          // Two-date mode: statement_close_day differs from payment_due_day.
-          const isTwoDate = account.statement_close_day != null && account.payment_due_day != null;
-
           return (
             <>
               <SectionHeading>Credit Card</SectionHeading>
@@ -334,29 +331,11 @@ export function AccountDetailsSheet({
                 <>
                   <SectionHeading>Bill</SectionHeading>
                   <div className="divide-y divide-border rounded-xl border bg-card px-4">
-                    {isTwoDate ? (
-                      <>
-                        <Row label="Statement closes">
-                          <span className="text-muted-foreground">{account.statement_close_day}th of month</span>
-                        </Row>
-                        <Row label="Payment due">
-                          <span className="text-muted-foreground">
-                            {account.payment_due_day === 32 ? "Last day of month" : `${account.payment_due_day}th of month`}
-                          </span>
-                        </Row>
-                        {billingStatus.nextStatementCloseDate && (
-                          <Row label="Next statement closes">
-                            <span>{formatDate(billingStatus.nextStatementCloseDate)}</span>
-                          </Row>
-                        )}
-                      </>
-                    ) : (
-                      <Row label="Bill due">
-                        <span className="text-muted-foreground">
-                          {account.payment_due_day === 32 ? "Last day of month" : `${account.payment_due_day}th of month`}
-                        </span>
-                      </Row>
-                    )}
+                    <Row label="Bill due">
+                      <span className="text-muted-foreground">
+                        {account.payment_due_day === 32 ? "Last day of month" : `${account.payment_due_day}th of month`}
+                      </span>
+                    </Row>
                     <Row label="Next bill due" highlighted>
                       <span>{billingStatus.nextBillDueDate ? formatDate(billingStatus.nextBillDueDate) : "—"}</span>
                     </Row>

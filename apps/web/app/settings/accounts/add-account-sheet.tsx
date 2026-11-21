@@ -29,7 +29,7 @@ import { FormField, errorId } from "@/components/spencare/form-field";
 import { DayOfMonthSelect, dayOfMonthLabel } from "@/components/spencare/day-of-month-select";
 import { toastConfirmed, toastError } from "@/lib/toast";
 import { parseMoneyInput } from "@/lib/money-input";
-import { calculateCreditCardBillCycle, calculateCreditCardBillingCycle, resolvePaymentDueDate } from "@spencare/domain-core";
+import { calculateCreditCardBillCycle } from "@spencare/domain-core";
 import { createAccountAction, createEpfoAccountAction } from "./actions";
 import { ChangeCurrencyDialog } from "./change-currency-dialog";
 
@@ -46,9 +46,8 @@ const CURRENCIES = ["INR", "USD", "EUR", "GBP"];
  * (Phase 7 reconnaissance): bank "Account type" (Savings/Current).
  * Investment "Investment Type" (Mutual Funds/Stocks/…) -- DD-10 is
  * unresolved, no schema column exists.
- * Credit cards: two-date billing model — "Statement closes" day and
- * "Payment due" day. When only "Payment due" is set, the single-date
- * model applies (cycle closes = bill due on same day).
+ * Credit cards: only "Payment due" day — cycle closes and bill falls on
+ * the same day each month.
  */
 
 function todayIsoLocal(): string {
@@ -61,26 +60,9 @@ function formatDate(iso: string): string {
   return new Date(y, m - 1, d).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 }
 
-function BillingCyclePreview({ statementCloseDay, paymentDueDay }: { statementCloseDay: number | null; paymentDueDay: number | null }) {
+function BillingCyclePreview({ paymentDueDay }: { paymentDueDay: number | null }) {
   if (paymentDueDay == null) return null;
   const today = todayIsoLocal();
-  if (statementCloseDay != null) {
-    const snap = calculateCreditCardBillingCycle(today, { statementCloseDay, paymentDueDay });
-    const nextStatementClose = snap.openCycleEnd;
-    const nextPaymentDue = resolvePaymentDueDate(nextStatementClose, paymentDueDay);
-    return (
-      <div className="rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground space-y-1">
-        <div className="flex justify-between">
-          <span>Next statement closes</span>
-          <span className="font-medium text-foreground">{formatDate(nextStatementClose)}</span>
-        </div>
-        <div className="flex justify-between">
-          <span>Payment due</span>
-          <span className="font-medium text-foreground">{formatDate(nextPaymentDue)}</span>
-        </div>
-      </div>
-    );
-  }
   const snapshot = calculateCreditCardBillCycle(today, { billDueDay: paymentDueDay });
   return (
     <div className="rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground space-y-1">
@@ -226,7 +208,6 @@ function CreditCardForm({ onDone }: { onDone: () => void }) {
       currency: "INR",
       creditLimitMinor: 0,
       creditUsedMinor: 0,
-      statementCloseDay: null,
       paymentDueDay: null,
     },
   });
@@ -283,49 +264,24 @@ function CreditCardForm({ onDone }: { onDone: () => void }) {
       </FormField>
       <Controller
         control={control}
-        name="statementCloseDay"
-        render={({ field: closeField }) => (
-          <Controller
-            control={control}
-            name="paymentDueDay"
-            render={({ field: dueField }) => (
-              <>
-                <FormField
-                  id="cc-statement-close-day"
-                  label="Statement closes"
-                  error={errors.statementCloseDay?.message}
-                  hint="Day the monthly statement generates (e.g. 20 for IDFC)."
-                >
-                  <DayOfMonthSelect
-                    id="cc-statement-close-day"
-                    value={closeField.value ?? null}
-                    onChange={closeField.onChange}
-                    placeholder="Not set"
-                  />
-                </FormField>
-                <FormField
-                  id="cc-bill-due-day"
-                  label="Payment due"
-                  error={errors.paymentDueDay?.message}
-                  hint={
-                    dueField.value
-                      ? closeField.value
-                        ? `First ${dayOfMonthLabel(dueField.value)} after statement close`
-                        : `Every month on the ${dayOfMonthLabel(dueField.value)}`
-                      : "Leave unset if you don't know your payment due date yet."
-                  }
-                >
-                  <DayOfMonthSelect
-                    id="cc-bill-due-day"
-                    value={dueField.value ?? null}
-                    onChange={dueField.onChange}
-                    placeholder="Not set"
-                  />
-                </FormField>
-                <BillingCyclePreview statementCloseDay={closeField.value ?? null} paymentDueDay={dueField.value ?? null} />
-              </>
-            )}
-          />
+        name="paymentDueDay"
+        render={({ field }) => (
+          <>
+            <FormField
+              id="cc-bill-due-day"
+              label="Payment due"
+              error={errors.paymentDueDay?.message}
+              hint={field.value ? `Every month on the ${dayOfMonthLabel(field.value)}` : "Leave unset if you don't know your payment due date yet."}
+            >
+              <DayOfMonthSelect
+                id="cc-bill-due-day"
+                value={field.value ?? null}
+                onChange={field.onChange}
+                placeholder="Not set"
+              />
+            </FormField>
+            <BillingCyclePreview paymentDueDay={field.value ?? null} />
+          </>
         )}
       />
       <Button type="submit" size="touch" className="w-full" disabled={isSubmitting}>

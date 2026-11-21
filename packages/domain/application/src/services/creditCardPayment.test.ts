@@ -727,10 +727,10 @@ describe("getCreditCardBillingStatus -- mandatory acceptance scenario (Slice B s
     expect(result).toBeNull();
   });
 
-  it("two-date model: statement_close_day=20, payment_due_day=5, today Oct 10 → closed cycle ends Sep 20, due Oct 5", async () => {
-    // Phase 7H: statement_close_day IS used when non-null. The closed cycle ends on
-    // the statement close date (Sep 20), and the payment is due on Oct 5 (shifted
-    // because 5 <= 20). The open cycle runs Sep 20 → Oct 20.
+  it("statement_close_day is ignored — single-date model: payment_due_day=5, today Oct 10 → closed cycle ends Oct 5, open ends Nov 5", async () => {
+    // statement_close_day is ignored; only billDueDay=5 applies. On Oct 10 the
+    // Oct 5 cycle has already closed, so the most-recent closed cycle ends Oct 5
+    // and the open cycle runs to Nov 5.
     const ctx = makeBillingStatusCtx({ transactions: [] });
     const result = await getCreditCardBillingStatus(
       ctx,
@@ -738,9 +738,9 @@ describe("getCreditCardBillingStatus -- mandatory acceptance scenario (Slice B s
       "2026-10-10",
     );
     expect(result).not.toBeNull();
-    expect(result!.snapshot.mostRecentClosedCycle.cycleEnd).toBe("2026-09-20");
+    expect(result!.snapshot.mostRecentClosedCycle.cycleEnd).toBe("2026-10-05");
     expect(result!.snapshot.mostRecentClosedCycle.dueDate).toBe("2026-10-05");
-    expect(result!.snapshot.openCycle.cycleEnd).toBe("2026-10-20");
+    expect(result!.snapshot.openCycle.cycleEnd).toBe("2026-11-05");
   });
 
   it("freezes the just-closed bill from its own cycle's transactions (acceptance example: four in-cycle txns = ₹60k)", async () => {

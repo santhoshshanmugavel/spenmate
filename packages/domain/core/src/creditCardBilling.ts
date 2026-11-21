@@ -577,9 +577,7 @@ export function billingConfigFromAccount(
 ): CreditCardBillConfig | null {
   const day = account.payment_due_day;
   if (day == null) return null;
-  const cfg: CreditCardBillConfig = { billDueDay: day };
-  if (account.statement_close_day != null) cfg.statementCloseDay = account.statement_close_day;
-  return cfg;
+  return { billDueDay: day };
 }
 
 /**
