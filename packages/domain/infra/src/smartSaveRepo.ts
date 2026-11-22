@@ -213,3 +213,92 @@ export async function getPendingCaptureRetries(
     (r) => ({ transactionId: r.transaction_id, accountId: r.account_id, amountMinor: r.amount_minor }),
   );
 }
+
+// ─── Outbox claim lifecycle (Phase 3C.6) ────────────────────────────────────
+
+export interface SmartSaveEvent {
+  id: string;
+  user_id: string;
+  event_type: string;
+  currency: string;
+  metadata: Record<string, unknown>;
+}
+
+/** A smart_save_outbox row returned by claim_capture_retries — includes lease fields. */
+export interface ClaimedOutboxJob {
+  id: string;
+  user_id: string;
+  event_id: string;
+  status: string;
+  attempts: number;
+  claimed_at: string | null;
+  lease_expires_at: string | null;
+  claim_token: string | null;
+  last_error: string | null;
+}
+
+export async function getSmartSaveEvent(
+  client: TypedSupabaseClient,
+  eventId: string,
+): Promise<SmartSaveEvent | null> {
+  const { data, error } = await raw(client)
+    .from("smart_save_events")
+    .select("id, user_id, event_type, currency, metadata")
+    .eq("id", eventId)
+    .single();
+  if (error) return null;
+  return data as SmartSaveEvent;
+}
+
+export async function claimCaptureRetries(
+  client: TypedSupabaseClient,
+  batchSize = 50,
+  leaseSeconds = 600,
+): Promise<ClaimedOutboxJob[]> {
+  const { data, error } = await raw(client).rpc("claim_capture_retries", {
+    p_batch_size:    batchSize,
+    p_lease_seconds: leaseSeconds,
+  });
+  if (error) throw error;
+  return (data ?? []) as ClaimedOutboxJob[];
+}
+
+export async function markOutboxDone(
+  client: TypedSupabaseClient,
+  outboxId: string,
+  claimToken: string,
+): Promise<void> {
+  const { error } = await raw(client).rpc("mark_outbox_done", {
+    p_outbox_id:   outboxId,
+    p_claim_token: claimToken,
+  });
+  if (error) throw error;
+}
+
+export async function markOutboxDeadLetter(
+  client: TypedSupabaseClient,
+  outboxId: string,
+  claimToken: string,
+  errorMessage: string,
+): Promise<void> {
+  const { error } = await raw(client).rpc("mark_outbox_dead_letter", {
+    p_outbox_id:   outboxId,
+    p_claim_token: claimToken,
+    p_error:       errorMessage.slice(0, 500),
+  });
+  if (error) throw error;
+}
+
+export async function releaseOutboxClaim(
+  client: TypedSupabaseClient,
+  outboxId: string,
+  claimToken: string,
+  errorMessage?: string,
+): Promise<void> {
+  const { error } = await raw(client).rpc("release_outbox_claim", {
+    p_outbox_id:   outboxId,
+    p_claim_token: claimToken,
+    p_error:       errorMessage != null ? errorMessage.slice(0, 500) : null,
+  });
+  if (error) throw error;
+}

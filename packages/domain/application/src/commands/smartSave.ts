@@ -6,11 +6,18 @@ import {
   callCaptureSmartSave,
   getPendingCaptureRetries,
   getAccount,
+  getSmartSaveEvent,
+  markOutboxDone,
+  markOutboxDeadLetter,
+  releaseOutboxClaim,
   type SmartSaveAllocationRow,
   type SmartSaveConfigRow,
   type SmartSaveTierJson,
+  type ClaimedOutboxJob,
 } from "@spencare/domain-infra";
 import type { AuthContext } from "../types.js";
+
+const MAX_OUTBOX_ATTEMPTS = 5;
 
 /** Convert a DB tier (number fields) to the domain type (bigint fields). */
 function parseTier(t: SmartSaveTierJson): SmartSaveTier {
@@ -126,4 +133,65 @@ export async function captureExpenseSmartSave(
   // Lazily retry any previously failed captures before processing the new one.
   await processFailedCaptureRetries(ctx, currency);
   return _captureTransaction(ctx, transactionId, accountId, amountMinor, currency);
+}
+
+/**
+ * Process one claimed outbox job end-to-end.
+ *
+ * Calls _captureTransaction for the job's transaction, then marks the outbox
+ * row done, dead-lettered, or released (back to 'failed' with backoff) based
+ * on the outcome.  Stale workers are protected by the claim_token ownership
+ * check inside mark_outbox_done and mark_outbox_dead_letter.
+ *
+ * serviceCtx must have serviceRoleSupabase set; userId is taken from the job.
+ */
+export async function processClaimedOutboxJob(
+  serviceCtx: AuthContext,
+  job: ClaimedOutboxJob,
+): Promise<void> {
+  const { id: outboxId, claim_token: claimToken, event_id, user_id, attempts } = job;
+
+  if (!claimToken) return; // No ownership token — skip silently.
+
+  const client = serviceCtx.serviceRoleSupabase;
+
+  const event = await getSmartSaveEvent(client, event_id);
+  if (!event) {
+    await markOutboxDeadLetter(client, outboxId, claimToken, "event_not_found");
+    return;
+  }
+
+  const { currency, metadata } = event;
+  const transactionId = metadata["transactionId"] as string | undefined;
+  const accountId     = metadata["accountId"]     as string | undefined;
+  const amountMinor   = metadata["amountMinor"]   as number | undefined;
+
+  if (!transactionId || !accountId || amountMinor == null) {
+    await markOutboxDeadLetter(client, outboxId, claimToken, "invalid_event_metadata");
+    return;
+  }
+
+  const userCtx: AuthContext = {
+    userId:               user_id,
+    email:                "",
+    supabase:             client,
+    serviceRoleSupabase:  client,
+  };
+
+  try {
+    const result = await _captureTransaction(userCtx, transactionId, accountId, amountMinor, currency);
+    if (result === null) {
+      // Transaction permanently ineligible (config disabled, excluded, account gone).
+      await markOutboxDeadLetter(client, outboxId, claimToken, "transaction_ineligible");
+    } else {
+      await markOutboxDone(client, outboxId, claimToken);
+    }
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (attempts >= MAX_OUTBOX_ATTEMPTS) {
+      await markOutboxDeadLetter(client, outboxId, claimToken, msg);
+    } else {
+      await releaseOutboxClaim(client, outboxId, claimToken, msg);
+    }
+  }
 }

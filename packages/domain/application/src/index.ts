@@ -196,7 +196,16 @@ export {
   type BudgetWithUsage,
 } from "./queries/budgets.js";
 export { getSafeToSpend } from "./queries/safeToSpend.js";
-export { captureExpenseSmartSave, parseSmartSaveConfig, processFailedCaptureRetries } from "./commands/smartSave.js";
+export {
+  captureExpenseSmartSave,
+  parseSmartSaveConfig,
+  processFailedCaptureRetries,
+  processClaimedOutboxJob,
+} from "./commands/smartSave.js";
+export {
+  claimCaptureRetries,
+  type ClaimedOutboxJob,
+} from "@spencare/domain-infra";
 export { getNetWorth } from "./queries/netWorth.js";
 export {
   listGoals,

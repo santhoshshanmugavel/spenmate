@@ -7,59 +7,51 @@ function authorize(request: NextRequest): boolean {
   return request.headers.get("authorization") === `Bearer ${expected}`;
 }
 
-async function runRecovery(): Promise<{ processed: number; errors: number }> {
+async function runRecovery(): Promise<{
+  claimed:  number;
+  processed: number;
+  errors:   number;
+}> {
   const serviceClient = createServiceRoleSupabaseClient();
 
-  // Find distinct users + currencies with uncompleted failed outbox rows.
-  // 'failed' only: 'pending' rows are written for every successful event and must not be retried.
-  const { data: rows, error } = await serviceClient
-    .from("smart_save_outbox")
-    .select("user_id, event_id, smart_save_events!inner(currency)")
-    .eq("status", "failed")
-    .lt("attempts", 5)
-    .limit(500);
-
-  if (error || !rows) {
-    console.error("[smart-save-recovery] outbox query failed:", error);
-    return { processed: 0, errors: 1 };
-  }
-
-  // Build a deduplicated set of (user_id, currency) pairs.
-  const pairs = new Map<string, string>();
-  for (const row of rows) {
-    const currency = (row.smart_save_events as { currency: string } | null)?.currency;
-    if (currency) {
-      pairs.set(`${row.user_id}:${currency}`, row.user_id);
-    }
-  }
-
-  if (pairs.size === 0) return { processed: 0, errors: 0 };
-
-  const { processFailedCaptureRetries } = await import(
+  const { claimCaptureRetries, processClaimedOutboxJob } = await import(
     "@spencare/domain-application"
   );
 
-  let processed = 0;
-  let errors = 0;
+  // Atomically claim a bounded batch of retryable outbox rows.
+  // claim_capture_retries also reclaims expired-lease processing rows and
+  // dead-letters any exhausted orphaned rows before returning claimable ones.
+  let jobs: Awaited<ReturnType<typeof claimCaptureRetries>>;
+  try {
+    jobs = await claimCaptureRetries(serviceClient, 50, 600);
+  } catch (err) {
+    console.error("[smart-save-recovery] claim failed:", err);
+    return { claimed: 0, processed: 0, errors: 1 };
+  }
 
-  for (const key of pairs.keys()) {
-    const [userId, currency] = key.split(":");
-    const ctx = {
-      userId,
-      email: "",
-      supabase: serviceClient,
-      serviceRoleSupabase: serviceClient,
-    };
+  if (jobs.length === 0) return { claimed: 0, processed: 0, errors: 0 };
+
+  const serviceCtx = {
+    userId:              "",
+    email:               "",
+    supabase:            serviceClient,
+    serviceRoleSupabase: serviceClient,
+  };
+
+  let processed = 0;
+  let errors    = 0;
+
+  for (const job of jobs) {
     try {
-      await processFailedCaptureRetries(ctx, currency);
+      await processClaimedOutboxJob(serviceCtx, job);
       processed++;
     } catch (err) {
-      console.error(`[smart-save-recovery] user=${userId} currency=${currency}`, err);
+      console.error(`[smart-save-recovery] job=${job.id} user=${job.user_id}`, err);
       errors++;
     }
   }
 
-  return { processed, errors };
+  return { claimed: jobs.length, processed, errors };
 }
 
 export async function GET(request: NextRequest) {
