@@ -83,7 +83,8 @@ export async function signUpAction(
   }
 
   const supabase = await createServerSupabaseClient();
-  const allowed = await checkRateLimit(supabase, `signup:${await clientIpKey()}`, RATE_LIMITS.SIGNUP);
+  const serviceRole = createServiceRoleSupabaseClient();
+  const allowed = await checkRateLimit(serviceRole, `signup:${await clientIpKey()}`, RATE_LIMITS.SIGNUP);
   if (!allowed) return { ok: false, error: RATE_LIMIT_MESSAGE };
 
   const { error } = await supabase.auth.signUp({
@@ -110,7 +111,8 @@ export async function signInAction(
   }
 
   const supabase = await createServerSupabaseClient();
-  const allowed = await checkRateLimit(supabase, `login:${parsed.data.email.toLowerCase()}`, RATE_LIMITS.LOGIN);
+  const serviceRole = createServiceRoleSupabaseClient();
+  const allowed = await checkRateLimit(serviceRole, `login:${parsed.data.email.toLowerCase()}`, RATE_LIMITS.LOGIN);
   if (!allowed) return { ok: false, error: RATE_LIMIT_MESSAGE };
 
   const { error } = await supabase.auth.signInWithPassword({
@@ -126,7 +128,8 @@ export async function signInAction(
 
 export async function signInWithGoogleAction(redirectParam: string | null): Promise<void> {
   const supabase = await createServerSupabaseClient();
-  const allowed = await checkRateLimit(supabase, `oauth-initiate:${await clientIpKey()}`, RATE_LIMITS.OAUTH_INITIATE);
+  const serviceRole = createServiceRoleSupabaseClient();
+  const allowed = await checkRateLimit(serviceRole, `oauth-initiate:${await clientIpKey()}`, RATE_LIMITS.OAUTH_INITIATE);
   if (!allowed) redirect(`/login?error=${encodeURIComponent(RATE_LIMIT_MESSAGE)}`);
 
   const target = safeRedirectTarget(redirectParam) ?? "/home";
@@ -149,7 +152,8 @@ export async function forgotPasswordAction(input: ForgotPasswordInput): Promise<
   }
 
   const supabase = await createServerSupabaseClient();
-  const allowed = await checkRateLimit(supabase, `password-reset:${parsed.data.email.toLowerCase()}`, RATE_LIMITS.PASSWORD_RESET);
+  const serviceRole = createServiceRoleSupabaseClient();
+  const allowed = await checkRateLimit(serviceRole, `password-reset:${parsed.data.email.toLowerCase()}`, RATE_LIMITS.PASSWORD_RESET);
   // Deliberately returns the SAME always-success shape as every other
   // rejection path below (never reveal the rate limit was hit via a
   // different response shape than "check your email") -- the enumeration-

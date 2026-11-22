@@ -50,6 +50,7 @@ export default async function SmartSavePage() {
         <SmartSaveOverview
           overview={overview}
           masked={profile?.privacy_mode_enabled ?? false}
+          defaultCurrency={profile?.preferred_currency ?? "INR"}
         />
       </div>
     </AppShell>

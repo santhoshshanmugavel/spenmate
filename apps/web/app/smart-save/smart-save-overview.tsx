@@ -15,9 +15,10 @@ import { pauseSmartSave, resumeSmartSave } from "./actions";
 interface SmartSaveOverviewProps {
   overview: SmartSaveOverviewData;
   masked: boolean;
+  defaultCurrency: string;
 }
 
-export function SmartSaveOverview({ overview, masked }: SmartSaveOverviewProps) {
+export function SmartSaveOverview({ overview, masked, defaultCurrency }: SmartSaveOverviewProps) {
   const [activateOpen, setActivateOpen] = useState(false);
 
   if (!overview.isActivated) {
@@ -35,7 +36,7 @@ export function SmartSaveOverview({ overview, masked }: SmartSaveOverviewProps) 
         <ActivateSheet
           open={activateOpen}
           onOpenChange={setActivateOpen}
-          currency="INR"
+          currency={defaultCurrency}
         />
       </>
     );
@@ -90,7 +91,7 @@ export function SmartSaveOverview({ overview, masked }: SmartSaveOverviewProps) 
       <ActivateSheet
         open={activateOpen}
         onOpenChange={setActivateOpen}
-        currency="INR"
+        currency={defaultCurrency}
       />
     </div>
   );

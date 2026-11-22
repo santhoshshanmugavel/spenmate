@@ -161,7 +161,10 @@ function StepHowItWorks() {
 }
 
 function StepTiers({ currency }: { currency: string }) {
-  const symbol = currency === "INR" ? "₹" : currency;
+  const symbol = (() => {
+    try { return new Intl.NumberFormat("en", { style: "currency", currency, maximumFractionDigits: 0 }).formatToParts(0).find(p => p.type === "currency")?.value ?? currency; }
+    catch { return currency; }
+  })();
   const tiers = INR_SMART_SAVE_CONFIG.tiers;
   return (
     <div className="space-y-3">
@@ -194,7 +197,7 @@ function StepConfirm({ currency }: { currency: string }) {
         <p className="text-sm font-medium text-foreground">What you&apos;re activating</p>
         <ul className="space-y-1 text-sm text-muted-foreground">
           <li>Currency: <span className="font-medium text-foreground">{currency}</span></li>
-          <li>Default INR tier table (4 tiers)</li>
+          <li>Default tier table (4 tiers)</li>
           <li>Automatically applied to all future expenses</li>
         </ul>
       </div>
