@@ -120,3 +120,9 @@ export {
 } from "./captureCandidatesRepo.js";
 
 export { linkTransferPair as linkGmailTransferPair } from "./gmailFinancialCandidatesRepo.js";
+export {
+  findSmartSaveAllocationByTransaction,
+  callReverseSmartSave,
+  callReserveCommitmentOccurrence,
+  type SmartSaveAllocationRow,
+} from "./smartSaveRepo.js";

@@ -10,6 +10,8 @@ import {
   callDeleteTransaction,
   callTransfer,
   callUpdateTransaction,
+  findSmartSaveAllocationByTransaction,
+  callReverseSmartSave,
   getTransaction as getTransactionRow,
   type TransactionRow,
   type TransferResult,
@@ -128,6 +130,24 @@ export const updateTransaction: Command<UpdateTransactionCommandInput, Transacti
       if (existing?.type === "transfer") {
         return err({ code: "unsupported_operation", message: "Transfers cannot be edited. Delete and recreate instead." });
       }
+      // Reverse Smart Save allocation when the amount or type changes.
+      // The old reservation amount is no longer valid after the mutation.
+      // Idempotency key ties to the allocation id + pre-update amount so a
+      // retry of the same edit is idempotent but a later edit is not.
+      if (existing && existing.type === "expense") {
+        const amountChanging = parsed.data.amountMinor !== undefined && parsed.data.amountMinor !== existing.amount_minor;
+        if (amountChanging) {
+          const ssAlloc = await findSmartSaveAllocationByTransaction(
+            ctx.supabase, ctx.userId, transactionId,
+          );
+          if (ssAlloc) {
+            await callReverseSmartSave(
+              ctx.supabase, ctx.userId, ssAlloc.id,
+              `reverse_on_update:${ssAlloc.id}:${existing.amount_minor}`,
+            );
+          }
+        }
+      }
       const row = await callUpdateTransaction(ctx.supabase, ctx.userId, transactionId, parsed.data);
       return ok(row);
     } catch (e) {
@@ -166,6 +186,17 @@ export const deleteTransaction: Command<DeleteTransactionInput, void> = {
       // reversePaymentAllocation is a no-op when the transaction has no links.
       if (existing.type === "transfer") {
         await reversePaymentAllocation(ctx, input.transactionId);
+      }
+      // Reverse any Smart Save allocation tied to this transaction.
+      // Idempotency key is deterministic: safe to retry on failure.
+      const ssAlloc = await findSmartSaveAllocationByTransaction(
+        ctx.supabase, ctx.userId, input.transactionId,
+      );
+      if (ssAlloc) {
+        await callReverseSmartSave(
+          ctx.supabase, ctx.userId, ssAlloc.id,
+          `reverse_on_delete:${input.transactionId}`,
+        );
       }
       await callDeleteTransaction(ctx.supabase, ctx.userId, input.transactionId);
       return ok(undefined);

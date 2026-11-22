@@ -8,11 +8,11 @@ import {
   markOccurrencePaid,
   markOccurrencePaidNoTransaction,
   skipOccurrence,
-  updateOccurrenceReserve,
   setCommitmentStatus,
   getOccurrence,
   insertPlannedCommitmentOccurrence,
   callPayCommitmentOccurrenceAtomic,
+  callReserveCommitmentOccurrence,
   type PlannedCommitmentRow,
   type PlannedCommitmentOccurrenceRow,
   type PlannedCommitmentOccurrenceWithCommitment,
@@ -99,7 +99,16 @@ export async function reserveForOccurrence(
   occurrenceId: string,
   additionalMinor: number,
 ): Promise<PlannedCommitmentOccurrenceRow> {
-  return updateOccurrenceReserve(ctx.supabase, ctx.userId, occurrenceId, additionalMinor);
+  // Uses reserve_commitment_occurrence RPC (migration 20261122000005) which
+  // acquires pg_advisory_xact_lock on the reserve_account_id, serializing
+  // with Smart Save and CC RPCs.
+  await callReserveCommitmentOccurrence(
+    ctx.supabase, ctx.userId, occurrenceId, additionalMinor,
+  );
+  // Fetch the full row so callers receive the same shape as before.
+  const updated = await getOccurrence(ctx.supabase, ctx.userId, occurrenceId);
+  if (!updated) throw new Error("occurrence_not_found");
+  return updated;
 }
 
 export async function pauseCommitment(

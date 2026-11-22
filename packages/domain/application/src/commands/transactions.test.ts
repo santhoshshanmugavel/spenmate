@@ -139,6 +139,8 @@ vi.mock("@spencare/domain-infra", () => ({
     if (!txn || txn.user_id !== userId || txn.deleted_at) return null;
     return { ...txn };
   }),
+  findSmartSaveAllocationByTransaction: vi.fn(async () => null),
+  callReverseSmartSave: vi.fn(async () => ({ allocation_id: "", idempotent: false, status: "reversed" })),
 }));
 
 const { createTransaction, transfer, updateTransaction, deleteTransaction } = await import("./transactions.js");
