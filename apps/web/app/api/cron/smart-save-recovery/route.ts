@@ -10,12 +10,14 @@ function authorize(request: NextRequest): boolean {
 async function runRecovery(): Promise<{ processed: number; errors: number }> {
   const serviceClient = createServiceRoleSupabaseClient();
 
-  // Find distinct users + currencies with claimable failed outbox rows.
+  // Find distinct users + currencies with uncompleted failed outbox rows.
+  // 'failed' only: 'pending' rows are written for every successful event and must not be retried.
   const { data: rows, error } = await serviceClient
     .from("smart_save_outbox")
     .select("user_id, event_id, smart_save_events!inner(currency)")
-    .in("status", ["pending", "failed"])
-    .lt("attempts", 5);
+    .eq("status", "failed")
+    .lt("attempts", 5)
+    .limit(500);
 
   if (error || !rows) {
     console.error("[smart-save-recovery] outbox query failed:", error);
