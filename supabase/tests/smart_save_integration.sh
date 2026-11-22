@@ -164,7 +164,7 @@ echo ""
 #   Tier 2 (10000–99999): round-up(50000, 1000)=0, fixed=2000, pct=0% → ₹20
 #   Expected pool.total_captured_minor = 2000
 # ---------------------------------------------------------------------------
-sql "SELECT capture_smart_save(
+sql_as_user "SELECT capture_smart_save(
   '$U'::uuid, '$T1'::uuid, 2000::bigint,
   '{\"currency\":\"INR\",\"exclusionThresholdMinor\":600,\"tiers\":[]}'::jsonb,
   'INR'::character(3), '$A'::uuid, 'capture:$T1'
@@ -176,7 +176,7 @@ expect_eq "F1: capture_smart_save pool total_captured_minor = 2000" \
 # ---------------------------------------------------------------------------
 # F2: capture_smart_save idempotency — same idempotency_key returns without duplicate
 # ---------------------------------------------------------------------------
-sql "SELECT capture_smart_save(
+sql_as_user "SELECT capture_smart_save(
   '$U'::uuid, '$T1'::uuid, 2000::bigint,
   '{\"currency\":\"INR\",\"exclusionThresholdMinor\":600,\"tiers\":[]}'::jsonb,
   'INR'::character(3), '$A'::uuid, 'capture:$T1'
@@ -246,7 +246,7 @@ echo ""
 #     After F3+F4: balance=480000, smart_save_confirmed=2000, occurrence_reserved=50000
 #     Capture T2 (₹200 → tier2 → fixed=2000 → ₹20 contribution)
 # ---------------------------------------------------------------------------
-sql "SELECT capture_smart_save(
+sql_as_user "SELECT capture_smart_save(
   '$U'::uuid, '$T2'::uuid, 2000::bigint,
   '{\"currency\":\"INR\",\"exclusionThresholdMinor\":600,\"tiers\":[]}'::jsonb,
   'INR'::character(3), '$A'::uuid, 'capture:$T2'
@@ -265,7 +265,7 @@ expect_eq "X1: reservation at ceiling stays clamped after second capture" \
 # ---------------------------------------------------------------------------
 # X2: reverse_smart_save — reversal decreases confirmed, over-reservation guard relaxes
 # ---------------------------------------------------------------------------
-sql "SELECT reverse_smart_save('$U'::uuid, (SELECT id FROM smart_save_allocations WHERE user_id='$U' AND source_transaction_id='$T1'), 'reverse:$T1');" >/dev/null
+sql_as_user "SELECT reverse_smart_save('$U'::uuid, (SELECT id FROM smart_save_allocations WHERE user_id='$U' AND source_transaction_id='$T1'), 'reverse:$T1');" >/dev/null
 expect_eq "X2: reversal — total_reversed_minor = 2000" \
   "SELECT total_reversed_minor FROM smart_save_pools WHERE user_id = '$U' AND currency = 'INR';" \
   "2000"
@@ -408,7 +408,7 @@ expect_eq_authed "R3: get_pending_capture_retries includes T3" \
 # ---------------------------------------------------------------------------
 # R4: after T3 is captured, get_pending_capture_retries no longer returns it
 # ---------------------------------------------------------------------------
-sql "SELECT capture_smart_save('$U'::uuid, '$T3'::uuid, 2000::bigint, '{\"currency\":\"INR\",\"exclusionThresholdMinor\":600,\"tiers\":[]}'::jsonb, 'INR'::char(3), '$A'::uuid, 'capture:$T3');" >/dev/null
+sql_as_user "SELECT capture_smart_save('$U'::uuid, '$T3'::uuid, 2000::bigint, '{\"currency\":\"INR\",\"exclusionThresholdMinor\":600,\"tiers\":[]}'::jsonb, 'INR'::char(3), '$A'::uuid, 'capture:$T3');" >/dev/null
 expect_eq_authed "R4: after capture, T3 no longer in pending retries" \
   "SELECT count(*)::text FROM get_pending_capture_retries('$U'::uuid, 'INR'::char(3)) WHERE transaction_id = '$T3'::uuid;" \
   "0"
@@ -428,6 +428,7 @@ echo "--- Set S: Safe-to-Spend numerical regression (Part 4 scenarios) ---"
 echo ""
 
 # Dedicated isolated user for S tests — no shared state with F/G/X/R sets
+MAIN_U="$U"  # save U for F/G/X/R sets before temporarily overriding it for S
 SU='cccc0002-0000-0000-0000-000000000001'  # scenario user (isolated)
 SA='cccc0002-0000-0000-0000-000000000002'  # scenario account (₹20,000 balance)
 SG='cccc0002-0000-0000-0000-000000000003'  # scenario goal (initial_saved = ₹3,000)
@@ -530,11 +531,11 @@ expect_eq "S2: STS after release = 1390000 (₹13,900)" \
 # S3: Scenario C — ₹1,000 expense captured at 7% → ₹70 Smart Save (7000 minor)
 #   Pool: captured 60000 + 7000 = 67000 net confirmed (after S2 release).
 # ---------------------------------------------------------------------------
-sql "SELECT capture_smart_save(
+U="$SU"; sql_as_user "SELECT capture_smart_save(
   '$SU'::uuid, '$SC_TX'::uuid, 7000::bigint,
   '{\"currency\":\"INR\",\"exclusionThresholdMinor\":600,\"tiers\":[]}'::jsonb,
   'INR'::char(3), '$SA'::uuid, 'capture:scenario_c:$SC_TX'
-);" >/dev/null
+);" >/dev/null; U="$MAIN_U"
 expect_eq "S3: after ₹70 capture, confirmed = 60000 + 7000 = 67000 (₹670)" \
   "SELECT (total_captured_minor - total_released_minor - total_reversed_minor)::text FROM smart_save_pools WHERE user_id = '$SU' AND currency = 'INR';" \
   "67000"
