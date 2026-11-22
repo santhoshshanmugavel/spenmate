@@ -49,7 +49,7 @@ export default async function TransactionsPage() {
     getProfile(ctx),
     listCaptureCandidatesQuery(ctx, "pending").catch(() => []),
     getProfileForDisplay(ctx).catch(() => null),
-    listSmartSaveAllocations(supabase, user.id).catch(() => []),
+    listSmartSaveAllocations(supabase, user.id, undefined, 1000).catch(() => []),
   ]);
 
   // Build a lookup of transactionId → status for the initial page rows

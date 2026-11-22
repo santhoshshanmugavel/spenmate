@@ -17,7 +17,7 @@ import { Money } from "@/components/spencare/money";
 import { accountTag, transactionHint } from "@/lib/transaction-presentation";
 import { EditTransactionSheet } from "./edit-transaction-sheet";
 import { DeleteTransactionDialog } from "./delete-transaction-dialog";
-import { getSmartSaveAllocationAction, excludeFromSmartSaveAction, type SmartSaveTransactionData } from "./actions";
+import { getSmartSaveAllocationAction, excludeFromSmartSaveAction, removeFromSmartSaveExclusionAction, type SmartSaveTransactionData } from "./actions";
 
 /**
  * The "Transaction Spensa Sidekick" (Phase 30B reference-fidelity
@@ -78,6 +78,7 @@ export function TransactionDetailDialog({
   const [deleting, setDeleting] = useState(false);
   const [ssData, setSsData] = useState<SmartSaveTransactionData | null>(null);
   const [ssExcluding, setSsExcluding] = useState(false);
+  const [ssReincluding, setSsReincluding] = useState(false);
 
   // Lazy-fetch Smart Save data when the sheet opens for an eligible expense
   useEffect(() => {
@@ -201,9 +202,29 @@ export function TransactionDetailDialog({
               </p>
               <div className="rounded-xl border border-border bg-card px-3 py-2.5 space-y-2">
                 {ssData.excluded ? (
-                  <div className="flex items-center gap-2">
-                    <PiggyBank className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                    <p className="text-sm text-muted-foreground">Excluded from Smart Save</p>
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="flex items-center gap-2">
+                      <PiggyBank className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                      <p className="text-sm text-muted-foreground">Excluded from Smart Save</p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                      disabled={ssReincluding}
+                      onClick={async () => {
+                        setSsReincluding(true);
+                        try {
+                          const result = await removeFromSmartSaveExclusionAction(transaction.id);
+                          if (result.ok) setSsData(await getSmartSaveAllocationAction(transaction.id));
+                        } finally {
+                          setSsReincluding(false);
+                        }
+                      }}
+                    >
+                      {ssReincluding ? "Removing…" : "Re-include"}
+                    </Button>
                   </div>
                 ) : ssData.allocation ? (
                   <>

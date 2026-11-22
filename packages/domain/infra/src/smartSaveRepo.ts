@@ -459,6 +459,20 @@ export async function createSmartSaveExclusion(
   if (error && error.code !== "23505") throw error; // 23505 = already excluded, idempotent
 }
 
+/** Removes a Smart Save exclusion — the transaction is eligible for future contributions again. */
+export async function removeSmartSaveExclusion(
+  client: TypedSupabaseClient,
+  userId: string,
+  transactionId: string,
+): Promise<void> {
+  const { error } = await raw(client)
+    .from("smart_save_exclusions")
+    .delete()
+    .eq("user_id", userId)
+    .eq("transaction_id", transactionId);
+  if (error) throw error;
+}
+
 /** Create or replace the Smart Save config for a currency. Used during activation. */
 export async function upsertSmartSaveConfig(
   client: TypedSupabaseClient,

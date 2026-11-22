@@ -159,6 +159,7 @@ import {
   findSmartSaveAllocationByTransaction,
   checkSmartSaveExclusion,
   createSmartSaveExclusion,
+  removeSmartSaveExclusion,
 } from "@spencare/domain-infra";
 import type { SmartSaveAllocationRow } from "@spencare/domain-infra";
 
@@ -179,6 +180,22 @@ export async function getSmartSaveAllocationAction(
     checkSmartSaveExclusion(supabase, user.id, transactionId),
   ]);
   return { allocation, excluded };
+}
+
+export async function removeFromSmartSaveExclusionAction(
+  transactionId: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const supabase = await createServerSupabaseClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return { ok: false, error: "Not authenticated." };
+    await removeSmartSaveExclusion(supabase, user.id, transactionId);
+    revalidatePath("/cash-flow/transactions");
+    revalidatePath("/smart-save");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Failed to re-include." };
+  }
 }
 
 export async function excludeFromSmartSaveAction(

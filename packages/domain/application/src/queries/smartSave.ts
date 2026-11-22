@@ -1,11 +1,9 @@
 import {
   listSmartSaveConfigs,
   getSmartSavePool,
-  listSmartSaveAllocations,
   listSmartSaveActivity as listSmartSaveActivityRepo,
   type SmartSaveConfigRow,
   type SmartSavePoolRow,
-  type SmartSaveAllocationListRow,
   type SmartSaveAllocationStatus,
   type SmartSaveActivityRow,
 } from "@spencare/domain-infra";
@@ -34,7 +32,7 @@ export interface SmartSaveCurrencyView {
 
 export interface SmartSaveOverview {
   currencies: SmartSaveCurrencyView[];
-  recentActivity: SmartSaveAllocationListRow[];
+  recentActivity: SmartSaveActivityRow[];
   isActivated: boolean;
 }
 
@@ -53,11 +51,11 @@ export async function getSmartSaveOverview(
     return { currencies: [], recentActivity: [], isActivated: false };
   }
 
-  const [pools, recentActivity] = await Promise.all([
+  const [pools, { items: recentActivity }] = await Promise.all([
     Promise.all(
       configs.map((c) => getSmartSavePool(ctx.supabase, ctx.userId, c.currency)),
     ),
-    listSmartSaveAllocations(ctx.supabase, ctx.userId, undefined, 10),
+    listSmartSaveActivityRepo(ctx.supabase, ctx.userId, { limit: 10 }),
   ]);
 
   const currencies: SmartSaveCurrencyView[] = configs.map((c, i) => {

@@ -10,7 +10,7 @@ import { EmptyState } from "@/components/spencare/empty-state";
 import { Money } from "@/components/spencare/money";
 import { ListRow } from "@/components/spencare/list-row";
 import { cn } from "@/lib/utils";
-import type { SmartSaveOverview as SmartSaveOverviewData, SmartSaveCurrencyView } from "@spencare/domain-application";
+import type { SmartSaveOverview as SmartSaveOverviewData, SmartSaveCurrencyView, SmartSaveActivityRow } from "@spencare/domain-application";
 import { ActivateSheet } from "./activate-sheet";
 import { pauseSmartSave, resumeSmartSave } from "./actions";
 import { format, parseISO } from "date-fns";
@@ -58,7 +58,7 @@ export function SmartSaveOverview({ overview, masked, defaultCurrency }: Props) 
           </Link>
         </Button>
         <Button asChild variant="outline" size="sm">
-          <Link href="/smart-save/settings">
+          <Link href="/settings/smart-save">
             <Settings className="size-3.5 mr-1" /> Manage settings
           </Link>
         </Button>
@@ -196,11 +196,18 @@ function MetricCell({
 
 // ── Recent activity ──────────────────────────────────────────────────────────
 
+const SS_STATUS_LABEL: Record<string, string> = {
+  confirmed: "Saving",
+  pending_cc: "Pending CC",
+  released: "Released",
+  reversed: "Reversed",
+};
+
 function RecentActivitySection({
   activity,
   masked,
 }: {
-  activity: Array<{ id: string; currency: string; contribution_minor: number; created_at: string }>;
+  activity: SmartSaveActivityRow[];
   masked: boolean;
 }) {
   return (
@@ -213,8 +220,18 @@ function RecentActivitySection({
       </div>
       <div className="rounded-2xl border border-border bg-card divide-y divide-border">
         {activity.map((a) => {
+          const tx = a.transaction;
+          const title = tx?.merchant ?? tx?.item_name ?? tx?.description ?? `${a.currency} contribution`;
           let dateStr = "";
-          try { dateStr = format(parseISO(a.created_at), "d MMM yyyy"); } catch { dateStr = a.created_at; }
+          try {
+            dateStr = format(parseISO(tx?.occurred_at ?? a.created_at), "d MMM yyyy");
+          } catch {
+            dateStr = a.created_at;
+          }
+          const statusLabel = SS_STATUS_LABEL[a.status] ?? a.status;
+          const subtitle = tx
+            ? `${dateStr} · ${statusLabel}`
+            : dateStr;
           return (
             <ListRow
               key={a.id}
@@ -223,15 +240,22 @@ function RecentActivitySection({
                   <PiggyBank className="h-4 w-4 text-muted-foreground" />
                 </div>
               }
-              title={`${a.currency} contribution`}
-              subtitle={dateStr}
+              title={title}
+              subtitle={subtitle}
               trailing={
-                <Money
-                  value={DomainMoney.fromMinorUnits(BigInt(a.contribution_minor), a.currency)}
-                  masked={masked}
-                  tone="positive"
-                  size="numeric"
-                />
+                <div className="flex flex-col items-end gap-0.5">
+                  <Money
+                    value={DomainMoney.fromMinorUnits(BigInt(a.contribution_minor), a.currency)}
+                    masked={masked}
+                    tone="positive"
+                    size="numeric"
+                  />
+                  {tx && (
+                    <span className="text-xs text-muted-foreground">
+                      {masked ? "••••" : new Intl.NumberFormat(undefined, { style: "currency", currency: a.currency }).format(tx.amount_minor / 100)}
+                    </span>
+                  )}
+                </div>
               }
             />
           );

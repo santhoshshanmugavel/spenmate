@@ -150,6 +150,7 @@ export {
   listSmartSaveAllocations,
   listSmartSaveActivity,
   createSmartSaveExclusion,
+  removeSmartSaveExclusion,
   upsertSmartSaveConfig,
   setSmartSaveConfigEnabled,
   callReleaseSmartSave,
