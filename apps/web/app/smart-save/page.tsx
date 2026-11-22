@@ -8,6 +8,7 @@ import { NotificationBell } from "@/components/spencare/notification-bell";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 import { SmartSaveOverview } from "./smart-save-overview";
+import { SmartSaveTabs } from "./smart-save-tabs";
 
 export default async function SmartSavePage() {
   const supabase = await createServerSupabaseClient();
@@ -47,6 +48,7 @@ export default async function SmartSavePage() {
       }
     >
       <div className="mx-auto max-w-3xl py-8">
+        <SmartSaveTabs />
         <SmartSaveOverview
           overview={overview}
           masked={profile?.privacy_mode_enabled ?? false}

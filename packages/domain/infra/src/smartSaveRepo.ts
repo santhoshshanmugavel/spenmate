@@ -7,6 +7,8 @@
 
 import type { TypedSupabaseClient } from "./supabaseClients.js";
 
+export type SmartSaveAllocationStatus = "confirmed" | "pending_cc" | "released" | "reversed";
+
 // shortcut: status union narrowed from string once generated types regenerated
 export interface SmartSaveAllocationRow {
   id: string;
@@ -15,7 +17,7 @@ export interface SmartSaveAllocationRow {
   source_transaction_id: string;
   contribution_minor: number;
   config_snapshot: Record<string, unknown>;
-  status: "confirmed" | "pending_cc" | "reversed";
+  status: SmartSaveAllocationStatus;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -348,8 +350,28 @@ export interface SmartSaveAllocationListRow {
   currency: string;
   source_transaction_id: string;
   contribution_minor: number;
-  status: "confirmed" | "pending_cc" | "reversed";
+  status: SmartSaveAllocationStatus;
   created_at: string;
+}
+
+/** Allocation row joined with its source transaction fields — for the Activity ledger. */
+export interface SmartSaveActivityRow {
+  id: string;
+  currency: string;
+  source_transaction_id: string;
+  contribution_minor: number;
+  status: SmartSaveAllocationStatus;
+  captured_at: string;
+  created_at: string;
+  transaction: {
+    description: string | null;
+    occurred_at: string;
+    amount_minor: number;
+    account_id: string;
+    merchant: string | null;
+    item_name: string | null;
+    type: string;
+  } | null;
 }
 
 export async function listSmartSaveAllocations(
@@ -369,6 +391,59 @@ export async function listSmartSaveAllocations(
   const { data, error } = await q;
   if (error) throw error;
   return (data ?? []) as SmartSaveAllocationListRow[];
+}
+
+/** Lists allocations joined with their source transaction for the Activity ledger. */
+export async function listSmartSaveActivity(
+  client: TypedSupabaseClient,
+  userId: string,
+  opts: {
+    currency?: string;
+    status?: SmartSaveAllocationStatus | "all";
+    capturedBefore?: string;
+    limit?: number;
+  } = {},
+): Promise<{ items: SmartSaveActivityRow[]; nextCursor: string | null }> {
+  const limit = opts.limit ?? 20;
+
+  let q = raw(client)
+    .from("smart_save_allocations")
+    .select(`
+      id, currency, source_transaction_id, contribution_minor, status, captured_at, created_at,
+      transaction:transactions!source_transaction_id(description, occurred_at, amount_minor, account_id, merchant, item_name, type)
+    `)
+    .eq("user_id", userId)
+    .order("captured_at", { ascending: false })
+    .limit(limit + 1);
+
+  if (opts.currency) q = q.eq("currency", opts.currency);
+  if (opts.status && opts.status !== "all") q = q.eq("status", opts.status);
+  if (opts.capturedBefore) q = q.lt("captured_at", opts.capturedBefore);
+
+  const { data, error } = await q;
+  if (error) throw error;
+
+  const rows = (data ?? []) as SmartSaveActivityRow[];
+  const hasMore = rows.length > limit;
+  if (hasMore) rows.pop();
+
+  return {
+    items: rows,
+    nextCursor: hasMore ? (rows[rows.length - 1]?.captured_at ?? null) : null,
+  };
+}
+
+/** Marks a transaction as excluded from Smart Save — prevents future recapture. */
+export async function createSmartSaveExclusion(
+  client: TypedSupabaseClient,
+  userId: string,
+  transactionId: string,
+  reason?: string,
+): Promise<void> {
+  const { error } = await raw(client)
+    .from("smart_save_exclusions")
+    .insert({ user_id: userId, transaction_id: transactionId, reason: reason ?? null });
+  if (error && error.code !== "23505") throw error; // 23505 = already excluded, idempotent
 }
 
 /** Create or replace the Smart Save config for a currency. Used during activation. */

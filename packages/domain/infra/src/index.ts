@@ -143,9 +143,13 @@ export {
   type ClaimedOutboxJob,
   type SmartSavePoolRow,
   type SmartSaveAllocationListRow,
+  type SmartSaveAllocationStatus,
+  type SmartSaveActivityRow,
   getSmartSavePool,
   listSmartSaveConfigs,
   listSmartSaveAllocations,
+  listSmartSaveActivity,
+  createSmartSaveExclusion,
   upsertSmartSaveConfig,
   setSmartSaveConfigEnabled,
 } from "./smartSaveRepo.js";

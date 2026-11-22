@@ -204,8 +204,11 @@ export {
 } from "./commands/smartSave.js";
 export {
   getSmartSaveOverview,
+  getSmartSaveActivity,
   type SmartSaveOverview,
   type SmartSaveCurrencyView,
+  type SmartSaveActivityFilter,
+  type SmartSaveActivityRow,
 } from "./queries/smartSave.js";
 export {
   claimCaptureRetries,

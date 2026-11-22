@@ -2,11 +2,23 @@ import {
   listSmartSaveConfigs,
   getSmartSavePool,
   listSmartSaveAllocations,
+  listSmartSaveActivity as listSmartSaveActivityRepo,
   type SmartSaveConfigRow,
   type SmartSavePoolRow,
   type SmartSaveAllocationListRow,
+  type SmartSaveAllocationStatus,
+  type SmartSaveActivityRow,
 } from "@spencare/domain-infra";
 import type { AuthContext } from "../types.js";
+
+export type { SmartSaveActivityRow };
+
+export interface SmartSaveActivityFilter {
+  currency?: string;
+  status?: SmartSaveAllocationStatus | "all";
+  capturedBefore?: string;
+  limit?: number;
+}
 
 export interface SmartSaveCurrencyView {
   currency: string;
@@ -68,4 +80,11 @@ export async function getSmartSaveOverview(
   });
 
   return { currencies, recentActivity, isActivated: true };
+}
+
+export async function getSmartSaveActivity(
+  ctx: AuthContext,
+  filter: SmartSaveActivityFilter = {},
+): Promise<{ items: SmartSaveActivityRow[]; nextCursor: string | null }> {
+  return listSmartSaveActivityRepo(ctx.supabase, ctx.userId, filter);
 }
