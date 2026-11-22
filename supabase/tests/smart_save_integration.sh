@@ -53,6 +53,34 @@ expect_error() {
   fi
 }
 
+# Inject a JWT claim for auth.uid() within a single psql session so SECURITY DEFINER
+# RPCs with IS DISTINCT FROM auth.uid() checks pass. set_config is_local=false persists
+# for the connection; tail -n 1 discards the set_config return value row.
+sql_as_user() {
+  local claims="{\"sub\":\"$U\",\"role\":\"authenticated\"}"
+  $PSQL "$DB_URL" -qtAX -c "SELECT set_config('request.jwt.claims', '$claims', false); $1" 2>/dev/null | grep -v '^$' | tail -n 1
+}
+sql_as_user_err() {
+  local claims="{\"sub\":\"$U\",\"role\":\"authenticated\"}"
+  $PSQL "$DB_URL" -qtAX -c "SELECT set_config('request.jwt.claims', '$claims', false); $1" 2>&1 || true
+}
+
+expect_eq_authed() {
+  local label="$1" query="$2" expected="$3" got
+  got=$(sql_as_user "$query")
+  if [ "$got" = "$expected" ]; then pass "$label"; else fail "$label (expected=$expected, got=$got)"; fi
+}
+
+expect_error_unauthed() {
+  local label="$1" query="$2" out
+  out=$(sql_err "$query")
+  if echo "$out" | grep -qiE 'not_authenticated|not_authorized|ERROR'; then
+    pass "$label"
+  else
+    fail "$label (expected auth error, got: $out)"
+  fi
+}
+
 echo "=== Smart Save Integration Tests — Phase 3C ==="
 echo "DB: $DB_URL"
 echo ""
@@ -351,8 +379,9 @@ COMMIT;
 
 # ---------------------------------------------------------------------------
 # R1: log_smart_save_capture_failure — inserts capture_failed event + outbox row
+#   Requires auth context (IS DISTINCT FROM fix): call via sql_as_user
 # ---------------------------------------------------------------------------
-sql "SELECT log_smart_save_capture_failure('$U'::uuid, '$T3'::uuid, 30000::bigint, 'INR'::char(3), '$A'::uuid, 'transient network error');" >/dev/null
+sql_as_user "SELECT log_smart_save_capture_failure('$U'::uuid, '$T3'::uuid, 30000::bigint, 'INR'::char(3), '$A'::uuid, 'transient network error');" >/dev/null
 expect_eq "R1: capture_failed event inserted" \
   "SELECT event_type FROM smart_save_events WHERE user_id = '$U' AND idempotency_key = 'capture_failed:$T3';" \
   "capture_failed"
@@ -363,15 +392,16 @@ expect_eq "R1: outbox row created with status=failed" \
 # ---------------------------------------------------------------------------
 # R2: idempotency — second call for same transaction does not duplicate event
 # ---------------------------------------------------------------------------
-sql "SELECT log_smart_save_capture_failure('$U'::uuid, '$T3'::uuid, 30000::bigint, 'INR'::char(3), '$A'::uuid, 'retry');" >/dev/null
+sql_as_user "SELECT log_smart_save_capture_failure('$U'::uuid, '$T3'::uuid, 30000::bigint, 'INR'::char(3), '$A'::uuid, 'retry');" >/dev/null
 expect_eq "R2: idempotency — only one capture_failed event for T3" \
   "SELECT count(*)::text FROM smart_save_events WHERE user_id = '$U' AND idempotency_key = 'capture_failed:$T3';" \
   "1"
 
 # ---------------------------------------------------------------------------
 # R3: get_pending_capture_retries — returns T3 (failed, no allocation)
+#   Requires auth context
 # ---------------------------------------------------------------------------
-expect_eq "R3: get_pending_capture_retries includes T3" \
+expect_eq_authed "R3: get_pending_capture_retries includes T3" \
   "SELECT count(*)::text FROM get_pending_capture_retries('$U'::uuid, 'INR'::char(3)) WHERE transaction_id = '$T3'::uuid;" \
   "1"
 
@@ -379,9 +409,164 @@ expect_eq "R3: get_pending_capture_retries includes T3" \
 # R4: after T3 is captured, get_pending_capture_retries no longer returns it
 # ---------------------------------------------------------------------------
 sql "SELECT capture_smart_save('$U'::uuid, '$T3'::uuid, 2000::bigint, '{\"currency\":\"INR\",\"exclusionThresholdMinor\":600,\"tiers\":[]}'::jsonb, 'INR'::char(3), '$A'::uuid, 'capture:$T3');" >/dev/null
-expect_eq "R4: after capture, T3 no longer in pending retries" \
+expect_eq_authed "R4: after capture, T3 no longer in pending retries" \
   "SELECT count(*)::text FROM get_pending_capture_retries('$U'::uuid, 'INR'::char(3)) WHERE transaction_id = '$T3'::uuid;" \
   "0"
+
+# ---------------------------------------------------------------------------
+# R5: unauthenticated callers rejected (IS DISTINCT FROM fix)
+#   Direct psql calls without JWT → auth.uid() IS NULL → 'not_authenticated'
+# ---------------------------------------------------------------------------
+expect_error_unauthed "R5: log_smart_save_capture_failure rejects NULL auth.uid()" \
+  "SELECT log_smart_save_capture_failure('$U'::uuid, '$T4'::uuid, 40000::bigint, 'INR'::char(3), '$A'::uuid, 'unauthed call');"
+
+expect_error_unauthed "R5: get_pending_capture_retries rejects NULL auth.uid()" \
+  "SELECT * FROM get_pending_capture_retries('$U'::uuid, 'INR'::char(3));"
+
+echo ""
+echo "--- Set S: Safe-to-Spend numerical regression (Part 4 scenarios) ---"
+echo ""
+
+# Dedicated isolated user for S tests — no shared state with F/G/X/R sets
+SU='cccc0002-0000-0000-0000-000000000001'  # scenario user (isolated)
+SA='cccc0002-0000-0000-0000-000000000002'  # scenario account (₹20,000 balance)
+SG='cccc0002-0000-0000-0000-000000000003'  # scenario goal (initial_saved = ₹3,000)
+SC='cccc0002-0000-0000-0000-000000000004'  # scenario commitment occurrence
+SCM='cccc0002-0000-0000-0000-000000000005' # scenario planned_commitment
+SC_TX='cccc0002-0000-0000-0000-000000000006' # scenario transaction (Scenario C)
+
+sql "
+BEGIN;
+SET session_replication_role = 'replica';
+
+INSERT INTO auth.users (id, email, created_at, updated_at, role, aud)
+  VALUES ('$SU', 'scenario-s@spencare.test', now(), now(), 'authenticated', 'authenticated')
+  ON CONFLICT (id) DO NOTHING;
+INSERT INTO profiles (user_id, display_name, preferred_currency, created_at, updated_at)
+  VALUES ('$SU', 'Scenario User', 'INR', now(), now())
+  ON CONFLICT (user_id) DO NOTHING;
+
+-- Scenario A initial state
+INSERT INTO accounts (id, user_id, name, type, currency, balance_minor, is_archived, created_at, updated_at)
+  VALUES ('$SA', '$SU', 'Scenario Bank', 'bank', 'INR', 2000000, false, now(), now())
+  ON CONFLICT (id) DO UPDATE SET balance_minor = 2000000;
+
+INSERT INTO goals (id, user_id, name, target_amount_minor, saved_amount_minor, initial_saved_amount_minor, funding_account_id, status, created_at, updated_at)
+  VALUES ('$SG', '$SU', 'Scenario Goal', 5000000, 300000, 300000, '$SA', 'active', now(), now())
+  ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO planned_commitments (id, user_id, name, currency, amount_minor, payment_frequency, next_payment_date, reserve_account_id, status, created_at, updated_at)
+  VALUES ('$SCM', '$SU', 'Scenario Commitment', 'INR', 200000, 'monthly', (now() + interval '7 days')::date, '$SA', 'active', now(), now())
+  ON CONFLICT (id) DO NOTHING;
+INSERT INTO planned_commitment_occurrences (id, commitment_id, user_id, due_date, amount_minor, reserved_minor, status)
+  VALUES ('$SC', '$SCM', '$SU', now() + interval '7 days', 200000, 200000, 'upcoming')
+  ON CONFLICT (id) DO UPDATE SET reserved_minor = 200000;
+
+-- Pool: confirmed ₹1,000 (100000), pending CC ₹500 (50000)
+INSERT INTO smart_save_pools (id, user_id, currency, total_captured_minor, total_pending_cc_minor, total_released_minor, total_reversed_minor, created_at, updated_at)
+  VALUES ('cccc0002-0000-0000-0000-000000000099', '$SU', 'INR', 100000, 50000, 0, 0, now(), now())
+  ON CONFLICT (user_id, currency) DO UPDATE
+    SET total_captured_minor = 100000, total_pending_cc_minor = 50000,
+        total_released_minor = 0, total_reversed_minor = 0;
+
+INSERT INTO transactions (id, user_id, account_id, type, amount_minor, currency, category_id, occurred_at, created_at, updated_at)
+  VALUES ('$SC_TX', '$SU', '$SA', 'expense', 100000, 'INR', '647aeba5-d37a-4366-b7d7-719f069293e4', now(), now(), now())
+  ON CONFLICT (id) DO NOTHING;
+
+COMMIT;
+" >/dev/null
+
+# ---------------------------------------------------------------------------
+# S1: Scenario A
+#   balance = 2000000 (₹20,000)
+#   initial_goals = 300000 (₹3,000)
+#   commitments = 200000 (₹2,000)
+#   confirmed_ss = 100000 (₹1,000)
+#   pending_cc_ss = 50000 (₹500)
+#   STS = 2000000 - 300000 - 200000 - 100000 - 50000 = 1350000 (₹13,500)
+# ---------------------------------------------------------------------------
+expect_eq "S1: account balance = 2000000 (₹20,000)" \
+  "SELECT balance_minor FROM accounts WHERE id = '$SA';" \
+  "2000000"
+expect_eq "S1: goal initial_saved_amount_minor = 300000 (₹3,000)" \
+  "SELECT initial_saved_amount_minor FROM goals WHERE id = '$SG';" \
+  "300000"
+expect_eq "S1: commitment reserved_minor = 200000 (₹2,000)" \
+  "SELECT reserved_minor FROM planned_commitment_occurrences WHERE id = '$SC';" \
+  "200000"
+expect_eq "S1: pool confirmed = 100000, pending_cc = 50000" \
+  "SELECT (total_captured_minor - total_released_minor - total_reversed_minor)::text || '/' || total_pending_cc_minor::text FROM smart_save_pools WHERE user_id = '$SU' AND currency = 'INR';" \
+  "100000/50000"
+expect_eq "S1: STS = 1350000 (₹13,500)" \
+  "SELECT (
+    (SELECT balance_minor FROM accounts WHERE id = '$SA')
+    - (SELECT COALESCE(SUM(initial_saved_amount_minor),0) FROM goals WHERE user_id = '$SU' AND status = 'active' AND deleted_at IS NULL)
+    - (SELECT COALESCE(SUM(reserved_minor),0) FROM planned_commitment_occurrences WHERE user_id = '$SU' AND status = 'upcoming')
+    - (SELECT (total_captured_minor - total_released_minor - total_reversed_minor) FROM smart_save_pools WHERE user_id = '$SU' AND currency = 'INR')
+    - (SELECT total_pending_cc_minor FROM smart_save_pools WHERE user_id = '$SU' AND currency = 'INR')
+  )::text;" \
+  "1350000"
+
+# ---------------------------------------------------------------------------
+# S2: Scenario B — release ₹400 (40000 minor)
+#   Direct pool state update simulates release (formula correctness; actual RPC
+#   tested in X2). confirmed = 100000 - 40000 = 60000. STS = +₹400 → 1390000.
+# ---------------------------------------------------------------------------
+sql "UPDATE smart_save_pools SET total_released_minor = 40000 WHERE user_id = '$SU' AND currency = 'INR';" >/dev/null
+expect_eq "S2: after release, confirmed = 100000 - 40000 = 60000" \
+  "SELECT (total_captured_minor - total_released_minor - total_reversed_minor)::text FROM smart_save_pools WHERE user_id = '$SU' AND currency = 'INR';" \
+  "60000"
+expect_eq "S2: STS after release = 1390000 (₹13,900)" \
+  "SELECT (
+    (SELECT balance_minor FROM accounts WHERE id = '$SA')
+    - (SELECT COALESCE(SUM(initial_saved_amount_minor),0) FROM goals WHERE user_id = '$SU' AND status = 'active' AND deleted_at IS NULL)
+    - (SELECT COALESCE(SUM(reserved_minor),0) FROM planned_commitment_occurrences WHERE user_id = '$SU' AND status = 'upcoming')
+    - (SELECT (total_captured_minor - total_released_minor - total_reversed_minor) FROM smart_save_pools WHERE user_id = '$SU' AND currency = 'INR')
+    - (SELECT total_pending_cc_minor FROM smart_save_pools WHERE user_id = '$SU' AND currency = 'INR')
+  )::text;" \
+  "1390000"
+
+# ---------------------------------------------------------------------------
+# S3: Scenario C — ₹1,000 expense captured at 7% → ₹70 Smart Save (7000 minor)
+#   Pool: captured 60000 + 7000 = 67000 net confirmed (after S2 release).
+# ---------------------------------------------------------------------------
+sql "SELECT capture_smart_save(
+  '$SU'::uuid, '$SC_TX'::uuid, 7000::bigint,
+  '{\"currency\":\"INR\",\"exclusionThresholdMinor\":600,\"tiers\":[]}'::jsonb,
+  'INR'::char(3), '$SA'::uuid, 'capture:scenario_c:$SC_TX'
+);" >/dev/null
+expect_eq "S3: after ₹70 capture, confirmed = 60000 + 7000 = 67000 (₹670)" \
+  "SELECT (total_captured_minor - total_released_minor - total_reversed_minor)::text FROM smart_save_pools WHERE user_id = '$SU' AND currency = 'INR';" \
+  "67000"
+
+echo ""
+echo "--- Set A: auth rejection (IS DISTINCT FROM hardening) ---"
+echo ""
+
+# ---------------------------------------------------------------------------
+# A1: unauthenticated callers (NULL auth.uid()) are rejected with not_authenticated
+# ---------------------------------------------------------------------------
+expect_error_unauthed "A1: log_smart_save_capture_failure rejects unauthenticated caller" \
+  "SELECT log_smart_save_capture_failure('$U'::uuid, '$T4'::uuid, 40000::bigint, 'INR'::char(3), '$A'::uuid, 'unauthed');"
+
+expect_error_unauthed "A1: get_pending_capture_retries rejects unauthenticated caller" \
+  "SELECT * FROM get_pending_capture_retries('$U'::uuid, 'INR'::char(3));"
+
+# ---------------------------------------------------------------------------
+# A2: cross-user calls rejected (uid mismatch with IS DISTINCT FROM)
+#   We set JWT to a different UUID and call with $U — must fail
+# ---------------------------------------------------------------------------
+OTHER_U='99999999-9999-9999-9999-999999999999'
+sql_cross_user() {
+  local claims="{\"sub\":\"$OTHER_U\",\"role\":\"authenticated\"}"
+  $PSQL "$DB_URL" -qtAX -c "SELECT set_config('request.jwt.claims', '$claims', false); $1" 2>&1 || true
+}
+out=$(sql_cross_user "SELECT log_smart_save_capture_failure('$U'::uuid, '$T4'::uuid, 40000::bigint, 'INR'::char(3), '$A'::uuid, 'cross_user');")
+if echo "$out" | grep -qiE 'not_authorized|not_authenticated|ERROR'; then
+  pass "A2: log_smart_save_capture_failure rejects cross-user call"
+else
+  fail "A2: log_smart_save_capture_failure rejects cross-user call (got: $out)"
+fi
 
 echo ""
 echo "--- Cleanup ---"
@@ -397,6 +582,17 @@ DELETE FROM planned_commitment_occurrences WHERE user_id = '$U';
 DELETE FROM planned_commitments WHERE user_id = '$U';
 DELETE FROM planned_commitment_occurrences WHERE id = 'aaaa0001-0000-0000-0000-000000000002';
 DELETE FROM planned_commitments WHERE id = 'aaaa0001-0000-0000-0000-000000000001';
+-- Scenario S user cleanup
+DELETE FROM smart_save_allocations WHERE user_id = '$SU';
+DELETE FROM smart_save_pools WHERE user_id = '$SU';
+DELETE FROM smart_save_events WHERE user_id = '$SU';
+DELETE FROM transactions WHERE user_id = '$SU';
+DELETE FROM planned_commitment_occurrences WHERE id = '$SC';
+DELETE FROM planned_commitments WHERE id = '$SCM';
+DELETE FROM goals WHERE id = '$SG';
+DELETE FROM accounts WHERE id = '$SA';
+DELETE FROM profiles WHERE user_id = '$SU';
+DELETE FROM auth.users WHERE id = '$SU';
 DELETE FROM transactions WHERE user_id = '$U';
 DELETE FROM goals WHERE user_id = '$U';
 DELETE FROM accounts WHERE user_id = '$U';

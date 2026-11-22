@@ -90,11 +90,14 @@ async function _captureTransaction(
 }
 
 /**
- * Lazy retry: processes capture_failed events that have no allocation yet.
+ * Processes capture_failed events that have no allocation yet.
  * Best-effort — individual retry failures are swallowed; they will be retried on the
- * next call to captureExpenseSmartSave for the same user and currency.
+ * next call to captureExpenseSmartSave or a direct call to this function.
+ *
+ * Exported so callers can trigger recovery independently (e.g. from a settings
+ * action or a cron route) without requiring a new expense to be created.
  */
-async function processFailedCaptureRetries(ctx: AuthContext, currency: string): Promise<void> {
+export async function processFailedCaptureRetries(ctx: AuthContext, currency: string): Promise<void> {
   const retries = await getPendingCaptureRetries(ctx.supabase, ctx.userId, currency).catch(() => []);
   for (const r of retries) {
     await _captureTransaction(ctx, r.transactionId, r.accountId, r.amountMinor, currency).catch(() => {});
