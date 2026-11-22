@@ -1,6 +1,7 @@
 import { getProfile, listAccounts, listCategories, searchTransactions, type AuthContext, getProfileForDisplay, listCaptureCandidatesQuery,
 } from "@spencare/domain-application";
 import { hasCapability } from "@spencare/domain-core";
+import { listSmartSaveAllocations } from "@spencare/domain-infra";
 import { AppShell } from "@/components/spencare/app-shell";
 import { NavigationRail } from "@/components/spencare/navigation-rail";
 import { PRIMARY_NAV_ITEMS } from "@/lib/nav-items";
@@ -41,14 +42,22 @@ export default async function TransactionsPage() {
   // search function is the same one the toolbar hits later for text
   // queries and filters, so the first page and every subsequent page
   // come from one consistent server-side implementation.
-  const [initialPage, accounts, categories, profile, captureCandidates, displayProfile] = await Promise.all([
+  const [initialPage, accounts, categories, profile, captureCandidates, displayProfile, ssAllocations] = await Promise.all([
     searchTransactions(ctx, {}),
     listAccounts(ctx),
     listCategories(ctx),
     getProfile(ctx),
     listCaptureCandidatesQuery(ctx, "pending").catch(() => []),
     getProfileForDisplay(ctx).catch(() => null),
+    listSmartSaveAllocations(supabase, user.id).catch(() => []),
   ]);
+
+  // Build a lookup of transactionId → status for the initial page rows
+  const smartSaveAllocationMap = new Map(
+    ssAllocations
+      .filter((a) => a.status === "confirmed" || a.status === "pending_cc")
+      .map((a) => [a.source_transaction_id, a.status as "confirmed" | "pending_cc"]),
+  );
   // Phase 28: any account that can participate in SOME transaction/transfer
   // role (Bank/Cash/Credit Card) -- the kind-specific narrowing (Expense
   // vs. Income vs. Transfer From/To) happens inside AddTransactionSheet/
@@ -94,6 +103,7 @@ export default async function TransactionsPage() {
           allAccounts={accounts}
           categories={categories}
           masked={profile?.privacy_mode_enabled ?? false}
+          smartSaveAllocationMap={smartSaveAllocationMap}
         />
       </div>
     </AppShell>

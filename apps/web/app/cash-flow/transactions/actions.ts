@@ -152,3 +152,49 @@ export async function acceptCaptureCandidateAction(candidateId: string) {
   }
   return result;
 }
+
+// ── Smart Save transaction actions ────────────────────────────────────────────
+
+import {
+  findSmartSaveAllocationByTransaction,
+  checkSmartSaveExclusion,
+  createSmartSaveExclusion,
+} from "@spencare/domain-infra";
+import type { SmartSaveAllocationRow } from "@spencare/domain-infra";
+
+export type SmartSaveTransactionData = {
+  allocation: SmartSaveAllocationRow | null;
+  excluded: boolean;
+};
+
+export async function getSmartSaveAllocationAction(
+  transactionId: string,
+): Promise<SmartSaveTransactionData> {
+  const supabase = await createServerSupabaseClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { allocation: null, excluded: false };
+
+  const [allocation, excluded] = await Promise.all([
+    findSmartSaveAllocationByTransaction(supabase, user.id, transactionId),
+    checkSmartSaveExclusion(supabase, user.id, transactionId),
+  ]);
+  return { allocation, excluded };
+}
+
+export async function excludeFromSmartSaveAction(
+  transactionId: string,
+  reason?: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const supabase = await createServerSupabaseClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return { ok: false, error: "Not authenticated." };
+
+    await createSmartSaveExclusion(supabase, user.id, transactionId, reason);
+    revalidatePath("/cash-flow/transactions");
+    revalidatePath("/smart-save");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Failed to exclude." };
+  }
+}

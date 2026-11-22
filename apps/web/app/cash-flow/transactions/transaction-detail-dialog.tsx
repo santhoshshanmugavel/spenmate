@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { PiggyBank } from "lucide-react";
 import { Money as DomainMoney, getTransactionDisplay } from "@spencare/domain-core";
 import type { AccountRow, CategoryRow, TransactionRow } from "@spencare/domain-application";
 import {
@@ -16,6 +17,7 @@ import { Money } from "@/components/spencare/money";
 import { accountTag, transactionHint } from "@/lib/transaction-presentation";
 import { EditTransactionSheet } from "./edit-transaction-sheet";
 import { DeleteTransactionDialog } from "./delete-transaction-dialog";
+import { getSmartSaveAllocationAction, excludeFromSmartSaveAction, type SmartSaveTransactionData } from "./actions";
 
 /**
  * The "Transaction Spensa Sidekick" (Phase 30B reference-fidelity
@@ -45,6 +47,12 @@ const TYPE_LABEL: Record<TransactionRow["type"], string> = {
   goal_withdrawal: "Goal withdrawal",
 };
 
+const SS_STATUS_LABEL: Record<string, string> = {
+  confirmed: "Saving",
+  pending_cc: "Pending",
+  released: "Released",
+};
+
 export function TransactionDetailDialog({
   transaction,
   account,
@@ -54,6 +62,7 @@ export function TransactionDetailDialog({
   open,
   onOpenChange,
   onMutated,
+  masked,
 }: {
   transaction: TransactionRow;
   account?: AccountRow;
@@ -63,9 +72,33 @@ export function TransactionDetailDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onMutated: () => void;
+  masked?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [ssData, setSsData] = useState<SmartSaveTransactionData | null>(null);
+  const [ssExcluding, setSsExcluding] = useState(false);
+
+  // Lazy-fetch Smart Save data when the sheet opens for an eligible expense
+  useEffect(() => {
+    if (!open || transaction.type !== "expense") return;
+    setSsData(null);
+    getSmartSaveAllocationAction(transaction.id).then(setSsData).catch(() => setSsData({ allocation: null, excluded: false }));
+  }, [open, transaction.id, transaction.type]);
+
+  async function handleExclude() {
+    setSsExcluding(true);
+    try {
+      const result = await excludeFromSmartSaveAction(transaction.id);
+      if (result.ok) {
+        // Refresh the Smart Save data
+        const updated = await getSmartSaveAllocationAction(transaction.id);
+        setSsData(updated);
+      }
+    } finally {
+      setSsExcluding(false);
+    }
+  }
   const value = DomainMoney.fromMinorUnits(BigInt(transaction.amount_minor), transaction.currency as never);
   const canEdit = transaction.type === "income" || transaction.type === "expense";
   const { displayTitle, effectiveItemName, displayMerchant } = getTransactionDisplay(transaction);
@@ -159,6 +192,68 @@ export function TransactionDetailDialog({
               </dl>
             </div>
           </div>
+
+          {/* Smart Save section — expense-only, lazy-loaded */}
+          {transaction.type === "expense" && ssData ? (
+            <div className="px-4">
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">
+                Smart Save
+              </p>
+              <div className="rounded-xl border border-border bg-card px-3 py-2.5 space-y-2">
+                {ssData.excluded ? (
+                  <div className="flex items-center gap-2">
+                    <PiggyBank className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <p className="text-sm text-muted-foreground">Excluded from Smart Save</p>
+                  </div>
+                ) : ssData.allocation ? (
+                  <>
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="flex items-center gap-2">
+                        <PiggyBank className="size-4 shrink-0 text-primary" aria-hidden="true" />
+                        <span className="text-sm font-medium">
+                          {SS_STATUS_LABEL[ssData.allocation.status] ?? ssData.allocation.status}
+                        </span>
+                      </div>
+                      <Money
+                        value={DomainMoney.fromMinorUnits(BigInt(ssData.allocation.contribution_minor), ssData.allocation.currency as never)}
+                        masked={masked}
+                        size="numeric"
+                        tone="positive"
+                      />
+                    </div>
+                    {ssData.allocation.status === "pending_cc" && (
+                      <p className="text-xs text-muted-foreground">
+                        Credit card transaction — will process when repayment is confirmed.
+                      </p>
+                    )}
+                    {(ssData.allocation.status === "confirmed" || ssData.allocation.status === "pending_cc") && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                        disabled={ssExcluding}
+                        onClick={handleExclude}
+                      >
+                        {ssExcluding ? "Excluding…" : "Exclude from Smart Save"}
+                      </Button>
+                    )}
+                  </>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <PiggyBank className="size-4 shrink-0 text-muted-foreground/50" aria-hidden="true" />
+                    <p className="text-sm text-muted-foreground">Not included in Smart Save</p>
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : transaction.type === "expense" && !ssData ? (
+            /* Loading skeleton */
+            <div className="px-4">
+              <div className="h-3 w-20 animate-pulse rounded bg-muted mb-2" />
+              <div className="h-14 animate-pulse rounded-xl bg-muted/60" />
+            </div>
+          ) : null}
 
           <SheetFooter className="flex-row justify-end gap-2">
             {canEdit ? (

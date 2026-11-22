@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Search } from "lucide-react";
+import { PiggyBank, Search } from "lucide-react";
 import { Money as DomainMoney, getTransactionDisplay } from "@spencare/domain-core";
 import type {
   AccountRow,
@@ -82,6 +82,7 @@ export function TransactionList({
   allAccounts,
   categories,
   masked,
+  smartSaveAllocationMap,
 }: {
   initialTransactions: TransactionRow[];
   initialNextCursor: Cursor;
@@ -91,6 +92,8 @@ export function TransactionList({
   allAccounts: AccountRow[];
   categories: CategoryRow[];
   masked: boolean;
+  /** Pre-fetched Smart Save allocation status per transaction id (expense rows only). */
+  smartSaveAllocationMap?: ReadonlyMap<string, "confirmed" | "pending_cc">;
 }) {
   const router = useRouter();
   const [addOpen, setAddOpen] = useState(false);
@@ -361,6 +364,7 @@ export function TransactionList({
                   const subtitle = effectiveItemName && displayMerchant
                     ? displayMerchant
                     : transactionHint(t, category);
+                  const ssStatus = t.type === "expense" ? smartSaveAllocationMap?.get(t.id) : undefined;
                   return (
                     <ListRow
                       key={t.id}
@@ -374,6 +378,11 @@ export function TransactionList({
                           </span>
                         ) : null,
                         account ? <span key="acct">{accountTag(account)}</span> : null,
+                        ssStatus ? (
+                          <span key="ss" className="inline-flex items-center gap-0.5" aria-label={ssStatus === "pending_cc" ? "Smart Save pending" : "Smart Save active"}>
+                            <PiggyBank className={`size-3 ${ssStatus === "pending_cc" ? "text-muted-foreground" : "text-primary"}`} aria-hidden="true" />
+                          </span>
+                        ) : null,
                         <span key="time" className="tabular-nums">
                           {new Date(t.occurred_at).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}
                         </span>,
@@ -535,6 +544,7 @@ export function TransactionList({
             setDetail(null);
             handleMutated();
           }}
+          masked={masked}
         />
       ) : null}
 
