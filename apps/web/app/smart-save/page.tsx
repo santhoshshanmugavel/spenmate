@@ -1,0 +1,57 @@
+import { getSmartSaveOverview, type AuthContext } from "@spencare/domain-application";
+import { getProfile, getProfileForDisplay } from "@spencare/domain-application";
+import { AppShell } from "@/components/spencare/app-shell";
+import { NavigationRail } from "@/components/spencare/navigation-rail";
+import { PRIMARY_NAV_ITEMS } from "@/lib/nav-items";
+import { PrivacyModeToggle } from "@/components/spencare/privacy-mode-toggle";
+import { NotificationBell } from "@/components/spencare/notification-bell";
+import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
+import { SmartSaveOverview } from "./smart-save-overview";
+
+export default async function SmartSavePage() {
+  const supabase = await createServerSupabaseClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return null;
+
+  const ctx: AuthContext = {
+    userId: user.id,
+    email: user.email ?? "",
+    supabase,
+    serviceRoleSupabase: createServiceRoleSupabaseClient(),
+  };
+
+  const [overview, profile, displayProfile] = await Promise.all([
+    getSmartSaveOverview(ctx),
+    getProfile(ctx),
+    getProfileForDisplay(ctx).catch(() => null),
+  ]);
+
+  const navAvatarUrl: string | null =
+    displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
+
+  return (
+    <AppShell
+      rail={
+        <NavigationRail
+          brand={<img src="/spencare-icon.svg" alt="Spencare" width={24} height={24} className="shrink-0" />}
+          items={PRIMARY_NAV_ITEMS}
+          extraFooterSlot={
+            <>
+              <PrivacyModeToggle initialEnabled={profile?.privacy_mode_enabled ?? false} />
+              <NotificationBell />
+            </>
+          }
+          userProfile={{ name: profile?.display_name ?? null, email: user.email ?? "", avatarUrl: navAvatarUrl }}
+        />
+      }
+    >
+      <div className="mx-auto max-w-3xl py-8">
+        <SmartSaveOverview
+          overview={overview}
+          masked={profile?.privacy_mode_enabled ?? false}
+        />
+      </div>
+    </AppShell>
+  );
+}

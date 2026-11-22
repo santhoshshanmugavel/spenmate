@@ -141,4 +141,11 @@ export {
   type CaptureRetry,
   type SmartSaveEvent,
   type ClaimedOutboxJob,
+  type SmartSavePoolRow,
+  type SmartSaveAllocationListRow,
+  getSmartSavePool,
+  listSmartSaveConfigs,
+  listSmartSaveAllocations,
+  upsertSmartSaveConfig,
+  setSmartSaveConfigEnabled,
 } from "./smartSaveRepo.js";

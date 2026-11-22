@@ -302,3 +302,107 @@ export async function releaseOutboxClaim(
   });
   if (error) throw error;
 }
+
+// ─── Pool + UI reads (Phase MP14: Web UX) ───────────────────────────────────
+
+export interface SmartSavePoolRow {
+  id: string;
+  user_id: string;
+  currency: string;
+  total_captured_minor: number;
+  total_pending_cc_minor: number;
+  total_released_minor: number;
+  total_reversed_minor: number;
+}
+
+export async function getSmartSavePool(
+  client: TypedSupabaseClient,
+  userId: string,
+  currency: string,
+): Promise<SmartSavePoolRow | null> {
+  const { data, error } = await raw(client)
+    .from("smart_save_pools")
+    .select("id, user_id, currency, total_captured_minor, total_pending_cc_minor, total_released_minor, total_reversed_minor")
+    .eq("user_id", userId)
+    .eq("currency", currency)
+    .maybeSingle();
+  if (error) throw error;
+  return data as SmartSavePoolRow | null;
+}
+
+export async function listSmartSaveConfigs(
+  client: TypedSupabaseClient,
+  userId: string,
+): Promise<SmartSaveConfigRow[]> {
+  const { data, error } = await raw(client)
+    .from("smart_save_configs")
+    .select("id, user_id, currency, exclusion_threshold_minor, tiers, is_enabled")
+    .eq("user_id", userId)
+    .order("currency");
+  if (error) throw error;
+  return (data ?? []) as SmartSaveConfigRow[];
+}
+
+export interface SmartSaveAllocationListRow {
+  id: string;
+  currency: string;
+  source_transaction_id: string;
+  contribution_minor: number;
+  status: "confirmed" | "pending_cc" | "reversed";
+  created_at: string;
+}
+
+export async function listSmartSaveAllocations(
+  client: TypedSupabaseClient,
+  userId: string,
+  currency?: string,
+  limit = 20,
+): Promise<SmartSaveAllocationListRow[]> {
+  let q = raw(client)
+    .from("smart_save_allocations")
+    .select("id, currency, source_transaction_id, contribution_minor, status, created_at")
+    .eq("user_id", userId)
+    .neq("status", "reversed")
+    .order("created_at", { ascending: false })
+    .limit(limit);
+  if (currency) q = q.eq("currency", currency);
+  const { data, error } = await q;
+  if (error) throw error;
+  return (data ?? []) as SmartSaveAllocationListRow[];
+}
+
+/** Create or replace the Smart Save config for a currency. Used during activation. */
+export async function upsertSmartSaveConfig(
+  client: TypedSupabaseClient,
+  userId: string,
+  currency: string,
+  tiers: SmartSaveTierJson[],
+  exclusionThresholdMinor: number,
+  isEnabled: boolean,
+): Promise<SmartSaveConfigRow> {
+  const { data, error } = await raw(client)
+    .from("smart_save_configs")
+    .upsert(
+      { user_id: userId, currency, tiers, exclusion_threshold_minor: exclusionThresholdMinor, is_enabled: isEnabled },
+      { onConflict: "user_id,currency" },
+    )
+    .select("id, user_id, currency, exclusion_threshold_minor, tiers, is_enabled")
+    .single();
+  if (error) throw error;
+  return data as SmartSaveConfigRow;
+}
+
+/** Flip is_enabled on an existing config (pause / resume). No-op if config doesn't exist. */
+export async function setSmartSaveConfigEnabled(
+  client: TypedSupabaseClient,
+  userId: string,
+  currency: string,
+  isEnabled: boolean,
+): Promise<void> {
+  const { error } = await raw(client)
+    .from("smart_save_configs")
+    .update({ is_enabled: isEnabled })
+    .eq("user_id", userId)
+    .eq("currency", currency);
+  if (error) throw error;
+}

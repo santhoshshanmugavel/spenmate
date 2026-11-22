@@ -203,6 +203,11 @@ export {
   processClaimedOutboxJob,
 } from "./commands/smartSave.js";
 export {
+  getSmartSaveOverview,
+  type SmartSaveOverview,
+  type SmartSaveCurrencyView,
+} from "./queries/smartSave.js";
+export {
   claimCaptureRetries,
   type ClaimedOutboxJob,
 } from "@spencare/domain-infra";
