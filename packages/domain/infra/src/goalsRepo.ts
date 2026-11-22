@@ -24,6 +24,13 @@ export interface GoalRow {
   target_date: string | null;
   funding_account_id: string;
   saved_amount_minor: number;
+  /**
+   * Phase 3C.2 — the amount declared as already saved at goal creation.
+   * Never deducted from any account. Used by Safe-to-Spend instead of
+   * saved_amount_minor to avoid double-counting contributions that have
+   * already reduced accounts.balance_minor. Immutable after creation.
+   */
+  initial_saved_amount_minor: number;
   status: "active" | "completed" | "archived";
   /** Reference fidelity pass (Goals-9.pdf's "Short term / Long term" segmented control) -- pure display/filtering metadata, no financial effect. */
   term: "short" | "long";
@@ -35,7 +42,7 @@ export interface GoalRow {
 }
 
 const GOAL_COLUMNS =
-  "id, user_id, name, target_amount_minor, target_date, funding_account_id, saved_amount_minor, status, term, image_url, created_at, updated_at, completed_at, archived_at";
+  "id, user_id, name, target_amount_minor, target_date, funding_account_id, saved_amount_minor, initial_saved_amount_minor, status, term, image_url, created_at, updated_at, completed_at, archived_at";
 
 export interface CreateGoalPatch {
   name: string;
@@ -65,6 +72,7 @@ export async function createGoal(client: TypedSupabaseClient, userId: string, pa
       funding_account_id: patch.fundingAccountId,
       term: patch.term,
       saved_amount_minor: patch.initialSavedAmountMinor ?? 0,
+      initial_saved_amount_minor: patch.initialSavedAmountMinor ?? 0,
     })
     .select(GOAL_COLUMNS)
     .single();
@@ -299,12 +307,14 @@ export async function callWithdrawContribution(
 }
 
 /**
- * Phase 10 -- the one narrow, read-only aggregate the Safe-to-Spend engine
- * needs. `saved_amount_minor` is already a cached, transactionally-
- * maintained column (database-architecture.md §6) -- this function
- * performs no aggregation over transaction history, it only sums an
- * already-correct per-goal figure across active goals. Unchanged by
- * Phase 11's CRUD additions above.
+ * Phase 10 — Safe-to-Spend aggregate. Phase 3C.2 fix: now sums
+ * `initial_saved_amount_minor` instead of `saved_amount_minor`.
+ *
+ * Rationale: `saved_amount_minor` = initial_metadata + contributions.
+ * Contributions have already debited `accounts.balance_minor`, so
+ * subtracting them from Safe-to-Spend would double-count. Only the
+ * initial metadata amount is a genuine virtual earmark not yet reflected
+ * in the account balance.
  */
 export interface ActiveGoalsReservedTotal {
   count: number;
@@ -317,12 +327,12 @@ export async function getActiveGoalsReservedTotal(
 ): Promise<ActiveGoalsReservedTotal> {
   const { data, error } = await client
     .from("goals")
-    .select("saved_amount_minor")
+    .select("initial_saved_amount_minor")
     .eq("user_id", userId)
     .eq("status", "active")
     .is("deleted_at", null);
   if (error) throw error;
   const rows = data ?? [];
-  const totalMinor = rows.reduce((sum, row) => sum + (row.saved_amount_minor as number), 0);
+  const totalMinor = rows.reduce((sum, row) => sum + (row.initial_saved_amount_minor as number), 0);
   return { count: rows.length, totalMinor };
 }

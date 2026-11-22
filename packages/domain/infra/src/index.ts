@@ -127,8 +127,11 @@ export {
   checkSmartSaveExclusion,
   getSmartSaveConfirmedMinor,
   callCaptureSmartSave,
+  logSmartSaveCaptureFailure,
+  getPendingCaptureRetries,
   type SmartSaveAllocationRow,
   type SmartSaveConfigRow,
   type SmartSaveTierJson,
   type CallCaptureSmartSaveInput,
+  type CaptureRetry,
 } from "./smartSaveRepo.js";

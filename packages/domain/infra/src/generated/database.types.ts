@@ -1661,6 +1661,7 @@ export type Database = {
           funding_account_id: string
           id: string
           image_url: string | null
+          initial_saved_amount_minor: number
           name: string
           saved_amount_minor: number
           status: Database["public"]["Enums"]["goal_status"]
@@ -1678,6 +1679,7 @@ export type Database = {
           funding_account_id: string
           id?: string
           image_url?: string | null
+          initial_saved_amount_minor?: number
           name: string
           saved_amount_minor?: number
           status?: Database["public"]["Enums"]["goal_status"]
@@ -1695,6 +1697,7 @@ export type Database = {
           funding_account_id?: string
           id?: string
           image_url?: string | null
+          initial_saved_amount_minor?: number
           name?: string
           saved_amount_minor?: number
           status?: Database["public"]["Enums"]["goal_status"]

@@ -12,6 +12,7 @@ import {
   callUpdateTransaction,
   findSmartSaveAllocationByTransaction,
   callReverseSmartSave,
+  logSmartSaveCaptureFailure,
   getTransaction as getTransactionRow,
   type TransactionRow,
   type TransferResult,
@@ -64,8 +65,15 @@ export const createTransaction: Command<CreateTransactionInput, TransactionRow> 
         occurredAt: parsed.data.occurredAt,
       });
       // Soft-fire Smart Save for eligible expenses — failure here never fails the transaction.
+      // On failure: log to smart_save_events (capture_failed) for lazy retry next time.
       if (row.type === "expense") {
-        captureExpenseSmartSave(ctx, row.id, row.account_id, row.amount_minor, row.currency).catch(() => {});
+        captureExpenseSmartSave(ctx, row.id, row.account_id, row.amount_minor, row.currency)
+          .catch((e: unknown) => {
+            logSmartSaveCaptureFailure(
+              ctx.supabase, ctx.userId, row.id, row.amount_minor, row.currency, row.account_id,
+              e instanceof Error ? e.message : String(e),
+            ).catch(() => {});
+          });
       }
       return ok(row);
     } catch (e) {

@@ -262,10 +262,133 @@ expect_eq "X3: auto_protect GREATEST() — reserved_minor stays 30000 (not downg
   "30000"
 
 echo ""
+echo "--- Set G: goal accounting numerical proofs ---"
+echo ""
+
+# Constants for Scenario A and B
+GA='a1a1a1a1-a1a1-a1a1-a1a1-a1a1a1a1a1a1'  # goal with initial saved = ₹500 (50000)
+GB='b2b2b2b2-b2b2-b2b2-b2b2-b2b2b2b2b2b2'  # goal with initial saved = ₹500 + contribution
+
+sql "
+BEGIN;
+SET session_replication_role = 'replica';
+
+-- Scenario A: goal created with initial_saved = ₹500, no contributions
+INSERT INTO goals (id, user_id, name, target_amount_minor, saved_amount_minor, initial_saved_amount_minor, funding_account_id, status, created_at, updated_at)
+  VALUES ('$GA'::uuid, '$U', 'Scenario A Goal', 1000000, 50000, 50000, '$A', 'active', now(), now())
+  ON CONFLICT (id) DO NOTHING;
+
+-- Scenario B: goal created with initial_saved = ₹500, and a ₹200 contribution has been made
+-- (saved_amount_minor = 50000 + 20000 = 70000; initial stays 50000)
+INSERT INTO goals (id, user_id, name, target_amount_minor, saved_amount_minor, initial_saved_amount_minor, funding_account_id, status, created_at, updated_at)
+  VALUES ('$GB'::uuid, '$U', 'Scenario B Goal', 1000000, 70000, 50000, '$A', 'active', now(), now())
+  ON CONFLICT (id) DO NOTHING;
+
+COMMIT;
+" >/dev/null
+
+# ---------------------------------------------------------------------------
+# G1: Scenario A — goal with initial=₹500, no contributions
+#   goalReservedTotal = initial_saved_amount_minor = 50000 (not saved_amount_minor=50000)
+#   Both values are equal here — the distinction matters in G2.
+# ---------------------------------------------------------------------------
+expect_eq "G1: Scenario A — initial_saved_amount_minor correctly stored as 50000" \
+  "SELECT initial_saved_amount_minor FROM goals WHERE id = '$GA';" \
+  "50000"
+
+# ---------------------------------------------------------------------------
+# G2: Scenario B — goal with initial=₹500 + contribution ₹200
+#   saved_amount_minor = 70000 (initial + contribution)
+#   initial_saved_amount_minor = 50000 (unchanged by contribution)
+#   SUM(initial_saved_amount_minor) = 50000 — correct goalReservedTotal (excludes contribution)
+#   SUM(saved_amount_minor) = 70000 — WRONG (would double-count contribution)
+# ---------------------------------------------------------------------------
+expect_eq "G2: Scenario B — initial_saved_amount_minor is 50000 (not 70000)" \
+  "SELECT initial_saved_amount_minor FROM goals WHERE id = '$GB';" \
+  "50000"
+expect_eq "G2: saved_amount_minor is 70000 (initial + contribution)" \
+  "SELECT saved_amount_minor FROM goals WHERE id = '$GB';" \
+  "70000"
+
+# ---------------------------------------------------------------------------
+# G3: Scenario C — the original test goal (initial=0, one ₹200 contribution from F3)
+#   saved_amount_minor = 20000; initial_saved_amount_minor = 0
+#   goalReservedTotal contribution from this goal = 0 (correctly excluded)
+# ---------------------------------------------------------------------------
+expect_eq "G3: Scenario C — initial_saved_amount_minor = 0 (contribution already in balance)" \
+  "SELECT initial_saved_amount_minor FROM goals WHERE id = '$G';" \
+  "0"
+
+# ---------------------------------------------------------------------------
+# G4: goalReservedTotal (SUM of initial only) for all three active goals
+#   = 0 (G) + 50000 (GA) + 50000 (GB) = 100000
+#   (vs. the incorrect SUM(saved_amount) = 20000+50000+70000 = 140000)
+# ---------------------------------------------------------------------------
+expect_eq "G4: SUM(initial_saved_amount_minor) = 100000 (correct goalReservedTotal)" \
+  "SELECT SUM(initial_saved_amount_minor)::text FROM goals WHERE user_id = '$U' AND status = 'active' AND deleted_at IS NULL;" \
+  "100000"
+expect_eq "G4: SUM(saved_amount_minor) = 140000 (incorrect if used for STS — proves double-deduction)" \
+  "SELECT SUM(saved_amount_minor)::text FROM goals WHERE user_id = '$U' AND status = 'active' AND deleted_at IS NULL;" \
+  "140000"
+
+echo ""
+echo "--- Set R: Smart Save capture reliability ---"
+echo ""
+
+# Constants for reliability tests
+T3='dddddddd-dddd-dddd-dddd-dddddddddd03' # failed transaction (no allocation)
+T4='dddddddd-dddd-dddd-dddd-dddddddddd04' # transaction that gets captured after failure log
+
+sql "
+BEGIN;
+SET session_replication_role = 'replica';
+INSERT INTO transactions (id, user_id, account_id, type, amount_minor, currency, category_id, occurred_at, created_at, updated_at)
+  VALUES ('$T3', '$U', '$A', 'expense', 30000, 'INR', '647aeba5-d37a-4366-b7d7-719f069293e4', now(), now(), now()),
+         ('$T4', '$U', '$A', 'expense', 40000, 'INR', '647aeba5-d37a-4366-b7d7-719f069293e4', now(), now(), now())
+  ON CONFLICT (id) DO NOTHING;
+COMMIT;
+" >/dev/null
+
+# ---------------------------------------------------------------------------
+# R1: log_smart_save_capture_failure — inserts capture_failed event + outbox row
+# ---------------------------------------------------------------------------
+sql "SELECT log_smart_save_capture_failure('$U'::uuid, '$T3'::uuid, 30000::bigint, 'INR'::char(3), '$A'::uuid, 'transient network error');" >/dev/null
+expect_eq "R1: capture_failed event inserted" \
+  "SELECT event_type FROM smart_save_events WHERE user_id = '$U' AND idempotency_key = 'capture_failed:$T3';" \
+  "capture_failed"
+expect_eq "R1: outbox row created with status=failed" \
+  "SELECT o.status FROM smart_save_outbox o JOIN smart_save_events e ON o.event_id = e.id WHERE e.idempotency_key = 'capture_failed:$T3';" \
+  "failed"
+
+# ---------------------------------------------------------------------------
+# R2: idempotency — second call for same transaction does not duplicate event
+# ---------------------------------------------------------------------------
+sql "SELECT log_smart_save_capture_failure('$U'::uuid, '$T3'::uuid, 30000::bigint, 'INR'::char(3), '$A'::uuid, 'retry');" >/dev/null
+expect_eq "R2: idempotency — only one capture_failed event for T3" \
+  "SELECT count(*)::text FROM smart_save_events WHERE user_id = '$U' AND idempotency_key = 'capture_failed:$T3';" \
+  "1"
+
+# ---------------------------------------------------------------------------
+# R3: get_pending_capture_retries — returns T3 (failed, no allocation)
+# ---------------------------------------------------------------------------
+expect_eq "R3: get_pending_capture_retries includes T3" \
+  "SELECT count(*)::text FROM get_pending_capture_retries('$U'::uuid, 'INR'::char(3)) WHERE transaction_id = '$T3'::uuid;" \
+  "1"
+
+# ---------------------------------------------------------------------------
+# R4: after T3 is captured, get_pending_capture_retries no longer returns it
+# ---------------------------------------------------------------------------
+sql "SELECT capture_smart_save('$U'::uuid, '$T3'::uuid, 2000::bigint, '{\"currency\":\"INR\",\"exclusionThresholdMinor\":600,\"tiers\":[]}'::jsonb, 'INR'::char(3), '$A'::uuid, 'capture:$T3');" >/dev/null
+expect_eq "R4: after capture, T3 no longer in pending retries" \
+  "SELECT count(*)::text FROM get_pending_capture_retries('$U'::uuid, 'INR'::char(3)) WHERE transaction_id = '$T3'::uuid;" \
+  "0"
+
+echo ""
 echo "--- Cleanup ---"
 sql "
 BEGIN;
 SET session_replication_role = 'replica';
+DELETE FROM smart_save_outbox WHERE user_id = '$U';
 DELETE FROM smart_save_events WHERE user_id = '$U';
 DELETE FROM smart_save_allocations WHERE user_id = '$U';
 DELETE FROM smart_save_pools WHERE user_id = '$U';

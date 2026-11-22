@@ -170,3 +170,46 @@ export async function callCaptureSmartSave(
   if (error) throw error;
   return data as { allocation_id: string; idempotent: boolean };
 }
+
+/** Logs a failed capture attempt to smart_save_events and enqueues a retry via smart_save_outbox. */
+export async function logSmartSaveCaptureFailure(
+  client: TypedSupabaseClient,
+  userId: string,
+  transactionId: string,
+  amountMinor: number,
+  currency: string,
+  accountId: string,
+  errorMsg: string,
+): Promise<void> {
+  const { error } = await raw(client).rpc("log_smart_save_capture_failure", {
+    p_user_id:        userId,
+    p_transaction_id: transactionId,
+    p_amount_minor:   amountMinor,
+    p_currency:       currency,
+    p_account_id:     accountId,
+    p_error_msg:      errorMsg.slice(0, 500),
+  });
+  if (error) throw error;
+}
+
+export interface CaptureRetry {
+  transactionId: string;
+  accountId: string;
+  amountMinor: number;
+}
+
+/** Returns failed capture events where no allocation exists yet — these need to be retried. */
+export async function getPendingCaptureRetries(
+  client: TypedSupabaseClient,
+  userId: string,
+  currency: string,
+): Promise<CaptureRetry[]> {
+  const { data, error } = await raw(client).rpc("get_pending_capture_retries", {
+    p_user_id:  userId,
+    p_currency: currency,
+  });
+  if (error) throw error;
+  return ((data ?? []) as Array<{ transaction_id: string; account_id: string; amount_minor: number }>).map(
+    (r) => ({ transactionId: r.transaction_id, accountId: r.account_id, amountMinor: r.amount_minor }),
+  );
+}

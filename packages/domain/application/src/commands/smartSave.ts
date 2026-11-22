@@ -4,6 +4,7 @@ import {
   getSmartSaveConfig,
   checkSmartSaveExclusion,
   callCaptureSmartSave,
+  getPendingCaptureRetries,
   getAccount,
   type SmartSaveAllocationRow,
   type SmartSaveConfigRow,
@@ -49,48 +50,33 @@ function serializeConfigSnapshot(config: SmartSaveConfig): Record<string, unknow
 }
 
 /**
- * First vertical slice: eligible bank/cash expense → Smart Save virtual allocation.
- *
- * Returns the allocation row on success, null when the transaction is ineligible
- * (wrong account type, exclusion, below threshold, Smart Save disabled/unconfigured).
- * This function never throws for ineligibility — only propagates unexpected DB errors.
- *
- * Idempotent: a second call for the same transactionId returns the existing allocation.
- *
- * MUST NOT debit any account balance, create an income/expense/transfer, or process
- * pre-activation transactions (config must exist and be enabled). The DB-level
- * `capture_smart_save` RPC enforces the type=expense constraint server-side.
+ * Core capture logic without retry processing. Used by both captureExpenseSmartSave
+ * (which adds retry) and processFailedCaptureRetries (which must not recurse).
  */
-export async function captureExpenseSmartSave(
+async function _captureTransaction(
   ctx: AuthContext,
   transactionId: string,
   accountId: string,
   amountMinor: number,
   currency: string,
 ): Promise<SmartSaveAllocationRow | null> {
-  // 1. Load config — exits if Smart Save is not configured or disabled.
   const configRow = await getSmartSaveConfig(ctx.supabase, ctx.userId, currency);
   if (!configRow || !configRow.is_enabled) return null;
 
-  // 2. Load account — only bank and cash accounts are eligible for Smart Save.
   const account = await getAccount(ctx.supabase, ctx.userId, accountId);
   if (!account || (account.type !== "bank" && account.type !== "cash")) return null;
 
-  // 3. Check exclusion — user may have excluded this transaction.
   const isExcluded = await checkSmartSaveExclusion(ctx.supabase, ctx.userId, transactionId);
   if (isExcluded) return null;
 
-  // 4. Idempotency — if already captured, return the existing allocation.
   const existing = await findSmartSaveAllocationByTransaction(ctx.supabase, ctx.userId, transactionId);
   if (existing) return existing;
 
-  // 5. Calculate contribution using the pure domain engine.
   const config = parseSmartSaveConfig(configRow);
   const amount = Money.fromMinorUnits(BigInt(amountMinor), currency);
   const contribution = calculateSmartSaveContribution(amount, config);
-  if (!contribution) return null; // below exclusion threshold or no matching tier
+  if (!contribution) return null;
 
-  // 6. Capture via the SECURITY DEFINER RPC.
   await callCaptureSmartSave(ctx.supabase, ctx.userId, {
     transactionId,
     contributionMinor: Number(contribution.amountMinorUnits),
@@ -100,6 +86,41 @@ export async function captureExpenseSmartSave(
     idempotencyKey: `capture:${transactionId}`,
   });
 
-  // 7. Return the freshly written allocation row.
   return findSmartSaveAllocationByTransaction(ctx.supabase, ctx.userId, transactionId);
+}
+
+/**
+ * Lazy retry: processes capture_failed events that have no allocation yet.
+ * Best-effort — individual retry failures are swallowed; they will be retried on the
+ * next call to captureExpenseSmartSave for the same user and currency.
+ */
+async function processFailedCaptureRetries(ctx: AuthContext, currency: string): Promise<void> {
+  const retries = await getPendingCaptureRetries(ctx.supabase, ctx.userId, currency).catch(() => []);
+  for (const r of retries) {
+    await _captureTransaction(ctx, r.transactionId, r.accountId, r.amountMinor, currency).catch(() => {});
+  }
+}
+
+/**
+ * First vertical slice: eligible bank/cash expense → Smart Save virtual allocation.
+ *
+ * Returns the allocation row on success, null when the transaction is ineligible.
+ * Never throws for ineligibility — only propagates unexpected DB errors.
+ *
+ * Idempotent: a second call for the same transactionId returns the existing allocation.
+ * Retry: previously failed captures (logged via logSmartSaveCaptureFailure) are retried
+ * lazily before each new capture attempt.
+ *
+ * MUST NOT debit any account balance or create a transaction row.
+ */
+export async function captureExpenseSmartSave(
+  ctx: AuthContext,
+  transactionId: string,
+  accountId: string,
+  amountMinor: number,
+  currency: string,
+): Promise<SmartSaveAllocationRow | null> {
+  // Lazily retry any previously failed captures before processing the new one.
+  await processFailedCaptureRetries(ctx, currency);
+  return _captureTransaction(ctx, transactionId, accountId, amountMinor, currency);
 }
