@@ -5,8 +5,10 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 
 const TABS = [
-  { label: "Overview", href: "/smart-save" },
-  { label: "Activity", href: "/smart-save/activity" },
+  { label: "Overview",         href: "/smart-save" },
+  { label: "Activity",         href: "/smart-save/activity" },
+  { label: "Settings",         href: "/smart-save/settings" },
+  { label: "Release Savings",  href: "/smart-save/release" },
 ] as const;
 
 export function SmartSaveTabs() {

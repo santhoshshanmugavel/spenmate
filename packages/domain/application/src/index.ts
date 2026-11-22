@@ -201,6 +201,7 @@ export {
   parseSmartSaveConfig,
   processFailedCaptureRetries,
   processClaimedOutboxJob,
+  releaseSmartSavings,
 } from "./commands/smartSave.js";
 export {
   getSmartSaveOverview,

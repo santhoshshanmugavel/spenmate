@@ -4,6 +4,7 @@ import {
   getSmartSaveConfig,
   checkSmartSaveExclusion,
   callCaptureSmartSave,
+  callReleaseSmartSave,
   getPendingCaptureRetries,
   getAccount,
   getSmartSaveEvent,
@@ -194,4 +195,18 @@ export async function processClaimedOutboxJob(
       await releaseOutboxClaim(client, outboxId, claimToken, msg);
     }
   }
+}
+
+/**
+ * Release virtual Smart Save allocation — does NOT transfer money.
+ * Reduces pool's total_released_minor by amountMinor.
+ * Throws if amountMinor > confirmed balance (enforced by RPC).
+ */
+export async function releaseSmartSavings(
+  ctx: AuthContext,
+  currency: string,
+  amountMinor: number,
+  idempotencyKey: string,
+): Promise<{ event_id: string; released_minor: number; idempotent: boolean }> {
+  return callReleaseSmartSave(ctx.serviceRoleSupabase, ctx.userId, amountMinor, currency, idempotencyKey);
 }

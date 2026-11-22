@@ -152,4 +152,5 @@ export {
   createSmartSaveExclusion,
   upsertSmartSaveConfig,
   setSmartSaveConfigEnabled,
+  callReleaseSmartSave,
 } from "./smartSaveRepo.js";

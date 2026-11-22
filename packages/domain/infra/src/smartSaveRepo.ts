@@ -494,3 +494,24 @@ export async function setSmartSaveConfigEnabled(
     .eq("currency", currency);
   if (error) throw error;
 }
+
+/**
+ * Calls the `release_smart_save` SECURITY DEFINER RPC to release virtual allocation.
+ * Does NOT transfer money; only reduces the pool's total_released_minor.
+ */
+export async function callReleaseSmartSave(
+  client: TypedSupabaseClient,
+  userId: string,
+  amountMinor: number,
+  currency: string,
+  idempotencyKey: string,
+): Promise<{ event_id: string; released_minor: number; idempotent: boolean }> {
+  const { data, error } = await raw(client).rpc("release_smart_save", {
+    p_user_id:         userId,
+    p_amount_minor:    amountMinor,
+    p_currency:        currency,
+    p_idempotency_key: idempotencyKey,
+  });
+  if (error) throw error;
+  return data as { event_id: string; released_minor: number; idempotent: boolean };
+}
