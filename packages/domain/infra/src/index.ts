@@ -44,7 +44,6 @@ export {
   markOccurrencePaid,
   markOccurrencePaidNoTransaction,
   skipOccurrence,
-  updateOccurrenceReserve,
   setCommitmentStatus,
   getOccurrence,
   callPayCommitmentOccurrenceAtomic,

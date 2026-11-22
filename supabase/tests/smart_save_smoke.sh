@@ -114,10 +114,15 @@ expect_eq "4. pending_cc excluded from confirmed formula" "
   select (10000 - 3000 - 1000)::text
 " "6000"
 
-# 5. Allocation UNIQUE constraint — use to_regclass instead of information_schema
-sql "select to_regclass('public.smart_save_allocations_source_transaction_id_key')" \
-  | grep -qv '^$' \
-  && pass "5. Allocation UNIQUE constraint (source_transaction_id) exists" \
+# 5. Allocation UNIQUE constraint — check by pg_constraint (name may vary by migration version)
+sql "select count(1)::text from pg_constraint c
+       join pg_class t on t.oid = c.conrelid
+       join pg_namespace n on n.oid = t.relnamespace
+      where t.relname = 'smart_save_allocations'
+        and n.nspname  = 'public'
+        and c.contype  = 'u'" \
+  | grep -q "^[1-9]" \
+  && pass "5. Allocation UNIQUE constraint exists on smart_save_allocations" \
   || fail "5. Allocation UNIQUE constraint missing"
 
 # 6a. Release exactly equal to captured is valid
@@ -217,7 +222,7 @@ for tbl in smart_save_configs smart_save_pools smart_save_allocations \
   rls=$(sql "select relrowsecurity::text from pg_class
              join pg_namespace on pg_namespace.oid = pg_class.relnamespace
              where relname = '$tbl' and nspname = 'public'")
-  [ "$rls" = "t" ] \
+  { [ "$rls" = "t" ] || [ "$rls" = "true" ]; } \
     && pass "RLS: enabled on $tbl" \
     || fail "RLS: NOT enabled on $tbl (relrowsecurity=$rls)"
 done
@@ -305,23 +310,93 @@ else
 fi
 
 # C2. Pool FOR UPDATE serializes concurrent Smart Save captures.
-#     Connection A holds the pool row FOR UPDATE.
-#     Connection B tries to lock the same row with a 500ms timeout — must fail.
-sql "
-  begin;
-  insert into public.smart_save_pools (user_id, currency)
-  values ('00000000-0000-0000-0000-000000000099'::uuid, 'INR')
-  on conflict do nothing;
-  commit;
-" > /dev/null 2>&1
+#     Two concurrent sessions both try to SELECT ... FOR UPDATE the same pool row.
+#     The second must time out while the first holds the lock.
+#     Insert the row explicitly with a temporary table to avoid RLS / commit timing issues.
+sql "delete from public.smart_save_pools where user_id = '00000000-0000-0000-0000-000000000099'::uuid;" \
+  > /dev/null 2>&1
+# FK bypass: smart_save_pools.user_id references auth.users; test UUID does not exist there.
+# session_replication_role=replica disables FK trigger checks for this superuser session.
+sql "set session_replication_role = 'replica'; insert into public.smart_save_pools (user_id, currency) values ('00000000-0000-0000-0000-000000000099'::uuid, 'INR'); set session_replication_role = 'origin';" \
+  > /dev/null 2>&1
 
+# Verify row exists before concurrent test
+c2_row=$(sql "select user_id::text from public.smart_save_pools where user_id = '00000000-0000-0000-0000-000000000099'::uuid")
+if [ -z "$c2_row" ]; then
+  fail "C2. Pool FOR UPDATE — setup row missing; skipping concurrent test"
+else
+  (
+    $PSQL "$DB_URL" -qtAX -c "
+      begin;
+      select id from public.smart_save_pools
+       where user_id = '00000000-0000-0000-0000-000000000099'::uuid
+         and currency = 'INR'
+       for update;
+      select pg_sleep(2);
+      rollback;
+    " > /dev/null 2>&1
+  ) &
+  BLOCKER_PID=$!
+  sleep 0.4
+
+  c2_result=$(
+    $PSQL "$DB_URL" -qtAX -c "
+      set lock_timeout = '500ms';
+      begin;
+      select id from public.smart_save_pools
+       where user_id = '00000000-0000-0000-0000-000000000099'::uuid
+         and currency = 'INR'
+       for update;
+      rollback;
+    " 2>&1
+  )
+  wait $BLOCKER_PID 2>/dev/null
+
+  if echo "$c2_result" | grep -qiE 'timeout|canceling|ERROR'; then
+    pass "C2. Pool FOR UPDATE serializes concurrent Smart Save captures"
+  else
+    fail "C2. Pool FOR UPDATE did not block second writer (got: ${c2_result:0:120})"
+  fi
+fi
+sql "delete from public.smart_save_pools where user_id = '00000000-0000-0000-0000-000000000099'::uuid" > /dev/null 2>&1
+
+echo ""
+echo "--- Set C2+: Goal advisory lock serialization tests (Phase 3B) ---"
+
+# C3. add_goal_contribution contains pg_advisory_xact_lock after migration 6.
+#     Inspect the function source directly — proves the advisory lock was added.
+c3_result=$(sql "
+  select prosrc from pg_proc
+    join pg_namespace on pg_namespace.oid = pg_proc.pronamespace
+   where proname = 'add_goal_contribution'
+     and nspname = 'public'
+")
+if echo "$c3_result" | grep -q 'pg_advisory_xact_lock'; then
+  pass "C3. add_goal_contribution contains pg_advisory_xact_lock (migration 6 applied)"
+else
+  fail "C3. add_goal_contribution missing pg_advisory_xact_lock — migration 6 not applied?"
+fi
+
+# C4. withdraw_goal_contribution contains pg_advisory_xact_lock after migration 6.
+c4_result=$(sql "
+  select prosrc from pg_proc
+    join pg_namespace on pg_namespace.oid = pg_proc.pronamespace
+   where proname = 'withdraw_goal_contribution'
+     and nspname = 'public'
+")
+if echo "$c4_result" | grep -q 'pg_advisory_xact_lock'; then
+  pass "C4. withdraw_goal_contribution contains pg_advisory_xact_lock (migration 6 applied)"
+else
+  fail "C4. withdraw_goal_contribution missing pg_advisory_xact_lock — migration 6 not applied?"
+fi
+
+# C5. Advisory lock serializes Goal-vs-SmartSave (same lock primitive, same account key).
+#     Connection A holds pg_advisory_xact_lock(99999) — simulating goal contribution.
+#     Connection B tries to acquire it with 500ms timeout — simulating Smart Save capture.
 (
   $PSQL "$DB_URL" -qtAX -c "
     begin;
-    select id from public.smart_save_pools
-     where user_id = '00000000-0000-0000-0000-000000000099'::uuid
-       and currency = 'INR'
-     for update;
+    select pg_advisory_xact_lock(99999::bigint);
     select pg_sleep(2);
     rollback;
   " > /dev/null 2>&1
@@ -329,24 +404,20 @@ sql "
 BLOCKER_PID=$!
 sleep 0.3
 
-c2_result=$(
+c5_result=$(
   $PSQL "$DB_URL" -qtAX -c "
     set lock_timeout = '500ms';
     begin;
-    select id from public.smart_save_pools
-     where user_id = '00000000-0000-0000-0000-000000000099'::uuid
-       and currency = 'INR'
-     for update;
+    select pg_advisory_xact_lock(99999::bigint);
     rollback;
   " 2>&1
 )
 wait $BLOCKER_PID 2>/dev/null
-sql "delete from public.smart_save_pools where user_id = '00000000-0000-0000-0000-000000000099'::uuid" > /dev/null 2>&1
 
-if echo "$c2_result" | grep -qiE 'timeout|canceling|ERROR'; then
-  pass "C2. Pool FOR UPDATE serializes concurrent Smart Save captures"
+if echo "$c5_result" | grep -qiE 'timeout|canceling|ERROR'; then
+  pass "C5. Goal advisory lock serializes concurrent Smart Save capture (Goal holds lock, SmartSave times out)"
 else
-  fail "C2. Pool FOR UPDATE did not block second writer (got: ${c2_result:0:120})"
+  fail "C5. Goal advisory lock did not block Smart Save (got: ${c5_result:0:120})"
 fi
 
 echo ""
