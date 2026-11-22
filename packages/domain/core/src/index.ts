@@ -42,6 +42,17 @@ export {
   type SafeToSpendResult,
 } from "./safeToSpend.js";
 
+export {
+  calculateSmartSaveContribution,
+  calculateConfirmedReservation,
+  INR_SMART_SAVE_CONFIG,
+  type SmartSaveTier,
+  type SmartSaveConfig,
+  type SmartSavePool,
+  type SmartSaveAllocation,
+  type SmartSaveAllocationStatus,
+} from "./smartSave.js";
+
 export { calculateGoalProgress, type GoalProgress, calculateGoalPaceStatus, type GoalPaceStatus } from "./goals.js";
 
 export {
