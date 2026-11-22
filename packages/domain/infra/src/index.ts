@@ -123,5 +123,12 @@ export {
   findSmartSaveAllocationByTransaction,
   callReverseSmartSave,
   callReserveCommitmentOccurrence,
+  getSmartSaveConfig,
+  checkSmartSaveExclusion,
+  getSmartSaveConfirmedMinor,
+  callCaptureSmartSave,
   type SmartSaveAllocationRow,
+  type SmartSaveConfigRow,
+  type SmartSaveTierJson,
+  type CallCaptureSmartSaveInput,
 } from "./smartSaveRepo.js";

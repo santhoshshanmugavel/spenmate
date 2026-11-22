@@ -18,6 +18,7 @@ import {
 } from "@spencare/domain-infra";
 import { err, ok, type AuthContext, type Command, type Result } from "../types.js";
 import { reversePaymentAllocation } from "../services/creditCardPayment.js";
+import { captureExpenseSmartSave } from "./smartSave.js";
 
 /**
  * api-architecture.md §9: "packages/domain/application/transactions.ts
@@ -62,6 +63,10 @@ export const createTransaction: Command<CreateTransactionInput, TransactionRow> 
         description: parsed.data.description,
         occurredAt: parsed.data.occurredAt,
       });
+      // Soft-fire Smart Save for eligible expenses — failure here never fails the transaction.
+      if (row.type === "expense") {
+        captureExpenseSmartSave(ctx, row.id, row.account_id, row.amount_minor, row.currency).catch(() => {});
+      }
       return ok(row);
     } catch (e) {
       return err({ code: "create_failed", message: mapTransactionError(e, "Couldn't save this transaction. Try again.") });

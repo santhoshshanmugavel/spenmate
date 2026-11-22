@@ -10,6 +10,7 @@ import {
   getActiveGoalsReservedTotal,
   getUpcomingBillsTotal,
   getCommitmentReservedTotal,
+  getSmartSaveConfirmedMinor,
   listAccounts as listAccountsRow,
   listCreditCardPaymentSources,
   deriveCardPaymentReserveState,
@@ -110,6 +111,7 @@ export async function getSafeToSpend(ctx: AuthContext, preloadedAccounts?: Accou
       cardPaymentReservedTotal: Money.zero(currency),
       upcomingBillsTotal: Money.zero(currency),
       commitmentReservedTotal: Money.zero(currency),
+      smartSaveReservedTotal: Money.zero(currency),
       ownedSpendableTotal: Money.zero(currency),
       creditAvailableTotal: Money.sum(currency, creditAccounts.map((a) => toSpendable(a, currency))),
     };
@@ -120,12 +122,13 @@ export async function getSafeToSpend(ctx: AuthContext, preloadedAccounts?: Accou
   const ownedSpendableTotal = Money.sum(currency, cashBalances);
   const creditAvailableTotal = Money.sum(currency, creditAccounts.map((a) => toSpendable(a, currency)));
 
-  const [usages, goalsAggregate, upcomingBillsMinor, commitmentReservedMinor, paymentSources] = await Promise.all([
+  const [usages, goalsAggregate, upcomingBillsMinor, commitmentReservedMinor, paymentSources, smartSaveMinor] = await Promise.all([
     listBudgetsWithUsage(ctx, currentPeriodStart()),
     getActiveGoalsReservedTotal(ctx.supabase, ctx.userId),
     getUpcomingBillsTotal(ctx.supabase, ctx.userId),
     getCommitmentReservedTotal(ctx.supabase, ctx.userId),
     listCreditCardPaymentSources(ctx.supabase, ctx.userId),
+    getSmartSaveConfirmedMinor(ctx.supabase, ctx.userId, currency),
   ]);
 
   const cardReserveState = deriveCardPaymentReserveState(accounts, paymentSources);
@@ -147,6 +150,7 @@ export async function getSafeToSpend(ctx: AuthContext, preloadedAccounts?: Accou
     cardPaymentReservedTotal,
     upcomingBillsTotal: Money.fromMinorUnits(BigInt(upcomingBillsMinor), currency),
     commitmentReservedTotal: Money.fromMinorUnits(BigInt(commitmentReservedMinor), currency),
+    smartSaveReservedTotal: Money.fromMinorUnits(BigInt(smartSaveMinor), currency),
     budget,
     hasActiveGoals: goalsAggregate.count > 0,
     hasActiveBudget,

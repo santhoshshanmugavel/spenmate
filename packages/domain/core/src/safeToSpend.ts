@@ -88,6 +88,14 @@ export interface SafeToSpendContext {
    * planned_commitment_occurrence reserved amounts appear here.
    */
   commitmentReservedTotal?: Money;
+  /**
+   * Smart Save confirmed virtual reservation for this user's currency pool.
+   * confirmed = total_captured - total_released - total_reversed.
+   * Optional (omitted when Smart Save is not yet activated) -- defaults to zero.
+   * This is a VIRTUAL reserve: it does NOT debit any account; it reflects money
+   * the user has earmarked for Smart Save and must not spend.
+   */
+  smartSaveReservedTotal?: Money;
   /** Undefined (not zero-valued) when `hasActiveBudget` is false -- there is no meaningful "empty budget" figure to report, only its absence. */
   budget?: { totalAmount: Money; totalSpent: Money };
   hasActiveGoals: boolean;
@@ -112,6 +120,8 @@ export interface SafeToSpendResult {
   upcomingBillsTotal: Money;
   /** Sum of reserved_minor across upcoming planned_commitment_occurrences. Zero when no planned commitments exist. */
   commitmentReservedTotal: Money;
+  /** Smart Save confirmed virtual reservation (captured - released - reversed). Zero when Smart Save is not activated. */
+  smartSaveReservedTotal: Money;
   /** Bank+Cash owned money -- as of Phase 29, this always equals `availableBalance` (Credit Card no longer contributes to either). */
   ownedSpendableTotal: Money;
   /** Credit Card available credit (limit minus used, never the limit) -- display-only, NEVER included in `amount`/`availableBalance`. Zero when the user has no credit cards. */
@@ -162,12 +172,15 @@ export function calculateSafeToSpend(ctx: SafeToSpendContext): SafeToSpendResult
     base = { state: "budget_and_goals", amount: Money.min(budgetRemaining, cashAfterReserves), budgetRemaining };
   }
 
-  // Bills total and commitment reserve are both subtracted unconditionally
-  // on top of every state above. They are additive and must not double-count.
+  // Bills total, commitment reserve, and Smart Save virtual reservation are all
+  // subtracted unconditionally on top of every state above. They are additive
+  // and must not double-count.
   const commitmentReservedTotal = ctx.commitmentReservedTotal ?? Money.zero(currency);
+  const smartSaveReservedTotal = ctx.smartSaveReservedTotal ?? Money.zero(currency);
   const amount = base.amount
     .subtract(ctx.upcomingBillsTotal)
-    .subtract(commitmentReservedTotal);
+    .subtract(commitmentReservedTotal)
+    .subtract(smartSaveReservedTotal);
 
   return {
     state: base.state,
@@ -178,6 +191,7 @@ export function calculateSafeToSpend(ctx: SafeToSpendContext): SafeToSpendResult
     cardPaymentReservedTotal,
     upcomingBillsTotal: ctx.upcomingBillsTotal,
     commitmentReservedTotal,
+    smartSaveReservedTotal,
     ownedSpendableTotal: ctx.ownedSpendableTotal ?? availableBalance,
     creditAvailableTotal: ctx.creditAvailableTotal ?? Money.zero(currency),
   };

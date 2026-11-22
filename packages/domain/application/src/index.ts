@@ -196,6 +196,7 @@ export {
   type BudgetWithUsage,
 } from "./queries/budgets.js";
 export { getSafeToSpend } from "./queries/safeToSpend.js";
+export { captureExpenseSmartSave, parseSmartSaveConfig } from "./commands/smartSave.js";
 export { getNetWorth } from "./queries/netWorth.js";
 export {
   listGoals,

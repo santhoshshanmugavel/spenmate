@@ -66,3 +66,107 @@ export async function callReserveCommitmentOccurrence(
   if (error) throw error;
   return data as { occurrence_id: string; reserved_minor: number; prev_minor: number; clamped: boolean };
 }
+
+// ---------------------------------------------------------------------------
+// Smart Save config + pool reads (Phase 3C: vertical slice + Safe-to-Spend)
+// ---------------------------------------------------------------------------
+
+/** Raw DB shape of a tier from the `tiers` JSONB array — fields are numbers, not bigints. */
+export interface SmartSaveTierJson {
+  minAmountMinor: number;
+  maxAmountMinor: number | null;
+  roundUpToMinor: number;
+  fixedContributionMinor: number;
+  percentageNumerator: number;
+  percentageDenominator: number;
+}
+
+export interface SmartSaveConfigRow {
+  id: string;
+  user_id: string;
+  currency: string;
+  exclusion_threshold_minor: number;
+  tiers: SmartSaveTierJson[];
+  is_enabled: boolean;
+}
+
+/** Returns the user's Smart Save config for a given currency, or null if none exists. */
+export async function getSmartSaveConfig(
+  client: TypedSupabaseClient,
+  userId: string,
+  currency: string,
+): Promise<SmartSaveConfigRow | null> {
+  const { data, error } = await raw(client)
+    .from("smart_save_configs")
+    .select("id, user_id, currency, exclusion_threshold_minor, tiers, is_enabled")
+    .eq("user_id", userId)
+    .eq("currency", currency)
+    .maybeSingle();
+  if (error) throw error;
+  return data as SmartSaveConfigRow | null;
+}
+
+/** Returns true when the transaction has an active Smart Save exclusion entry. */
+export async function checkSmartSaveExclusion(
+  client: TypedSupabaseClient,
+  userId: string,
+  transactionId: string,
+): Promise<boolean> {
+  const { data, error } = await raw(client)
+    .from("smart_save_exclusions")
+    .select("id")
+    .eq("user_id", userId)
+    .eq("transaction_id", transactionId)
+    .maybeSingle();
+  if (error) throw error;
+  return data !== null;
+}
+
+/**
+ * Returns the confirmed Smart Save reserved amount in minor units for the user's
+ * currency pool. Returns 0 when no pool exists (Smart Save not yet activated).
+ * confirmed = total_captured - total_released - total_reversed
+ */
+export async function getSmartSaveConfirmedMinor(
+  client: TypedSupabaseClient,
+  userId: string,
+  currency: string,
+): Promise<number> {
+  const { data, error } = await raw(client)
+    .from("smart_save_pools")
+    .select("total_captured_minor, total_released_minor, total_reversed_minor")
+    .eq("user_id", userId)
+    .eq("currency", currency)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) return 0;
+  return (data.total_captured_minor - data.total_released_minor - data.total_reversed_minor) as number;
+}
+
+export interface CallCaptureSmartSaveInput {
+  transactionId: string;
+  contributionMinor: number;
+  configSnapshot: Record<string, unknown>;
+  currency: string;
+  accountId: string;
+  idempotencyKey: string;
+}
+
+/** Calls the `capture_smart_save` SECURITY DEFINER RPC to record a virtual allocation. */
+export async function callCaptureSmartSave(
+  client: TypedSupabaseClient,
+  userId: string,
+  input: CallCaptureSmartSaveInput,
+): Promise<{ allocation_id: string; idempotent: boolean }> {
+  const { data, error } = await raw(client).rpc("capture_smart_save", {
+    p_user_id: userId,
+    p_transaction_id: input.transactionId,
+    p_contribution_minor: input.contributionMinor,
+    p_config_snapshot: input.configSnapshot,
+    p_currency: input.currency,
+    p_account_id: input.accountId,
+    p_idempotency_key: input.idempotencyKey,
+  });
+  if (error) throw error;
+  return data as { allocation_id: string; idempotent: boolean };
+}
