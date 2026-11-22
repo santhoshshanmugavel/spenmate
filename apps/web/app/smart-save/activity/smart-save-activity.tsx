@@ -389,7 +389,7 @@ export function SmartSaveActivity({
         title="Exclude this transaction?"
         description={
           selectedRow
-            ? `This will reverse the ₹${(selectedRow.contribution_minor / 100).toFixed(2)} reservation from "${txDescription(selectedRow)}" and exclude it from future Smart Save captures.`
+            ? `This will reverse the ${new Intl.NumberFormat(undefined, { style: "currency", currency: selectedRow.currency }).format(selectedRow.contribution_minor / 100)} reservation from "${txDescription(selectedRow)}" and exclude it from future Smart Save captures.`
             : undefined
         }
         consequences={[

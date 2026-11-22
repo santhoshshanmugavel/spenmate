@@ -414,11 +414,23 @@ export async function listSmartSaveActivity(
     `)
     .eq("user_id", userId)
     .order("captured_at", { ascending: false })
+    .order("id", { ascending: false })
     .limit(limit + 1);
 
   if (opts.currency) q = q.eq("currency", opts.currency);
   if (opts.status && opts.status !== "all") q = q.eq("status", opts.status);
-  if (opts.capturedBefore) q = q.lt("captured_at", opts.capturedBefore);
+  if (opts.capturedBefore) {
+    // Cursor format: "${captured_at}|${id}" for compound tie-breaker.
+    // Falls back to plain timestamp for backward compat.
+    const sep = opts.capturedBefore.indexOf("|");
+    if (sep !== -1) {
+      const ts = opts.capturedBefore.slice(0, sep);
+      const id = opts.capturedBefore.slice(sep + 1);
+      q = q.or(`captured_at.lt.${ts},and(captured_at.eq.${ts},id.lt.${id})`);
+    } else {
+      q = q.lt("captured_at", opts.capturedBefore);
+    }
+  }
 
   const { data, error } = await q;
   if (error) throw error;
@@ -427,9 +439,10 @@ export async function listSmartSaveActivity(
   const hasMore = rows.length > limit;
   if (hasMore) rows.pop();
 
+  const last = rows[rows.length - 1];
   return {
     items: rows,
-    nextCursor: hasMore ? (rows[rows.length - 1]?.captured_at ?? null) : null,
+    nextCursor: hasMore && last ? `${last.captured_at}|${last.id}` : null,
   };
 }
 
