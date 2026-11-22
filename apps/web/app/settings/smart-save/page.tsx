@@ -1,15 +1,15 @@
-import { type AuthContext } from "@spencare/domain-application";
+import { listAccounts, getProfile, getProfileForDisplay } from "@spencare/domain-application";
 import { listSmartSaveConfigs, getSmartSavePool } from "@spencare/domain-infra";
+import type { AuthContext } from "@spencare/domain-application";
 import { AppShell } from "@/components/spencare/app-shell";
 import { NavigationRail } from "@/components/spencare/navigation-rail";
 import { PRIMARY_NAV_ITEMS } from "@/lib/nav-items";
 import { PrivacyModeToggle } from "@/components/spencare/privacy-mode-toggle";
 import { NotificationBell } from "@/components/spencare/notification-bell";
+import { SettingsShell } from "@/components/spencare/settings-nav";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
-import { getProfile, getProfileForDisplay } from "@spencare/domain-application";
-import { SmartSaveTabs } from "../smart-save-tabs";
-import { SmartSaveSettings } from "./smart-save-settings";
+import { SmartSaveConfigManager } from "./smart-save-config-manager";
 
 export default async function SmartSaveSettingsPage() {
   const supabase = await createServerSupabaseClient();
@@ -23,15 +23,35 @@ export default async function SmartSaveSettingsPage() {
     serviceRoleSupabase: createServiceRoleSupabaseClient(),
   };
 
-  const [configs, profile, displayProfile] = await Promise.all([
+  const [accounts, configs, profile, displayProfile] = await Promise.all([
+    listAccounts(ctx),
     listSmartSaveConfigs(supabase, user.id),
     getProfile(ctx),
     getProfileForDisplay(ctx).catch(() => null),
   ]);
 
+  // Eligible accounts: bank + cash only; listAccounts already excludes archived
+  const eligibleAccounts = accounts.filter(
+    (a) => a.type === "bank" || a.type === "cash",
+  );
+
+  // Derive distinct currencies from eligible accounts
+  const currencySet = new Set(eligibleAccounts.map((a) => a.currency));
+  const currencies = Array.from(currencySet).sort();
+
+  // Fetch pool state for each currency that already has a config
   const pools = await Promise.all(
     configs.map((c) => getSmartSavePool(supabase, user.id, c.currency)),
   );
+
+  const configByCurrency = new Map(configs.map((c, i) => [c.currency, { config: c, pool: pools[i] }]));
+
+  // Build currency sections: for each eligible currency, include accounts + existing config
+  const currencySections = currencies.map((currency) => ({
+    currency,
+    accounts: eligibleAccounts.filter((a) => a.currency === currency),
+    ...(configByCurrency.get(currency) ?? { config: null, pool: null }),
+  }));
 
   const navAvatarUrl: string | null =
     displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
@@ -52,15 +72,9 @@ export default async function SmartSaveSettingsPage() {
         />
       }
     >
-      <div className="mx-auto max-w-3xl py-8">
-        <SmartSaveTabs />
-        <SmartSaveSettings
-          configs={configs}
-          pools={pools}
-          masked={profile?.privacy_mode_enabled ?? false}
-          defaultCurrency={profile?.preferred_currency ?? "INR"}
-        />
-      </div>
+      <SettingsShell active="smart-save">
+        <SmartSaveConfigManager currencySections={currencySections} />
+      </SettingsShell>
     </AppShell>
   );
 }
