@@ -166,6 +166,7 @@ export async function acceptCaptureCandidateAction(candidateId: string) {
 
 import {
   findSmartSaveAllocationByTransaction,
+  callReverseSmartSave,
   checkSmartSaveExclusion,
   createSmartSaveExclusion,
   removeSmartSaveExclusion,
@@ -244,6 +245,16 @@ export async function excludeFromSmartSaveAction(
     const supabase = await createServerSupabaseClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { ok: false, error: "Not authenticated." };
+
+    // Reverse any active allocation before recording the exclusion,
+    // matching the activity-page path (excludeAllocationAction).
+    const ssAlloc = await findSmartSaveAllocationByTransaction(supabase, user.id, transactionId);
+    if (ssAlloc && (ssAlloc.status === "confirmed" || ssAlloc.status === "pending_cc")) {
+      await callReverseSmartSave(
+        supabase, user.id, ssAlloc.id,
+        `reverse_on_exclusion:${ssAlloc.id}`,
+      );
+    }
 
     await createSmartSaveExclusion(supabase, user.id, transactionId, reason);
     revalidatePath("/cash-flow/transactions");

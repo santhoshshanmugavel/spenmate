@@ -13,13 +13,14 @@ import {
   findSmartSaveAllocationByTransaction,
   callReverseSmartSave,
   logSmartSaveCaptureFailure,
+  checkSmartSaveExclusion,
   getTransaction as getTransactionRow,
   type TransactionRow,
   type TransferResult,
 } from "@spencare/domain-infra";
 import { err, ok, type AuthContext, type Command, type Result } from "../types.js";
 import { reversePaymentAllocation } from "../services/creditCardPayment.js";
-import { captureExpenseSmartSave } from "./smartSave.js";
+import { captureExpenseSmartSave, recaptureExpenseSmartSave } from "./smartSave.js";
 
 /**
  * api-architecture.md §9: "packages/domain/application/transactions.ts
@@ -143,25 +144,47 @@ export const updateTransaction: Command<UpdateTransactionCommandInput, Transacti
       if (existing?.type === "transfer") {
         return err({ code: "unsupported_operation", message: "Transfers cannot be edited. Delete and recreate instead." });
       }
-      // Reverse Smart Save allocation when the amount or type changes.
-      // The old reservation amount is no longer valid after the mutation.
-      // Idempotency key ties to the allocation id + pre-update amount so a
-      // retry of the same edit is idempotent but a later edit is not.
-      if (existing && existing.type === "expense") {
-        const amountChanging = parsed.data.amountMinor !== undefined && parsed.data.amountMinor !== existing.amount_minor;
-        if (amountChanging) {
-          const ssAlloc = await findSmartSaveAllocationByTransaction(
-            ctx.supabase, ctx.userId, transactionId,
+      // UpdateTransactionInput excludes type changes — a type change is a different operation.
+      const existingIsExpense = existing?.type === "expense";
+      const amountChanging =
+        parsed.data.amountMinor !== undefined &&
+        parsed.data.amountMinor !== existing?.amount_minor;
+
+      let reversalDone = false;
+
+      // Pre-update: reverse any active allocation when the amount changes —
+      // old reservation amount is stale after the edit.
+      if (existingIsExpense && amountChanging) {
+        const ssAlloc = await findSmartSaveAllocationByTransaction(ctx.supabase, ctx.userId, transactionId);
+        if (ssAlloc && (ssAlloc.status === "confirmed" || ssAlloc.status === "pending_cc")) {
+          await callReverseSmartSave(
+            ctx.supabase, ctx.userId, ssAlloc.id,
+            `reverse_on_update:${ssAlloc.id}:${existing!.amount_minor}`,
           );
-          if (ssAlloc) {
-            await callReverseSmartSave(
-              ctx.supabase, ctx.userId, ssAlloc.id,
-              `reverse_on_update:${ssAlloc.id}:${existing.amount_minor}`,
-            );
-          }
+          reversalDone = true;
         }
       }
+
       const row = await callUpdateTransaction(ctx.supabase, ctx.userId, transactionId, parsed.data);
+
+      // Post-update: soft-fire recapture or initial capture after an expense amount edit.
+      // Failures are non-blocking — logged to the outbox for lazy retry on the next capture.
+      if (existingIsExpense && amountChanging) {
+        const isExcluded = await checkSmartSaveExclusion(ctx.supabase, ctx.userId, transactionId);
+        if (!isExcluded) {
+          const task = reversalDone
+            ? recaptureExpenseSmartSave(ctx, transactionId, row.account_id, row.amount_minor, row.currency)
+            : captureExpenseSmartSave(ctx, transactionId, row.account_id, row.amount_minor, row.currency);
+          task.catch((e) => {
+            logSmartSaveCaptureFailure(
+              ctx.supabase, ctx.userId, transactionId,
+              row.amount_minor, row.currency, row.account_id,
+              e instanceof Error ? e.message : String(e),
+            ).catch(() => {});
+          });
+        }
+      }
+
       return ok(row);
     } catch (e) {
       return err({ code: "update_failed", message: mapTransactionError(e, "Couldn't save your changes. Try again.") });

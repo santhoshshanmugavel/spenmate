@@ -141,6 +141,7 @@ vi.mock("@spencare/domain-infra", () => ({
   }),
   findSmartSaveAllocationByTransaction: vi.fn(async () => null),
   callReverseSmartSave: vi.fn(async () => ({ allocation_id: "", idempotent: false, status: "reversed" })),
+  checkSmartSaveExclusion: vi.fn(async () => false),
   logSmartSaveCaptureFailure: vi.fn(async () => {}),
 }));
 

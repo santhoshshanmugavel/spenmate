@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   getTransaction: vi.fn(),
   capture: vi.fn(),
   recapture: vi.fn(),
+  reverseSmartSave: vi.fn(),
 }));
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
@@ -31,6 +32,7 @@ vi.mock("@/lib/supabase/service", () => ({
 
 vi.mock("@spencare/domain-infra", () => ({
   findSmartSaveAllocationByTransaction: (...args: unknown[]) => mocks.findAllocation(...args),
+  callReverseSmartSave: (...args: unknown[]) => mocks.reverseSmartSave(...args),
   checkSmartSaveExclusion: vi.fn(async () => false),
   createSmartSaveExclusion: vi.fn(),
   removeSmartSaveExclusion: (...args: unknown[]) => mocks.removeExclusion(...args),
@@ -104,5 +106,46 @@ describe("removeFromSmartSaveExclusionAction — capture path selection", () => 
     await removeFromSmartSaveExclusionAction("txn-1");
     expect(mocks.capture).not.toHaveBeenCalled();
     expect(mocks.recapture).not.toHaveBeenCalled();
+  });
+});
+
+describe("excludeFromSmartSaveAction — pool reversal consistency (Fix 2)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.getUser.mockResolvedValue({ data: { user: { id: "u1", email: "t@t.com" } } });
+    mocks.findAllocation.mockResolvedValue(null);
+    mocks.reverseSmartSave.mockResolvedValue({ allocation_id: "alloc-1", idempotent: false, status: "reversed" });
+  });
+
+  it("confirmed allocation: reverses before creating exclusion", async () => {
+    mocks.findAllocation.mockResolvedValue({ id: "alloc-1", status: "confirmed" });
+    const { excludeFromSmartSaveAction } = await import("./actions");
+    const result = await excludeFromSmartSaveAction("txn-1");
+    expect(result.ok).toBe(true);
+    expect(mocks.reverseSmartSave).toHaveBeenCalledOnce();
+  });
+
+  it("pending_cc allocation: reverses before creating exclusion", async () => {
+    mocks.findAllocation.mockResolvedValue({ id: "alloc-cc", status: "pending_cc" });
+    const { excludeFromSmartSaveAction } = await import("./actions");
+    const result = await excludeFromSmartSaveAction("txn-1");
+    expect(result.ok).toBe(true);
+    expect(mocks.reverseSmartSave).toHaveBeenCalledOnce();
+  });
+
+  it("no allocation: skips reversal, creates exclusion", async () => {
+    const { excludeFromSmartSaveAction } = await import("./actions");
+    const result = await excludeFromSmartSaveAction("txn-1");
+    expect(result.ok).toBe(true);
+    expect(mocks.reverseSmartSave).not.toHaveBeenCalled();
+  });
+
+  it("reversal failure: propagates error, exclusion not created", async () => {
+    mocks.findAllocation.mockResolvedValue({ id: "alloc-1", status: "confirmed" });
+    mocks.reverseSmartSave.mockRejectedValue(new Error("reversal_failed"));
+    const { excludeFromSmartSaveAction } = await import("./actions");
+    const result = await excludeFromSmartSaveAction("txn-1");
+    expect(result.ok).toBe(false);
+    expect((result as { ok: false; error: string }).error).toContain("reversal_failed");
   });
 });
