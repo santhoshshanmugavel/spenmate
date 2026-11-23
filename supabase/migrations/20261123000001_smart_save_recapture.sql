@@ -5,12 +5,12 @@
 -- Since smart_save_allocations has a unique constraint on source_transaction_id,
 -- we UPDATE the single reversed row back to 'confirmed' rather than inserting a new one.
 --
--- Pool accounting:
---   total_reversed_minor -= old_contribution  (undo the reversal)
---   total_captured_minor += (new_contribution - old_contribution)
+-- Pool accounting (cumulative model — same invariant as all other pool RPCs):
+--   total_captured_minor += new_contribution
+--   total_reversed_minor unchanged (historical total; erasing it would lose audit data)
 --
 -- Net effect on confirmed = captured - released - reversed:
---   confirmed += new_contribution  (regardless of old amount)
+--   confirmed += new_contribution  (the reversed total stays; captured grows to cover it)
 --
 -- Idempotency key convention (caller): recapture:{transactionId}:{reversedEventCount}
 -- where reversedEventCount = count of 'reversed' events for this allocation.
@@ -58,7 +58,8 @@ DECLARE
   v_txn_account_id   uuid;
 BEGIN
   -- Auth: RLS is bypassed (SECURITY DEFINER), so check explicitly.
-  IF p_user_id <> auth.uid() THEN
+  -- NULL uid = service_role caller (bypass allowed); use IS DISTINCT FROM to avoid NULL trap.
+  IF auth.uid() IS NOT NULL AND p_user_id IS DISTINCT FROM auth.uid() THEN
     RAISE EXCEPTION 'not_authorized' USING ERRCODE = 'P0000';
   END IF;
 
@@ -134,10 +135,10 @@ BEGIN
          config_snapshot    = p_config_snapshot
    WHERE id = v_allocation_id;
 
-  -- Pool: undo the reversal, absorb any delta in the captured bucket.
+  -- Pool: add the new contribution to the captured bucket only.
+  -- total_reversed_minor is a cumulative historical total — never decremented.
   UPDATE public.smart_save_pools
-     SET total_reversed_minor = total_reversed_minor - v_old_contribution,
-         total_captured_minor = total_captured_minor + (p_contribution_minor - v_old_contribution)
+     SET total_captured_minor = total_captured_minor + p_contribution_minor
    WHERE id = v_pool_id;
 
   -- Append event (append-only table; trigger blocks UPDATE/DELETE).
