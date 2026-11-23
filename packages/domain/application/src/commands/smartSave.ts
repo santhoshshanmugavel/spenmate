@@ -11,6 +11,8 @@ import {
   markOutboxDone,
   markOutboxDeadLetter,
   releaseOutboxClaim,
+  countReversedSmartSaveEvents,
+  callRecaptureSmartSave,
   type SmartSaveAllocationRow,
   type SmartSaveConfigRow,
   type SmartSaveTierJson,
@@ -134,6 +136,57 @@ export async function captureExpenseSmartSave(
   // Lazily retry any previously failed captures before processing the new one.
   await processFailedCaptureRetries(ctx, currency);
   return _captureTransaction(ctx, transactionId, accountId, amountMinor, currency);
+}
+
+/**
+ * Re-captures a Smart Save contribution for a transaction whose prior allocation
+ * was reversed (e.g. after an amount edit). Mirrors captureExpenseSmartSave but
+ * calls the recapture_smart_save RPC instead, which requires an existing reversed
+ * allocation row (unique constraint: one row per source_transaction_id).
+ *
+ * Returns null when ineligible (config disabled, non-bank/cash account, no contribution
+ * computed, or no reversed allocation exists).  Never throws for ineligibility.
+ */
+export async function recaptureExpenseSmartSave(
+  ctx: AuthContext,
+  transactionId: string,
+  accountId: string,
+  amountMinor: number,
+  currency: string,
+): Promise<SmartSaveAllocationRow | null> {
+  const configRow = await getSmartSaveConfig(ctx.supabase, ctx.userId, currency);
+  if (!configRow || !configRow.is_enabled) return null;
+
+  const account = await getAccount(ctx.supabase, ctx.userId, accountId);
+  if (!account || (account.type !== "bank" && account.type !== "cash")) return null;
+
+  const config = parseSmartSaveConfig(configRow);
+  const amount = Money.fromMinorUnits(BigInt(amountMinor), currency);
+  const contribution = calculateSmartSaveContribution(amount, config);
+  if (!contribution) return null;
+
+  // Find the reversed allocation to get its ID for idempotency key computation.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data: reversedRow, error } = await (ctx.supabase as any)
+    .from("smart_save_allocations")
+    .select("id")
+    .eq("source_transaction_id", transactionId)
+    .eq("user_id", ctx.userId)
+    .eq("status", "reversed")
+    .maybeSingle();
+  if (error || !reversedRow) return null;
+
+  const reversedCount = await countReversedSmartSaveEvents(ctx.supabase, ctx.userId, reversedRow.id);
+
+  await callRecaptureSmartSave(ctx.supabase, ctx.userId, {
+    transactionId,
+    contributionMinor: Number(contribution.amountMinorUnits),
+    configSnapshot: serializeConfigSnapshot(config),
+    currency,
+    idempotencyKey: `recapture:${transactionId}:${reversedCount}`,
+  });
+
+  return findSmartSaveAllocationByTransaction(ctx.supabase, ctx.userId, transactionId);
 }
 
 /**

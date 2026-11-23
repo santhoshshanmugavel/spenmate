@@ -527,6 +527,51 @@ export async function setSmartSaveConfigEnabled(
 }
 
 /**
+ * Returns the count of 'reversed' events for a given allocation.
+ * Used by the caller to build the idempotency key: `recapture:{txId}:{count}`.
+ */
+export async function countReversedSmartSaveEvents(
+  client: TypedSupabaseClient,
+  userId: string,
+  allocationId: string,
+): Promise<number> {
+  const { count, error } = await raw(client)
+    .from("smart_save_events")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", userId)
+    .eq("allocation_id", allocationId)
+    .eq("event_type", "reversed");
+  if (error) throw error;
+  return count ?? 0;
+}
+
+export interface CallRecaptureSmartSaveInput {
+  transactionId: string;
+  contributionMinor: number;
+  configSnapshot: Record<string, unknown>;
+  currency: string;
+  idempotencyKey: string;
+}
+
+/** Calls the `recapture_smart_save` RPC for a previously-reversed allocation. */
+export async function callRecaptureSmartSave(
+  client: TypedSupabaseClient,
+  userId: string,
+  input: CallRecaptureSmartSaveInput,
+): Promise<{ allocation_id: string; idempotent: boolean }> {
+  const { data, error } = await raw(client).rpc("recapture_smart_save", {
+    p_user_id:            userId,
+    p_transaction_id:     input.transactionId,
+    p_contribution_minor: input.contributionMinor,
+    p_config_snapshot:    input.configSnapshot,
+    p_currency:           input.currency,
+    p_idempotency_key:    input.idempotencyKey,
+  });
+  if (error) throw error;
+  return data as { allocation_id: string; idempotent: boolean };
+}
+
+/**
  * Calls the `release_smart_save` SECURITY DEFINER RPC to release virtual allocation.
  * Does NOT transfer money; only reduces the pool's total_released_minor.
  */

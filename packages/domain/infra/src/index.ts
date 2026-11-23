@@ -155,4 +155,7 @@ export {
   upsertSmartSaveConfig,
   setSmartSaveConfigEnabled,
   callReleaseSmartSave,
+  countReversedSmartSaveEvents,
+  callRecaptureSmartSave,
+  type CallRecaptureSmartSaveInput,
 } from "./smartSaveRepo.js";

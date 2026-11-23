@@ -198,6 +198,7 @@ export {
 export { getSafeToSpend } from "./queries/safeToSpend.js";
 export {
   captureExpenseSmartSave,
+  recaptureExpenseSmartSave,
   parseSmartSaveConfig,
   processFailedCaptureRetries,
   processClaimedOutboxJob,

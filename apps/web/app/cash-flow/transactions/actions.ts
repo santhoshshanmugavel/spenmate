@@ -173,7 +173,7 @@ import {
   getTransaction as getTransactionRow,
 } from "@spencare/domain-infra";
 import type { SmartSaveAllocationRow } from "@spencare/domain-infra";
-import { captureExpenseSmartSave } from "@spencare/domain-application";
+import { captureExpenseSmartSave, recaptureExpenseSmartSave } from "@spencare/domain-application";
 
 export type SmartSaveTransactionData = {
   allocation: SmartSaveAllocationRow | null;
@@ -202,13 +202,6 @@ export async function removeFromSmartSaveExclusionAction(
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { ok: false, error: "Not authenticated." };
     await removeSmartSaveExclusion(supabase, user.id, transactionId);
-    // If no active allocation exists, attempt re-capture. This succeeds for
-    // transactions that were excluded before Smart Save first ran (no prior
-    // capture event). For transactions that were previously captured then
-    // reversed (e.g., after an amount edit), the RPC's idempotency guard
-    // returns the reversed allocation which findSmartSaveAllocationByTransaction
-    // then filters out — so no new contribution is created. That case requires
-    // a backend recapture RPC (not yet implemented).
     const existing = await findSmartSaveAllocationByTransaction(supabase, user.id, transactionId);
     if (!existing) {
       const tx = await getTransactionRow(supabase, user.id, transactionId);
@@ -219,7 +212,20 @@ export async function removeFromSmartSaveExclusionAction(
           supabase,
           serviceRoleSupabase: createServiceRoleSupabaseClient(),
         };
-        await captureExpenseSmartSave(ctx, transactionId, tx.account_id, tx.amount_minor, tx.currency).catch(() => {});
+        // Check whether the transaction was previously captured then reversed.
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const { data: reversedRow } = await (supabase as any)
+          .from("smart_save_allocations")
+          .select("id")
+          .eq("source_transaction_id", transactionId)
+          .eq("user_id", user.id)
+          .eq("status", "reversed")
+          .maybeSingle();
+        if (reversedRow) {
+          await recaptureExpenseSmartSave(ctx, transactionId, tx.account_id, tx.amount_minor, tx.currency).catch(() => {});
+        } else {
+          await captureExpenseSmartSave(ctx, transactionId, tx.account_id, tx.amount_minor, tx.currency).catch(() => {});
+        }
       }
     }
     revalidatePath("/cash-flow/transactions");
