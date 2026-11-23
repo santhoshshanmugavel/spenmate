@@ -112,6 +112,10 @@ export function TransactionList({
   const [nextCursor, setNextCursor] = useState<Cursor>(initialNextCursor);
   const [searching, setSearching] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  // Local SS map state — initialized from SSR prop, kept in sync with each client-side search result.
+  const [ssMap, setSsMap] = useState<ReadonlyMap<string, "confirmed" | "pending_cc">>(
+    smartSaveAllocationMap ?? new Map(),
+  );
 
   // Request-sequencing guard: an older in-flight response from a stale
   // search string must never overwrite a newer one. Each new fetch
@@ -151,6 +155,14 @@ export function TransactionList({
         if (requestId !== latestRequestId.current) return;
         setTransactions((prev) => (opts.append ? [...prev, ...page.transactions] : page.transactions));
         setNextCursor(page.nextCursor);
+        setSsMap((prev) => {
+          if (opts.append) {
+            const next = new Map(prev);
+            for (const [k, v] of Object.entries(page.smartSaveBySrcTxId)) next.set(k, v);
+            return next;
+          }
+          return new Map(Object.entries(page.smartSaveBySrcTxId));
+        });
       } finally {
         if (requestId === latestRequestId.current) {
           if (opts.append) setLoadingMore(false);
@@ -364,7 +376,7 @@ export function TransactionList({
                   const subtitle = effectiveItemName && displayMerchant
                     ? displayMerchant
                     : transactionHint(t, category);
-                  const ssStatus = t.type === "expense" ? smartSaveAllocationMap?.get(t.id) : undefined;
+                  const ssStatus = t.type === "expense" ? ssMap.get(t.id) : undefined;
                   return (
                     <ListRow
                       key={t.id}

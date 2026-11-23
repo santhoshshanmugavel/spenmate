@@ -15,7 +15,8 @@ vi.mock("./actions", () => ({
   transferAction: vi.fn(async () => ({ ok: true, value: {} })),
   updateTransactionAction: vi.fn(async () => ({ ok: true, value: {} })),
   deleteTransactionAction: vi.fn(async () => ({ ok: true, value: undefined })),
-  searchTransactionsAction: vi.fn(async () => ({ transactions: [], nextCursor: null })),
+  searchTransactionsAction: vi.fn(async () => ({ transactions: [], nextCursor: null, smartSaveBySrcTxId: {} })),
+  getSmartSaveAllocationAction: vi.fn(async () => ({ allocation: null, excluded: false })),
 }));
 
 const account: AccountRow = {
@@ -169,6 +170,7 @@ describe("<TransactionList> — server-side search + filters", () => {
         expense({ id: "txn-2026", merchant: "Netflix", occurred_at: "2026-09-20" }),
       ],
       nextCursor: null,
+      smartSaveBySrcTxId: {},
     });
     const user = userEvent.setup();
     render(<TransactionList initialTransactions={[expense()]} initialNextCursor={null} accounts={[account]} allAccounts={[account]} categories={[category]} masked={false} />);
@@ -195,6 +197,7 @@ describe("<TransactionList> — server-side search + filters", () => {
     vi.mocked(searchTransactionsAction).mockResolvedValueOnce({
       transactions: [expense({ id: "txn-b", merchant: "Amazon B" })],
       nextCursor: null,
+      smartSaveBySrcTxId: {},
     });
     await user.click(screen.getByRole("button", { name: /load more/i }));
     await screen.findByText("Amazon B");
@@ -213,7 +216,7 @@ describe("<TransactionList> — server-side search + filters", () => {
 
   it("empty-state message with Clear filters appears when a filtered search returns nothing", async () => {
     const { searchTransactionsAction } = await import("./actions");
-    vi.mocked(searchTransactionsAction).mockResolvedValueOnce({ transactions: [], nextCursor: null });
+    vi.mocked(searchTransactionsAction).mockResolvedValueOnce({ transactions: [], nextCursor: null, smartSaveBySrcTxId: {} });
     const user = userEvent.setup();
     render(<TransactionList initialTransactions={[expense()]} initialNextCursor={null} accounts={[account]} allAccounts={[account]} categories={[category]} masked={false} />);
     await user.type(screen.getByLabelText("Search transactions"), "nothingmatches");

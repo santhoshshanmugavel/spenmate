@@ -56,9 +56,18 @@ export async function listTransactionsAction() {
  */
 export async function searchTransactionsAction(
   input: SearchTransactionsOptions = {},
-): Promise<SearchTransactionsResult> {
+): Promise<SearchTransactionsResult & { smartSaveBySrcTxId: Record<string, "confirmed" | "pending_cc"> }> {
   const ctx = await requireAuthContext();
-  return searchTransactions(ctx, input);
+  const result = await searchTransactions(ctx, input);
+  const expenseIds = result.transactions.filter((t) => t.type === "expense").map((t) => t.id);
+  const ssAllocations = await listSmartSaveAllocationsByTransactionIds(ctx.supabase, ctx.userId, expenseIds).catch(() => []);
+  const smartSaveBySrcTxId: Record<string, "confirmed" | "pending_cc"> = {};
+  for (const a of ssAllocations) {
+    if (a.status === "confirmed" || a.status === "pending_cc") {
+      smartSaveBySrcTxId[a.source_transaction_id] = a.status;
+    }
+  }
+  return { ...result, smartSaveBySrcTxId };
 }
 
 export async function listCategoriesAction() {
@@ -160,8 +169,11 @@ import {
   checkSmartSaveExclusion,
   createSmartSaveExclusion,
   removeSmartSaveExclusion,
+  listSmartSaveAllocationsByTransactionIds,
+  getTransaction as getTransactionRow,
 } from "@spencare/domain-infra";
 import type { SmartSaveAllocationRow } from "@spencare/domain-infra";
+import { captureExpenseSmartSave } from "@spencare/domain-application";
 
 export type SmartSaveTransactionData = {
   allocation: SmartSaveAllocationRow | null;
@@ -190,6 +202,26 @@ export async function removeFromSmartSaveExclusionAction(
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { ok: false, error: "Not authenticated." };
     await removeSmartSaveExclusion(supabase, user.id, transactionId);
+    // If no active allocation exists, attempt re-capture. This succeeds for
+    // transactions that were excluded before Smart Save first ran (no prior
+    // capture event). For transactions that were previously captured then
+    // reversed (e.g., after an amount edit), the RPC's idempotency guard
+    // returns the reversed allocation which findSmartSaveAllocationByTransaction
+    // then filters out — so no new contribution is created. That case requires
+    // a backend recapture RPC (not yet implemented).
+    const existing = await findSmartSaveAllocationByTransaction(supabase, user.id, transactionId);
+    if (!existing) {
+      const tx = await getTransactionRow(supabase, user.id, transactionId);
+      if (tx && tx.type === "expense") {
+        const ctx: AuthContext = {
+          userId: user.id,
+          email: user.email ?? "",
+          supabase,
+          serviceRoleSupabase: createServiceRoleSupabaseClient(),
+        };
+        await captureExpenseSmartSave(ctx, transactionId, tx.account_id, tx.amount_minor, tx.currency).catch(() => {});
+      }
+    }
     revalidatePath("/cash-flow/transactions");
     revalidatePath("/smart-save");
     return { ok: true };

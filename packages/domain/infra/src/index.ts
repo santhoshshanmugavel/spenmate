@@ -151,6 +151,7 @@ export {
   listSmartSaveActivity,
   createSmartSaveExclusion,
   removeSmartSaveExclusion,
+  listSmartSaveAllocationsByTransactionIds,
   upsertSmartSaveConfig,
   setSmartSaveConfigEnabled,
   callReleaseSmartSave,

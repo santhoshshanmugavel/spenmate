@@ -393,6 +393,23 @@ export async function listSmartSaveAllocations(
   return (data ?? []) as SmartSaveAllocationListRow[];
 }
 
+/** Batch-fetches active (non-reversed) allocations for a specific set of transaction IDs. */
+export async function listSmartSaveAllocationsByTransactionIds(
+  client: TypedSupabaseClient,
+  userId: string,
+  transactionIds: string[],
+): Promise<SmartSaveAllocationListRow[]> {
+  if (transactionIds.length === 0) return [];
+  const { data, error } = await raw(client)
+    .from("smart_save_allocations")
+    .select("id, currency, source_transaction_id, contribution_minor, status, created_at")
+    .eq("user_id", userId)
+    .in("source_transaction_id", transactionIds)
+    .neq("status", "reversed");
+  if (error) throw error;
+  return (data ?? []) as SmartSaveAllocationListRow[];
+}
+
 /** Lists allocations joined with their source transaction for the Activity ledger. */
 export async function listSmartSaveActivity(
   client: TypedSupabaseClient,

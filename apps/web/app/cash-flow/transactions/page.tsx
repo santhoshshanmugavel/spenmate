@@ -1,7 +1,7 @@
 import { getProfile, listAccounts, listCategories, searchTransactions, type AuthContext, getProfileForDisplay, listCaptureCandidatesQuery,
 } from "@spencare/domain-application";
 import { hasCapability } from "@spencare/domain-core";
-import { listSmartSaveAllocations } from "@spencare/domain-infra";
+import { listSmartSaveAllocationsByTransactionIds } from "@spencare/domain-infra";
 import { AppShell } from "@/components/spencare/app-shell";
 import { NavigationRail } from "@/components/spencare/navigation-rail";
 import { PRIMARY_NAV_ITEMS } from "@/lib/nav-items";
@@ -42,15 +42,18 @@ export default async function TransactionsPage() {
   // search function is the same one the toolbar hits later for text
   // queries and filters, so the first page and every subsequent page
   // come from one consistent server-side implementation.
-  const [initialPage, accounts, categories, profile, captureCandidates, displayProfile, ssAllocations] = await Promise.all([
+  const [initialPage, accounts, categories, profile, captureCandidates, displayProfile] = await Promise.all([
     searchTransactions(ctx, {}),
     listAccounts(ctx),
     listCategories(ctx),
     getProfile(ctx),
     listCaptureCandidatesQuery(ctx, "pending").catch(() => []),
     getProfileForDisplay(ctx).catch(() => null),
-    listSmartSaveAllocations(supabase, user.id, undefined, 1000).catch(() => []),
   ]);
+  const ssAllocations = await listSmartSaveAllocationsByTransactionIds(
+    supabase, user.id,
+    initialPage.transactions.filter((t) => t.type === "expense").map((t) => t.id),
+  ).catch(() => []);
 
   // Build a lookup of transactionId → status for the initial page rows
   const smartSaveAllocationMap = new Map(

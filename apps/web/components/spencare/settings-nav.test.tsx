@@ -9,7 +9,7 @@ describe("<SettingsNav>", () => {
     render(<SettingsNav active="profile" />);
     const links = screen.getAllByRole("link").map((el) => el.textContent);
     // Gmail is intentionally hidden from the nav (backend intact; re-add when re-enabled)
-    expect(links).toEqual(["Accounts", "Spensa's Brain", "Profile", "Privacy", "Security", "Data & Backup", "MCP", "Categories", "Notifications"]);
+    expect(links).toEqual(["Accounts", "Spensa's Brain", "Profile", "Privacy", "Security", "Data & Backup", "MCP", "Categories", "Notifications", "Smart Save"]);
   });
 
   it("lists Notifications and links to its settings page", () => {

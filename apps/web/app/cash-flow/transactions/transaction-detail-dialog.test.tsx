@@ -9,6 +9,7 @@ vi.mock("./actions", () => ({
   updateTransactionAction: vi.fn(async () => ({ ok: true, value: {} })),
   deleteTransactionAction: vi.fn(async () => ({ ok: true, value: undefined })),
   createTransactionAction: vi.fn(async () => ({ ok: true, value: {} })),
+  getSmartSaveAllocationAction: vi.fn(async () => ({ allocation: null, excluded: false })),
 }));
 
 const account: AccountRow = {
