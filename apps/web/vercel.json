@@ -18,7 +18,7 @@
     },
     {
       "path": "/api/cron/smart-save-recovery",
-      "schedule": "*/15 * * * *"
+      "schedule": "0 3 * * *"
     }
   ]
 }
