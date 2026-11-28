@@ -62,7 +62,8 @@ const goal: GoalRow = {
   target_amount_minor: 5500000,
   target_date: null,
   funding_account_id: account.id,
-  saved_amount_minor: 500000,
+  saved_amount_minor: 500000 ,
+    initial_saved_amount_minor: 0,
   status: "active",
   term: "short",
   image_url: null,
@@ -181,7 +182,8 @@ describe("<GoalDetailDialog> — content and behavior", () => {
   });
 
   it("shows a real, grounded insight sentence for a goal with a target date (Phase 34 §11 — Goals-6.pdf's insight box)", async () => {
-    const scheduledGoal = { ...goal, target_date: "2027-03-01", saved_amount_minor: 3000000, target_amount_minor: 5300000, created_at: "2026-01-01T00:00:00Z" };
+    const scheduledGoal = { ...goal, target_date: "2027-03-01", saved_amount_minor: 3000000 ,
+    initial_saved_amount_minor: 0, target_amount_minor: 5300000, created_at: "2026-01-01T00:00:00Z" };
     render(
       <GoalDetailDialog
         goal={scheduledGoal}
@@ -222,7 +224,8 @@ describe("<GoalDetailDialog> — content and behavior", () => {
   });
 
   it("hides the insight sentence entirely under Privacy Mode rather than leaking its embedded rupee figures", async () => {
-    const scheduledGoal = { ...goal, target_date: "2027-03-01", saved_amount_minor: 3000000 };
+    const scheduledGoal = { ...goal, target_date: "2027-03-01", saved_amount_minor: 3000000 ,
+    initial_saved_amount_minor: 0 };
     render(
       <GoalDetailDialog
         goal={scheduledGoal}
@@ -243,7 +246,8 @@ describe("<GoalDetailDialog> — content and behavior", () => {
   });
 
   it("renders the reached/celebratory treatment when saved >= target", async () => {
-    const reachedGoal = { ...goal, saved_amount_minor: 5500000 };
+    const reachedGoal = { ...goal, saved_amount_minor: 5500000 ,
+    initial_saved_amount_minor: 0 };
     render(
       <GoalDetailDialog
         goal={reachedGoal}
@@ -265,7 +269,8 @@ describe("<GoalDetailDialog> — content and behavior", () => {
   it("shows 'Completed in N months' once the goal has a completed_at timestamp", async () => {
     const completedGoal = {
       ...goal,
-      saved_amount_minor: 5500000,
+      saved_amount_minor: 5500000 ,
+    initial_saved_amount_minor: 0,
       created_at: "2026-01-01T00:00:00Z",
       completed_at: "2026-06-15T00:00:00Z",
     };
