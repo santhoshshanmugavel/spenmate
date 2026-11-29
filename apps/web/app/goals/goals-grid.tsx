@@ -18,6 +18,7 @@ import { ArchiveGoalDialog } from "./archive-goal-dialog";
 import { DeleteGoalDialog } from "./delete-goal-dialog";
 import { GoalDetailDialog } from "./goal-detail-dialog";
 import { MarkCompleteDialog } from "./mark-complete-dialog";
+import { archiveGoalAction } from "./actions";
 
 /**
  * Goals grid: all active goals in a single flat list, sorted by nearest
@@ -182,8 +183,10 @@ export function GoalsGrid({
           open={!!withdrawing}
           onOpenChange={(o) => !o && setWithdrawing(null)}
           mode={withdrawing.status === "completed" ? "release" : "withdraw"}
-          onWithdrawn={() => {
+          onWithdrawn={async () => {
+            const wasCompleted = withdrawing.status === "completed";
             setWithdrawing(null);
+            if (wasCompleted) await archiveGoalAction(withdrawing.id);
             handleMutated();
           }}
         />

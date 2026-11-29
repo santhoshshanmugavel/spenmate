@@ -1,7 +1,15 @@
 "use client";
 
 import { useState } from "react";
-import { ConfirmDialog } from "@/components/spencare/confirm-dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
 import { toastConfirmed, toastError } from "@/lib/toast";
 import { completeGoalAction } from "./actions";
 import type { GoalRow } from "@spencare/domain-application";
@@ -32,15 +40,23 @@ export function MarkCompleteDialog({
   }
 
   return (
-    <ConfirmDialog
-      open={open}
-      onOpenChange={onOpenChange}
-      title={`Mark "${goal.name}" as complete?`}
-      description="Your saved amount will stay in this goal until you choose to release it to an account."
-      confirmLabel={pending ? "Saving…" : "Mark as complete"}
-      cancelLabel="Cancel"
-      onConfirm={handleConfirm}
-      confirmDisabled={pending}
-    />
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Mark &quot;{goal.name}&quot; as complete?</DialogTitle>
+          <DialogDescription>
+            Your saved amount will stay in this goal until you choose to release it to an account.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="outline" size="touch" onClick={() => onOpenChange(false)} disabled={pending}>
+            Cancel
+          </Button>
+          <Button size="touch" onClick={handleConfirm} disabled={pending}>
+            {pending ? "Saving…" : "Mark as complete"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
