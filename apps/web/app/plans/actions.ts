@@ -29,12 +29,6 @@ import {
   addPlanItem,
   updatePlanItem,
   updatePlanItemStatus,
-  associatePlanGoal,
-  dissociatePlanGoal,
-  associatePlanCommitment,
-  dissociatePlanCommitment,
-  associatePlanAccount,
-  dissociatePlanAccount,
   setTransactionPlan,
   listPlans,
   getPlan,
@@ -56,9 +50,6 @@ import type {
   CreatePlanItemInput,
   UpdatePlanItemInput,
   TransitionPlanItemStatusInput,
-  PlanGoalLinkInput,
-  PlanCommitmentLinkInput,
-  PlanAccountLinkInput,
   SetTransactionPlanInput,
 } from "@spencare/validation";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
@@ -221,49 +212,6 @@ export async function updatePlanItemStatusAction(
   return result;
 }
 
-// ── Associations ─────────────────────────────────────────────────────────
-
-export async function associatePlanGoalAction(planId: string, input: PlanGoalLinkInput) {
-  const ctx = await requireAuthContext();
-  const result = await associatePlanGoal.execute(ctx, { planId, ...input });
-  revalidatePath(`/plans/${planId}`);
-  return result;
-}
-
-export async function dissociatePlanGoalAction(planId: string, goalId: string) {
-  const ctx = await requireAuthContext();
-  const result = await dissociatePlanGoal.execute(ctx, { planId, goalId });
-  revalidatePath(`/plans/${planId}`);
-  return result;
-}
-
-export async function associatePlanCommitmentAction(planId: string, input: PlanCommitmentLinkInput) {
-  const ctx = await requireAuthContext();
-  const result = await associatePlanCommitment.execute(ctx, { planId, ...input });
-  revalidatePath(`/plans/${planId}`);
-  return result;
-}
-
-export async function dissociatePlanCommitmentAction(planId: string, commitmentId: string) {
-  const ctx = await requireAuthContext();
-  const result = await dissociatePlanCommitment.execute(ctx, { planId, commitmentId });
-  revalidatePath(`/plans/${planId}`);
-  return result;
-}
-
-export async function associatePlanAccountAction(planId: string, input: PlanAccountLinkInput) {
-  const ctx = await requireAuthContext();
-  const result = await associatePlanAccount.execute(ctx, { planId, ...input });
-  revalidatePath(`/plans/${planId}`);
-  return result;
-}
-
-export async function dissociatePlanAccountAction(planId: string, accountId: string) {
-  const ctx = await requireAuthContext();
-  const result = await dissociatePlanAccount.execute(ctx, { planId, accountId });
-  revalidatePath(`/plans/${planId}`);
-  return result;
-}
 
 // ── Transaction association ──────────────────────────────────────────────
 

@@ -5,7 +5,6 @@ import {
   listCommitments,
   getUpcomingProjection,
   getUpcomingBills,
-  getPlanContextForUpcomingSources,
   type AuthContext,
   type UpcomingEvent,
   type BillPredictionWithDefinition,
@@ -45,14 +44,13 @@ export default async function UpcomingPage() {
   const currentMonthStart = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
   const windowEnd = new Date(Date.now() + 395 * 86_400_000).toISOString().slice(0, 10);
 
-  const [accounts, categories, profile, projection, commitments, bills, planContext, _displayProfile] = await Promise.all([
+  const [accounts, categories, profile, projection, commitments, bills, _displayProfile] = await Promise.all([
     listAccounts(ctx),
     listCategories(ctx),
     getProfile(ctx),
     getUpcomingProjection(ctx, { startDate: currentMonthStart, endDate: windowEnd }),
     listCommitments(ctx),
     getUpcomingBills(ctx),
-    getPlanContextForUpcomingSources(ctx),
     getProfileForDisplay(ctx).catch(() => null),
   ]);
 
@@ -86,7 +84,6 @@ export default async function UpcomingPage() {
           accounts={accounts}
           categories={categories}
           masked={profile?.privacy_mode_enabled ?? false}
-          planContext={planContext}
         />
       </div>
     </AppShell>

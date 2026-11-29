@@ -6,10 +6,8 @@ import { summarizePlan, calculatePlanCategoryBreakdown } from "@spencare/domain-
 import type {
   AccountRow,
   CategoryRow,
-  GoalRow,
   PlanDetail,
   PlanItemRow,
-  PlannedCommitmentRow,
   TransactionRow,
 } from "@spencare/domain-application";
 import { Money } from "@spencare/domain-core";
@@ -30,12 +28,6 @@ vi.mock("../actions", () => ({
   addPlanItemAction: vi.fn(async () => ({ ok: true, value: {} })),
   updatePlanItemAction: vi.fn(async () => ({ ok: true, value: {} })),
   updatePlanItemStatusAction: vi.fn(async () => ({ ok: true, value: {} })),
-  associatePlanGoalAction: vi.fn(async () => ({ ok: true, value: {} })),
-  dissociatePlanGoalAction: vi.fn(async () => ({ ok: true, value: {} })),
-  associatePlanCommitmentAction: vi.fn(async () => ({ ok: true, value: {} })),
-  dissociatePlanCommitmentAction: vi.fn(async () => ({ ok: true, value: {} })),
-  associatePlanAccountAction: vi.fn(async () => ({ ok: true, value: {} })),
-  dissociatePlanAccountAction: vi.fn(async () => ({ ok: true, value: {} })),
   setTransactionPlanAction: vi.fn(async () => ({ ok: true, value: {} })),
   searchTransactionsForPlanAction: vi.fn(async () => []),
   updatePlanImageAction: vi.fn(async () => ({ ok: true, value: { signedUrl: "https://signed.example/new.png" } })),
@@ -168,24 +160,19 @@ function buildDetail(opts: {
   return {
     plan: planRow,
     items,
-    goalLinks: [],
-    commitmentLinks: [],
-    accountLinks: [],
     transactions,
     calculations: serializePlanCalculations(calculations),
     categoryBreakdown: serializeCategoryBreakdown(calculatePlanCategoryBreakdown(planRow, items, transactions)),
   };
 }
 
-const goals: GoalRow[] = [];
-const commitments: PlannedCommitmentRow[] = [];
 const accounts: AccountRow[] = [];
 const categories: CategoryRow[] = [];
 
 describe("<PlanDetailView> — accessibility", () => {
   it("has no axe violations", async () => {
     const { container } = render(
-      <PlanDetailView initialDetail={buildDetail()} coverImageSignedUrl={null} accounts={accounts} categories={categories} goals={goals} commitments={commitments} masked={false} />,
+      <PlanDetailView initialDetail={buildDetail()} coverImageSignedUrl={null} accounts={accounts} categories={categories} masked={false} />,
     );
     expect(await axe(container)).toHaveNoViolations();
   });
@@ -204,7 +191,7 @@ async function openActionsMenu(user: ReturnType<typeof userEvent.setup>, planNam
 describe("<PlanDetailView> — header and lifecycle", () => {
   it("renders the Plan name, purpose, and status", () => {
     render(
-      <PlanDetailView initialDetail={buildDetail()} coverImageSignedUrl={null} accounts={accounts} categories={categories} goals={goals} commitments={commitments} masked={false} />,
+      <PlanDetailView initialDetail={buildDetail()} coverImageSignedUrl={null} accounts={accounts} categories={categories} masked={false} />,
     );
     expect(screen.getByRole("heading", { name: "Thailand Trip" })).toBeInTheDocument();
     expect(screen.getByText("December vacation")).toBeInTheDocument();
@@ -214,7 +201,7 @@ describe("<PlanDetailView> — header and lifecycle", () => {
   it("shows only valid next-status actions for an active Plan (Pause/Postpone/Mark complete/Archive, never Reopen)", async () => {
     const user = userEvent.setup();
     render(
-      <PlanDetailView initialDetail={buildDetail({ status: "active" })} coverImageSignedUrl={null} accounts={accounts} categories={categories} goals={goals} commitments={commitments} masked={false} />,
+      <PlanDetailView initialDetail={buildDetail({ status: "active" })} coverImageSignedUrl={null} accounts={accounts} categories={categories} masked={false} />,
     );
     await openActionsMenu(user, "Thailand Trip");
     expect(screen.getByRole("menuitem", { name: "Pause" })).toBeInTheDocument();
@@ -227,7 +214,7 @@ describe("<PlanDetailView> — header and lifecycle", () => {
   it("an archived Plan offers Reopen instead of Archive, and a completed Plan stays accessible with Reopen available (E2E flow F/G)", async () => {
     const user = userEvent.setup();
     render(
-      <PlanDetailView initialDetail={buildDetail({ status: "archived" })} coverImageSignedUrl={null} accounts={accounts} categories={categories} goals={goals} commitments={commitments} masked={false} />,
+      <PlanDetailView initialDetail={buildDetail({ status: "archived" })} coverImageSignedUrl={null} accounts={accounts} categories={categories} masked={false} />,
     );
     await openActionsMenu(user, "Thailand Trip");
     expect(screen.getByRole("menuitem", { name: "Reopen" })).toBeInTheDocument();
@@ -237,7 +224,7 @@ describe("<PlanDetailView> — header and lifecycle", () => {
   it("a completed Plan is still fully viewable and offers Reopen", async () => {
     const user = userEvent.setup();
     render(
-      <PlanDetailView initialDetail={buildDetail({ status: "completed" })} coverImageSignedUrl={null} accounts={accounts} categories={categories} goals={goals} commitments={commitments} masked={false} />,
+      <PlanDetailView initialDetail={buildDetail({ status: "completed" })} coverImageSignedUrl={null} accounts={accounts} categories={categories} masked={false} />,
     );
     expect(screen.getByRole("heading", { name: "Thailand Trip" })).toBeInTheDocument();
     await openActionsMenu(user, "Thailand Trip");
@@ -248,7 +235,7 @@ describe("<PlanDetailView> — header and lifecycle", () => {
     const { updatePlanStatusAction } = await import("../actions");
     const user = userEvent.setup();
     render(
-      <PlanDetailView initialDetail={buildDetail({ status: "active" })} coverImageSignedUrl={null} accounts={accounts} categories={categories} goals={goals} commitments={commitments} masked={false} />,
+      <PlanDetailView initialDetail={buildDetail({ status: "active" })} coverImageSignedUrl={null} accounts={accounts} categories={categories} masked={false} />,
     );
     await openActionsMenu(user, "Thailand Trip");
     await user.click(screen.getByRole("menuitem", { name: "Pause" }));
@@ -258,7 +245,7 @@ describe("<PlanDetailView> — header and lifecycle", () => {
   it("always offers Delete regardless of plan status or content", async () => {
     const user = userEvent.setup();
     const { rerender } = render(
-      <PlanDetailView initialDetail={buildDetail({ status: "draft" })} coverImageSignedUrl={null} accounts={accounts} categories={categories} goals={goals} commitments={commitments} masked={false} />,
+      <PlanDetailView initialDetail={buildDetail({ status: "draft" })} coverImageSignedUrl={null} accounts={accounts} categories={categories} masked={false} />,
     );
     await openActionsMenu(user, "Thailand Trip");
     expect(screen.getByRole("menuitem", { name: "Delete Plan" })).toBeInTheDocument();
@@ -270,8 +257,6 @@ describe("<PlanDetailView> — header and lifecycle", () => {
         coverImageSignedUrl={null}
         accounts={accounts}
         categories={categories}
-        goals={goals}
-        commitments={commitments}
         masked={false}
       />,
     );
@@ -283,7 +268,7 @@ describe("<PlanDetailView> — header and lifecycle", () => {
 describe("<PlanDetailView> — budget and over-budget UX (calm, not alarmist)", () => {
   it("shows a tracking-only message when no budget is set", () => {
     render(
-      <PlanDetailView initialDetail={buildDetail()} coverImageSignedUrl={null} accounts={accounts} categories={categories} goals={goals} commitments={commitments} masked={false} />,
+      <PlanDetailView initialDetail={buildDetail()} coverImageSignedUrl={null} accounts={accounts} categories={categories} masked={false} />,
     );
     expect(screen.getByText(/no plan budget/i)).toBeInTheDocument();
   });
@@ -295,8 +280,6 @@ describe("<PlanDetailView> — budget and over-budget UX (calm, not alarmist)", 
         coverImageSignedUrl={null}
         accounts={accounts}
         categories={categories}
-        goals={goals}
-        commitments={commitments}
         masked={false}
       />,
     );
@@ -311,8 +294,6 @@ describe("<PlanDetailView> — budget and over-budget UX (calm, not alarmist)", 
         coverImageSignedUrl={null}
         accounts={accounts}
         categories={categories}
-        goals={goals}
-        commitments={commitments}
         masked={false}
       />,
     );
@@ -324,7 +305,7 @@ describe("<PlanDetailView> — budget and over-budget UX (calm, not alarmist)", 
 describe("<PlanDetailView> — items", () => {
   it("shows an honest empty state with no items", () => {
     render(
-      <PlanDetailView initialDetail={buildDetail()} coverImageSignedUrl={null} accounts={accounts} categories={categories} goals={goals} commitments={commitments} masked={false} />,
+      <PlanDetailView initialDetail={buildDetail()} coverImageSignedUrl={null} accounts={accounts} categories={categories} masked={false} />,
     );
     expect(screen.getByText("No items yet")).toBeInTheDocument();
   });
@@ -336,8 +317,6 @@ describe("<PlanDetailView> — items", () => {
         coverImageSignedUrl={null}
         accounts={accounts}
         categories={categories}
-        goals={goals}
-        commitments={commitments}
         masked={false}
       />,
     );
@@ -347,7 +326,7 @@ describe("<PlanDetailView> — items", () => {
   it("opens the add-item sheet from the header button", async () => {
     const user = userEvent.setup();
     render(
-      <PlanDetailView initialDetail={buildDetail()} coverImageSignedUrl={null} accounts={accounts} categories={categories} goals={goals} commitments={commitments} masked={false} />,
+      <PlanDetailView initialDetail={buildDetail()} coverImageSignedUrl={null} accounts={accounts} categories={categories} masked={false} />,
     );
     await user.click(screen.getByRole("button", { name: /add item/i }));
     expect(screen.getByRole("heading", { name: "Add a Plan item" })).toBeInTheDocument();
@@ -357,7 +336,7 @@ describe("<PlanDetailView> — items", () => {
 describe("<PlanDetailView> — transactions (never alters financial fields)", () => {
   it("shows an honest empty state with no attached transactions", () => {
     render(
-      <PlanDetailView initialDetail={buildDetail()} coverImageSignedUrl={null} accounts={accounts} categories={categories} goals={goals} commitments={commitments} masked={false} />,
+      <PlanDetailView initialDetail={buildDetail()} coverImageSignedUrl={null} accounts={accounts} categories={categories} masked={false} />,
     );
     expect(screen.getByText("No transactions yet")).toBeInTheDocument();
   });
@@ -369,8 +348,6 @@ describe("<PlanDetailView> — transactions (never alters financial fields)", ()
         coverImageSignedUrl={null}
         accounts={accounts}
         categories={categories}
-        goals={goals}
-        commitments={commitments}
         masked={false}
       />,
     );
@@ -386,8 +363,6 @@ describe("<PlanDetailView> — transactions (never alters financial fields)", ()
         coverImageSignedUrl={null}
         accounts={accounts}
         categories={categories}
-        goals={goals}
-        commitments={commitments}
         masked={false}
       />,
     );
@@ -398,7 +373,7 @@ describe("<PlanDetailView> — transactions (never alters financial fields)", ()
   it("opens the attach-transaction dialog from the header button", async () => {
     const user = userEvent.setup();
     render(
-      <PlanDetailView initialDetail={buildDetail()} coverImageSignedUrl={null} accounts={accounts} categories={categories} goals={goals} commitments={commitments} masked={false} />,
+      <PlanDetailView initialDetail={buildDetail()} coverImageSignedUrl={null} accounts={accounts} categories={categories} masked={false} />,
     );
     // Two "Attach transaction" buttons exist (card header + empty-state action); either opens the dialog.
     await user.click(screen.getAllByRole("button", { name: /attach transaction/i })[0]!);
@@ -410,7 +385,7 @@ describe("<PlanDetailView> — currency-mismatch honesty", () => {
   it("reports excluded, differently-currencied transactions rather than silently converting or dropping them", () => {
     const detail = buildDetail({ budgetMinor: 10000000, transactions: [transactionRow({ id: "usd-1", currency: "USD", amount_minor: 5000 })] });
     render(
-      <PlanDetailView initialDetail={detail} coverImageSignedUrl={null} accounts={accounts} categories={categories} goals={goals} commitments={commitments} masked={false} />,
+      <PlanDetailView initialDetail={detail} coverImageSignedUrl={null} accounts={accounts} categories={categories} masked={false} />,
     );
     expect(screen.getByText(/aren.t included in these totals/i)).toBeInTheDocument();
   });
@@ -424,8 +399,6 @@ describe("<PlanDetailView> — Privacy Mode", () => {
         coverImageSignedUrl={null}
         accounts={accounts}
         categories={categories}
-        goals={goals}
-        commitments={commitments}
         masked
       />,
     );
@@ -436,7 +409,7 @@ describe("<PlanDetailView> — Privacy Mode", () => {
 describe("<PlanDetailView> — no-date state (Gate 5 §9)", () => {
   it("shows no date line at all when neither start nor end date is set, never '-'/'N/A'", () => {
     render(
-      <PlanDetailView initialDetail={buildDetail()} coverImageSignedUrl={null} accounts={accounts} categories={categories} goals={goals} commitments={commitments} masked={false} />,
+      <PlanDetailView initialDetail={buildDetail()} coverImageSignedUrl={null} accounts={accounts} categories={categories} masked={false} />,
     );
     expect(screen.queryByText("-")).not.toBeInTheDocument();
     expect(screen.queryByText(/n\/a/i)).not.toBeInTheDocument();
@@ -450,8 +423,6 @@ describe("<PlanDetailView> — no-date state (Gate 5 §9)", () => {
         coverImageSignedUrl={null}
         accounts={accounts}
         categories={categories}
-        goals={goals}
-        commitments={commitments}
         masked={false}
       />,
     );
@@ -467,8 +438,6 @@ describe("<PlanDetailView> — no-date state (Gate 5 §9)", () => {
         coverImageSignedUrl={null}
         accounts={accounts}
         categories={categories}
-        goals={goals}
-        commitments={commitments}
         masked={false}
       />,
     );
@@ -484,8 +453,6 @@ describe("<PlanDetailView> — Committed / Upcoming (Gate 5 §7)", () => {
         coverImageSignedUrl={null}
         accounts={accounts}
         categories={categories}
-        goals={goals}
-        commitments={commitments}
         masked={false}
       />,
     );
@@ -494,7 +461,7 @@ describe("<PlanDetailView> — Committed / Upcoming (Gate 5 §7)", () => {
 
   it("hides the Committed/Upcoming line entirely when both are zero, rather than showing ₹0", () => {
     render(
-      <PlanDetailView initialDetail={buildDetail()} coverImageSignedUrl={null} accounts={accounts} categories={categories} goals={goals} commitments={commitments} masked={false} />,
+      <PlanDetailView initialDetail={buildDetail()} coverImageSignedUrl={null} accounts={accounts} categories={categories} masked={false} />,
     );
     expect(screen.queryByText(/Committed/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Upcoming/)).not.toBeInTheDocument();
@@ -513,8 +480,6 @@ describe("<PlanDetailView> — category breakdown planned vs. actual (Gate 5 §2
         coverImageSignedUrl={null}
         accounts={accounts}
         categories={[{ id: categoryId, user_id: null, name: "Travel", icon: null, is_system: true }]}
-        goals={goals}
-        commitments={commitments}
         masked={false}
       />,
     );
@@ -524,7 +489,7 @@ describe("<PlanDetailView> — category breakdown planned vs. actual (Gate 5 §2
 
   it("shows nothing at all (no empty chart) when there is no priced item and no transaction to break down", () => {
     render(
-      <PlanDetailView initialDetail={buildDetail()} coverImageSignedUrl={null} accounts={accounts} categories={categories} goals={goals} commitments={commitments} masked={false} />,
+      <PlanDetailView initialDetail={buildDetail()} coverImageSignedUrl={null} accounts={accounts} categories={categories} masked={false} />,
     );
     expect(screen.queryByText("By category")).not.toBeInTheDocument();
   });

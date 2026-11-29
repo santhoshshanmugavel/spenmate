@@ -16,19 +16,10 @@ import {
   listFinancialPlanRows,
   listPlanItemRows,
   listPlanItemRowsForUser,
-  listPlanGoalLinkRows,
-  listPlanGoalLinkRowsForUser,
-  listPlanCommitmentLinkRows,
-  listPlanCommitmentLinkRowsForUser,
-  listPlanAccountLinkRows,
-  listPlanAccountLinkRowsForUser,
   listTransactionsForPlan,
   listTransactionsForUserPlans,
   type FinancialPlanRow,
   type PlanItemRow,
-  type PlanGoalLinkRow,
-  type PlanCommitmentLinkRow,
-  type PlanAccountLinkRow,
   type ListFinancialPlansOptions,
 } from "@spencare/domain-infra";
 import type { TransactionRow } from "@spencare/domain-infra";
@@ -107,9 +98,6 @@ export interface PlanCategoryBreakdownEntry {
 export interface PlanDetail {
   plan: FinancialPlanRow;
   items: PlanItemRow[];
-  goalLinks: PlanGoalLinkRow[];
-  commitmentLinks: PlanCommitmentLinkRow[];
-  accountLinks: PlanAccountLinkRow[];
   transactions: TransactionRow[];
   calculations: PlanCalculationResult;
   categoryBreakdown: PlanCategoryBreakdownEntry[];
@@ -174,11 +162,8 @@ export async function getPlanDetail(ctx: AuthContext, planId: string, asOfIso: s
   const planRow = await getFinancialPlanRow(ctx.supabase, ctx.userId, planId);
   if (!planRow) return null;
 
-  const [items, goalLinks, commitmentLinks, accountLinks, transactions] = await Promise.all([
+  const [items, transactions] = await Promise.all([
     listPlanItemRows(ctx.supabase, ctx.userId, planId),
-    listPlanGoalLinkRows(ctx.supabase, ctx.userId, planId),
-    listPlanCommitmentLinkRows(ctx.supabase, ctx.userId, planId),
-    listPlanAccountLinkRows(ctx.supabase, ctx.userId, planId),
     listTransactionsForPlan(ctx.supabase, ctx.userId, planId),
   ]);
 
@@ -190,69 +175,9 @@ export async function getPlanDetail(ctx: AuthContext, planId: string, asOfIso: s
   });
   const categoryBreakdown = calculatePlanCategoryBreakdown(planRow, items, transactions);
 
-  return { plan: planRow, items, goalLinks, commitmentLinks, accountLinks, transactions, calculations, categoryBreakdown };
+  return { plan: planRow, items, transactions, calculations, categoryBreakdown };
 }
 
-export interface UpcomingEventPlanContext {
-  id: string;
-  name: string;
-}
-
-export interface UpcomingPlanContextMaps {
-  /** commitmentId to the Plan(s) that link it, for the Upcoming page's "part of this Plan" navigation. */
-  commitmentIdToPlans: Map<string, UpcomingEventPlanContext[]>;
-  /** goalId to the Plan(s) that link it. */
-  goalIdToPlans: Map<string, UpcomingEventPlanContext[]>;
-  /** accountId to the Plan(s) that link it (relevant for credit card statement/payment events, whose sourceId is an account id). */
-  accountIdToPlans: Map<string, UpcomingEventPlanContext[]>;
-}
-
-/**
- * Gate 8 addition. The canonical Upcoming projection
- * (queries/upcomingProjection.ts, getUpcomingProjection) is used by many
- * surfaces beyond the Plans feature (Cash Flow Overview, Home, MCP, Spensa,
- * notifications) and is deliberately left unmodified here, since a change
- * to its shared query shape or its query count would affect every one of
- * those surfaces, not only Plans.
- *
- * Instead this is a separate, read only composition that the Upcoming page
- * alone can call to resolve "does this event's underlying Commitment, Goal,
- * or Account belong to a Plan" for a simple navigation link, without
- * touching the Upcoming projection function or its UpcomingEvent type at
- * all. It never creates, mutates, or reads any financial figure, and it
- * is a single batched, per user read (4 queries total: Plans, and the
- * three "for user" link lists below), never one query per event, so it
- * introduces no N+1 regardless of how many Upcoming events exist.
- */
-export async function getPlanContextForUpcomingSources(ctx: AuthContext): Promise<UpcomingPlanContextMaps> {
-  const [plans, goalLinks, commitmentLinks, accountLinks] = await Promise.all([
-    listFinancialPlanRows(ctx.supabase, ctx.userId, {}),
-    listPlanGoalLinkRowsForUser(ctx.supabase, ctx.userId),
-    listPlanCommitmentLinkRowsForUser(ctx.supabase, ctx.userId),
-    listPlanAccountLinkRowsForUser(ctx.supabase, ctx.userId),
-  ]);
-
-  const planById = new Map<string, UpcomingEventPlanContext>(plans.map((p) => [p.id, { id: p.id, name: p.name }]));
-
-  function buildMap<TLink extends { plan_id: string }>(links: TLink[], entityIdOf: (link: TLink) => string): Map<string, UpcomingEventPlanContext[]> {
-    const result = new Map<string, UpcomingEventPlanContext[]>();
-    for (const link of links) {
-      const plan = planById.get(link.plan_id);
-      if (!plan) continue;
-      const entityId = entityIdOf(link);
-      const bucket = result.get(entityId);
-      if (bucket) bucket.push(plan);
-      else result.set(entityId, [plan]);
-    }
-    return result;
-  }
-
-  return {
-    commitmentIdToPlans: buildMap(commitmentLinks, (l) => l.commitment_id),
-    goalIdToPlans: buildMap(goalLinks, (l) => l.goal_id),
-    accountIdToPlans: buildMap(accountLinks, (l) => l.account_id),
-  };
-}
 
 /**
  * Batch-resolves signed URLs for every plan that has a cover_image_url set,

@@ -13,7 +13,7 @@ import {
 } from "./eventRules";
 import { resolveRecurringDay } from "@spencare/domain-core";
 import { savingDatesForOccurrence } from "@spencare/domain-core";
-import { getCreditCardBillingStatus, listPlansWithSummaries, getPlanContextForUpcomingSources, type UpcomingPlanContextMaps } from "@spencare/domain-application";
+import { getCreditCardBillingStatus, listPlansWithSummaries } from "@spencare/domain-application";
 import type { NotificationRunStats } from "./engine";
 
 interface CheckOutcome {
@@ -114,17 +114,6 @@ async function runChecksForUser(
 
   // Service-role ctx for domain-application queries (no user session available in cron).
   const svcCtx = { userId, email: userEmail, supabase: serviceRoleSupabase, serviceRoleSupabase };
-
-  // Which Commitments/Goals/Accounts belong to a financial Plan, for attaching
-  // "part of your X plan" context to their reminders below (Gate 9, reusing
-  // Gate 8's read-only Plan-context composition). Never used to compute a
-  // financial value -- only to look up a Plan's name for display.
-  let planContext: UpcomingPlanContextMaps;
-  try {
-    planContext = await getPlanContextForUpcomingSources(svcCtx);
-  } catch {
-    planContext = { commitmentIdToPlans: new Map(), goalIdToPlans: new Map(), accountIdToPlans: new Map() };
-  }
 
   // ---- Budget checks ----
   // Budgets are category-based; find all active budgets covering today
@@ -319,7 +308,7 @@ async function runChecksForUser(
           amountMinor: plan.amount_minor,
           frequency: plan.frequency,
           nextDueAtIso: plan.next_due_at,
-          financialPlanNames: planContext.goalIdToPlans.get(plan.goal_id)?.map((p) => p.name),
+          financialPlanNames: undefined,
         }, stats);
         checksRun++;
       } catch {
@@ -369,7 +358,7 @@ async function runChecksForUser(
           reservedMinor: occ.reserved_minor,
           currency: commitment.currency,
           todayIso,
-          financialPlanNames: planContext.commitmentIdToPlans.get(occ.commitment_id)?.map((p) => p.name),
+          financialPlanNames: undefined,
         }, stats);
         checksRun++;
       } catch {
@@ -438,7 +427,7 @@ async function runChecksForUser(
           nextPaymentDateIso: nextOcc.due_date,
           todayIso,
           currency: pc.currency,
-          financialPlanNames: planContext.commitmentIdToPlans.get(pc.id)?.map((p) => p.name),
+          financialPlanNames: undefined,
         }, stats);
         checksRun++;
       }
@@ -510,7 +499,7 @@ async function runChecksForUser(
           outstandingMinor: outstanding,
           currency: account.currency ?? "INR",
           todayIso,
-          financialPlanNames: planContext.accountIdToPlans.get(account.id)?.map((p) => p.name),
+          financialPlanNames: undefined,
         }, stats);
         checksRun++;
       } catch {

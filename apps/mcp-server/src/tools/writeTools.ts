@@ -47,9 +47,6 @@ import {
   createPlanItemSchema,
   updatePlanItemSchema,
   transitionPlanItemStatusSchema,
-  planGoalLinkSchema,
-  planCommitmentLinkSchema,
-  planAccountLinkSchema,
   setTransactionPlanSchema,
 } from "@spencare/validation";
 import {
@@ -1178,128 +1175,6 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
       }),
   );
 
-  server.registerTool(
-    "proposeAssociatePlanGoal",
-    {
-      description: "Propose linking a savings Goal to a Plan for context. This never moves money, changes the Goal's saved amount, or makes a Goal contribution count as Plan spending. Re-linking an already-linked Goal is a harmless no-op. Returns a proposal the user must confirm via confirmPendingAction.",
-      inputSchema: { planId: z.string().uuid(), ...planGoalLinkSchema.shape },
-    },
-    async (rawInput: unknown) =>
-      runScopedTool(ctx, "proposeAssociatePlanGoal", "write", async () => {
-        const { planId, goalId } = rawInput as { planId: string; goalId: string };
-        planGoalLinkSchema.parse({ goalId });
-        const [pName, gName] = await Promise.all([planName(ctx, planId), goalName(ctx, goalId)]);
-        return proposeCommand(ctx, "mcp", "associatePlanGoal", { planId, goalId }, {
-          summary: `Link Goal "${gName}" to Plan "${pName}".`,
-          fields: [
-            { label: "Plan", value: pName },
-            { label: "Goal", value: gName },
-          ],
-        });
-      }),
-  );
-
-  server.registerTool(
-    "proposeDissociatePlanGoal",
-    {
-      description: "Propose removing the link between a Goal and a Plan. Never affects the Goal's saved amount or contribution history. Returns a proposal the user must confirm via confirmPendingAction.",
-      inputSchema: { planId: z.string().uuid(), goalId: z.string().uuid() },
-    },
-    async (rawInput: unknown) =>
-      runScopedTool(ctx, "proposeDissociatePlanGoal", "write", async () => {
-        const { planId, goalId } = rawInput as { planId: string; goalId: string };
-        const [pName, gName] = await Promise.all([planName(ctx, planId), goalName(ctx, goalId)]);
-        return proposeCommand(ctx, "mcp", "dissociatePlanGoal", { planId, goalId }, {
-          summary: `Unlink Goal "${gName}" from Plan "${pName}".`,
-          fields: [
-            { label: "Plan", value: pName },
-            { label: "Goal", value: gName },
-          ],
-        });
-      }),
-  );
-
-  server.registerTool(
-    "proposeAssociatePlanCommitment",
-    {
-      description: "Propose linking a planned commitment to a Plan for context. This never changes the commitment's own amount, schedule, or reserve, and never marks it paid. Re-linking an already-linked commitment is a harmless no-op. Returns a proposal the user must confirm via confirmPendingAction.",
-      inputSchema: { planId: z.string().uuid(), ...planCommitmentLinkSchema.shape },
-    },
-    async (rawInput: unknown) =>
-      runScopedTool(ctx, "proposeAssociatePlanCommitment", "write", async () => {
-        const { planId, commitmentId } = rawInput as { planId: string; commitmentId: string };
-        planCommitmentLinkSchema.parse({ commitmentId });
-        const [pName, cName] = await Promise.all([planName(ctx, planId), commitmentName(ctx, commitmentId)]);
-        return proposeCommand(ctx, "mcp", "associatePlanCommitment", { planId, commitmentId }, {
-          summary: `Link commitment "${cName}" to Plan "${pName}".`,
-          fields: [
-            { label: "Plan", value: pName },
-            { label: "Commitment", value: cName },
-          ],
-        });
-      }),
-  );
-
-  server.registerTool(
-    "proposeDissociatePlanCommitment",
-    {
-      description: "Propose removing the link between a planned commitment and a Plan. Never affects the commitment itself. Returns a proposal the user must confirm via confirmPendingAction.",
-      inputSchema: { planId: z.string().uuid(), commitmentId: z.string().uuid() },
-    },
-    async (rawInput: unknown) =>
-      runScopedTool(ctx, "proposeDissociatePlanCommitment", "write", async () => {
-        const { planId, commitmentId } = rawInput as { planId: string; commitmentId: string };
-        const [pName, cName] = await Promise.all([planName(ctx, planId), commitmentName(ctx, commitmentId)]);
-        return proposeCommand(ctx, "mcp", "dissociatePlanCommitment", { planId, commitmentId }, {
-          summary: `Unlink commitment "${cName}" from Plan "${pName}".`,
-          fields: [
-            { label: "Plan", value: pName },
-            { label: "Commitment", value: cName },
-          ],
-        });
-      }),
-  );
-
-  server.registerTool(
-    "proposeAssociatePlanAccount",
-    {
-      description: "Propose linking an account to a Plan for context (for example, 'paid using this card'). This never changes the account's balance and is never treated as a reserve against Safe-to-Spend. Re-linking an already-linked account is a harmless no-op. Returns a proposal the user must confirm via confirmPendingAction.",
-      inputSchema: { planId: z.string().uuid(), ...planAccountLinkSchema.shape },
-    },
-    async (rawInput: unknown) =>
-      runScopedTool(ctx, "proposeAssociatePlanAccount", "write", async () => {
-        const { planId, accountId } = rawInput as { planId: string; accountId: string };
-        planAccountLinkSchema.parse({ accountId });
-        const [pName, aName] = await Promise.all([planName(ctx, planId), accountName(ctx, accountId)]);
-        return proposeCommand(ctx, "mcp", "associatePlanAccount", { planId, accountId }, {
-          summary: `Link account "${aName}" to Plan "${pName}".`,
-          fields: [
-            { label: "Plan", value: pName },
-            { label: "Account", value: aName },
-          ],
-        });
-      }),
-  );
-
-  server.registerTool(
-    "proposeDissociatePlanAccount",
-    {
-      description: "Propose removing the link between an account and a Plan. Never affects the account's balance. Returns a proposal the user must confirm via confirmPendingAction.",
-      inputSchema: { planId: z.string().uuid(), accountId: z.string().uuid() },
-    },
-    async (rawInput: unknown) =>
-      runScopedTool(ctx, "proposeDissociatePlanAccount", "write", async () => {
-        const { planId, accountId } = rawInput as { planId: string; accountId: string };
-        const [pName, aName] = await Promise.all([planName(ctx, planId), accountName(ctx, accountId)]);
-        return proposeCommand(ctx, "mcp", "dissociatePlanAccount", { planId, accountId }, {
-          summary: `Unlink account "${aName}" from Plan "${pName}".`,
-          fields: [
-            { label: "Plan", value: pName },
-            { label: "Account", value: aName },
-          ],
-        });
-      }),
-  );
 
   server.registerTool(
     "proposeUpdateTransactionPlan",

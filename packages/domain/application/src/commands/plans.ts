@@ -39,9 +39,6 @@ import {
   createPlanItemSchema,
   updatePlanItemSchema,
   transitionPlanItemStatusSchema,
-  planGoalLinkSchema,
-  planCommitmentLinkSchema,
-  planAccountLinkSchema,
   setTransactionPlanSchema,
   type CreateFinancialPlanInput,
   type UpdateFinancialPlanInput,
@@ -50,9 +47,6 @@ import {
   type CreatePlanItemInput,
   type UpdatePlanItemInput,
   type TransitionPlanItemStatusInput,
-  type PlanGoalLinkInput,
-  type PlanCommitmentLinkInput,
-  type PlanAccountLinkInput,
   type SetTransactionPlanInput,
 } from "@spencare/validation";
 import {
@@ -74,18 +68,6 @@ import {
   listPlanItemRows,
   updatePlanItemRow,
   updatePlanItemStatusRow,
-  linkPlanGoalRow,
-  unlinkPlanGoalRow,
-  getPlanGoalLinkRow,
-  listPlanGoalLinkRows,
-  linkPlanCommitmentRow,
-  unlinkPlanCommitmentRow,
-  getPlanCommitmentLinkRow,
-  listPlanCommitmentLinkRows,
-  linkPlanAccountRow,
-  unlinkPlanAccountRow,
-  getPlanAccountLinkRow,
-  listPlanAccountLinkRows,
   getAccount as getAccountRow,
   getGoal as getGoalRow,
   getPlannedCommitment as getPlannedCommitmentRow,
@@ -95,9 +77,6 @@ import {
   listTransactionsForPlan,
   type FinancialPlanRow,
   type PlanItemRow,
-  type PlanGoalLinkRow,
-  type PlanCommitmentLinkRow,
-  type PlanAccountLinkRow,
   type TransactionRow,
 } from "@spencare/domain-infra";
 import { err, ok, type AuthContext, type Command, type Result } from "../types.js";
@@ -444,127 +423,6 @@ export const updatePlanItemStatus: Command<UpdatePlanItemStatusCommandInput, Pla
   },
 };
 
-// ── Contextual relationships: Plan <-> Goal / Commitment / Account ──────
-
-export interface AssociatePlanGoalInput extends PlanGoalLinkInput {
-  planId: string;
-}
-
-export const associatePlanGoal: Command<AssociatePlanGoalInput, PlanGoalLinkRow> = {
-  name: "associatePlanGoal",
-  consequential: false,
-  async execute(ctx: AuthContext, input: AssociatePlanGoalInput): Promise<Result<PlanGoalLinkRow>> {
-    const parsed = planGoalLinkSchema.safeParse({ goalId: input.goalId });
-    if (!parsed.success) return err({ code: "validation_error", message: "Invalid Goal id." });
-    const plan = await getFinancialPlanRow(ctx.supabase, ctx.userId, input.planId);
-    if (!plan) return err({ code: "plan_not_found", message: "That Plan no longer exists." });
-    const goal = await getGoalRow(ctx.supabase, ctx.userId, parsed.data.goalId);
-    if (!goal) return err({ code: "goal_association_failed", message: "That Goal doesn't exist." });
-    const existingLink = await getPlanGoalLinkRow(ctx.supabase, ctx.userId, input.planId, parsed.data.goalId);
-    if (existingLink) return ok(existingLink); // idempotent, matches Gate 1's pure linkGoalToPlan
-    try {
-      const link = await linkPlanGoalRow(ctx.supabase, ctx.userId, input.planId, parsed.data.goalId);
-      return ok(link);
-    } catch (e) {
-      return err({ code: "goal_association_failed", message: mapPlanError(e, "Couldn't link that Goal. Try again.") });
-    }
-  },
-};
-
-export const dissociatePlanGoal: Command<AssociatePlanGoalInput, void> = {
-  name: "dissociatePlanGoal",
-  consequential: false,
-  async execute(ctx: AuthContext, input: AssociatePlanGoalInput): Promise<Result<void>> {
-    const plan = await getFinancialPlanRow(ctx.supabase, ctx.userId, input.planId);
-    if (!plan) return err({ code: "plan_not_found", message: "That Plan no longer exists." });
-    try {
-      await unlinkPlanGoalRow(ctx.supabase, ctx.userId, input.planId, input.goalId);
-      return ok(undefined);
-    } catch (e) {
-      return err({ code: "goal_association_failed", message: mapPlanError(e, "Couldn't remove that link. Try again.") });
-    }
-  },
-};
-
-export interface AssociatePlanCommitmentInput extends PlanCommitmentLinkInput {
-  planId: string;
-}
-
-export const associatePlanCommitment: Command<AssociatePlanCommitmentInput, PlanCommitmentLinkRow> = {
-  name: "associatePlanCommitment",
-  consequential: false,
-  async execute(ctx: AuthContext, input: AssociatePlanCommitmentInput): Promise<Result<PlanCommitmentLinkRow>> {
-    const parsed = planCommitmentLinkSchema.safeParse({ commitmentId: input.commitmentId });
-    if (!parsed.success) return err({ code: "validation_error", message: "Invalid commitment id." });
-    const plan = await getFinancialPlanRow(ctx.supabase, ctx.userId, input.planId);
-    if (!plan) return err({ code: "plan_not_found", message: "That Plan no longer exists." });
-    const commitment = await getPlannedCommitmentRow(ctx.supabase, ctx.userId, parsed.data.commitmentId);
-    if (!commitment) return err({ code: "commitment_association_failed", message: "That commitment doesn't exist." });
-    const existingLink = await getPlanCommitmentLinkRow(ctx.supabase, ctx.userId, input.planId, parsed.data.commitmentId);
-    if (existingLink) return ok(existingLink);
-    try {
-      const link = await linkPlanCommitmentRow(ctx.supabase, ctx.userId, input.planId, parsed.data.commitmentId);
-      return ok(link);
-    } catch (e) {
-      return err({ code: "commitment_association_failed", message: mapPlanError(e, "Couldn't link that commitment. Try again.") });
-    }
-  },
-};
-
-export const dissociatePlanCommitment: Command<AssociatePlanCommitmentInput, void> = {
-  name: "dissociatePlanCommitment",
-  consequential: false,
-  async execute(ctx: AuthContext, input: AssociatePlanCommitmentInput): Promise<Result<void>> {
-    const plan = await getFinancialPlanRow(ctx.supabase, ctx.userId, input.planId);
-    if (!plan) return err({ code: "plan_not_found", message: "That Plan no longer exists." });
-    try {
-      await unlinkPlanCommitmentRow(ctx.supabase, ctx.userId, input.planId, input.commitmentId);
-      return ok(undefined);
-    } catch (e) {
-      return err({ code: "commitment_association_failed", message: mapPlanError(e, "Couldn't remove that link. Try again.") });
-    }
-  },
-};
-
-export interface AssociatePlanAccountInput extends PlanAccountLinkInput {
-  planId: string;
-}
-
-export const associatePlanAccount: Command<AssociatePlanAccountInput, PlanAccountLinkRow> = {
-  name: "associatePlanAccount",
-  consequential: false,
-  async execute(ctx: AuthContext, input: AssociatePlanAccountInput): Promise<Result<PlanAccountLinkRow>> {
-    const parsed = planAccountLinkSchema.safeParse({ accountId: input.accountId });
-    if (!parsed.success) return err({ code: "validation_error", message: "Invalid account id." });
-    const plan = await getFinancialPlanRow(ctx.supabase, ctx.userId, input.planId);
-    if (!plan) return err({ code: "plan_not_found", message: "That Plan no longer exists." });
-    const account = await getAccountRow(ctx.supabase, ctx.userId, parsed.data.accountId);
-    if (!account) return err({ code: "account_association_failed", message: "That account doesn't exist." });
-    const existingLink = await getPlanAccountLinkRow(ctx.supabase, ctx.userId, input.planId, parsed.data.accountId);
-    if (existingLink) return ok(existingLink);
-    try {
-      const link = await linkPlanAccountRow(ctx.supabase, ctx.userId, input.planId, parsed.data.accountId);
-      return ok(link);
-    } catch (e) {
-      return err({ code: "account_association_failed", message: mapPlanError(e, "Couldn't link that account. Try again.") });
-    }
-  },
-};
-
-export const dissociatePlanAccount: Command<AssociatePlanAccountInput, void> = {
-  name: "dissociatePlanAccount",
-  consequential: false,
-  async execute(ctx: AuthContext, input: AssociatePlanAccountInput): Promise<Result<void>> {
-    const plan = await getFinancialPlanRow(ctx.supabase, ctx.userId, input.planId);
-    if (!plan) return err({ code: "plan_not_found", message: "That Plan no longer exists." });
-    try {
-      await unlinkPlanAccountRow(ctx.supabase, ctx.userId, input.planId, input.accountId);
-      return ok(undefined);
-    } catch (e) {
-      return err({ code: "account_association_failed", message: mapPlanError(e, "Couldn't remove that link. Try again.") });
-    }
-  },
-};
 
 // ── Transaction association ──────────────────────────────────────────────
 

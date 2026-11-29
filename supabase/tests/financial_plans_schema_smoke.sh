@@ -16,9 +16,14 @@
 # and the `psql` client, and exercises real Postgres RLS/role/constraint
 # behavior that cannot be meaningfully mocked (same rationale as
 # security_smoke.sh). Run it manually after any migration touching
-# financial_plans/financial_plan_items/financial_plan_goals/
-# financial_plan_commitments/financial_plan_accounts/transactions.plan_id,
+# financial_plans/financial_plan_items/transactions.plan_id,
 # or wire it into a CI step that starts Supabase first.
+#
+# NOTE (B2+B3): when migration 20261129000002 is applied, the association
+# tables financial_plan_goals, financial_plan_commitments, and
+# financial_plan_accounts will be dropped. The table-existence (§1), RLS
+# (§6), and seed/check sections that reference those tables (§8/§10/§11/
+# §12/§13) must be removed at that point. §1 and §6 are already updated.
 #
 # Usage: bash supabase/tests/financial_plans_schema_smoke.sh
 # Exit code 0 = every check passed. Non-zero = at least one check failed.
@@ -75,7 +80,7 @@ SQL
 }
 
 echo "== 1. Table existence =="
-for t in financial_plans financial_plan_items financial_plan_goals financial_plan_commitments financial_plan_accounts; do
+for t in financial_plans financial_plan_items; do
   check "table $t exists" "1" "$(psql_val "select count(*) from information_schema.tables where table_schema='public' and table_name='$t';")"
 done
 
@@ -106,7 +111,7 @@ check "transactions.plan_item_id is nullable uuid" "uuid|YES" \
   "$(psql_val "select data_type||'|'||is_nullable from information_schema.columns where table_name='transactions' and column_name='plan_item_id';")"
 
 echo "== 6. RLS enabled on every Plan-owned table =="
-for t in financial_plans financial_plan_items financial_plan_goals financial_plan_commitments financial_plan_accounts transactions; do
+for t in financial_plans financial_plan_items transactions; do
   check "RLS enabled on $t" "t" "$(psql_val "select relrowsecurity from pg_class where relname='$t';")"
 done
 

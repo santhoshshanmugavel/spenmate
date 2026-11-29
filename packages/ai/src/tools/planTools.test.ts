@@ -2,9 +2,6 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 
 vi.mock("@spencare/domain-application", () => ({
   listPlansWithSummaries: vi.fn(),
-  listGoals: vi.fn(),
-  listCommitments: vi.fn(),
-  listAccounts: vi.fn(),
   getPlan: vi.fn(),
 }));
 
@@ -17,7 +14,7 @@ vi.mock("../confirmation.js", () => ({
   describeAmountForProvider: vi.fn(() => "INR 500"),
 }));
 
-import { listPlansWithSummaries, listGoals, listCommitments, listAccounts, getPlan } from "@spencare/domain-application";
+import { listPlansWithSummaries, getPlan } from "@spencare/domain-application";
 import { buildPlanContext } from "../planContext.js";
 import { proposeCommand } from "../confirmation.js";
 
@@ -160,20 +157,6 @@ describe("Plan write tools (Gate 11) -- propose-only, never mutating themselves"
     );
   });
 
-  it("proposeAssociatePlanGoal calls proposeCommand with commandType='associatePlanGoal', never writing the link itself", async () => {
-    const planId = "8cad1f12-3b01-4a55-9aa9-3ce1fef58491";
-    const goalId = "289f5e56-21a8-4ee0-865f-c02c11f4d874";
-    vi.mocked(getPlan).mockResolvedValue({ id: planId, name: "Thailand Trip" } as never);
-    vi.mocked(listGoals).mockResolvedValue([{ id: goalId, name: "Travel Fund" }] as never);
-    vi.mocked(proposeCommand).mockResolvedValue({ confirmationId: "conf-5", summary: "Link...", fields: [], expiresAt: "2026-09-05T00:10:00Z" });
-    const { PLAN_WRITE_TOOLS } = await import("./planTools.js");
-    const tool = PLAN_WRITE_TOOLS.find((t) => t.definition.name === "proposeAssociatePlanGoal")!;
-    const result = await tool.execute({ ctx, privacyModeEnabled: false }, { planId, goalId });
-
-    expect(result.confirmationId).toBe("conf-5");
-    expect(proposeCommand).toHaveBeenCalledWith(ctx, "spensa", "associatePlanGoal", { planId, goalId }, expect.anything());
-  });
-
   it("proposeUpdateTransactionPlan calls proposeCommand with commandType='setTransactionPlan', never touching the transaction's own amount/type/account", async () => {
     const planId = "8cad1f12-3b01-4a55-9aa9-3ce1fef58491";
     const transactionId = "6a0f2b9a-1111-4a11-8b11-000000000001";
@@ -187,9 +170,9 @@ describe("Plan write tools (Gate 11) -- propose-only, never mutating themselves"
     expect(proposeCommand).toHaveBeenCalledWith(ctx, "spensa", "setTransactionPlan", { transactionId, planId, planItemId: null }, expect.anything());
   });
 
-  it("none of the 15 Plan write tools appear in PLAN_TOOLS (the read allowlist) -- reads and writes never share one list", async () => {
+  it("none of the 9 Plan write tools appear in PLAN_TOOLS (the read allowlist) -- reads and writes never share one list", async () => {
     const { PLAN_TOOLS, PLAN_WRITE_TOOLS } = await import("./planTools.js");
-    expect(PLAN_WRITE_TOOLS).toHaveLength(15);
+    expect(PLAN_WRITE_TOOLS).toHaveLength(9);
     const readNames = new Set(PLAN_TOOLS.map((t) => t.definition.name));
     for (const w of PLAN_WRITE_TOOLS) {
       expect(readNames.has(w.definition.name)).toBe(false);

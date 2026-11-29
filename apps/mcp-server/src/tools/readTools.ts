@@ -736,7 +736,7 @@ export function registerReadTools(server: McpServer, ctx: McpAuthContext): void 
     "getPlanDetail",
     {
       description:
-        "Get full detail for a single financial Plan by id: budget, actual spend (from real transactions), planned/committed/upcoming amounts, remaining budget, variance, progress, over-budget state, every Plan Item with its own status and estimated amount, the Goals/Commitments/Accounts linked to this Plan, and every Plan-scoped transaction. Every monetary figure is labeled with its source: ACTUAL (from real transactions), USER_DEFINED (typed in by the user), or CALCULATED (a canonical aggregate) -- never present one as another. Use getPlans first if the Plan id is not already known.",
+        "Get full detail for a single financial Plan by id: budget, actual spend (from real transactions), planned/committed/upcoming amounts, remaining budget, variance, progress, over-budget state, every Plan Item with its own status and estimated amount, and every Plan-scoped transaction. Every monetary figure is labeled with its source: ACTUAL (from real transactions), USER_DEFINED (typed in by the user), or CALCULATED (a canonical aggregate) -- never present one as another. Use getPlans first if the Plan id is not already known.",
       inputSchema: { planId: z.string().uuid() },
     },
     async (rawInput: { planId: string }) =>
@@ -746,16 +746,11 @@ export function registerReadTools(server: McpServer, ctx: McpAuthContext): void 
         const detail = await getPlanDetail(ctx, rawInput.planId, asOfIso);
         if (!detail) return { error: "Plan not found." };
 
-        const [goals, commitments, accounts] = await Promise.all([listGoals(ctx), listCommitments(ctx), listAccounts(ctx)]);
-        const goalById = new Map(goals.map((g) => [g.id, g]));
-        const commitmentById = new Map(commitments.map((c) => [c.id, c]));
-        const accountById = new Map(accounts.map((a) => [a.id, a]));
-
         function amount(amountMinor: number, currency: string, source: "ACTUAL" | "USER_DEFINED" | "CALCULATED") {
           return privacyModeEnabled ? { private: true } : { amountMinor, currency, source };
         }
 
-        const { plan, items, goalLinks, commitmentLinks, accountLinks, transactions, calculations } = detail;
+        const { plan, items, transactions, calculations } = detail;
 
         return {
           id: plan.id,
@@ -784,9 +779,6 @@ export function registerReadTools(server: McpServer, ctx: McpAuthContext): void 
             estimatedAmount: item.estimated_amount_minor == null ? null : amount(item.estimated_amount_minor, item.estimated_currency ?? plan.base_currency, "USER_DEFINED"),
             commitmentId: item.commitment_id,
           })),
-          linkedGoals: goalLinks.map((l) => goalById.get(l.goal_id)).filter((g): g is NonNullable<typeof g> => !!g).map((g) => ({ id: g.id, name: g.name })),
-          linkedCommitments: commitmentLinks.map((l) => commitmentById.get(l.commitment_id)).filter((c): c is NonNullable<typeof c> => !!c).map((c) => ({ id: c.id, name: c.name })),
-          linkedAccounts: accountLinks.map((l) => accountById.get(l.account_id)).filter((a): a is NonNullable<typeof a> => !!a).map((a) => ({ id: a.id, name: a.name })),
           transactions: transactions.map((t) => ({
             id: t.id,
             type: t.type,

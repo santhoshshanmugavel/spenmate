@@ -6,8 +6,6 @@ import {
   getProfileForDisplay,
   listAccounts,
   listCategories,
-  listGoals,
-  listCommitments,
   type AuthContext,
 } from "@spencare/domain-application";
 import { AppShell } from "@/components/spencare/app-shell";
@@ -47,12 +45,10 @@ export default async function PlanDetailPage(props: PageProps<"/plans/[planId]">
   };
 
   const asOfIso = new Date().toISOString();
-  const [detail, accounts, categories, goals, commitments, profile] = await Promise.all([
+  const [detail, accounts, categories, profile] = await Promise.all([
     getPlanDetail(ctx, planId, asOfIso),
     listAccounts(ctx),
     listCategories(ctx),
-    listGoals(ctx),
-    listCommitments(ctx),
     getProfile(ctx),
   ]);
 
@@ -92,8 +88,6 @@ export default async function PlanDetailPage(props: PageProps<"/plans/[planId]">
           coverImageSignedUrl={coverImageSignedUrl}
           accounts={accounts}
           categories={categories}
-          goals={goals}
-          commitments={commitments}
           masked={profile?.privacy_mode_enabled ?? false}
         />
       </div>

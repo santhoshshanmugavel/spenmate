@@ -14,9 +14,7 @@ import { planStatusSchema, planItemStatusSchema } from "@spencare/validation";
 import type {
   AccountRow,
   CategoryRow,
-  GoalRow,
   PlanDetail,
-  PlannedCommitmentRow,
 } from "@spencare/domain-application";
 import {
   revivePlanCalculations,
@@ -35,15 +33,12 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { PLAN_STATUS_LABELS, PLAN_ITEM_STATUS_LABELS } from "@/lib/plan-status-labels";
 import { formatPlanDate } from "@/lib/plan-date-format";
 import { toastConfirmed, toastError } from "@/lib/toast";
-import { updatePlanStatusAction, updatePlanItemStatusAction, dissociatePlanGoalAction, dissociatePlanCommitmentAction, dissociatePlanAccountAction, setTransactionPlanAction } from "../actions";
+import { updatePlanStatusAction, updatePlanItemStatusAction, setTransactionPlanAction } from "../actions";
 import { EditPlanSheet } from "./edit-plan-sheet";
 import { PlanBudgetSheet } from "./plan-budget-sheet";
 import { PlanItemSheet } from "./plan-item-sheet";
 import { ArchivePlanDialog } from "./archive-plan-dialog";
 import { DeletePlanDialog } from "./delete-plan-dialog";
-import { AssociateGoalDialog } from "./associate-goal-dialog";
-import { AssociateCommitmentDialog } from "./associate-commitment-dialog";
-import { AssociateAccountDialog } from "./associate-account-dialog";
 import { AssociateTransactionDialog } from "./associate-transaction-dialog";
 import { PlanImageUploader } from "@/components/spencare/plan-image-uploader";
 
@@ -83,16 +78,12 @@ export function PlanDetailView({
   coverImageSignedUrl,
   accounts,
   categories,
-  goals,
-  commitments,
   masked,
 }: {
   initialDetail: SerializedPlanDetail;
   coverImageSignedUrl: string | null;
   accounts: AccountRow[];
   categories: CategoryRow[];
-  goals: GoalRow[];
-  commitments: PlannedCommitmentRow[];
   masked: boolean;
 }) {
   const router = useRouter();
@@ -104,7 +95,7 @@ export function PlanDetailView({
     }),
     [initialDetail],
   );
-  const { plan, items, goalLinks, commitmentLinks, accountLinks, transactions, calculations } = detail;
+  const { plan, items, transactions, calculations } = detail;
   const { budgetStatus, variance, progress, excludedTransactions, excludedItems } = calculations;
 
   const [editOpen, setEditOpen] = useState(false);
@@ -115,9 +106,6 @@ export function PlanDetailView({
     open: false,
     item: null,
   });
-  const [goalDialogOpen, setGoalDialogOpen] = useState(false);
-  const [commitmentDialogOpen, setCommitmentDialogOpen] = useState(false);
-  const [accountDialogOpen, setAccountDialogOpen] = useState(false);
   const [transactionDialogOpen, setTransactionDialogOpen] = useState(false);
 
   function refresh() {
@@ -125,19 +113,7 @@ export function PlanDetailView({
   }
 
   const categoryById = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
-  const goalById = new Map(goals.map((g) => [g.id, g]));
-  const commitmentById = new Map(commitments.map((c) => [c.id, c]));
-  const accountById = new Map(accounts.map((a) => [a.id, a]));
-
-  const linkedGoals = goalLinks.map((l) => goalById.get(l.goal_id)).filter((g): g is GoalRow => !!g);
-  const linkedCommitments = commitmentLinks
-    .map((l) => commitmentById.get(l.commitment_id))
-    .filter((c): c is PlannedCommitmentRow => !!c);
-  const linkedAccounts = accountLinks.map((l) => accountById.get(l.account_id)).filter((a): a is AccountRow => !!a);
-
-  const unlinkedGoals = goals.filter((g) => !goalLinks.some((l) => l.goal_id === g.id));
-  const unlinkedCommitments = commitments.filter((c) => !commitmentLinks.some((l) => l.commitment_id === c.id));
-  const unlinkedAccounts = accounts.filter((a) => !accountLinks.some((l) => l.account_id === a.id));
+  const accountById = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
 
   // Any plan may be deleted — the server command and DB cascade handle
   // content safely (items cascade, transactions SET NULL, links cascade).
@@ -181,35 +157,6 @@ export function PlanDetailView({
     refresh();
   }
 
-  async function handleUnlinkGoal(goalId: string) {
-    const result = await dissociatePlanGoalAction(plan.id, goalId);
-    if (!result.ok) {
-      toastError(result.error.message);
-      return;
-    }
-    toastConfirmed("Goal unlinked.");
-    refresh();
-  }
-
-  async function handleUnlinkCommitment(commitmentId: string) {
-    const result = await dissociatePlanCommitmentAction(plan.id, commitmentId);
-    if (!result.ok) {
-      toastError(result.error.message);
-      return;
-    }
-    toastConfirmed("Commitment unlinked.");
-    refresh();
-  }
-
-  async function handleUnlinkAccount(accountId: string) {
-    const result = await dissociatePlanAccountAction(plan.id, accountId);
-    if (!result.ok) {
-      toastError(result.error.message);
-      return;
-    }
-    toastConfirmed("Account unlinked.");
-    refresh();
-  }
 
   return (
     <div className="space-y-6">
@@ -476,30 +423,6 @@ export function PlanDetailView({
         </CardContent>
       </Card>
 
-      {/* Associations — supporting context, least prominent, shown last */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <AssociationCard
-          title="Linked Goals"
-          entries={linkedGoals.map((g) => ({ id: g.id, label: g.name }))}
-          onAdd={() => setGoalDialogOpen(true)}
-          onUnlink={handleUnlinkGoal}
-          addLabel="Link a Goal"
-        />
-        <AssociationCard
-          title="Linked Commitments"
-          entries={linkedCommitments.map((c) => ({ id: c.id, label: c.name }))}
-          onAdd={() => setCommitmentDialogOpen(true)}
-          onUnlink={handleUnlinkCommitment}
-          addLabel="Link a Commitment"
-        />
-        <AssociationCard
-          title="Linked Accounts"
-          entries={linkedAccounts.map((a) => ({ id: a.id, label: a.name }))}
-          onAdd={() => setAccountDialogOpen(true)}
-          onUnlink={handleUnlinkAccount}
-          addLabel="Link an account"
-        />
-      </div>
 
       <EditPlanSheet plan={plan} open={editOpen} onOpenChange={setEditOpen} onUpdated={() => { setEditOpen(false); refresh(); }} />
       <PlanBudgetSheet plan={plan} open={budgetOpen} onOpenChange={setBudgetOpen} onUpdated={() => { setBudgetOpen(false); refresh(); }} />
@@ -515,9 +438,6 @@ export function PlanDetailView({
         onOpenChange={(o) => setItemSheet((s) => ({ ...s, open: o }))}
         onSaved={() => { setItemSheet({ open: false, item: null }); refresh(); }}
       />
-      <AssociateGoalDialog planId={plan.id} goals={unlinkedGoals} open={goalDialogOpen} onOpenChange={setGoalDialogOpen} onLinked={() => { setGoalDialogOpen(false); refresh(); }} />
-      <AssociateCommitmentDialog planId={plan.id} commitments={unlinkedCommitments} open={commitmentDialogOpen} onOpenChange={setCommitmentDialogOpen} onLinked={() => { setCommitmentDialogOpen(false); refresh(); }} />
-      <AssociateAccountDialog planId={plan.id} accounts={unlinkedAccounts} open={accountDialogOpen} onOpenChange={setAccountDialogOpen} onLinked={() => { setAccountDialogOpen(false); refresh(); }} />
       <AssociateTransactionDialog
         planId={plan.id}
         planName={plan.name}
@@ -533,44 +453,3 @@ export function PlanDetailView({
   );
 }
 
-function AssociationCard({
-  title,
-  entries,
-  onAdd,
-  onUnlink,
-  addLabel,
-}: {
-  title: string;
-  entries: { id: string; label: string }[];
-  onAdd: () => void;
-  onUnlink: (id: string) => void;
-  addLabel: string;
-}) {
-  return (
-    <Card>
-      <CardContent className="space-y-2 p-4">
-        <div className="flex items-center justify-between">
-          <p className="text-sm font-medium text-foreground">{title}</p>
-          <Button variant="ghost" size="sm" onClick={onAdd}>
-            <Plus className="size-4" aria-hidden="true" />
-            {addLabel}
-          </Button>
-        </div>
-        {entries.length === 0 ? (
-          <p className="text-xs text-muted-foreground">None linked yet.</p>
-        ) : (
-          <ul className="space-y-1">
-            {entries.map((e) => (
-              <li key={e.id} className="flex items-center justify-between gap-2 text-sm">
-                <span className="truncate">{e.label}</span>
-                <Button variant="ghost" size="icon" aria-label={`Unlink ${e.label}`} onClick={() => onUnlink(e.id)}>
-                  <Unlink className="size-4" aria-hidden="true" />
-                </Button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </CardContent>
-    </Card>
-  );
-}

@@ -1,8 +1,5 @@
 import {
   getPlanDetail as getPlanDetailQuery,
-  listGoals,
-  listCommitments,
-  listAccounts,
   type AuthContext,
 } from "@spencare/domain-application";
 
@@ -96,9 +93,6 @@ export interface PlanContext {
   percentOfBudgetUsed: number | null;
   percentOfPlannedSpent: number | null;
   items: PlanContextItem[];
-  linkedGoals: PlanContextLink[];
-  linkedCommitments: PlanContextLink[];
-  linkedAccounts: PlanContextLink[];
   transactions: PlanContextTransaction[];
   /** Currency-mismatched rows honestly reported as excluded, never silently dropped or converted (Gate 1's single-currency v1 contract). */
   excludedTransactionsCount: number;
@@ -116,12 +110,7 @@ export async function buildPlanContext(ctx: AuthContext, planId: string, privacy
   const detail = await getPlanDetailQuery(ctx, planId, asOfIso);
   if (!detail) return null;
 
-  const [goals, commitments, accounts] = await Promise.all([listGoals(ctx), listCommitments(ctx), listAccounts(ctx)]);
-  const goalById = new Map(goals.map((g) => [g.id, g]));
-  const commitmentById = new Map(commitments.map((c) => [c.id, c]));
-  const accountById = new Map(accounts.map((a) => [a.id, a]));
-
-  const { plan, items, goalLinks, commitmentLinks, accountLinks, transactions, calculations } = detail;
+  const { plan, items, transactions, calculations } = detail;
 
   return {
     id: plan.id,
@@ -158,12 +147,6 @@ export async function buildPlanContext(ctx: AuthContext, planId: string, privacy
           : amount(item.estimated_amount_minor, item.estimated_currency ?? plan.base_currency, "USER_DEFINED", privacyModeEnabled),
       commitmentId: item.commitment_id,
     })),
-    linkedGoals: goalLinks.map((l) => goalById.get(l.goal_id)).filter((g): g is NonNullable<typeof g> => !!g).map((g) => ({ id: g.id, name: g.name })),
-    linkedCommitments: commitmentLinks
-      .map((l) => commitmentById.get(l.commitment_id))
-      .filter((c): c is NonNullable<typeof c> => !!c)
-      .map((c) => ({ id: c.id, name: c.name })),
-    linkedAccounts: accountLinks.map((l) => accountById.get(l.account_id)).filter((a): a is NonNullable<typeof a> => !!a).map((a) => ({ id: a.id, name: a.name })),
     transactions: transactions.map((t) => ({
       id: t.id,
       type: t.type,

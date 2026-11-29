@@ -66,6 +66,7 @@ export {
   createBudget,
   updateBudget,
   deleteBudget,
+  deleteBudgetAndUpcoming,
   type UpdateBudgetCommandInput,
   type DeleteBudgetInput,
 } from "./commands/budgets.js";
@@ -264,9 +265,6 @@ export type {
   StagedTransactionRow,
   FinancialPlanRow,
   PlanItemRow,
-  PlanGoalLinkRow,
-  PlanCommitmentLinkRow,
-  PlanAccountLinkRow,
   ListFinancialPlansOptions,
 } from "@spencare/domain-infra";
 export type { BudgetStatus, BudgetUsage, GoalProgress } from "@spencare/domain-core";
@@ -506,9 +504,6 @@ export {
   type TransitionPlanItemStatusInput,
   type PlanTransactionAssociationInput,
   type PlanTransactionAssociationChange,
-  type PlanGoalLink,
-  type PlanCommitmentLink,
-  type PlanAccountLink,
 } from "./commands/financialPlans.js";
 export { summarizePlan, type PlanSummaryInput, type PlanCalculationResult } from "./queries/financialPlans.js";
 
@@ -526,12 +521,6 @@ export {
   addPlanItem,
   updatePlanItem,
   updatePlanItemStatus,
-  associatePlanGoal,
-  dissociatePlanGoal,
-  associatePlanCommitment,
-  dissociatePlanCommitment,
-  associatePlanAccount,
-  dissociatePlanAccount,
   setTransactionPlan,
   type UpdatePlanCommandInput,
   type SetPlanBudgetCommandInput,
@@ -540,9 +529,6 @@ export {
   type AddPlanItemCommandInput,
   type UpdatePlanItemCommandInput,
   type UpdatePlanItemStatusCommandInput,
-  type AssociatePlanGoalInput,
-  type AssociatePlanCommitmentInput,
-  type AssociatePlanAccountInput,
   type SetTransactionPlanCommandInput,
 } from "./commands/plans.js";
 export {
@@ -552,12 +538,9 @@ export {
   listPlansWithSummaries,
   resolvePlanImageUrls,
   calculatePlanCategoryBreakdown,
-  getPlanContextForUpcomingSources,
   type PlanDetail,
   type PlanWithSummary,
   type PlanCategoryBreakdownEntry,
-  type UpcomingEventPlanContext,
-  type UpcomingPlanContextMaps,
 } from "./queries/plans.js";
 
 export { buildForecastInput } from "./queries/forecasting.js";

@@ -68,12 +68,6 @@ vi.mock("@spencare/domain-infra", () => ({
   }),
   listFinancialPlanRows: vi.fn(async (_c: unknown, userId: string) => (userId === USER_A ? [{ ...planRow }] : [])),
   listPlanItemRows: vi.fn(async () => [{ ...itemRow }]),
-  listPlanGoalLinkRows: vi.fn(async () => []),
-  listPlanCommitmentLinkRows: vi.fn(async () => []),
-  listPlanAccountLinkRows: vi.fn(async () => []),
-  listPlanGoalLinkRowsForUser: vi.fn(async () => []),
-  listPlanCommitmentLinkRowsForUser: vi.fn(async () => []),
-  listPlanAccountLinkRowsForUser: vi.fn(async () => []),
   listTransactionsForPlan: vi.fn(async () => [
     txn("t1", 2_850_000, "INR"),
     txn("t2", 3_500_000, "INR"),
@@ -160,35 +154,6 @@ describe("Plans queries", () => {
 
       const uncategorized = detail.categoryBreakdown.find((c) => c.categoryId === null);
       expect(uncategorized?.actualSpend.amountMinorUnits).toBe(500_000n);
-    });
-  });
-
-  describe("getPlanContextForUpcomingSources (Gate 8: Upcoming to Plan navigation, never touches getUpcomingProjection)", () => {
-    it("maps a linked Commitment, Goal, and Account to the Plan that links each one", async () => {
-      const infra = await import("@spencare/domain-infra");
-      vi.mocked(infra.listPlanCommitmentLinkRowsForUser).mockResolvedValueOnce([
-        { id: "link-1", plan_id: PLAN_A, commitment_id: "commitment-1", user_id: USER_A, created_at: "2026-01-01T00:00:00Z" },
-      ]);
-      vi.mocked(infra.listPlanGoalLinkRowsForUser).mockResolvedValueOnce([
-        { id: "link-2", plan_id: PLAN_A, goal_id: "goal-1", user_id: USER_A, created_at: "2026-01-01T00:00:00Z" },
-      ]);
-      vi.mocked(infra.listPlanAccountLinkRowsForUser).mockResolvedValueOnce([
-        { id: "link-3", plan_id: PLAN_A, account_id: "account-1", user_id: USER_A, created_at: "2026-01-01T00:00:00Z" },
-      ]);
-
-      const { getPlanContextForUpcomingSources } = await import("./plans.js");
-      const maps = await getPlanContextForUpcomingSources(ctxFor(USER_A));
-
-      expect(maps.commitmentIdToPlans.get("commitment-1")).toEqual([{ id: PLAN_A, name: "Thailand Trip" }]);
-      expect(maps.goalIdToPlans.get("goal-1")).toEqual([{ id: PLAN_A, name: "Thailand Trip" }]);
-      expect(maps.accountIdToPlans.get("account-1")).toEqual([{ id: PLAN_A, name: "Thailand Trip" }]);
-    });
-
-    it("returns empty maps when nothing is linked, never throwing on an unmatched id", async () => {
-      const { getPlanContextForUpcomingSources } = await import("./plans.js");
-      const maps = await getPlanContextForUpcomingSources(ctxFor(USER_A));
-      expect(maps.commitmentIdToPlans.size).toBe(0);
-      expect(maps.goalIdToPlans.get("anything")).toBeUndefined();
     });
   });
 });

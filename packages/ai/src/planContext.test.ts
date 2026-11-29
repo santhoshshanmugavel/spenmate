@@ -3,9 +3,6 @@ import { Money } from "@spencare/domain-core";
 
 vi.mock("@spencare/domain-application", () => ({
   getPlanDetail: vi.fn(),
-  listGoals: vi.fn(),
-  listCommitments: vi.fn(),
-  listAccounts: vi.fn(),
 }));
 
 const ctx = { userId: "u1", email: "a@b.com", supabase: {} as never, serviceRoleSupabase: {} as never };
@@ -84,16 +81,10 @@ async function setupMocks() {
   vi.mocked(mod.getPlanDetail).mockResolvedValue({
     plan: PLAN_ROW,
     items: [ITEM_ROW],
-    goalLinks: [{ id: "l1", plan_id: "plan-1", goal_id: "goal-1", user_id: "u1", created_at: "" }],
-    commitmentLinks: [{ id: "l2", plan_id: "plan-1", commitment_id: "commit-1", user_id: "u1", created_at: "" }],
-    accountLinks: [{ id: "l3", plan_id: "plan-1", account_id: "acct-1", user_id: "u1", created_at: "" }],
     transactions: [TXN_ROW],
     calculations: calculations(),
     categoryBreakdown: [],
   } as never);
-  vi.mocked(mod.listGoals).mockResolvedValue([{ id: "goal-1", name: "Emergency Fund" }] as never);
-  vi.mocked(mod.listCommitments).mockResolvedValue([{ id: "commit-1", name: "Hotel deposit" }] as never);
-  vi.mocked(mod.listAccounts).mockResolvedValue([{ id: "acct-1", name: "HDFC Bank" }] as never);
   return mod;
 }
 
@@ -132,28 +123,6 @@ describe("buildPlanContext", () => {
 
     expect(context.items[0]!.estimatedAmount).toEqual({ amountMinor: 3_000_000, currency: "INR", source: "USER_DEFINED" });
     expect(context.transactions[0]!.amount).toEqual({ amountMinor: 1_742_087, currency: "INR", source: "ACTUAL" });
-  });
-
-  it("resolves linked Goal/Commitment/Account names by id, never leaving a bare id for the model to guess at", async () => {
-    await setupMocks();
-    const { buildPlanContext } = await import("./planContext.js");
-    const context = await buildPlanContext(ctx, "plan-1", false);
-    expect(context).not.toBeNull();
-    if (!context) return;
-
-    expect(context.linkedGoals).toEqual([{ id: "goal-1", name: "Emergency Fund" }]);
-    expect(context.linkedCommitments).toEqual([{ id: "commit-1", name: "Hotel deposit" }]);
-    expect(context.linkedAccounts).toEqual([{ id: "acct-1", name: "HDFC Bank" }]);
-  });
-
-  it("silently drops a link whose target no longer resolves, rather than crashing or fabricating a name", async () => {
-    const mod = await setupMocks();
-    vi.mocked(mod.listGoals).mockResolvedValueOnce([] as never);
-    const { buildPlanContext } = await import("./planContext.js");
-    const context = await buildPlanContext(ctx, "plan-1", false);
-    expect(context).not.toBeNull();
-    if (!context) return;
-    expect(context.linkedGoals).toEqual([]);
   });
 
   it("redacts every monetary field under Privacy Mode, leaving names, statuses, and dates visible", async () => {

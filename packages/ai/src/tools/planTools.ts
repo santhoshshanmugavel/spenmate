@@ -1,8 +1,5 @@
 import {
   listPlansWithSummaries,
-  listGoals,
-  listCommitments,
-  listAccounts,
   getPlan,
   type AuthContext,
 } from "@spencare/domain-application";
@@ -14,9 +11,6 @@ import {
   createPlanItemSchema,
   updatePlanItemSchema,
   transitionPlanItemStatusSchema,
-  planGoalLinkSchema,
-  planCommitmentLinkSchema,
-  planAccountLinkSchema,
   setTransactionPlanSchema,
 } from "@spencare/validation";
 import { buildPlanContext } from "../planContext.js";
@@ -55,20 +49,6 @@ async function planName(ctx: AuthContext, planId: string): Promise<string> {
   return plan?.name ?? "the selected Plan";
 }
 
-async function goalNameFor(ctx: AuthContext, goalId: string): Promise<string> {
-  const goals = await listGoals(ctx);
-  return goals.find((g) => g.id === goalId)?.name ?? "the selected goal";
-}
-
-async function commitmentNameFor(ctx: AuthContext, commitmentId: string): Promise<string> {
-  const commitments = await listCommitments(ctx);
-  return commitments.find((c) => c.id === commitmentId)?.name ?? "the selected commitment";
-}
-
-async function accountNameFor(ctx: AuthContext, accountId: string): Promise<string> {
-  const accounts = await listAccounts(ctx);
-  return accounts.find((a) => a.id === accountId)?.name ?? "the selected account";
-}
 
 const getPlansTool: ReadToolHandler = {
   definition: {
@@ -303,122 +283,6 @@ const proposeUpdatePlanItemStatusTool: WriteToolHandler = {
   },
 };
 
-const proposeAssociatePlanGoalTool: WriteToolHandler = {
-  definition: {
-    name: "proposeAssociatePlanGoal",
-    description: "Propose linking a savings Goal to a Plan for context. This never moves money, changes the Goal's saved amount, or makes a Goal contribution count as Plan spending. Re-linking an already-linked Goal is a harmless no-op. Only creates a proposal the user must confirm.",
-    inputSchema: { type: "object", properties: { planId: { type: "string" }, goalId: { type: "string" } }, required: ["planId", "goalId"] },
-  },
-  execute: async ({ ctx }, rawInput): Promise<ProposalResult> => {
-    const { planId, goalId } = rawInput as { planId: string; goalId: string };
-    planGoalLinkSchema.parse({ goalId });
-    const [pName, gName] = await Promise.all([planName(ctx, planId), goalNameFor(ctx, goalId)]);
-    return proposeCommand(ctx, "spensa", "associatePlanGoal", { planId, goalId }, {
-      summary: `Link Goal "${gName}" to Plan "${pName}".`,
-      fields: [
-        { label: "Plan", value: pName },
-        { label: "Goal", value: gName },
-      ],
-    });
-  },
-};
-
-const proposeDissociatePlanGoalTool: WriteToolHandler = {
-  definition: {
-    name: "proposeDissociatePlanGoal",
-    description: "Propose removing the link between a Goal and a Plan. Never affects the Goal's saved amount or contribution history. Only creates a proposal the user must confirm.",
-    inputSchema: { type: "object", properties: { planId: { type: "string" }, goalId: { type: "string" } }, required: ["planId", "goalId"] },
-  },
-  execute: async ({ ctx }, rawInput): Promise<ProposalResult> => {
-    const { planId, goalId } = rawInput as { planId: string; goalId: string };
-    const [pName, gName] = await Promise.all([planName(ctx, planId), goalNameFor(ctx, goalId)]);
-    return proposeCommand(ctx, "spensa", "dissociatePlanGoal", { planId, goalId }, {
-      summary: `Unlink Goal "${gName}" from Plan "${pName}".`,
-      fields: [
-        { label: "Plan", value: pName },
-        { label: "Goal", value: gName },
-      ],
-    });
-  },
-};
-
-const proposeAssociatePlanCommitmentTool: WriteToolHandler = {
-  definition: {
-    name: "proposeAssociatePlanCommitment",
-    description: "Propose linking a planned commitment to a Plan for context. This never changes the commitment's own amount, schedule, or reserve, and never marks it paid. Re-linking an already-linked commitment is a harmless no-op. Only creates a proposal the user must confirm.",
-    inputSchema: { type: "object", properties: { planId: { type: "string" }, commitmentId: { type: "string" } }, required: ["planId", "commitmentId"] },
-  },
-  execute: async ({ ctx }, rawInput): Promise<ProposalResult> => {
-    const { planId, commitmentId } = rawInput as { planId: string; commitmentId: string };
-    planCommitmentLinkSchema.parse({ commitmentId });
-    const [pName, cName] = await Promise.all([planName(ctx, planId), commitmentNameFor(ctx, commitmentId)]);
-    return proposeCommand(ctx, "spensa", "associatePlanCommitment", { planId, commitmentId }, {
-      summary: `Link commitment "${cName}" to Plan "${pName}".`,
-      fields: [
-        { label: "Plan", value: pName },
-        { label: "Commitment", value: cName },
-      ],
-    });
-  },
-};
-
-const proposeDissociatePlanCommitmentTool: WriteToolHandler = {
-  definition: {
-    name: "proposeDissociatePlanCommitment",
-    description: "Propose removing the link between a planned commitment and a Plan. Never affects the commitment itself. Only creates a proposal the user must confirm.",
-    inputSchema: { type: "object", properties: { planId: { type: "string" }, commitmentId: { type: "string" } }, required: ["planId", "commitmentId"] },
-  },
-  execute: async ({ ctx }, rawInput): Promise<ProposalResult> => {
-    const { planId, commitmentId } = rawInput as { planId: string; commitmentId: string };
-    const [pName, cName] = await Promise.all([planName(ctx, planId), commitmentNameFor(ctx, commitmentId)]);
-    return proposeCommand(ctx, "spensa", "dissociatePlanCommitment", { planId, commitmentId }, {
-      summary: `Unlink commitment "${cName}" from Plan "${pName}".`,
-      fields: [
-        { label: "Plan", value: pName },
-        { label: "Commitment", value: cName },
-      ],
-    });
-  },
-};
-
-const proposeAssociatePlanAccountTool: WriteToolHandler = {
-  definition: {
-    name: "proposeAssociatePlanAccount",
-    description: "Propose linking an account to a Plan for context (for example, 'paid using this card'). This never changes the account's balance and is never treated as a reserve against Safe-to-Spend. Re-linking an already-linked account is a harmless no-op. Only creates a proposal the user must confirm.",
-    inputSchema: { type: "object", properties: { planId: { type: "string" }, accountId: { type: "string" } }, required: ["planId", "accountId"] },
-  },
-  execute: async ({ ctx }, rawInput): Promise<ProposalResult> => {
-    const { planId, accountId } = rawInput as { planId: string; accountId: string };
-    planAccountLinkSchema.parse({ accountId });
-    const [pName, aName] = await Promise.all([planName(ctx, planId), accountNameFor(ctx, accountId)]);
-    return proposeCommand(ctx, "spensa", "associatePlanAccount", { planId, accountId }, {
-      summary: `Link account "${aName}" to Plan "${pName}".`,
-      fields: [
-        { label: "Plan", value: pName },
-        { label: "Account", value: aName },
-      ],
-    });
-  },
-};
-
-const proposeDissociatePlanAccountTool: WriteToolHandler = {
-  definition: {
-    name: "proposeDissociatePlanAccount",
-    description: "Propose removing the link between an account and a Plan. Never affects the account's balance. Only creates a proposal the user must confirm.",
-    inputSchema: { type: "object", properties: { planId: { type: "string" }, accountId: { type: "string" } }, required: ["planId", "accountId"] },
-  },
-  execute: async ({ ctx }, rawInput): Promise<ProposalResult> => {
-    const { planId, accountId } = rawInput as { planId: string; accountId: string };
-    const [pName, aName] = await Promise.all([planName(ctx, planId), accountNameFor(ctx, accountId)]);
-    return proposeCommand(ctx, "spensa", "dissociatePlanAccount", { planId, accountId }, {
-      summary: `Unlink account "${aName}" from Plan "${pName}".`,
-      fields: [
-        { label: "Plan", value: pName },
-        { label: "Account", value: aName },
-      ],
-    });
-  },
-};
 
 const proposeUpdateTransactionPlanTool: WriteToolHandler = {
   definition: {
@@ -449,11 +313,5 @@ export const PLAN_WRITE_TOOLS: WriteToolHandler[] = [
   proposeCreatePlanItemTool,
   proposeUpdatePlanItemTool,
   proposeUpdatePlanItemStatusTool,
-  proposeAssociatePlanGoalTool,
-  proposeDissociatePlanGoalTool,
-  proposeAssociatePlanCommitmentTool,
-  proposeDissociatePlanCommitmentTool,
-  proposeAssociatePlanAccountTool,
-  proposeDissociatePlanAccountTool,
   proposeUpdateTransactionPlanTool,
 ];
