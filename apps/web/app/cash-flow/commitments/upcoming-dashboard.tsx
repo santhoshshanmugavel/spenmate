@@ -682,12 +682,6 @@ export function UpcomingDashboard({
     return map[freq] ?? freq;
   }
 
-  function STATUS_BADGE(status: string) {
-    if (status === "active") return <span className="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium bg-success/10 text-success">Active</span>;
-    if (status === "paused") return <span className="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium bg-muted text-muted-foreground">Paused</span>;
-    return null;
-  }
-
   function renderManageCommitmentCard(c: PlannedCommitmentRow) {
     const paymentAccount = c.payment_account_id ? accountById.get(c.payment_account_id) : null;
     const reserveAccount = c.reserve_account_id ? accountById.get(c.reserve_account_id) : null;
@@ -696,83 +690,102 @@ export function UpcomingDashboard({
     const amountMinor = nextPayment?.amountMinor ?? c.amount_minor;
     const progressPct = amountMinor > 0 ? Math.min(100, Math.round((reservedMinor / amountMinor) * 100)) : 0;
     const isFullyProtected = reservedMinor >= amountMinor && amountMinor > 0;
+    const toProtectMinor = Math.max(0, amountMinor - reservedMinor);
+    const isPaused = c.status === "paused";
+
+    const accountChips: string[] = [];
+    if (paymentAccount) accountChips.push(`Pay · ${paymentAccount.name}`);
+    if (reserveAccount) accountChips.push(`Reserve · ${reserveAccount.name}`);
+    if (c.saving_cadence && c.saving_amount_minor != null) {
+      accountChips.push(`Save ${minorUnitsToDisplay(c.saving_amount_minor, CURRENCY)}/${PAYMENT_FREQ_LABEL(c.saving_cadence).toLowerCase()}`);
+    }
 
     return (
-      <Card key={c.id} className="overflow-hidden">
-        <CardContent className="p-0">
-          <div className="px-4 py-3 space-y-2.5">
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-sm font-medium text-foreground leading-tight">{c.name}</span>
-                  {STATUS_BADGE(c.status)}
-                  {c.auto_protect_enabled && (
-                    <span className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-primary/10 text-primary">
-                      <ShieldCheck className="size-3 mr-0.5" />
-                      Auto-protect
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  {PAYMENT_FREQ_LABEL(c.payment_frequency)} · Next: {formatDate(c.next_payment_date)}
-                </p>
-              </div>
-              <div className="flex items-center gap-1 shrink-0">
-                <Money
-                  value={DomainMoney.fromMinorUnits(BigInt(c.amount_minor), CURRENCY)}
-                  masked={masked}
-                  size="numeric"
-                  className="text-sm font-semibold"
-                />
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="size-7"
-                  aria-label="Edit commitment"
-                  onClick={() => setEditingCommitment(c)}
-                >
-                  <Pencil className="size-3.5" />
-                </Button>
-              </div>
-            </div>
-            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-              {paymentAccount && <span>Pay via {paymentAccount.name}</span>}
-              {reserveAccount && <span>Reserve: {reserveAccount.name}</span>}
-              {c.saving_cadence && c.saving_amount_minor != null && (
-                <span>Save {minorUnitsToDisplay(c.saving_amount_minor, CURRENCY)} / {PAYMENT_FREQ_LABEL(c.saving_cadence).toLowerCase()}</span>
-              )}
-            </div>
-            {reserveAccount && amountMinor > 0 && (
-              <div className="space-y-1">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-muted-foreground">
-                    {minorUnitsToDisplay(reservedMinor, CURRENCY)} reserved of {minorUnitsToDisplay(amountMinor, CURRENCY)}
-                  </span>
-                  {isFullyProtected ? (
-                    <span className="text-success font-medium flex items-center gap-0.5">
-                      <ShieldCheck className="size-3" />
-                      Fully protected
-                    </span>
-                  ) : (
-                    <span className="text-muted-foreground">{progressPct}%</span>
-                  )}
-                </div>
-                <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all ${isFullyProtected ? "bg-success" : "bg-primary"}`}
-                    style={{ width: `${progressPct}%` }}
-                  />
-                </div>
-              </div>
-            )}
+      <div
+        key={c.id}
+        className={[
+          "rounded-xl border bg-card px-4 py-3 space-y-2",
+          isPaused ? "border-l-2 border-l-muted-foreground/40 opacity-70" : "",
+        ].join(" ")}
+      >
+        {/* Row 1: name · amount · edit */}
+        <div className="flex items-center gap-2">
+          <span className="flex-1 min-w-0 text-sm font-medium text-foreground truncate">{c.name}</span>
+          <Money
+            value={DomainMoney.fromMinorUnits(BigInt(c.amount_minor), CURRENCY)}
+            masked={masked}
+            size="numeric"
+            className="text-sm font-semibold shrink-0"
+          />
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+            aria-label="Edit commitment"
+            onClick={() => setEditingCommitment(c)}
+          >
+            <Pencil className="size-3.5" />
+          </Button>
+        </div>
+
+        {/* Row 2: frequency · date · badges */}
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-xs text-muted-foreground">
+            {PAYMENT_FREQ_LABEL(c.payment_frequency)} · Next {formatDate(c.next_payment_date)}
+          </span>
+          {c.auto_protect_enabled && (
+            <span className="inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[10px] font-medium bg-primary/10 text-primary">
+              <ShieldCheck className="size-2.5" />
+              Auto-protect
+            </span>
+          )}
+          {isPaused && (
+            <span className="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium bg-muted text-muted-foreground">
+              Paused
+            </span>
+          )}
+        </div>
+
+        {/* Row 3: account chips */}
+        {accountChips.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {accountChips.map((chip) => (
+              <span key={chip} className="rounded-md bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">
+                {chip}
+              </span>
+            ))}
           </div>
-        </CardContent>
-      </Card>
+        )}
+
+        {/* Row 4: progress bar — only when reserve account set */}
+        {reserveAccount && amountMinor > 0 && (
+          <div className="space-y-1 pt-0.5">
+            <div className="h-1 w-full rounded-full bg-muted overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all ${isFullyProtected ? "bg-success" : "bg-primary"}`}
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
+            <div className="flex items-center justify-between">
+              {isFullyProtected ? (
+                <span className="text-[10px] text-success font-medium flex items-center gap-0.5">
+                  <ShieldCheck className="size-3" /> Fully protected
+                </span>
+              ) : (
+                <span className="text-[10px] text-muted-foreground">
+                  {minorUnitsToDisplay(toProtectMinor, CURRENCY)} to protect
+                </span>
+              )}
+              <span className="text-[10px] text-muted-foreground">{progressPct}%</span>
+            </div>
+          </div>
+        )}
+      </div>
     );
   }
 
   const manageView = (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {activeCommitments.length === 0 && pausedCommitments.length === 0 ? (
         <EmptyState
           icon={<LayoutList className="size-10 text-muted-foreground" />}
@@ -783,7 +796,7 @@ export function UpcomingDashboard({
         <>
           {activeCommitments.length > 0 && (
             <div className="space-y-2">
-              <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide px-1">
+              <p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-widest px-1">
                 Active · {activeCommitments.length}
               </p>
               {activeCommitments
@@ -793,8 +806,8 @@ export function UpcomingDashboard({
             </div>
           )}
           {pausedCommitments.length > 0 && (
-            <div className="space-y-2">
-              <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide px-1 mt-2">
+            <div className="space-y-2 pt-2">
+              <p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-widest px-1">
                 Paused · {pausedCommitments.length}
               </p>
               {pausedCommitments.map(renderManageCommitmentCard)}
