@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { CalendarClock, CreditCard, PiggyBank, Plus, ShieldCheck, Target, Zap } from "lucide-react";
+import { CalendarClock, CreditCard, LayoutList, Pause, Pencil, PiggyBank, Play, Plus, ShieldCheck, Target, Zap } from "lucide-react";
 import {
   Money as DomainMoney,
   derivePreparationStatus,
@@ -227,6 +227,8 @@ export function UpcomingDashboard({
   const router = useRouter();
   const [, startTransition] = useTransition();
   const [commitmentSheetOpen, setCommitmentSheetOpen] = useState(false);
+  const [editingCommitment, setEditingCommitment] = useState<PlannedCommitmentRow | null>(null);
+  const [activeView, setActiveView] = useState<"upcoming" | "manage">("upcoming");
   const [ccPayOpen, setCcPayOpen] = useState(false);
   const [ccPayAccount, setCcPayAccount] = useState<AccountRow | null>(null);
   const [ccPayOutstandingMinor, setCcPayOutstandingMinor] = useState(0);
@@ -242,10 +244,19 @@ export function UpcomingDashboard({
     startTransition(() => router.refresh());
   }
 
-  // Month navigation: current month + next 11 months (12 total)
+  // Month navigation: dynamic — covers all event months, minimum 12
   const today = new Date();
-  const months = buildMonths(today, 12);
-  const currentMonthKey = months[0]!.key;
+  const currentMonthKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}`;
+  const latestEventMonthKey = events.reduce((acc, ev) => {
+    const mk = isoToMonthKey(ev.date);
+    return mk > acc ? mk : acc;
+  }, currentMonthKey);
+  const latestDate = new Date(latestEventMonthKey + "-01");
+  const monthsNeeded = Math.max(12,
+    (latestDate.getFullYear() - today.getFullYear()) * 12 +
+    (latestDate.getMonth() - today.getMonth()) + 2,
+  );
+  const months = buildMonths(today, monthsNeeded);
   const [selectedMonthKey, setSelectedMonthKey] = useState(currentMonthKey);
 
   // Count events per month for the tab badges (includes bills)
@@ -485,6 +496,26 @@ export function UpcomingDashboard({
         preparationNotPlanned: reserveAccountId == null,
       });
 
+      // Fully protected: collapse to a compact read-only row — no action needed
+      if (prepStatus.kind === "ready") {
+        return (
+          <div
+            key={ev.id}
+            className="flex items-center gap-2.5 px-3 py-2.5 text-muted-foreground/70"
+          >
+            <ShieldCheck className="size-3.5 text-success shrink-0" aria-hidden />
+            <span className="flex-1 text-xs truncate">{ev.title}</span>
+            <span className="text-xs font-medium text-success whitespace-nowrap">Fully protected</span>
+            <Money
+              value={DomainMoney.fromMinorUnits(BigInt(ev.amountMinor), CURRENCY)}
+              masked={masked}
+              size="numeric"
+              className="text-xs text-muted-foreground"
+            />
+          </div>
+        );
+      }
+
       return (
         <ListRow
           key={ev.id}
@@ -504,7 +535,7 @@ export function UpcomingDashboard({
                 status={prepStatus}
                 nextPaymentDate={ev.preparationForDate ?? null}
               />
-              {currentReserved > 0 && prepStatus.kind !== "ready" ? (
+              {currentReserved > 0 ? (
                 <span className="text-xs text-muted-foreground">
                   {minorUnitsToDisplay(Math.min(currentReserved, totalNeeded), CURRENCY)} / {minorUnitsToDisplay(totalNeeded, CURRENCY)} protected
                 </span>
@@ -628,6 +659,164 @@ export function UpcomingDashboard({
     return [...map.entries()].sort(([a], [b]) => a.localeCompare(b));
   })();
 
+  // ── Manage Commitments view ───────────────────────────────────────────────
+  const activeCommitments = commitments.filter((c) => c.status === "active" && !c.deleted_at);
+  const pausedCommitments = commitments.filter((c) => c.status === "paused" && !c.deleted_at);
+
+  // For each commitment, find the next upcoming payment event's reserved amount
+  const nextPaymentReservedByCommitmentId = new Map<string, { reservedMinor: number; amountMinor: number }>();
+  for (const ev of events) {
+    if (ev.kind === "commitment_payment" && !nextPaymentReservedByCommitmentId.has(ev.sourceId)) {
+      nextPaymentReservedByCommitmentId.set(ev.sourceId, {
+        reservedMinor: ev.reservedMinor ?? 0,
+        amountMinor: ev.amountMinor,
+      });
+    }
+  }
+
+  function PAYMENT_FREQ_LABEL(freq: string): string {
+    const map: Record<string, string> = {
+      monthly: "Monthly", quarterly: "Quarterly", yearly: "Yearly",
+      weekly: "Weekly", biweekly: "Biweekly", daily: "Daily",
+      one_time: "One-time", irregular: "Irregular",
+    };
+    return map[freq] ?? freq;
+  }
+
+  function STATUS_BADGE(status: string) {
+    if (status === "active") return <span className="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium bg-success/10 text-success">Active</span>;
+    if (status === "paused") return <span className="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium bg-muted text-muted-foreground">Paused</span>;
+    return null;
+  }
+
+  function renderManageCommitmentCard(c: PlannedCommitmentRow) {
+    const paymentAccount = c.payment_account_id ? accountById.get(c.payment_account_id) : null;
+    const reserveAccount = c.reserve_account_id ? accountById.get(c.reserve_account_id) : null;
+    const nextPayment = nextPaymentReservedByCommitmentId.get(c.id);
+    const reservedMinor = nextPayment?.reservedMinor ?? 0;
+    const amountMinor = nextPayment?.amountMinor ?? c.amount_minor;
+    const progressPct = amountMinor > 0 ? Math.min(100, Math.round((reservedMinor / amountMinor) * 100)) : 0;
+    const isFullyProtected = reservedMinor >= amountMinor && amountMinor > 0;
+
+    return (
+      <Card key={c.id} className="overflow-hidden">
+        <CardContent className="p-0">
+          <div className="px-4 py-3 space-y-2.5">
+            {/* Header row */}
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-sm font-medium text-foreground leading-tight">{c.name}</span>
+                  {STATUS_BADGE(c.status)}
+                  {c.auto_protect_enabled && (
+                    <span className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-primary/10 text-primary">
+                      <ShieldCheck className="size-3 mr-0.5" />
+                      Auto-protect
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  {PAYMENT_FREQ_LABEL(c.payment_frequency)} · Next: {formatDate(c.next_payment_date)}
+                </p>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <Money
+                  value={DomainMoney.fromMinorUnits(BigInt(c.amount_minor), CURRENCY)}
+                  masked={masked}
+                  size="numeric"
+                  className="text-sm font-semibold"
+                />
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-7"
+                  aria-label="Edit commitment"
+                  onClick={() => setEditingCommitment(c)}
+                >
+                  <Pencil className="size-3.5" />
+                </Button>
+              </div>
+            </div>
+
+            {/* Account info */}
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+              {paymentAccount && (
+                <span>Pay via {paymentAccount.name}</span>
+              )}
+              {reserveAccount && (
+                <span>Reserve: {reserveAccount.name}</span>
+              )}
+              {c.saving_cadence && c.saving_amount_minor != null && (
+                <span>
+                  Save {minorUnitsToDisplay(c.saving_amount_minor, CURRENCY)} / {PAYMENT_FREQ_LABEL(c.saving_cadence).toLowerCase()}
+                </span>
+              )}
+            </div>
+
+            {/* Saving progress for the next payment */}
+            {reserveAccount && amountMinor > 0 && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-muted-foreground">
+                    {minorUnitsToDisplay(reservedMinor, CURRENCY)} reserved of {minorUnitsToDisplay(amountMinor, CURRENCY)}
+                  </span>
+                  {isFullyProtected ? (
+                    <span className="text-success font-medium flex items-center gap-0.5">
+                      <ShieldCheck className="size-3" />
+                      Fully protected
+                    </span>
+                  ) : (
+                    <span className="text-muted-foreground">{progressPct}%</span>
+                  )}
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all ${isFullyProtected ? "bg-success" : "bg-primary"}`}
+                    style={{ width: `${progressPct}%` }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  const manageView = (
+    <div className="space-y-4">
+      {activeCommitments.length === 0 && pausedCommitments.length === 0 ? (
+        <EmptyState
+          icon={<LayoutList className="size-10 text-muted-foreground" />}
+          title="No commitments yet"
+          description="Add a commitment to track planned payments and protect money for them."
+        />
+      ) : (
+        <>
+          {activeCommitments.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide px-1">
+                Active · {activeCommitments.length}
+              </p>
+              {activeCommitments
+                .slice()
+                .sort((a, b) => a.next_payment_date.localeCompare(b.next_payment_date))
+                .map(renderManageCommitmentCard)}
+            </div>
+          )}
+          {pausedCommitments.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide px-1 mt-2">
+                Paused · {pausedCommitments.length}
+              </p>
+              {pausedCommitments.map(renderManageCommitmentCard)}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
@@ -643,6 +832,43 @@ export function UpcomingDashboard({
         </div>
       </div>
 
+      {/* Upcoming | Manage sub-tabs */}
+      <div className="flex gap-1 border-b border-border -mb-2">
+        <button
+          onClick={() => setActiveView("upcoming")}
+          className={[
+            "px-3 py-2 text-sm font-medium transition-colors",
+            activeView === "upcoming"
+              ? "border-b-2 border-primary text-foreground"
+              : "text-muted-foreground hover:text-foreground",
+          ].join(" ")}
+        >
+          Upcoming
+        </button>
+        <button
+          onClick={() => setActiveView("manage")}
+          className={[
+            "px-3 py-2 text-sm font-medium transition-colors",
+            activeView === "manage"
+              ? "border-b-2 border-primary text-foreground"
+              : "text-muted-foreground hover:text-foreground",
+          ].join(" ")}
+        >
+          Manage
+          {commitments.filter((c) => !c.deleted_at && (c.status === "active" || c.status === "paused")).length > 0 && (
+            <span className="ml-1.5 rounded-full bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+              {commitments.filter((c) => !c.deleted_at && (c.status === "active" || c.status === "paused")).length}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {activeView === "manage" && (
+        <div className="pt-2">{manageView}</div>
+      )}
+
+      {activeView === "upcoming" && (
+        <>
       {/* Month tabs */}
       <div
         className="flex gap-1 overflow-x-auto pb-1 scrollbar-none"
@@ -757,12 +983,25 @@ export function UpcomingDashboard({
         </div>
       )}
 
+        </>
+      )}
+
+      {/* Sheets and dialogs — always mounted regardless of active view */}
       <CommitmentSheet
         open={commitmentSheetOpen}
         onOpenChange={setCommitmentSheetOpen}
         onSaved={() => { setCommitmentSheetOpen(false); refresh(); }}
         accounts={accounts}
         categories={categories}
+      />
+
+      <CommitmentSheet
+        open={!!editingCommitment}
+        onOpenChange={(v) => { if (!v) setEditingCommitment(null); }}
+        onSaved={() => { setEditingCommitment(null); refresh(); }}
+        accounts={accounts}
+        categories={categories}
+        existing={editingCommitment ?? undefined}
       />
 
       {ccPayAccount && (

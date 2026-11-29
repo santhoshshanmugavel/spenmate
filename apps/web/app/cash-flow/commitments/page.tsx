@@ -42,7 +42,7 @@ export default async function UpcomingPage() {
   // from earlier in the month remain visible (not hidden by startDate: today).
   const now = new Date();
   const currentMonthStart = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
-  const windowEnd = new Date(Date.now() + 395 * 86_400_000).toISOString().slice(0, 10);
+  const windowEnd = new Date(Date.now() + 1826 * 86_400_000).toISOString().slice(0, 10); // 5 years
 
   const [accounts, categories, profile, projection, commitments, bills, _displayProfile] = await Promise.all([
     listAccounts(ctx),

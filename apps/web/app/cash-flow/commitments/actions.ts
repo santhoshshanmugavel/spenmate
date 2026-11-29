@@ -50,6 +50,7 @@ async function requireAuthContext(): Promise<AuthContext> {
 
 function revalidateAll() {
   revalidatePath("/cash-flow/commitments");
+  revalidatePath("/cash-flow/upcoming");
   revalidatePath("/home");
   revalidatePath("/settings/accounts");
 }
