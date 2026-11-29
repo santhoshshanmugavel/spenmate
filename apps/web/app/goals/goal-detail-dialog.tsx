@@ -76,6 +76,7 @@ export function GoalDetailDialog({
   onEdit,
   onArchive,
   onDelete,
+  onMarkComplete,
 }: {
   goal: GoalRow;
   fundingAccount: AccountRow | undefined;
@@ -89,6 +90,7 @@ export function GoalDetailDialog({
   onEdit: () => void;
   onArchive: () => void;
   onDelete: () => void;
+  onMarkComplete?: () => void;
 }) {
   const [contributions, setContributions] = useState<TransactionRow[] | null>(null);
   const [plan, setPlan] = useState<GoalContributionPlanRow | null | undefined>(undefined);
@@ -96,6 +98,7 @@ export function GoalDetailDialog({
   const currency = fundingAccount?.currency ?? "INR";
   const progress = calculateGoalProgress(goal.target_amount_minor, goal.saved_amount_minor, goal.target_date);
   const isReached = progress.isReached;
+  const isCompleted = goal.status === "completed";
   const paceStatus = calculateGoalPaceStatus(goal.target_amount_minor, goal.saved_amount_minor, goal.created_at, goal.target_date);
   const targetDateLabel = goal.target_date
     ? new Date(goal.target_date + "T00:00:00Z").toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" })
@@ -151,7 +154,15 @@ export function GoalDetailDialog({
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  <DropdownMenuItem onSelect={onWithdraw}>Withdraw</DropdownMenuItem>
+                  {!isCompleted && onMarkComplete
+                    ? <DropdownMenuItem onSelect={onMarkComplete}>Mark as Complete</DropdownMenuItem>
+                    : null}
+                  {isCompleted && goal.saved_amount_minor > 0
+                    ? <DropdownMenuItem onSelect={onWithdraw}>Release Funds</DropdownMenuItem>
+                    : null}
+                  {!isCompleted
+                    ? <DropdownMenuItem onSelect={onWithdraw}>Withdraw</DropdownMenuItem>
+                    : null}
                   <DropdownMenuItem onSelect={onArchive}>Archive Goal</DropdownMenuItem>
                   <DropdownMenuItem variant="destructive" onSelect={onDelete}>
                     Delete Goal
@@ -161,9 +172,14 @@ export function GoalDetailDialog({
               <Button type="button" variant="outline" size="sm" onClick={onEdit}>
                 Edit Goal
               </Button>
-              {!isReached ? (
+              {!isCompleted && !isReached ? (
                 <Button type="button" size="sm" onClick={onContribute}>
                   Add Cash
+                </Button>
+              ) : null}
+              {isCompleted && goal.saved_amount_minor > 0 ? (
+                <Button type="button" size="sm" onClick={onWithdraw}>
+                  Release Funds
                 </Button>
               ) : null}
             </div>

@@ -5,14 +5,10 @@ import {
   createFinancialPlan,
   createPlanItem,
   detachTransactionFromPlan,
-  linkAccountToPlan,
-  linkCommitmentToPlan,
-  linkGoalToPlan,
   moveTransactionBetweenPlans,
   setPlanBudget,
   transitionPlanItemStatus,
   transitionPlanStatus,
-  unlinkGoalFromPlan,
   type PlanTransactionAssociationInput,
 } from "./financialPlans.js";
 
@@ -305,48 +301,3 @@ describe("transaction association", () => {
   });
 });
 
-// ── Contextual relationships (test matrix W/X/Y) ──────────────────────────
-
-describe("Plan relationship linking", () => {
-  it("W: links a Goal to a Plan", () => {
-    const result = linkGoalToPlan([], "plan-1", "goal-1");
-    expect(result.ok).toBe(true);
-    if (result.ok) expect(result.value).toEqual([{ planId: "plan-1", goalId: "goal-1" }]);
-  });
-
-  it("linking the same Goal twice is idempotent, not a duplicate", () => {
-    const first = linkGoalToPlan([], "plan-1", "goal-1");
-    expect(first.ok).toBe(true);
-    const second = first.ok ? linkGoalToPlan(first.value, "plan-1", "goal-1") : first;
-    expect(second.ok).toBe(true);
-    if (second.ok) expect(second.value).toHaveLength(1);
-  });
-
-  it("unlinking a Goal removes only that link", () => {
-    const links = [
-      { planId: "plan-1", goalId: "goal-1" },
-      { planId: "plan-1", goalId: "goal-2" },
-    ];
-    const result = unlinkGoalFromPlan(links, "plan-1", "goal-1");
-    expect(result.ok).toBe(true);
-    if (result.ok) expect(result.value).toEqual([{ planId: "plan-1", goalId: "goal-2" }]);
-  });
-
-  it("unlinking a Goal that was never linked is a no-op, not an error", () => {
-    const result = unlinkGoalFromPlan([], "plan-1", "goal-1");
-    expect(result.ok).toBe(true);
-    if (result.ok) expect(result.value).toEqual([]);
-  });
-
-  it("X: links a Commitment to a Plan as a pure label with no financial effect representable by the returned type", () => {
-    const result = linkCommitmentToPlan([], "plan-1", "commitment-1");
-    expect(result.ok).toBe(true);
-    if (result.ok) expect(Object.keys(result.value[0]!).sort()).toEqual(["commitmentId", "planId"]);
-  });
-
-  it("Y: links an Account to a Plan as a pure label", () => {
-    const result = linkAccountToPlan([], "plan-1", "account-1");
-    expect(result.ok).toBe(true);
-    if (result.ok) expect(result.value).toEqual([{ planId: "plan-1", accountId: "account-1" }]);
-  });
-});

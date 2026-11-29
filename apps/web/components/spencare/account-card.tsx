@@ -394,7 +394,11 @@ function AccountCardBody({
       {isOverReserved ? (
         <div className="mt-2 flex items-start gap-1.5 rounded-md bg-warning/10 px-2.5 py-2 text-xs text-warning">
           <AlertTriangle className="size-3.5 shrink-0 mt-0.5" aria-hidden="true" />
-          <span>Your card balance reserve exceeds the cash available in this account.</span>
+          <span>
+            Your allocations exceed this account&apos;s balance by{" "}
+            {masked ? "***" : new Intl.NumberFormat("en-IN", { style: "currency", currency: account.currency ?? "INR", maximumFractionDigits: 0 }).format(Math.abs(availableRaw) / 100)}.{" "}
+            Review your Goal allocations or update your account balance.
+          </span>
         </div>
       ) : null}
     </div>

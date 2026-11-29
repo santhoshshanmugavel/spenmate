@@ -17,6 +17,7 @@ import { WithdrawSheet } from "./withdraw-sheet";
 import { ArchiveGoalDialog } from "./archive-goal-dialog";
 import { DeleteGoalDialog } from "./delete-goal-dialog";
 import { GoalDetailDialog } from "./goal-detail-dialog";
+import { MarkCompleteDialog } from "./mark-complete-dialog";
 
 /**
  * Goals grid: all active goals in a single flat list, sorted by nearest
@@ -52,6 +53,7 @@ export function GoalsGrid({
   const [editing, setEditing] = useState<GoalRow | null>(null);
   const [contributing, setContributing] = useState<GoalRow | null>(null);
   const [withdrawing, setWithdrawing] = useState<GoalRow | null>(null);
+  const [completing, setCompleting] = useState<GoalRow | null>(null);
   const [archiving, setArchiving] = useState<GoalRow | null>(null);
   const [deleting, setDeleting] = useState<GoalRow | null>(null);
   const [viewing, setViewing] = useState<GoalRow | null>(null);
@@ -126,6 +128,7 @@ export function GoalsGrid({
                 imageSignedUrl={imageSignedUrls[goal.id] ?? null}
                 onContribute={() => setContributing(goal)}
                 onWithdraw={() => setWithdrawing(goal)}
+                onMarkComplete={() => setCompleting(goal)}
                 onEdit={() => setEditing(goal)}
                 onArchive={() => setArchiving(goal)}
                 onDelete={() => setDeleting(goal)}
@@ -178,6 +181,7 @@ export function GoalsGrid({
           accounts={contributionEligibleAccounts}
           open={!!withdrawing}
           onOpenChange={(o) => !o && setWithdrawing(null)}
+          mode={withdrawing.status === "completed" ? "release" : "withdraw"}
           onWithdrawn={() => {
             setWithdrawing(null);
             handleMutated();
@@ -209,6 +213,15 @@ export function GoalsGrid({
         />
       ) : null}
 
+      {completing ? (
+        <MarkCompleteDialog
+          goal={completing}
+          open={!!completing}
+          onOpenChange={(o) => !o && setCompleting(null)}
+          onCompleted={() => { setCompleting(null); handleMutated(); }}
+        />
+      ) : null}
+
       {viewing ? (
         <GoalDetailDialog
           goal={viewing}
@@ -217,26 +230,12 @@ export function GoalsGrid({
           imageSignedUrl={imageSignedUrls[viewing.id] ?? null}
           open={!!viewing}
           onOpenChange={(o) => !o && setViewing(null)}
-          onContribute={() => {
-            setViewing(null);
-            setContributing(viewing);
-          }}
-          onWithdraw={() => {
-            setViewing(null);
-            setWithdrawing(viewing);
-          }}
-          onEdit={() => {
-            setViewing(null);
-            setEditing(viewing);
-          }}
-          onArchive={() => {
-            setViewing(null);
-            setArchiving(viewing);
-          }}
-          onDelete={() => {
-            setViewing(null);
-            setDeleting(viewing);
-          }}
+          onContribute={() => { setViewing(null); setContributing(viewing); }}
+          onWithdraw={() => { setViewing(null); setWithdrawing(viewing); }}
+          onMarkComplete={() => { setViewing(null); setCompleting(viewing); }}
+          onEdit={() => { setViewing(null); setEditing(viewing); }}
+          onArchive={() => { setViewing(null); setArchiving(viewing); }}
+          onDelete={() => { setViewing(null); setDeleting(viewing); }}
         />
       ) : null}
     </div>

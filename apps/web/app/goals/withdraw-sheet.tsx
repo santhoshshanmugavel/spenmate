@@ -53,13 +53,17 @@ export function WithdrawSheet({
   open,
   onOpenChange,
   onWithdrawn,
+  mode = "withdraw",
 }: {
   goal: GoalRow;
   accounts: AccountRow[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onWithdrawn: () => void;
+  /** "release" is used when the goal is completed — same RPC, different copy. */
+  mode?: "withdraw" | "release";
 }) {
+  const isRelease = mode === "release";
   const money = useMoneyField();
   const {
     control,
@@ -76,7 +80,7 @@ export function WithdrawSheet({
       toastError(result.error.message);
       return;
     }
-    toastConfirmed("Withdrawal complete.");
+    toastConfirmed(isRelease ? "Funds released." : "Withdrawal complete.");
     onWithdrawn();
   }
 
@@ -84,8 +88,12 @@ export function WithdrawSheet({
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent>
         <SheetHeader>
-          <SheetTitle>Withdraw from {goal.name}</SheetTitle>
-          <SheetDescription>Move money back out of this goal into an account.</SheetDescription>
+          <SheetTitle>{isRelease ? "Release Funds" : `Withdraw from ${goal.name}`}</SheetTitle>
+          <SheetDescription>
+            {isRelease
+              ? "Move your saved funds from this completed goal into an account."
+              : "Move money back out of this goal into an account."}
+          </SheetDescription>
         </SheetHeader>
         <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4 px-4">
           <Controller
@@ -125,7 +133,7 @@ export function WithdrawSheet({
             />
           </FormField>
           <Button type="submit" size="touch" className="w-full" disabled={isSubmitting}>
-            {isSubmitting ? "Withdrawing…" : "Withdraw"}
+            {isSubmitting ? (isRelease ? "Releasing…" : "Withdrawing…") : (isRelease ? "Release" : "Withdraw")}
           </Button>
         </form>
         <SheetFooter />

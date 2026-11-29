@@ -489,12 +489,7 @@ export {
   attachTransactionToPlan,
   detachTransactionFromPlan,
   moveTransactionBetweenPlans,
-  linkGoalToPlan,
-  unlinkGoalFromPlan,
-  linkCommitmentToPlan,
-  unlinkCommitmentFromPlan,
-  linkAccountToPlan,
-  unlinkAccountFromPlan,
+
   type CreateFinancialPlanInput,
   type CreatePlanItemInput,
   type PlanBudgetChangeKind,

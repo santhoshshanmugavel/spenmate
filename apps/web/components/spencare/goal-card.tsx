@@ -74,6 +74,7 @@ export function GoalCard({
   onArchive,
   onDelete,
   onViewDetail,
+  onMarkComplete,
 }: {
   goal: GoalRow;
   progress: GoalProgress;
@@ -87,9 +88,11 @@ export function GoalCard({
   onArchive: () => void;
   onDelete: () => void;
   onViewDetail: () => void;
+  onMarkComplete?: () => void;
 }) {
   const currency = fundingAccount?.currency ?? "INR";
   const isReached = progress.isReached;
+  const isCompleted = goal.status === "completed";
   const savedMoney = DomainMoney.fromMinorUnits(BigInt(goal.saved_amount_minor), currency as never);
 
   return (
@@ -115,7 +118,15 @@ export function GoalCard({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem onSelect={onEdit}>Edit Goal</DropdownMenuItem>
-              <DropdownMenuItem onSelect={onWithdraw}>Withdraw</DropdownMenuItem>
+              {!isCompleted && onMarkComplete
+                ? <DropdownMenuItem onSelect={onMarkComplete}>Mark as Complete</DropdownMenuItem>
+                : null}
+              {isCompleted && goal.saved_amount_minor > 0
+                ? <DropdownMenuItem onSelect={onWithdraw}>Release Funds</DropdownMenuItem>
+                : null}
+              {!isCompleted
+                ? <DropdownMenuItem onSelect={onWithdraw}>Withdraw</DropdownMenuItem>
+                : null}
               <DropdownMenuItem onSelect={onArchive}>Archive Goal</DropdownMenuItem>
               <DropdownMenuItem variant="destructive" onSelect={onDelete}>
                 Delete Goal
@@ -169,9 +180,15 @@ export function GoalCard({
           </p>
         ) : null}
 
-        <Button type="button" size="touch" className="w-full" onClick={onContribute}>
-          Add Cash
-        </Button>
+        {!isCompleted ? (
+          <Button type="button" size="touch" className="w-full" onClick={onContribute}>
+            Add Cash
+          </Button>
+        ) : goal.saved_amount_minor > 0 ? (
+          <Button type="button" size="touch" variant="outline" className="w-full" onClick={onWithdraw}>
+            Release Funds
+          </Button>
+        ) : null}
       </div>
     </Card>
   );
