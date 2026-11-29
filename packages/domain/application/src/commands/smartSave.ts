@@ -1,6 +1,7 @@
 import { Money, calculateSmartSaveContribution, type SmartSaveConfig, type SmartSaveTier } from "@spencare/domain-core";
 import {
   findSmartSaveAllocationByTransaction,
+  findReversedSmartSaveAllocationId,
   getSmartSaveConfig,
   checkSmartSaveExclusion,
   callCaptureSmartSave,
@@ -86,6 +87,21 @@ async function _captureTransaction(
   const amount = Money.fromMinorUnits(BigInt(amountMinor), currency);
   const contribution = calculateSmartSaveContribution(amount, config);
   if (!contribution) return null;
+
+  // capture_smart_save (P0006) rejects when ANY allocation row exists for this transaction,
+  // including reversed rows. Route to recapture, which UPDATEs the reversed row in-place.
+  const reversedAllocId = await findReversedSmartSaveAllocationId(ctx.supabase, ctx.userId, transactionId);
+  if (reversedAllocId) {
+    const reversedCount = await countReversedSmartSaveEvents(ctx.supabase, ctx.userId, reversedAllocId);
+    await callRecaptureSmartSave(ctx.supabase, ctx.userId, {
+      transactionId,
+      contributionMinor: Number(contribution.amountMinorUnits),
+      configSnapshot: serializeConfigSnapshot(config),
+      currency,
+      idempotencyKey: `recapture:${transactionId}:${reversedCount}`,
+    });
+    return findSmartSaveAllocationByTransaction(ctx.supabase, ctx.userId, transactionId);
+  }
 
   await callCaptureSmartSave(ctx.supabase, ctx.userId, {
     transactionId,

@@ -121,6 +121,7 @@ export {
 export { linkTransferPair as linkGmailTransferPair } from "./gmailFinancialCandidatesRepo.js";
 export {
   findSmartSaveAllocationByTransaction,
+  findReversedSmartSaveAllocationId,
   callReverseSmartSave,
   callReserveCommitmentOccurrence,
   getSmartSaveConfig,

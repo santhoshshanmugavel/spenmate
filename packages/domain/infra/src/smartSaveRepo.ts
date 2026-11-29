@@ -39,6 +39,23 @@ export async function findSmartSaveAllocationByTransaction(
   return data as SmartSaveAllocationRow | null;
 }
 
+/** Returns the allocation ID for a reversed allocation row, or null if none exists. */
+export async function findReversedSmartSaveAllocationId(
+  client: TypedSupabaseClient,
+  userId: string,
+  transactionId: string,
+): Promise<string | null> {
+  const { data, error } = await raw(client)
+    .from("smart_save_allocations")
+    .select("id")
+    .eq("source_transaction_id", transactionId)
+    .eq("user_id", userId)
+    .eq("status", "reversed")
+    .maybeSingle();
+  if (error) throw error;
+  return (data as { id: string } | null)?.id ?? null;
+}
+
 export async function callReverseSmartSave(
   client: TypedSupabaseClient,
   userId: string,
