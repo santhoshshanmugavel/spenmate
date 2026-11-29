@@ -9,6 +9,7 @@ import {
   applyBudgetToUpcomingMonths,
   createBudget as createBudgetRow,
   deleteBudget as deleteBudgetRow,
+  deleteBudgetAndUpcoming as deleteBudgetAndUpcomingRow,
   getBudget as getBudgetRow,
   getBudgetByCategoryAndPeriod,
   updateBudget as updateBudgetRow,
@@ -147,6 +148,26 @@ export const deleteBudget: Command<DeleteBudgetInput, void> = {
     }
     try {
       await deleteBudgetRow(ctx.supabase, ctx.userId, input.budgetId);
+      return ok(undefined);
+    } catch (e) {
+      return err({ code: "delete_failed", message: mapBudgetError(e, "Couldn't delete this budget. Try again.") });
+    }
+  },
+};
+
+export const deleteBudgetAndUpcoming: Command<DeleteBudgetInput, void> = {
+  name: "deleteBudgetAndUpcoming",
+  consequential: true,
+  async execute(ctx: AuthContext, input: DeleteBudgetInput): Promise<Result<void>> {
+    if (!input.budgetId) {
+      return err({ code: "validation_error", message: "Missing budget id." });
+    }
+    const existing = await getBudgetRow(ctx.supabase, ctx.userId, input.budgetId);
+    if (!existing) {
+      return err({ code: "not_found", message: "That budget no longer exists." });
+    }
+    try {
+      await deleteBudgetAndUpcomingRow(ctx.supabase, ctx.userId, input.budgetId);
       return ok(undefined);
     } catch (e) {
       return err({ code: "delete_failed", message: mapBudgetError(e, "Couldn't delete this budget. Try again.") });

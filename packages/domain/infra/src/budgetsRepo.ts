@@ -217,6 +217,34 @@ export async function deleteBudget(client: TypedSupabaseClient, userId: string, 
   if (error) throw error;
 }
 
+/**
+ * Soft-deletes the given budget AND all future months for the same
+ * category (period_start >= the given row's period_start). Historical
+ * months (earlier period_start) are never touched.
+ */
+export async function deleteBudgetAndUpcoming(
+  client: TypedSupabaseClient,
+  userId: string,
+  budgetId: string,
+): Promise<void> {
+  const { data: row, error: selectError } = await client
+    .from("budgets")
+    .select("category_id, period_start")
+    .eq("id", budgetId)
+    .eq("user_id", userId)
+    .is("deleted_at", null)
+    .single();
+  if (selectError) throw selectError;
+  const { error } = await client
+    .from("budgets")
+    .update({ deleted_at: new Date().toISOString() })
+    .eq("user_id", userId)
+    .eq("category_id", row.category_id)
+    .gte("period_start", row.period_start)
+    .is("deleted_at", null);
+  if (error) throw error;
+}
+
 export async function listBudgets(
   client: TypedSupabaseClient,
   userId: string,

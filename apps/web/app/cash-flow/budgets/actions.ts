@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import {
   createBudget,
   deleteBudget,
+  deleteBudgetAndUpcoming,
   listBudgetsWithUsage,
   listCategories,
   updateBudget,
@@ -55,6 +56,13 @@ export async function updateBudgetAction(budgetId: string, input: UpdateBudgetIn
 export async function deleteBudgetAction(budgetId: string) {
   const ctx = await requireAuthContext();
   const result = await deleteBudget.execute(ctx, { budgetId });
+  if (result.ok) revalidatePath("/cash-flow/budgets");
+  return result;
+}
+
+export async function deleteBudgetAndUpcomingAction(budgetId: string) {
+  const ctx = await requireAuthContext();
+  const result = await deleteBudgetAndUpcoming.execute(ctx, { budgetId });
   if (result.ok) revalidatePath("/cash-flow/budgets");
   return result;
 }

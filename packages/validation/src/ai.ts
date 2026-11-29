@@ -139,6 +139,11 @@ export const proposeDeleteBudgetSchema = z.object({
 });
 export type ProposeDeleteBudgetInput = z.infer<typeof proposeDeleteBudgetSchema>;
 
+export const proposeDeleteBudgetAndUpcomingSchema = z.object({
+  budgetId: z.string().uuid(),
+});
+export type ProposeDeleteBudgetAndUpcomingInput = z.infer<typeof proposeDeleteBudgetAndUpcomingSchema>;
+
 export const proposeUpdateProfileSchema = profileUpdateSchema;
 export type ProposeUpdateProfileInput = z.infer<typeof proposeUpdateProfileSchema>;
 
@@ -204,6 +209,7 @@ export const CONFIRMATION_COMMAND_TYPES = [
   "withdrawContribution",
   "updateBudget",
   "deleteBudget",
+  "deleteBudgetAndUpcoming",
   "updateProfile",
   "updatePrivacyMode",
   "acceptGmailCandidate",
