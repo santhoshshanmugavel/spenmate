@@ -245,6 +245,41 @@ export function CommitmentSheet({ open, onOpenChange, onSaved, accounts, categor
     setValue("alreadyReservedMinor", alreadyReservedMinor ?? null);
   }, [alreadyReservedMinor, setValue]);
 
+  // When the sheet opens, reset the form with the current `existing` data so
+  // that edit mode always shows the commitment's real values, not stale state.
+  useEffect(() => {
+    if (!open) return;
+    const e = existing;
+    reset({
+      name: e?.name ?? "",
+      categoryId: e?.category_id ?? "",
+      amountMinor: e?.amount_minor ?? (undefined as unknown as number),
+      amountIsEstimate: e?.amount_is_estimate ?? false,
+      currency: CURRENCY,
+      paymentFrequency: (e?.payment_frequency ?? "monthly") as CreateCommitmentInput["paymentFrequency"],
+      nextPaymentDate: e?.next_payment_date ?? "",
+      paymentDayRule: e?.payment_day_rule ?? null,
+      savingDayRule: e?.saving_day_rule ?? null,
+      paymentAccountId: e?.payment_account_id ?? null,
+      reserveAccountId: e?.reserve_account_id ?? null,
+      alreadyReservedMinor: null,
+      savingCadence: (e?.saving_cadence ?? null) as CreateCommitmentInput["savingCadence"],
+      savingAmountMinor: e?.saving_amount_minor ?? null,
+      firstSavingDate: e?.first_saving_date ?? null,
+      tenureType: e?.tenure_type ?? "none",
+      tenurePayments: e?.tenure_payments ?? null,
+      tenureEndDate: e?.tenure_end_date ?? null,
+      notes: e?.notes ?? null,
+      autoPayEnabled: e?.auto_pay_enabled ?? false,
+      autoProtectEnabled: e?.auto_protect_enabled ?? false,
+    });
+    setPreparationEnabled(!!(e?.saving_cadence || e?.reserve_account_id));
+    setSavingDayRule(e?.saving_day_rule ?? null);
+    setContributionCount(0);
+    amountField.setDisplay(e?.amount_minor ? minorUnitsToDisplay(e.amount_minor, CURRENCY) : "");
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, existing?.id]);
+
   // Payment date UI branches by frequency
   const paymentIsMonthly = paymentFrequency === "monthly";
   const paymentIsWeekly = paymentFrequency === "weekly" || paymentFrequency === "biweekly";

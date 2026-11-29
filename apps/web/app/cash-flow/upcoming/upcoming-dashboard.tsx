@@ -698,7 +698,7 @@ export function UpcomingDashboard({
     if (paymentAccount) accountChips.push(`Pay · ${paymentAccount.name}`);
     if (reserveAccount) accountChips.push(`Reserve · ${reserveAccount.name}`);
     if (c.saving_cadence && c.saving_amount_minor != null) {
-      accountChips.push(`Save ${minorUnitsToDisplay(c.saving_amount_minor, CURRENCY)}/${PAYMENT_FREQ_LABEL(c.saving_cadence).toLowerCase()}`);
+      accountChips.push(`Save ₹${minorUnitsToDisplay(c.saving_amount_minor, CURRENCY)}/${PAYMENT_FREQ_LABEL(c.saving_cadence).toLowerCase()}`);
     }
 
     return (
@@ -774,7 +774,7 @@ export function UpcomingDashboard({
                 </span>
               ) : (
                 <span className="text-[10px] text-muted-foreground">
-                  {minorUnitsToDisplay(toProtectMinor, CURRENCY)} to protect
+                  ₹{minorUnitsToDisplay(toProtectMinor, CURRENCY)} to protect
                 </span>
               )}
               <span className="text-[10px] text-muted-foreground">{progressPct}%</span>
@@ -835,7 +835,7 @@ export function UpcomingDashboard({
       </div>
 
       {/* Upcoming | Manage sub-tabs */}
-      <div className="flex gap-1 border-b border-border -mb-2">
+      <div className="flex gap-1 border-b border-border">
         <button
           onClick={() => setActiveView("upcoming")}
           className={[
