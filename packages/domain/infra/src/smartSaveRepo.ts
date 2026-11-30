@@ -1,9 +1,4 @@
 // Smart Save repo — wrappers for the five SECURITY DEFINER RPCs.
-//
-// smart_save_* tables and RPCs are not yet in generated/database.types.ts
-// (regenerate with Supabase MCP after next prod apply). Until then, every
-// call that hits these tables uses `(client as any)` to bypass type-checks.
-// Logic is correct; types will narrow once the generated types are refreshed.
 
 import type { TypedSupabaseClient } from "./supabaseClients.js";
 
@@ -625,8 +620,7 @@ export async function isAccountSelectedForSmartSave(
   accountId: string,
   configId: string,
 ): Promise<boolean> {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data, error } = await (client as any)
+  const { data, error } = await raw(client)
     .from("smart_save_config_accounts")
     .select("id")
     .eq("account_id", accountId)
@@ -641,8 +635,7 @@ export async function listSmartSaveSelectedAccounts(
   userId: string,
   configId: string,
 ): Promise<SmartSaveConfigAccountRow[]> {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data, error } = await (client as any)
+  const { data, error } = await raw(client)
     .from("smart_save_config_accounts")
     .select("*")
     .eq("config_id", configId)
@@ -658,8 +651,7 @@ export async function addSmartSaveSelectedAccount(
   accountId: string,
   currency: string,
 ): Promise<SmartSaveConfigAccountRow> {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data, error } = await (client as any)
+  const { data, error } = await raw(client)
     .from("smart_save_config_accounts")
     .insert({ config_id: configId, account_id: accountId, currency })
     .select()
@@ -674,8 +666,7 @@ export async function removeSmartSaveSelectedAccount(
   configId: string,
   accountId: string,
 ): Promise<void> {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { error } = await (client as any)
+  const { error } = await raw(client)
     .from("smart_save_config_accounts")
     .delete()
     .eq("config_id", configId)

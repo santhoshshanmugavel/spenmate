@@ -12,31 +12,6 @@ export type Database = {
   __InternalSupabase: {
     PostgrestVersion: "14.17"
   }
-  graphql_public: {
-    Tables: {
-      [_ in never]: never
-    }
-    Views: {
-      [_ in never]: never
-    }
-    Functions: {
-      graphql: {
-        Args: {
-          extensions?: Json
-          operationName?: string
-          query?: string
-          variables?: Json
-        }
-        Returns: Json
-      }
-    }
-    Enums: {
-      [_ in never]: never
-    }
-    CompositeTypes: {
-      [_ in never]: never
-    }
-  }
   public: {
     Tables: {
       accounts: {
@@ -629,6 +604,242 @@ export type Database = {
           },
         ]
       }
+      cc_advance_pool: {
+        Row: {
+          account_id: string
+          amount_minor: number
+          created_at: string
+          id: string
+          remaining_minor: number
+          status: string
+          transaction_id: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          account_id: string
+          amount_minor: number
+          created_at?: string
+          id?: string
+          remaining_minor: number
+          status?: string
+          transaction_id: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          account_id?: string
+          amount_minor?: number
+          created_at?: string
+          id?: string
+          remaining_minor?: number
+          status?: string
+          transaction_id?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "cc_advance_pool_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "accounts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "cc_advance_pool_transaction_id_fkey"
+            columns: ["transaction_id"]
+            isOneToOne: false
+            referencedRelation: "transactions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      cc_reconciliation_adjustments: {
+        Row: {
+          account_id: string
+          adjustment_type: string
+          amount_minor: number
+          created_at: string
+          id: string
+          note: string | null
+          obligation_id: string | null
+          source_evidence: string
+          user_id: string
+        }
+        Insert: {
+          account_id: string
+          adjustment_type: string
+          amount_minor: number
+          created_at?: string
+          id?: string
+          note?: string | null
+          obligation_id?: string | null
+          source_evidence: string
+          user_id: string
+        }
+        Update: {
+          account_id?: string
+          adjustment_type?: string
+          amount_minor?: number
+          created_at?: string
+          id?: string
+          note?: string | null
+          obligation_id?: string | null
+          source_evidence?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "cc_reconciliation_adjustments_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "accounts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "cc_reconciliation_adjustments_obligation_id_fkey"
+            columns: ["obligation_id"]
+            isOneToOne: false
+            referencedRelation: "credit_card_payment_obligations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      cc_statement_credit_applications: {
+        Row: {
+          amount_applied_minor: number
+          created_at: string
+          credit_id: string
+          id: string
+          obligation_id: string
+          reversed_at: string | null
+          user_id: string
+        }
+        Insert: {
+          amount_applied_minor: number
+          created_at?: string
+          credit_id: string
+          id?: string
+          obligation_id: string
+          reversed_at?: string | null
+          user_id: string
+        }
+        Update: {
+          amount_applied_minor?: number
+          created_at?: string
+          credit_id?: string
+          id?: string
+          obligation_id?: string
+          reversed_at?: string | null
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "cc_statement_credit_applications_credit_id_fkey"
+            columns: ["credit_id"]
+            isOneToOne: false
+            referencedRelation: "cc_statement_credits"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "cc_statement_credit_applications_obligation_id_fkey"
+            columns: ["obligation_id"]
+            isOneToOne: false
+            referencedRelation: "credit_card_payment_obligations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      cc_statement_credits: {
+        Row: {
+          account_id: string
+          amount_minor: number
+          created_at: string
+          id: string
+          note: string | null
+          original_transaction_id: string | null
+          reversed_at: string | null
+          source: string
+          user_id: string
+        }
+        Insert: {
+          account_id: string
+          amount_minor: number
+          created_at?: string
+          id?: string
+          note?: string | null
+          original_transaction_id?: string | null
+          reversed_at?: string | null
+          source: string
+          user_id: string
+        }
+        Update: {
+          account_id?: string
+          amount_minor?: number
+          created_at?: string
+          id?: string
+          note?: string | null
+          original_transaction_id?: string | null
+          reversed_at?: string | null
+          source?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "cc_statement_credits_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "accounts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "cc_statement_credits_original_transaction_id_fkey"
+            columns: ["original_transaction_id"]
+            isOneToOne: false
+            referencedRelation: "transactions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      cc_transfer_state: {
+        Row: {
+          created_at: string
+          status: string
+          total_to_links: number
+          total_to_pool: number
+          transaction_id: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          status: string
+          total_to_links?: number
+          total_to_pool?: number
+          transaction_id: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          status?: string
+          total_to_links?: number
+          total_to_pool?: number
+          transaction_id?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "cc_transfer_state_transaction_id_fkey"
+            columns: ["transaction_id"]
+            isOneToOne: true
+            referencedRelation: "transactions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       channel_connections: {
         Row: {
           channel: Database["public"]["Enums"]["notification_channel"]
@@ -674,6 +885,9 @@ export type Database = {
           created_at: string
           id: string
           obligation_id: string
+          pool_id: string | null
+          reversed_at: string | null
+          source: string
           transaction_id: string
           updated_at: string
           user_id: string
@@ -683,6 +897,9 @@ export type Database = {
           created_at?: string
           id?: string
           obligation_id: string
+          pool_id?: string | null
+          reversed_at?: string | null
+          source?: string
           transaction_id: string
           updated_at?: string
           user_id: string
@@ -692,6 +909,9 @@ export type Database = {
           created_at?: string
           id?: string
           obligation_id?: string
+          pool_id?: string | null
+          reversed_at?: string | null
+          source?: string
           transaction_id?: string
           updated_at?: string
           user_id?: string
@@ -702,6 +922,13 @@ export type Database = {
             columns: ["obligation_id"]
             isOneToOne: false
             referencedRelation: "credit_card_payment_obligations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "credit_card_payment_links_pool_id_fkey"
+            columns: ["pool_id"]
+            isOneToOne: false
+            referencedRelation: "cc_advance_pool"
             referencedColumns: ["id"]
           },
           {
@@ -719,6 +946,8 @@ export type Database = {
           created_at: string
           due_date: string | null
           id: string
+          original_due_date: string | null
+          original_statement_balance_minor: number | null
           paid_minor: number
           period_end: string
           period_start: string
@@ -733,6 +962,8 @@ export type Database = {
           created_at?: string
           due_date?: string | null
           id?: string
+          original_due_date?: string | null
+          original_statement_balance_minor?: number | null
           paid_minor?: number
           period_end: string
           period_start: string
@@ -747,6 +978,8 @@ export type Database = {
           created_at?: string
           due_date?: string | null
           id?: string
+          original_due_date?: string | null
+          original_statement_balance_minor?: number | null
           paid_minor?: number
           period_end?: string
           period_start?: string
@@ -1168,6 +1401,123 @@ export type Database = {
             columns: ["linked_ledger_entry_id"]
             isOneToOne: false
             referencedRelation: "epfo_ledger_entries"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      financial_plan_accounts: {
+        Row: {
+          account_id: string
+          created_at: string
+          id: string
+          plan_id: string
+          user_id: string
+        }
+        Insert: {
+          account_id: string
+          created_at?: string
+          id?: string
+          plan_id: string
+          user_id: string
+        }
+        Update: {
+          account_id?: string
+          created_at?: string
+          id?: string
+          plan_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "financial_plan_accounts_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "accounts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "financial_plan_accounts_plan_id_fkey"
+            columns: ["plan_id"]
+            isOneToOne: false
+            referencedRelation: "financial_plans"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      financial_plan_commitments: {
+        Row: {
+          commitment_id: string
+          created_at: string
+          id: string
+          plan_id: string
+          user_id: string
+        }
+        Insert: {
+          commitment_id: string
+          created_at?: string
+          id?: string
+          plan_id: string
+          user_id: string
+        }
+        Update: {
+          commitment_id?: string
+          created_at?: string
+          id?: string
+          plan_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "financial_plan_commitments_commitment_id_fkey"
+            columns: ["commitment_id"]
+            isOneToOne: false
+            referencedRelation: "planned_commitments"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "financial_plan_commitments_plan_id_fkey"
+            columns: ["plan_id"]
+            isOneToOne: false
+            referencedRelation: "financial_plans"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      financial_plan_goals: {
+        Row: {
+          created_at: string
+          goal_id: string
+          id: string
+          plan_id: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          goal_id: string
+          id?: string
+          plan_id: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          goal_id?: string
+          id?: string
+          plan_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "financial_plan_goals_goal_id_fkey"
+            columns: ["goal_id"]
+            isOneToOne: false
+            referencedRelation: "goals"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "financial_plan_goals_plan_id_fkey"
+            columns: ["plan_id"]
+            isOneToOne: false
+            referencedRelation: "financial_plans"
             referencedColumns: ["id"]
           },
         ]
@@ -1862,6 +2212,39 @@ export type Database = {
         }
         Relationships: []
       }
+      mobile_idempotency_keys: {
+        Row: {
+          created_at: string
+          expires_at: string
+          id: string
+          idempotency_key: string
+          response_body: Json
+          response_status: number
+          route: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          expires_at?: string
+          id?: string
+          idempotency_key: string
+          response_body: Json
+          response_status: number
+          route: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          expires_at?: string
+          id?: string
+          idempotency_key?: string
+          response_body?: Json
+          response_status?: number
+          route?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       mobile_mfa_challenges: {
         Row: {
           consumed_at: string | null
@@ -2479,6 +2862,290 @@ export type Database = {
           two_factor_method?:
             | Database["public"]["Enums"]["two_factor_method"]
             | null
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      smart_save_allocations: {
+        Row: {
+          captured_at: string
+          config_snapshot: Json
+          contribution_minor: number
+          created_at: string
+          currency: string
+          id: string
+          source_transaction_id: string
+          status: string
+          user_id: string
+        }
+        Insert: {
+          captured_at?: string
+          config_snapshot: Json
+          contribution_minor: number
+          created_at?: string
+          currency: string
+          id?: string
+          source_transaction_id: string
+          status: string
+          user_id: string
+        }
+        Update: {
+          captured_at?: string
+          config_snapshot?: Json
+          contribution_minor?: number
+          created_at?: string
+          currency?: string
+          id?: string
+          source_transaction_id?: string
+          status?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "smart_save_allocations_source_transaction_id_fkey"
+            columns: ["source_transaction_id"]
+            isOneToOne: true
+            referencedRelation: "transactions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      smart_save_config_accounts: {
+        Row: {
+          account_id: string
+          config_id: string
+          created_at: string
+          currency: string
+          id: string
+        }
+        Insert: {
+          account_id: string
+          config_id: string
+          created_at?: string
+          currency: string
+          id?: string
+        }
+        Update: {
+          account_id?: string
+          config_id?: string
+          created_at?: string
+          currency?: string
+          id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "fk_account_currency"
+            columns: ["account_id", "currency"]
+            isOneToOne: false
+            referencedRelation: "accounts"
+            referencedColumns: ["id", "currency"]
+          },
+          {
+            foreignKeyName: "fk_config_currency"
+            columns: ["config_id", "currency"]
+            isOneToOne: false
+            referencedRelation: "smart_save_configs"
+            referencedColumns: ["id", "currency"]
+          },
+        ]
+      }
+      smart_save_configs: {
+        Row: {
+          created_at: string
+          currency: string
+          exclusion_threshold_minor: number
+          id: string
+          is_enabled: boolean
+          tiers: Json
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          currency: string
+          exclusion_threshold_minor: number
+          id?: string
+          is_enabled?: boolean
+          tiers: Json
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          currency?: string
+          exclusion_threshold_minor?: number
+          id?: string
+          is_enabled?: boolean
+          tiers?: Json
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      smart_save_events: {
+        Row: {
+          allocation_id: string | null
+          amount_minor: number
+          created_at: string
+          currency: string
+          event_type: string
+          id: string
+          idempotency_key: string
+          metadata: Json | null
+          user_id: string
+        }
+        Insert: {
+          allocation_id?: string | null
+          amount_minor?: number
+          created_at?: string
+          currency: string
+          event_type: string
+          id?: string
+          idempotency_key: string
+          metadata?: Json | null
+          user_id: string
+        }
+        Update: {
+          allocation_id?: string | null
+          amount_minor?: number
+          created_at?: string
+          currency?: string
+          event_type?: string
+          id?: string
+          idempotency_key?: string
+          metadata?: Json | null
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "smart_save_events_allocation_id_fkey"
+            columns: ["allocation_id"]
+            isOneToOne: false
+            referencedRelation: "smart_save_allocations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      smart_save_exclusions: {
+        Row: {
+          created_at: string
+          id: string
+          reason: string | null
+          transaction_id: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          reason?: string | null
+          transaction_id: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          reason?: string | null
+          transaction_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "smart_save_exclusions_transaction_id_fkey"
+            columns: ["transaction_id"]
+            isOneToOne: false
+            referencedRelation: "transactions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      smart_save_outbox: {
+        Row: {
+          attempts: number
+          claim_token: string | null
+          claimed_at: string | null
+          created_at: string
+          event_id: string
+          id: string
+          last_attempted_at: string | null
+          last_error: string | null
+          lease_expires_at: string | null
+          next_retry_after: string | null
+          processed_at: string | null
+          status: string
+          user_id: string
+        }
+        Insert: {
+          attempts?: number
+          claim_token?: string | null
+          claimed_at?: string | null
+          created_at?: string
+          event_id: string
+          id?: string
+          last_attempted_at?: string | null
+          last_error?: string | null
+          lease_expires_at?: string | null
+          next_retry_after?: string | null
+          processed_at?: string | null
+          status?: string
+          user_id: string
+        }
+        Update: {
+          attempts?: number
+          claim_token?: string | null
+          claimed_at?: string | null
+          created_at?: string
+          event_id?: string
+          id?: string
+          last_attempted_at?: string | null
+          last_error?: string | null
+          lease_expires_at?: string | null
+          next_retry_after?: string | null
+          processed_at?: string | null
+          status?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "smart_save_outbox_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "smart_save_events"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      smart_save_pools: {
+        Row: {
+          created_at: string
+          currency: string
+          id: string
+          total_captured_minor: number
+          total_pending_cc_minor: number
+          total_released_minor: number
+          total_reversed_minor: number
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          currency: string
+          id?: string
+          total_captured_minor?: number
+          total_pending_cc_minor?: number
+          total_released_minor?: number
+          total_reversed_minor?: number
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          currency?: string
+          id?: string
+          total_captured_minor?: number
+          total_pending_cc_minor?: number
+          total_released_minor?: number
+          total_reversed_minor?: number
           updated_at?: string
           user_id?: string
         }
@@ -3244,6 +3911,18 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      allocate_cc_transfer: {
+        Args: { p_transaction_id: string; p_user_id: string }
+        Returns: Json
+      }
+      apply_payment_to_obligation: {
+        Args: {
+          p_obligation_id: string
+          p_transaction_id: string
+          p_user_id: string
+        }
+        Returns: Json
+      }
       archive_account: {
         Args: {
           p_account_id: string
@@ -3284,6 +3963,29 @@ export type Database = {
         }
         Returns: Json
       }
+      capture_smart_save: {
+        Args: {
+          p_account_id: string
+          p_config_snapshot: Json
+          p_contribution_minor: number
+          p_currency: string
+          p_idempotency_key: string
+          p_transaction_id: string
+          p_user_id: string
+        }
+        Returns: Json
+      }
+      capture_smart_save_pending_cc: {
+        Args: {
+          p_config_snapshot: Json
+          p_contribution_minor: number
+          p_currency: string
+          p_idempotency_key: string
+          p_transaction_id: string
+          p_user_id: string
+        }
+        Returns: Json
+      }
       check_and_increment_rate_limit: {
         Args: {
           p_bucket_key: string
@@ -3292,7 +3994,65 @@ export type Database = {
         }
         Returns: boolean
       }
+      claim_capture_retries:
+        | {
+            Args: { p_batch_size?: number }
+            Returns: {
+              attempts: number
+              claim_token: string | null
+              claimed_at: string | null
+              created_at: string
+              event_id: string
+              id: string
+              last_attempted_at: string | null
+              last_error: string | null
+              lease_expires_at: string | null
+              next_retry_after: string | null
+              processed_at: string | null
+              status: string
+              user_id: string
+            }[]
+            SetofOptions: {
+              from: "*"
+              to: "smart_save_outbox"
+              isOneToOne: false
+              isSetofReturn: true
+            }
+          }
+        | {
+            Args: { p_batch_size?: number; p_lease_seconds?: number }
+            Returns: {
+              attempts: number
+              claim_token: string | null
+              claimed_at: string | null
+              created_at: string
+              event_id: string
+              id: string
+              last_attempted_at: string | null
+              last_error: string | null
+              lease_expires_at: string | null
+              next_retry_after: string | null
+              processed_at: string | null
+              status: string
+              user_id: string
+            }[]
+            SetofOptions: {
+              from: "*"
+              to: "smart_save_outbox"
+              isOneToOne: false
+              isSetofReturn: true
+            }
+          }
       cleanup_expired_telegram_tokens: { Args: never; Returns: undefined }
+      confirm_cc_smart_save: {
+        Args: {
+          p_account_id: string
+          p_allocation_id: string
+          p_idempotency_key: string
+          p_user_id: string
+        }
+        Returns: Json
+      }
       confirm_command: {
         Args: {
           p_actor?: Database["public"]["Enums"]["audit_actor"]
@@ -3489,6 +4249,14 @@ export type Database = {
         }
         Returns: undefined
       }
+      drain_advance_pool_to_obligation: {
+        Args: {
+          p_account_id: string
+          p_obligation_id: string
+          p_user_id: string
+        }
+        Returns: number
+      }
       end_epfo_employment: {
         Args: {
           p_actor?: Database["public"]["Enums"]["audit_actor"]
@@ -3516,6 +4284,29 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      force_mark_cc_obligation_paid: {
+        Args: { p_obligation_id: string; p_user_id: string }
+        Returns: Json
+      }
+      get_pending_capture_retries: {
+        Args: { p_currency: string; p_user_id: string }
+        Returns: {
+          account_id: string
+          amount_minor: number
+          transaction_id: string
+        }[]
+      }
+      log_smart_save_capture_failure: {
+        Args: {
+          p_account_id: string
+          p_amount_minor: number
+          p_currency: string
+          p_error_msg: string
+          p_transaction_id: string
+          p_user_id: string
+        }
+        Returns: undefined
       }
       mark_bill_paid: {
         Args: {
@@ -3562,6 +4353,26 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      mark_obligation_paid_externally: {
+        Args: { p_note?: string; p_obligation_id: string; p_user_id: string }
+        Returns: Json
+      }
+      mark_outbox_dead_letter:
+        | { Args: { p_outbox_id: string }; Returns: undefined }
+        | {
+            Args: {
+              p_claim_token: string
+              p_error?: string
+              p_outbox_id: string
+            }
+            Returns: undefined
+          }
+      mark_outbox_done:
+        | { Args: { p_outbox_id: string }; Returns: undefined }
+        | {
+            Args: { p_claim_token: string; p_outbox_id: string }
+            Returns: undefined
+          }
       match_bill_transaction: {
         Args: {
           p_actor?: Database["public"]["Enums"]["audit_actor"]
@@ -3602,6 +4413,25 @@ export type Database = {
         }
         Returns: Json
       }
+      pay_specific_obligation: {
+        Args: {
+          p_obligation_id: string
+          p_transaction_id: string
+          p_user_id: string
+        }
+        Returns: Json
+      }
+      recapture_smart_save: {
+        Args: {
+          p_config_snapshot: Json
+          p_contribution_minor: number
+          p_currency: string
+          p_idempotency_key: string
+          p_transaction_id: string
+          p_user_id: string
+        }
+        Returns: Json
+      }
       record_epfo_contribution: {
         Args: {
           p_account_id: string
@@ -3638,6 +4468,19 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      release_outbox_claim: {
+        Args: { p_claim_token: string; p_error?: string; p_outbox_id: string }
+        Returns: undefined
+      }
+      release_smart_save: {
+        Args: {
+          p_amount_minor: number
+          p_currency: string
+          p_idempotency_key: string
+          p_user_id: string
+        }
+        Returns: Json
+      }
       replace_active_ai_provider_credential: {
         Args: {
           p_encrypted_api_key: string
@@ -3664,6 +4507,30 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      reserve_commitment_occurrence: {
+        Args: {
+          p_additional_minor: number
+          p_occurrence_id: string
+          p_user_id: string
+        }
+        Returns: Json
+      }
+      reverse_payment_allocation: {
+        Args: { p_transaction_id: string; p_user_id: string }
+        Returns: Json
+      }
+      reverse_payment_allocation_v2: {
+        Args: { p_transaction_id: string; p_user_id: string }
+        Returns: Json
+      }
+      reverse_smart_save: {
+        Args: {
+          p_allocation_id: string
+          p_idempotency_key: string
+          p_user_id: string
+        }
+        Returns: Json
       }
       transfer: {
         Args: {
@@ -3725,6 +4592,18 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      upsert_cc_obligation: {
+        Args: {
+          p_account_id: string
+          p_due_date: string
+          p_period_end: string
+          p_period_start: string
+          p_statement_balance_minor: number
+          p_statement_date: string
+          p_user_id: string
+        }
+        Returns: Json
       }
       upsert_epfo_contribution_profile: {
         Args: {
@@ -4081,9 +4960,6 @@ export type CompositeTypes<
     : never
 
 export const Constants = {
-  graphql_public: {
-    Enums: {},
-  },
   public: {
     Enums: {
       account_type: ["bank", "cash", "credit_card", "investment", "epfo"],
