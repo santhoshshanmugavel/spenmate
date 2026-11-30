@@ -59,7 +59,8 @@ export function WithdrawSheet({
   accounts: AccountRow[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onWithdrawn: () => void;
+  /** Called with the amount that was actually withdrawn/released (minor units). */
+  onWithdrawn: (amountMinor: number) => void;
   /** "release" is used when the goal is completed — same RPC, different copy. */
   mode?: "withdraw" | "release";
 }) {
@@ -81,7 +82,7 @@ export function WithdrawSheet({
       return;
     }
     toastConfirmed(isRelease ? "Funds released." : "Withdrawal complete.");
-    onWithdrawn();
+    onWithdrawn(data.amountMinor);
   }
 
   return (

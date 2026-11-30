@@ -183,10 +183,13 @@ export function GoalsGrid({
           open={!!withdrawing}
           onOpenChange={(o) => !o && setWithdrawing(null)}
           mode={withdrawing.status === "completed" ? "release" : "withdraw"}
-          onWithdrawn={async () => {
-            const wasCompleted = withdrawing.status === "completed";
+          onWithdrawn={async (amountMinor) => {
+            const isFullRelease =
+              withdrawing.status === "completed" &&
+              amountMinor >= withdrawing.saved_amount_minor;
+            const goalId = withdrawing.id;
             setWithdrawing(null);
-            if (wasCompleted) await archiveGoalAction(withdrawing.id);
+            if (isFullRelease) await archiveGoalAction(goalId);
             handleMutated();
           }}
         />
