@@ -661,7 +661,7 @@ function ActivateSection({ currency, accounts }: { currency: string; accounts: A
       </p>
       {accounts.length === 0 && (
         <p className="text-sm text-amber-600 dark:text-amber-400">
-          No eligible accounts in {currency}. Add a bank or cash account first.
+          No eligible accounts in {currency}. Add a bank account first.
         </p>
       )}
       {error && <p className="text-sm text-destructive">{error}</p>}

@@ -21,19 +21,20 @@ import type { AuthContext } from "../types.js";
 import type { ClaimedOutboxJob } from "@spencare/domain-infra";
 
 const mocks = vi.hoisted(() => ({
-  getSmartSaveConfig:          vi.fn(),
-  getAccount:                  vi.fn(),
-  checkSmartSaveExclusion:     vi.fn(),
-  findSmartSaveAllocation:     vi.fn(),
-  getPendingCaptureRetries:    vi.fn(),
-  findReversedAllocId:         vi.fn(),
-  countReversedEvents:         vi.fn(),
-  callRecapture:               vi.fn(),
-  callCapture:                 vi.fn(),
-  getSmartSaveEvent:           vi.fn(),
-  markDone:                    vi.fn(),
-  markDeadLetter:              vi.fn(),
-  releaseOutbox:               vi.fn(),
+  getSmartSaveConfig:             vi.fn(),
+  getAccount:                     vi.fn(),
+  checkSmartSaveExclusion:        vi.fn(),
+  findSmartSaveAllocation:        vi.fn(),
+  getPendingCaptureRetries:       vi.fn(),
+  findReversedAllocId:            vi.fn(),
+  countReversedEvents:            vi.fn(),
+  callRecapture:                  vi.fn(),
+  callCapture:                    vi.fn(),
+  getSmartSaveEvent:              vi.fn(),
+  markDone:                       vi.fn(),
+  markDeadLetter:                 vi.fn(),
+  releaseOutbox:                  vi.fn(),
+  isAccountSelectedForSmartSave:  vi.fn(),
 }));
 
 vi.mock("@spencare/domain-core", () => ({
@@ -55,7 +56,7 @@ vi.mock("@spencare/domain-infra", () => ({
   markOutboxDone:                       (...a: unknown[]) => mocks.markDone(...a),
   markOutboxDeadLetter:                 (...a: unknown[]) => mocks.markDeadLetter(...a),
   releaseOutboxClaim:                   (...a: unknown[]) => mocks.releaseOutbox(...a),
-  isAccountSelectedForSmartSave:        vi.fn().mockResolvedValue(true),
+  isAccountSelectedForSmartSave:        (...a: unknown[]) => mocks.isAccountSelectedForSmartSave(...a),
   logSmartSaveCaptureFailure:           vi.fn(),
   claimCaptureRetries:                  vi.fn(),
   callReleaseSmartSave:                 vi.fn(),
@@ -91,6 +92,7 @@ describe("captureExpenseSmartSave — reversed allocation routing (A6)", () => {
     mocks.countReversedEvents.mockResolvedValue(1);
     mocks.callCapture.mockResolvedValue({ allocation_id: "alloc-1", idempotent: false });
     mocks.callRecapture.mockResolvedValue({ allocation_id: "alloc-1", idempotent: false });
+    mocks.isAccountSelectedForSmartSave.mockResolvedValue(true);
   });
 
   it("routes to callCaptureSmartSave when no prior allocation exists (normal path)", async () => {
@@ -159,6 +161,7 @@ describe("processClaimedOutboxJob — reversed allocation routing (A2 + C)", () 
     mocks.callCapture.mockResolvedValue({ allocation_id: "alloc-1", idempotent: false });
     mocks.markDone.mockResolvedValue(undefined);
     mocks.markDeadLetter.mockResolvedValue(undefined);
+    mocks.isAccountSelectedForSmartSave.mockResolvedValue(true);
   });
 
   it("recaptures successfully via outbox worker when reversed allocation exists (A2)", async () => {
@@ -180,5 +183,136 @@ describe("processClaimedOutboxJob — reversed allocation routing (A2 + C)", () 
     );
     expect(mocks.callCapture).not.toHaveBeenCalled();
     expect(mocks.callRecapture).not.toHaveBeenCalled();
+  });
+});
+
+describe("processClaimedOutboxJob — terminal DB error classification", () => {
+  /**
+   * P0013/P0015 (account not selected) and P0014/P0016 (config disabled) are
+   * permanent data-state errors. The outbox must dead-letter them immediately
+   * rather than retrying. Network/transient failures must still follow backoff.
+   */
+  const baseJob: ClaimedOutboxJob = {
+    id: "job-1", user_id: "u1", event_id: "evt-1", status: "claimed",
+    attempts: 1, claimed_at: null, lease_expires_at: null,
+    claim_token: "tok-1", last_error: null,
+  };
+  const captureFailedEvent = {
+    id: "evt-1", user_id: "u1", event_type: "capture_failed", currency: "INR",
+    metadata: { transactionId: "txn-1", accountId: "acc-1", amountMinor: 50000 },
+  };
+
+  function makePostgrestError(code: string, message: string) {
+    return Object.assign(new Error(message), { code });
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.getSmartSaveEvent.mockResolvedValue(captureFailedEvent);
+    mocks.getSmartSaveConfig.mockResolvedValue(enabledConfig);
+    mocks.getAccount.mockResolvedValue(bankAccount);
+    mocks.checkSmartSaveExclusion.mockResolvedValue(false);
+    mocks.findSmartSaveAllocation.mockResolvedValue(null);
+    mocks.getPendingCaptureRetries.mockResolvedValue([]);
+    mocks.findReversedAllocId.mockResolvedValue(null);
+    mocks.countReversedEvents.mockResolvedValue(1);
+    mocks.markDone.mockResolvedValue(undefined);
+    mocks.markDeadLetter.mockResolvedValue(undefined);
+    mocks.releaseOutbox.mockResolvedValue(undefined);
+    mocks.isAccountSelectedForSmartSave.mockResolvedValue(true);
+  });
+
+  it("dead-letters immediately on P0013 (account not selected from capture RPC)", async () => {
+    mocks.callCapture.mockRejectedValue(makePostgrestError("P0013", "account is not selected"));
+    await processClaimedOutboxJob(makeCtx(), baseJob);
+    expect(mocks.markDeadLetter).toHaveBeenCalledWith(
+      expect.anything(), "job-1", "tok-1", "permanent_ineligibility:P0013",
+    );
+    expect(mocks.releaseOutbox).not.toHaveBeenCalled();
+  });
+
+  it("dead-letters immediately on P0015 (account not selected from recapture RPC)", async () => {
+    mocks.findReversedAllocId.mockResolvedValue("alloc-reversed");
+    mocks.callRecapture.mockRejectedValue(makePostgrestError("P0015", "account is not selected"));
+    await processClaimedOutboxJob(makeCtx(), baseJob);
+    expect(mocks.markDeadLetter).toHaveBeenCalledWith(
+      expect.anything(), "job-1", "tok-1", "permanent_ineligibility:P0015",
+    );
+    expect(mocks.releaseOutbox).not.toHaveBeenCalled();
+  });
+
+  it("dead-letters immediately on P0014 (config disabled in capture RPC)", async () => {
+    mocks.callCapture.mockRejectedValue(makePostgrestError("P0014", "smart save config is disabled"));
+    await processClaimedOutboxJob(makeCtx(), baseJob);
+    expect(mocks.markDeadLetter).toHaveBeenCalledWith(
+      expect.anything(), "job-1", "tok-1", "permanent_ineligibility:P0014",
+    );
+    expect(mocks.releaseOutbox).not.toHaveBeenCalled();
+  });
+
+  it("dead-letters immediately on P0016 (config disabled in recapture RPC)", async () => {
+    mocks.findReversedAllocId.mockResolvedValue("alloc-reversed");
+    mocks.callRecapture.mockRejectedValue(makePostgrestError("P0016", "smart save config is disabled"));
+    await processClaimedOutboxJob(makeCtx(), baseJob);
+    expect(mocks.markDeadLetter).toHaveBeenCalledWith(
+      expect.anything(), "job-1", "tok-1", "permanent_ineligibility:P0016",
+    );
+    expect(mocks.releaseOutbox).not.toHaveBeenCalled();
+  });
+
+  it("releases with backoff on transient network error (not terminal)", async () => {
+    mocks.callCapture.mockRejectedValue(new Error("connection refused"));
+    await processClaimedOutboxJob(makeCtx(), baseJob);
+    expect(mocks.releaseOutbox).toHaveBeenCalledWith(
+      expect.anything(), "job-1", "tok-1", "connection refused",
+    );
+    expect(mocks.markDeadLetter).not.toHaveBeenCalled();
+  });
+
+  it("dead-letters on max attempts even for transient errors", async () => {
+    const maxAttemptsJob = { ...baseJob, attempts: 10 };
+    mocks.callCapture.mockRejectedValue(new Error("connection refused"));
+    await processClaimedOutboxJob(makeCtx(), maxAttemptsJob);
+    expect(mocks.markDeadLetter).toHaveBeenCalledWith(
+      expect.anything(), "job-1", "tok-1", "connection refused",
+    );
+    expect(mocks.releaseOutbox).not.toHaveBeenCalled();
+  });
+});
+
+describe("captureExpenseSmartSave — deselected account regression (P0 bug)", () => {
+  /**
+   * Regression: a deselected account must not receive a Smart Save capture.
+   * Root cause: isAccountSelectedForSmartSave result could be stale (Next.js
+   * Data Cache in a fire-and-forget detached context). The DB-level guard in
+   * capture_smart_save RPC is now the authoritative gate; this test verifies
+   * the TypeScript layer also returns null when the account is deselected.
+   */
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.getSmartSaveConfig.mockResolvedValue(enabledConfig);
+    mocks.getAccount.mockResolvedValue(bankAccount);
+    mocks.checkSmartSaveExclusion.mockResolvedValue(false);
+    mocks.findSmartSaveAllocation.mockResolvedValue(null);
+    mocks.getPendingCaptureRetries.mockResolvedValue([]);
+    mocks.findReversedAllocId.mockResolvedValue(null);
+    mocks.isAccountSelectedForSmartSave.mockResolvedValue(false); // account deselected
+  });
+
+  it("returns null and does not capture when account is deselected", async () => {
+    const result = await captureExpenseSmartSave(makeCtx(), "txn-1", "acc-1", 50000, "INR");
+    expect(result).toBeNull();
+    expect(mocks.callCapture).not.toHaveBeenCalled();
+    expect(mocks.callRecapture).not.toHaveBeenCalled();
+  });
+
+  it("does not capture even when retries are pending for the same account", async () => {
+    // A deselected account must not capture via the outbox retry path either.
+    mocks.getPendingCaptureRetries.mockResolvedValue([
+      { transaction_id: "txn-old", account_id: "acc-1", amount_minor: 30000, currency: "INR" },
+    ]);
+    const result = await captureExpenseSmartSave(makeCtx(), "txn-1", "acc-1", 50000, "INR");
+    expect(result).toBeNull();
+    expect(mocks.callCapture).not.toHaveBeenCalled();
   });
 });

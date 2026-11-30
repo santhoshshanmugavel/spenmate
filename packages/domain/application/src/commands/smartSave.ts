@@ -265,7 +265,12 @@ export async function processClaimedOutboxJob(
     }
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
-    if (attempts >= MAX_OUTBOX_ATTEMPTS) {
+    // P0013/P0015 = account not selected; P0014 = capture disabled; P0016 = recapture disabled.
+    // These are permanent data-state errors — retrying cannot fix them.
+    const code = (err as { code?: string }).code ?? "";
+    if (code === "P0013" || code === "P0014" || code === "P0015" || code === "P0016") {
+      await markOutboxDeadLetter(client, outboxId, claimToken, `permanent_ineligibility:${code}`);
+    } else if (attempts >= MAX_OUTBOX_ATTEMPTS) {
       await markOutboxDeadLetter(client, outboxId, claimToken, msg);
     } else {
       await releaseOutboxClaim(client, outboxId, claimToken, msg);
