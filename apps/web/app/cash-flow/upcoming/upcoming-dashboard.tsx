@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { CalendarClock, CreditCard, LayoutList, Pause, Pencil, PiggyBank, Play, Plus, ShieldCheck, Target, Zap } from "lucide-react";
+import { CalendarClock, CreditCard, LayoutList, Pause, Pencil, PiggyBank, Play, Plus, ShieldCheck, Target, Trash2, Zap } from "lucide-react";
 import {
   Money as DomainMoney,
   derivePreparationStatus,
@@ -32,6 +32,7 @@ import { CreditCardPaymentDialog } from "./credit-card-actions";
 import { BillNowSheet } from "../bills/bill-now-sheet";
 import { EditBillSheet } from "../bills/edit-bill-sheet";
 import { getBillAction } from "../bills/actions";
+import { deleteCommitmentAction } from "../commitments/actions";
 import { toastError } from "@/lib/toast";
 import { minorUnitsToDisplay } from "@/lib/money-input";
 
@@ -726,6 +727,20 @@ export function UpcomingDashboard({
             onClick={() => setEditingCommitment(c)}
           >
             <Pencil className="size-3.5" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
+            aria-label="Delete commitment"
+            onClick={async () => {
+              if (!window.confirm(`Delete "${c.name}"? This cannot be undone.`)) return;
+              const res = await deleteCommitmentAction(c.id);
+              if (!res.ok) toastError(res.error.message);
+              else refresh();
+            }}
+          >
+            <Trash2 className="size-3.5" />
           </Button>
         </div>
 
