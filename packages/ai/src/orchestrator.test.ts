@@ -131,9 +131,6 @@ describe("sendMessage — Plan intelligence (Gate 10)", () => {
     vi.mocked(app.getPlanDetail).mockResolvedValue({
       plan: { id: "plan-1", user_id: "u1", name: "Thailand Trip", description: null, status: "active", start_date: null, end_date: null, base_currency: "INR", original_budget_minor: 2_000_000, current_budget_minor: 2_000_000, created_at: "", updated_at: "", completed_at: null, archived_at: null },
       items: [],
-      goalLinks: [],
-      commitmentLinks: [],
-      accountLinks: [],
       transactions: [],
       calculations: {
         actualSpend: Money.fromMinorUnits(1_742_087n, "INR"),
@@ -198,9 +195,6 @@ describe("sendMessage — Plan intelligence (Gate 10)", () => {
     vi.mocked(app.getPlanDetail).mockResolvedValue({
       plan: { id: "plan-1", user_id: "u1", name: hostileName, description: null, status: "active", start_date: null, end_date: null, base_currency: "INR", original_budget_minor: null, current_budget_minor: null, created_at: "", updated_at: "", completed_at: null, archived_at: null },
       items: [],
-      goalLinks: [],
-      commitmentLinks: [],
-      accountLinks: [],
       transactions: [],
       calculations: {
         actualSpend: Money.zero("INR"),

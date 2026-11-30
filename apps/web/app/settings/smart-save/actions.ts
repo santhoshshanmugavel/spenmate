@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { upsertSmartSaveConfig, setSmartSaveConfigEnabled } from "@spencare/domain-infra";
+import { upsertSmartSaveConfig, setSmartSaveConfigEnabled, addSmartSaveSelectedAccount, removeSmartSaveSelectedAccount } from "@spencare/domain-infra";
 import type { SmartSaveTierJson } from "@spencare/domain-infra";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 
@@ -24,6 +24,41 @@ export async function saveSmartSaveConfigAction(
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "Save failed." };
+  }
+}
+
+export async function addSmartSaveAccountAction(
+  configId: string,
+  accountId: string,
+  currency: string,
+): Promise<Result> {
+  try {
+    const supabase = await createServerSupabaseClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return { ok: false, error: "Not authenticated." };
+
+    await addSmartSaveSelectedAccount(supabase, user.id, configId, accountId, currency);
+    revalidatePath("/settings/smart-save");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Failed to add account." };
+  }
+}
+
+export async function removeSmartSaveAccountAction(
+  configId: string,
+  accountId: string,
+): Promise<Result> {
+  try {
+    const supabase = await createServerSupabaseClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return { ok: false, error: "Not authenticated." };
+
+    await removeSmartSaveSelectedAccount(supabase, user.id, configId, accountId);
+    revalidatePath("/settings/smart-save");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Failed to remove account." };
   }
 }
 

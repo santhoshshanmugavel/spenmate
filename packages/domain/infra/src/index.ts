@@ -159,4 +159,9 @@ export {
   countReversedSmartSaveEvents,
   callRecaptureSmartSave,
   type CallRecaptureSmartSaveInput,
+  isAccountSelectedForSmartSave,
+  listSmartSaveSelectedAccounts,
+  addSmartSaveSelectedAccount,
+  removeSmartSaveSelectedAccount,
+  type SmartSaveConfigAccountRow,
 } from "./smartSaveRepo.js";

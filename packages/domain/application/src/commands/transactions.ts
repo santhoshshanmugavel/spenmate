@@ -149,12 +149,16 @@ export const updateTransaction: Command<UpdateTransactionCommandInput, Transacti
       const amountChanging =
         parsed.data.amountMinor !== undefined &&
         parsed.data.amountMinor !== existing?.amount_minor;
+      const accountChanging =
+        parsed.data.accountId !== undefined &&
+        parsed.data.accountId !== existing?.account_id;
+      const smartSaveRelevantChange = amountChanging || accountChanging;
 
       let reversalDone = false;
 
-      // Pre-update: reverse any active allocation when the amount changes —
-      // old reservation amount is stale after the edit.
-      if (existingIsExpense && amountChanging) {
+      // Pre-update: reverse any active allocation when amount or account changes —
+      // old reservation is stale after either edit.
+      if (existingIsExpense && smartSaveRelevantChange) {
         const ssAlloc = await findSmartSaveAllocationByTransaction(ctx.supabase, ctx.userId, transactionId);
         if (ssAlloc && (ssAlloc.status === "confirmed" || ssAlloc.status === "pending_cc")) {
           await callReverseSmartSave(
@@ -167,9 +171,9 @@ export const updateTransaction: Command<UpdateTransactionCommandInput, Transacti
 
       const row = await callUpdateTransaction(ctx.supabase, ctx.userId, transactionId, parsed.data);
 
-      // Post-update: soft-fire recapture or initial capture after an expense amount edit.
+      // Post-update: soft-fire recapture or initial capture after an expense amount/account edit.
       // Failures are non-blocking — logged to the outbox for lazy retry on the next capture.
-      if (existingIsExpense && amountChanging) {
+      if (existingIsExpense && smartSaveRelevantChange) {
         const isExcluded = await checkSmartSaveExclusion(ctx.supabase, ctx.userId, transactionId);
         if (!isExcluded) {
           const task = reversalDone

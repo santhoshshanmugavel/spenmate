@@ -55,6 +55,7 @@ vi.mock("@spencare/domain-infra", () => ({
   markOutboxDone:                       (...a: unknown[]) => mocks.markDone(...a),
   markOutboxDeadLetter:                 (...a: unknown[]) => mocks.markDeadLetter(...a),
   releaseOutboxClaim:                   (...a: unknown[]) => mocks.releaseOutbox(...a),
+  isAccountSelectedForSmartSave:        vi.fn().mockResolvedValue(true),
   logSmartSaveCaptureFailure:           vi.fn(),
   claimCaptureRetries:                  vi.fn(),
   callReleaseSmartSave:                 vi.fn(),

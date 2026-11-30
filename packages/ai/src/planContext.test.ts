@@ -152,9 +152,6 @@ describe("buildPlanContext", () => {
     vi.mocked(mod.getPlanDetail).mockResolvedValueOnce({
       plan: { ...PLAN_ROW, original_budget_minor: null, current_budget_minor: null },
       items: [],
-      goalLinks: [],
-      commitmentLinks: [],
-      accountLinks: [],
       transactions: [],
       calculations: {
         ...calculations(),

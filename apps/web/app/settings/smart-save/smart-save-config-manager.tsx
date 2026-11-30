@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import type { SmartSaveConfigRow, SmartSavePoolRow, SmartSaveTierJson } from "@spencare/domain-infra";
 import { cn } from "@/lib/utils";
-import { saveSmartSaveConfigAction, toggleSmartSaveEnabledAction } from "./actions";
+import { saveSmartSaveConfigAction, toggleSmartSaveEnabledAction, addSmartSaveAccountAction, removeSmartSaveAccountAction } from "./actions";
 
 import type { AccountRow } from "@spencare/domain-infra";
 type AccountInfo = Pick<AccountRow, "id" | "name" | "type" | "currency" | "balance_minor" | "is_archived">;
@@ -18,6 +18,7 @@ interface CurrencySection {
   accounts: AccountInfo[];
   config: SmartSaveConfigRow | null;
   pool: SmartSavePoolRow | null;
+  selectedAccountIds: string[];
 }
 
 interface Props {
@@ -98,7 +99,7 @@ export function SmartSaveConfigManager({ currencySections }: Props) {
           <PiggyBank className="size-10 text-muted-foreground mx-auto" />
           <p className="text-sm font-medium text-foreground">No eligible accounts</p>
           <p className="text-sm text-muted-foreground">
-            Add a bank or cash account to configure Smart Save.
+            Add a bank account to configure Smart Save.
           </p>
           <Button variant="outline" size="sm" asChild>
             <a href="/settings/accounts">Go to Accounts</a>
@@ -120,8 +121,7 @@ export function SmartSaveConfigManager({ currencySections }: Props) {
           {[
             "Changes apply to future transactions only. Historical contributions keep their original config.",
             "Each currency operates independently — INR and USD never share rules.",
-            "Bank and cash accounts contribute when you record an eligible expense. Credit cards contribute as pending.",
-            "Account-level eligibility selection is not yet supported; all bank and cash accounts in each currency contribute.",
+            "Only selected bank accounts contribute when you record an eligible expense.",
           ].map((text) => (
             <li key={text} className="flex gap-1.5">
               <Info className="size-3.5 shrink-0 mt-0.5 text-muted-foreground/60" />
@@ -153,6 +153,25 @@ function CurrencyConfigSection({ section }: { section: CurrencySection }) {
   const [isToggling, setIsToggling] = useState(false);
   const [toggleError, setToggleError] = useState<string | null>(null);
   const [showTierEditor, setShowTierEditor] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set(section.selectedAccountIds));
+  const [togglingAccountId, setTogglingAccountId] = useState<string | null>(null);
+
+  async function handleAccountToggle(accountId: string) {
+    if (!config) return;
+    setTogglingAccountId(accountId);
+    const isSelected = selectedIds.has(accountId);
+    const result = isSelected
+      ? await removeSmartSaveAccountAction(config.id, accountId)
+      : await addSmartSaveAccountAction(config.id, accountId, currency);
+    if (result.ok) {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        if (isSelected) next.delete(accountId); else next.add(accountId);
+        return next;
+      });
+    }
+    setTogglingAccountId(null);
+  }
 
   const hasConfig = config !== null;
   const confirmedMinor = pool
@@ -204,19 +223,37 @@ function CurrencyConfigSection({ section }: { section: CurrencySection }) {
         </div>
       )}
 
-      {/* Eligible accounts */}
+      {/* Account selection */}
       <div className="px-6 py-4 border-b border-border">
         <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-2">
-          Eligible accounts ({accounts.length})
+          {hasConfig ? `Contributing accounts (${selectedIds.size} of ${accounts.length})` : `Eligible accounts (${accounts.length})`}
         </p>
         {accounts.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No bank or cash accounts in {currency}.</p>
+          <p className="text-sm text-muted-foreground">No bank accounts in {currency}.</p>
         ) : (
           <div className="space-y-1">
             {accounts.map((a) => (
               <div key={a.id} className="flex items-center justify-between py-1">
                 <span className="text-sm text-foreground">{a.name}</span>
-                <span className="text-xs text-muted-foreground capitalize">{a.type}</span>
+                {hasConfig ? (
+                  <button
+                    onClick={() => handleAccountToggle(a.id)}
+                    disabled={togglingAccountId === a.id}
+                    className={cn(
+                      "size-5 rounded border shrink-0 flex items-center justify-center transition-colors",
+                      selectedIds.has(a.id)
+                        ? "bg-primary border-primary text-primary-foreground"
+                        : "border-input bg-background",
+                      togglingAccountId === a.id && "opacity-50 cursor-wait",
+                    )}
+                    aria-pressed={selectedIds.has(a.id)}
+                    aria-label={selectedIds.has(a.id) ? `Remove ${a.name} from Smart Save` : `Add ${a.name} to Smart Save`}
+                  >
+                    {selectedIds.has(a.id) && <span className="text-[9px] leading-none">✓</span>}
+                  </button>
+                ) : (
+                  <span className="text-xs text-muted-foreground capitalize">{a.type}</span>
+                )}
               </div>
             ))}
           </div>

@@ -4,6 +4,7 @@ import {
   findReversedSmartSaveAllocationId,
   getSmartSaveConfig,
   checkSmartSaveExclusion,
+  isAccountSelectedForSmartSave,
   callCaptureSmartSave,
   callReleaseSmartSave,
   getPendingCaptureRetries,
@@ -75,7 +76,10 @@ async function _captureTransaction(
   if (!configRow || !configRow.is_enabled) return null;
 
   const account = await getAccount(ctx.supabase, ctx.userId, accountId);
-  if (!account || (account.type !== "bank" && account.type !== "cash")) return null;
+  if (!account || account.type !== "bank") return null;
+
+  const isAccountSelected = await isAccountSelectedForSmartSave(ctx.supabase, ctx.userId, accountId, configRow.id);
+  if (!isAccountSelected) return null;
 
   const isExcluded = await checkSmartSaveExclusion(ctx.supabase, ctx.userId, transactionId);
   if (isExcluded) return null;
@@ -174,7 +178,10 @@ export async function recaptureExpenseSmartSave(
   if (!configRow || !configRow.is_enabled) return null;
 
   const account = await getAccount(ctx.supabase, ctx.userId, accountId);
-  if (!account || (account.type !== "bank" && account.type !== "cash")) return null;
+  if (!account || account.type !== "bank") return null;
+
+  const isAccountSelected = await isAccountSelectedForSmartSave(ctx.supabase, ctx.userId, accountId, configRow.id);
+  if (!isAccountSelected) return null;
 
   const config = parseSmartSaveConfig(configRow);
   const amount = Money.fromMinorUnits(BigInt(amountMinor), currency);

@@ -608,3 +608,77 @@ export async function callReleaseSmartSave(
   if (error) throw error;
   return data as { event_id: string; released_minor: number; idempotent: boolean };
 }
+
+// ── Account selection (Phase 1) ───────────────────────────────────────────────
+
+export type SmartSaveConfigAccountRow = {
+  id: string;
+  config_id: string;
+  account_id: string;
+  currency: string;
+  created_at: string;
+};
+
+export async function isAccountSelectedForSmartSave(
+  client: TypedSupabaseClient,
+  userId: string,
+  accountId: string,
+  configId: string,
+): Promise<boolean> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data, error } = await (client as any)
+    .from("smart_save_config_accounts")
+    .select("id")
+    .eq("account_id", accountId)
+    .eq("config_id", configId)
+    .maybeSingle();
+  if (error) throw error;
+  return data !== null;
+}
+
+export async function listSmartSaveSelectedAccounts(
+  client: TypedSupabaseClient,
+  userId: string,
+  configId: string,
+): Promise<SmartSaveConfigAccountRow[]> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data, error } = await (client as any)
+    .from("smart_save_config_accounts")
+    .select("*")
+    .eq("config_id", configId)
+    .order("created_at", { ascending: true });
+  if (error) throw error;
+  return (data ?? []) as SmartSaveConfigAccountRow[];
+}
+
+export async function addSmartSaveSelectedAccount(
+  client: TypedSupabaseClient,
+  userId: string,
+  configId: string,
+  accountId: string,
+  currency: string,
+): Promise<SmartSaveConfigAccountRow> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data, error } = await (client as any)
+    .from("smart_save_config_accounts")
+    .insert({ config_id: configId, account_id: accountId, currency })
+    .select()
+    .single();
+  if (error) throw error;
+  return data as SmartSaveConfigAccountRow;
+}
+
+export async function removeSmartSaveSelectedAccount(
+  client: TypedSupabaseClient,
+  userId: string,
+  configId: string,
+  accountId: string,
+): Promise<void> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { error } = await (client as any)
+    .from("smart_save_config_accounts")
+    .delete()
+    .eq("config_id", configId)
+    .eq("account_id", accountId);
+  if (error) throw error;
+}

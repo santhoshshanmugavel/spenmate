@@ -147,4 +147,42 @@ describe("updateTransaction — Smart Save lifecycle (Fix 1)", () => {
     expect(mocks.recapture).not.toHaveBeenCalled();
     expect(mocks.capture).not.toHaveBeenCalled();
   });
+
+  it("account change with active allocation: reverses then recaptures on new account", async () => {
+    mocks.findAllocation.mockResolvedValue({ id: "alloc-1", status: "confirmed" });
+    mocks.updateTx.mockResolvedValue({ ...baseTx, account_id: "acc-2" });
+    const result = await updateTransaction.execute(
+      makeCtx() as never,
+      input({ transactionId: "txn-1", accountId: "acc-2" }),
+    );
+    expect(result.ok).toBe(true);
+    expect(mocks.reverseSmartSave).toHaveBeenCalledOnce();
+    expect(mocks.recapture).toHaveBeenCalledOnce();
+    expect(mocks.capture).not.toHaveBeenCalled();
+  });
+
+  it("account change with no prior allocation: triggers initial capture on new account", async () => {
+    mocks.findAllocation.mockResolvedValue(null);
+    mocks.updateTx.mockResolvedValue({ ...baseTx, account_id: "acc-2" });
+    const result = await updateTransaction.execute(
+      makeCtx() as never,
+      input({ transactionId: "txn-1", accountId: "acc-2" }),
+    );
+    expect(result.ok).toBe(true);
+    expect(mocks.reverseSmartSave).not.toHaveBeenCalled();
+    expect(mocks.capture).toHaveBeenCalledOnce();
+    expect(mocks.recapture).not.toHaveBeenCalled();
+  });
+
+  it("same account id sent with no amount change: no Smart Save side effects", async () => {
+    mocks.updateTx.mockResolvedValue(baseTx);
+    const result = await updateTransaction.execute(
+      makeCtx() as never,
+      input({ transactionId: "txn-1", accountId: "acc-1" }), // same as existing.account_id
+    );
+    expect(result.ok).toBe(true);
+    expect(mocks.reverseSmartSave).not.toHaveBeenCalled();
+    expect(mocks.capture).not.toHaveBeenCalled();
+    expect(mocks.recapture).not.toHaveBeenCalled();
+  });
 });
