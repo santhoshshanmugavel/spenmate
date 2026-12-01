@@ -1,7 +1,6 @@
 import {
   getProfile,
   listAccounts,
-  listGoals,
   listCategories,
   listCommitments,
   getUpcomingProjection,
@@ -10,7 +9,6 @@ import {
   type UpcomingEvent,
   type BillPredictionWithDefinition,
 } from "@spencare/domain-application";
-import { filterByCapability } from "@spencare/domain-core";
 import { AppShell } from "@/components/spencare/app-shell";
 import { NavigationRail } from "@/components/spencare/navigation-rail";
 import { PRIMARY_NAV_ITEMS } from "@/lib/nav-items";
@@ -46,17 +44,15 @@ export default async function UpcomingPage() {
   const currentMonthStart = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
   const windowEnd = new Date(Date.now() + 1826 * 86_400_000).toISOString().slice(0, 10); // 5 years
 
-  const [accounts, categories, profile, projection, commitments, bills, goals, _displayProfile] = await Promise.all([
+  const [accounts, categories, profile, projection, commitments, bills, _displayProfile] = await Promise.all([
     listAccounts(ctx),
     listCategories(ctx),
     getProfile(ctx),
     getUpcomingProjection(ctx, { startDate: currentMonthStart, endDate: windowEnd }),
     listCommitments(ctx),
     getUpcomingBills(ctx),
-    listGoals(ctx),
     getProfileForDisplay(ctx).catch(() => null),
   ]);
-  const contributionEligibleAccounts = filterByCapability(accounts, "goalContributionSource");
 
   const navAvatarUrl: string | null =
     _displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
@@ -84,8 +80,6 @@ export default async function UpcomingPage() {
         <UpcomingDashboard
           events={projection.events}
           commitments={commitments}
-          goals={goals}
-          contributionEligibleAccounts={contributionEligibleAccounts}
           bills={bills}
           accounts={accounts}
           categories={categories}
