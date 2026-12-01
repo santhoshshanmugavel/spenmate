@@ -68,6 +68,7 @@ import {
   listEpfoEmployments,
   listEpfoContributionProfiles,
   listLatestPaidOccurrenceDates,
+  listTransactions,
   type EpfoContributionProfileRow,
 } from "@spencare/domain-infra";
 import type { PlannedCommitmentRow, GoalRow, GoalContributionPlanRow } from "@spencare/domain-infra";
@@ -321,19 +322,42 @@ export async function getUpcomingProjection(
   })();
 
   // Fetch all required data in parallel
-  const [commitments, persistedOccurrences, goalPlans, goals, accounts, latestPaidByCommitment] = await Promise.all([
+  const [commitments, persistedOccurrences, goalPlans, goals, accounts, latestPaidByCommitment, recordedContributions] = await Promise.all([
     listCommitments(ctx),
     listUpcoming(ctx, { limit: 500, dueBefore: endDate }),
     listGoalContributionPlans(ctx),
     listGoals(ctx),
     listAccounts(ctx),
     listLatestPaidOccurrenceDates(ctx.supabase, ctx.userId),
+    listTransactions(ctx.supabase, ctx.userId, {
+      type: "goal_contribution",
+      occurredFrom: startDate,
+      occurredTo: endDate,
+    }),
   ]);
 
   const goalById = new Map<string, GoalRow>(goals.map((g) => [g.id, g]));
   const goalPlanByGoalId = new Map<string, GoalContributionPlanRow>(
     goalPlans.filter((p) => p.status === "active").map((p) => [p.goal_id, p]),
   );
+  const contributionTotalsByGoalAndLocalDate = new Map<string, number>();
+  for (const txn of recordedContributions) {
+    if (txn.status !== "posted" || !txn.goal_id) continue;
+    const plan = goalPlanByGoalId.get(txn.goal_id);
+    const timezone = plan?.timezone ?? "Asia/Kolkata";
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: timezone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(new Date(txn.occurred_at));
+    const date = `${parts.find((part) => part.type === "year")?.value}-${parts.find((part) => part.type === "month")?.value}-${parts.find((part) => part.type === "day")?.value}`;
+    const key = `${txn.goal_id}:${date}`;
+    contributionTotalsByGoalAndLocalDate.set(
+      key,
+      (contributionTotalsByGoalAndLocalDate.get(key) ?? 0) + txn.amount_minor,
+    );
+  }
 
   // Build set of months already covered by a persisted occurrence
   const persistedMonths = new Set<string>();
@@ -582,13 +606,26 @@ export async function getUpcomingProjection(
         const contributionAmount = Math.min(plan.amount_minor, remaining);
         if (contributionAmount <= 0) break;
 
+        // Contributions may be recorded from Goals or Transactions instead of
+        // the reminder itself. Reconcile posted goal transfers for this plan's
+        // local due date so a paid installment is never shown as still due.
+        const recordedForDueDate = contributionTotalsByGoalAndLocalDate.get(`${goal.id}:${dateStr}`) ?? 0;
+        if (recordedForDueDate >= contributionAmount) {
+          remaining -= contributionAmount;
+          const next = calculateNextOccurrence(frequency, plan.anchor_day, plan.anchor_month, nextDue);
+          if (next <= nextDue) break;
+          nextDue = next;
+          continue;
+        }
+        const unpaidAmount = contributionAmount - recordedForDueDate;
+
         allEvents.push({
           id: projectedId("goal", plan.goal_id, dateStr),
           kind: "goal_contribution",
           date: dateStr,
           title: goal.name,
           subtitle: "Goal contribution",
-          amountMinor: contributionAmount,
+          amountMinor: unpaidAmount,
           currency: CURRENCY,
           sourceId: plan.goal_id,
           projected: true,

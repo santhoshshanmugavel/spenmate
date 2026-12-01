@@ -46,6 +46,8 @@ const TRANSACTION_COLUMNS =
 export interface ListTransactionsOptions {
   accountId?: string;
   categoryId?: string;
+  type?: TransactionRow["type"];
+  goalId?: string;
   limit?: number;
   /**
    * Phase 13 (Cash Flow) -- inclusive date-range filter on `occurred_at`,
@@ -72,6 +74,8 @@ export async function listTransactions(
     .is("deleted_at", null);
   if (options.accountId) query = query.eq("account_id", options.accountId);
   if (options.categoryId) query = query.eq("category_id", options.categoryId);
+  if (options.type) query = query.eq("type", options.type);
+  if (options.goalId) query = query.eq("goal_id", options.goalId);
   if (options.occurredFrom) {
     // Date-only strings are IST calendar dates; anchor to IST midnight so timestamps
     // from 00:00 IST (+05:30) onward are included, not just UTC midnight onward.
