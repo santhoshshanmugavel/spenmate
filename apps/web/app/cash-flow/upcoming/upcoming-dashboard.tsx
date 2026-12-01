@@ -17,6 +17,7 @@ import type {
   UpcomingEvent,
   BillPredictionWithDefinition,
   BillDefinitionRow,
+  GoalRow,
 } from "@spencare/domain-application";
 import { getCategoryIcon } from "@/lib/category-icons";
 import { Card, CardContent } from "@/components/ui/card";
@@ -33,6 +34,7 @@ import { BillNowSheet } from "../bills/bill-now-sheet";
 import { EditBillSheet } from "../bills/edit-bill-sheet";
 import { getBillAction } from "../bills/actions";
 import { deleteCommitmentAction } from "../commitments/actions";
+import { ContributeSheet } from "@/app/goals/contribute-sheet";
 import { toastError } from "@/lib/toast";
 import { minorUnitsToDisplay } from "@/lib/money-input";
 
@@ -215,6 +217,8 @@ export function UpcomingDashboard({
   commitments,
   bills = [],
   accounts,
+  goals = [],
+  contributionEligibleAccounts = [],
   categories,
   masked,
 }: {
@@ -222,6 +226,8 @@ export function UpcomingDashboard({
   commitments: PlannedCommitmentRow[];
   bills?: BillPredictionWithDefinition[];
   accounts: AccountRow[];
+  goals?: GoalRow[];
+  contributionEligibleAccounts?: AccountRow[];
   categories: CategoryRow[];
   masked: boolean;
 }) {
@@ -235,9 +241,12 @@ export function UpcomingDashboard({
   const [ccPayOutstandingMinor, setCcPayOutstandingMinor] = useState(0);
   const [payingBill, setPayingBill] = useState<BillPredictionWithDefinition | null>(null);
   const [editingBill, setEditingBill] = useState<BillDefinitionRow | null>(null);
+  const [contributingGoal, setContributingGoal] = useState<GoalRow | null>(null);
+  const [contributionAmountMinor, setContributionAmountMinor] = useState(0);
 
   const commitmentById = new Map(commitments.map((c) => [c.id, c]));
   const accountById = new Map(accounts.map((a) => [a.id, a]));
+  const goalById = new Map(goals.map((g) => [g.id, g]));
   const categoryById = new Map(categories.map((c) => [c.id, c]));
   const bankCashAccounts = accounts.filter((a) => (a.type === "bank" || a.type === "cash") && !a.is_archived);
 
@@ -571,6 +580,7 @@ export function UpcomingDashboard({
     }
 
     if (ev.kind === "goal_contribution") {
+      const goal = goalById.get(ev.sourceId);
       return (
         <ListRow
           key={ev.id}
@@ -585,12 +595,27 @@ export function UpcomingDashboard({
             </span>
           }
           trailing={
-            <Money
-              value={DomainMoney.fromMinorUnits(BigInt(ev.amountMinor), CURRENCY)}
-              masked={masked}
-              size="numeric"
-              className="text-muted-foreground"
-            />
+            <div className="flex items-center gap-1">
+              <Money
+                value={DomainMoney.fromMinorUnits(BigInt(ev.amountMinor), CURRENCY)}
+                masked={masked}
+                size="numeric"
+                className="text-muted-foreground"
+              />
+              {goal && goal.status === "active" && contributionEligibleAccounts.length > 0 ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-2 text-xs"
+                  onClick={() => {
+                    setContributionAmountMinor(ev.amountMinor);
+                    setContributingGoal(goal);
+                  }}
+                >
+                  Add cash
+                </Button>
+              ) : null}
+            </div>
           }
         />
       );
@@ -1011,6 +1036,18 @@ export function UpcomingDashboard({
         accounts={accounts}
         categories={categories}
       />
+
+      {contributingGoal ? (
+        <ContributeSheet
+          key={`${contributingGoal.id}:${contributionAmountMinor}`}
+          goal={contributingGoal}
+          accounts={contributionEligibleAccounts}
+          initialAmountMinor={contributionAmountMinor}
+          open
+          onOpenChange={(open) => { if (!open) setContributingGoal(null); }}
+          onContributed={() => { setContributingGoal(null); refresh(); }}
+        />
+      ) : null}
 
       <CommitmentSheet
         open={!!editingCommitment}

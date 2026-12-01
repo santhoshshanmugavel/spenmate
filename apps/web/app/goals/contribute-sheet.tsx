@@ -19,7 +19,7 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { FormField, errorId } from "@/components/spencare/form-field";
 import { toastConfirmed, toastError } from "@/lib/toast";
-import { parseMoneyInput } from "@/lib/money-input";
+import { minorUnitsToDisplay, parseMoneyInput } from "@/lib/money-input";
 import { addContributionAction } from "./actions";
 
 /**
@@ -51,24 +51,29 @@ function useMoneyField(initial = "") {
 export function ContributeSheet({
   goal,
   accounts,
+  initialAmountMinor = 0,
   open,
   onOpenChange,
   onContributed,
 }: {
   goal: GoalRow;
   accounts: AccountRow[];
+  initialAmountMinor?: number;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onContributed: () => void;
 }) {
-  const money = useMoneyField();
+  const money = useMoneyField(initialAmountMinor > 0 ? minorUnitsToDisplay(initialAmountMinor, "INR") : "");
+  const defaultAccountId = accounts.some((account) => account.id === goal.funding_account_id)
+    ? goal.funding_account_id
+    : accounts[0]?.id ?? "";
   const {
     control,
     handleSubmit,
     formState: { errors, isSubmitting },
   } = useForm({
     resolver: zodResolver(addContributionSchema),
-    defaultValues: { goalId: goal.id, accountId: goal.funding_account_id, amountMinor: 0 },
+    defaultValues: { goalId: goal.id, accountId: defaultAccountId, amountMinor: initialAmountMinor },
   });
 
   async function onSubmit(data: AddContributionInput) {
