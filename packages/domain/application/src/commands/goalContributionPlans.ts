@@ -15,6 +15,7 @@ import {
   type GoalContributionPlanRow,
 } from "@spencare/domain-infra";
 import { calculateNextOccurrence } from "@spencare/domain-core";
+import { getGoalContributionPlanById } from "../queries/goalContributionPlans.js";
 import { err, ok, type AuthContext, type Command, type Result } from "../types.js";
 
 function domainError(message: string): Result<never> {
@@ -121,6 +122,32 @@ export const resumeGoalContributionPlan: Command<PlanIdInput, GoalContributionPl
     const nextDue = calculateNextOccurrence(plan.frequency, plan.anchor_day, plan.anchor_month, new Date());
     await updatePlanRow(ctx.supabase, ctx.userId, plan.id, { nextDueAt: nextDue.toISOString() });
     return ok({ ...plan, next_due_at: nextDue.toISOString() });
+  },
+};
+
+export interface AdvanceGoalContributionPlanInput extends PlanIdInput {
+  expectedDueDate: string;
+}
+
+/** Advance the reminder only after the user has recorded this scheduled contribution. */
+export const advanceGoalContributionPlan: Command<AdvanceGoalContributionPlanInput, GoalContributionPlanRow> = {
+  name: "advanceGoalContributionPlan",
+  consequential: false,
+  async execute(ctx, input): Promise<Result<GoalContributionPlanRow>> {
+    const plan = await getGoalContributionPlanById(ctx, input.planId);
+    if (!plan || plan.status !== "active") return domainError("Contribution plan not found or inactive.");
+    if (!plan.next_due_at || plan.next_due_at.slice(0, 10) !== input.expectedDueDate) {
+      return domainError("This scheduled contribution has already changed. Refresh and try again.");
+    }
+
+    const nextDue = calculateNextOccurrence(
+      plan.frequency,
+      plan.anchor_day,
+      plan.anchor_month,
+      new Date(`${input.expectedDueDate}T09:00:00`),
+    );
+    const updated = await updatePlanRow(ctx.supabase, ctx.userId, plan.id, { nextDueAt: nextDue.toISOString() });
+    return ok(updated);
   },
 };
 

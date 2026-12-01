@@ -20,7 +20,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { FormField, errorId } from "@/components/spencare/form-field";
 import { toastConfirmed, toastError } from "@/lib/toast";
 import { minorUnitsToDisplay, parseMoneyInput } from "@/lib/money-input";
-import { addContributionAction } from "./actions";
+import { addContributionAction, addUpcomingGoalContributionAction } from "./actions";
 
 /**
  * SP-184's "Add Cash" action has no captured non-AI form -- RECOMMENDED.
@@ -52,6 +52,7 @@ export function ContributeSheet({
   goal,
   accounts,
   initialAmountMinor = 0,
+  scheduledOccurrence,
   open,
   onOpenChange,
   onContributed,
@@ -59,6 +60,7 @@ export function ContributeSheet({
   goal: GoalRow;
   accounts: AccountRow[];
   initialAmountMinor?: number;
+  scheduledOccurrence?: { planId: string; dueDate: string };
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onContributed: () => void;
@@ -77,12 +79,19 @@ export function ContributeSheet({
   });
 
   async function onSubmit(data: AddContributionInput) {
-    const result = await addContributionAction(data);
+    const result = scheduledOccurrence
+      ? await addUpcomingGoalContributionAction(data, scheduledOccurrence.planId, scheduledOccurrence.dueDate)
+      : await addContributionAction(data);
     if (!result.ok) {
       toastError(result.error.message);
       return;
     }
-    toastConfirmed("Contribution added.");
+    const amount = minorUnitsToDisplay(data.amountMinor, "INR");
+    toastConfirmed(
+      scheduledOccurrence && "reminderAdvanced" in result && !result.reminderAdvanced
+        ? `${amount} added to ${goal.name}. This reminder could not be updated.`
+        : `${amount} added to ${goal.name}.`,
+    );
     onContributed();
   }
 

@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import {
   addContribution,
+  advanceGoalContributionPlan,
   archiveGoal,
   calculateProgress,
   completeGoal,
@@ -117,6 +118,28 @@ export async function addContributionAction(input: AddContributionInput) {
   const result = await addContribution.execute(ctx, input);
   if (result.ok) revalidatePath("/goals");
   return result;
+}
+
+export async function addUpcomingGoalContributionAction(
+  input: AddContributionInput,
+  planId: string,
+  expectedDueDate: string,
+) {
+  const ctx = await requireAuthContext();
+  const contribution = await addContribution.execute(ctx, input);
+  if (!contribution.ok) return contribution;
+
+  let reminderAdvanced = false;
+  try {
+    const advanced = await advanceGoalContributionPlan.execute(ctx, { planId, expectedDueDate });
+    reminderAdvanced = advanced.ok;
+  } catch {
+    // The transaction is already recorded; never make the user resubmit it
+    // just because the reminder schedule could not be refreshed.
+  }
+  revalidatePath("/goals");
+  revalidatePath("/cash-flow/upcoming");
+  return { ...contribution, reminderAdvanced };
 }
 
 export async function withdrawContributionAction(input: WithdrawContributionInput) {

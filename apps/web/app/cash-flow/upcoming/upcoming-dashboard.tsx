@@ -243,6 +243,7 @@ export function UpcomingDashboard({
   const [editingBill, setEditingBill] = useState<BillDefinitionRow | null>(null);
   const [contributingGoal, setContributingGoal] = useState<GoalRow | null>(null);
   const [contributionAmountMinor, setContributionAmountMinor] = useState(0);
+  const [contributingOccurrence, setContributingOccurrence] = useState<{ planId: string; dueDate: string } | null>(null);
 
   const commitmentById = new Map(commitments.map((c) => [c.id, c]));
   const accountById = new Map(accounts.map((a) => [a.id, a]));
@@ -602,13 +603,14 @@ export function UpcomingDashboard({
                 size="numeric"
                 className="text-muted-foreground"
               />
-              {goal && goal.status === "active" && contributionEligibleAccounts.length > 0 ? (
+              {goal && ev.goalPlanId && goal.status === "active" && contributionEligibleAccounts.length > 0 ? (
                 <Button
                   variant="ghost"
                   size="sm"
                   className="h-7 px-2 text-xs"
                   onClick={() => {
                     setContributionAmountMinor(ev.amountMinor);
+                    setContributingOccurrence({ planId: ev.goalPlanId!, dueDate: ev.date });
                     setContributingGoal(goal);
                   }}
                 >
@@ -1043,9 +1045,10 @@ export function UpcomingDashboard({
           goal={contributingGoal}
           accounts={contributionEligibleAccounts}
           initialAmountMinor={contributionAmountMinor}
+          scheduledOccurrence={contributingOccurrence ?? undefined}
           open
-          onOpenChange={(open) => { if (!open) setContributingGoal(null); }}
-          onContributed={() => { setContributingGoal(null); refresh(); }}
+          onOpenChange={(open) => { if (!open) { setContributingGoal(null); setContributingOccurrence(null); } }}
+          onContributed={() => { setContributingGoal(null); setContributingOccurrence(null); refresh(); }}
         />
       ) : null}
 

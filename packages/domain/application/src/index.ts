@@ -113,9 +113,11 @@ export {
   updateGoalContributionPlan,
   pauseGoalContributionPlan,
   resumeGoalContributionPlan,
+  advanceGoalContributionPlan,
   deleteGoalContributionPlan,
   type UpdateGoalContributionPlanCommandInput,
   type PlanIdInput,
+  type AdvanceGoalContributionPlanInput,
 } from "./commands/goalContributionPlans.js";
 
 export {
