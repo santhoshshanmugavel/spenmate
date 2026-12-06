@@ -85,10 +85,21 @@ export const createTransaction: Command<CreateTransactionInput, TransactionRow> 
         resolveMerchant(ctx.supabase, ctx.userId, { rawName: row.merchant })
           .then((resolution) => {
             if (resolution?.confidence === "high") {
-              linkTransactionMerchant(ctx.supabase, ctx.userId, row.id, resolution.merchant.id).catch(() => {});
+              linkTransactionMerchant(ctx.supabase, ctx.userId, row.id, resolution.merchant.id)
+                .catch((e: unknown) => {
+                  console.error("[merchant-resolver] link failed", {
+                    transactionId: row.id,
+                    error: e instanceof Error ? e.message : String(e),
+                  });
+                });
             }
           })
-          .catch(() => {});
+          .catch((e: unknown) => {
+            console.error("[merchant-resolver] resolution failed", {
+              transactionId: row.id,
+              error: e instanceof Error ? e.message : String(e),
+            });
+          });
       }
       return ok(row);
     } catch (e) {

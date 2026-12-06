@@ -725,6 +725,8 @@ export function UpcomingDashboard({
     const isFullyProtected = reservedMinor >= amountMinor && amountMinor > 0;
     const toProtectMinor = Math.max(0, amountMinor - reservedMinor);
     const isPaused = c.status === "paused";
+    const commitmentMerchant = c.merchant_identity_id ? merchantById[c.merchant_identity_id] : undefined;
+    const commitmentCategory = categories.find(cat => cat.id === c.category_id);
 
     const accountChips: string[] = [];
     if (paymentAccount) accountChips.push(`Pay · ${paymentAccount.name}`);
@@ -743,6 +745,13 @@ export function UpcomingDashboard({
       >
         {/* Row 1: name · amount · edit */}
         <div className="flex items-center gap-2">
+          <MerchantIdentity
+            size="sm"
+            logoUrl={commitmentMerchant?.logo_url ?? null}
+            canonicalName={c.name}
+            categoryIconName={commitmentCategory?.icon ?? null}
+            className="shrink-0"
+          />
           <span className="flex-1 min-w-0 text-sm font-medium text-foreground truncate">{c.name}</span>
           <Money
             value={DomainMoney.fromMinorUnits(BigInt(c.amount_minor), CURRENCY)}

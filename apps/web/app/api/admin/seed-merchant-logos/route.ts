@@ -23,10 +23,11 @@ import {
 } from "@spencare/domain-infra";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60; // extends Vercel function timeout; pg_net still has a separate 5s caller timeout
+export const maxDuration = 60; // extends Vercel function timeout to 60s
 
-// pg_net hard-kills its caller after 5s. 6 × 700ms ≈ 4.2s — safe within that window.
-// When called directly (not via pg_net) the caller timeout does not apply.
+// This endpoint is NOT called via pg_net/pg_cron — it is a manual admin endpoint only.
+// maxDuration=60 is the actual limit. Per-merchant work: Logo.dev fetch + download +
+// Storage upload + DB write ≈ 1–2s. MAX_BATCH=6 at 700ms sleep = ~6–12s total, well within 60s.
 const MAX_BATCH = 6;
 const DEFAULT_BATCH = 6;
 // 100 req/min rate limit → 600ms minimum; 700ms adds safety margin
