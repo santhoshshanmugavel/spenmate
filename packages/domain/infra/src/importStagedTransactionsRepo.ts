@@ -62,7 +62,7 @@ export async function insertStagedTransactions(
       rows.map((r) => ({
         import_batch_id: importBatchId,
         user_id: userId,
-        raw_payload: r.rawPayload as Json,
+        raw_payload: r.rawPayload as NonNullable<Json>,
         normalized_amount_minor: r.normalizedAmountMinor,
         normalized_date: r.normalizedDate,
         normalized_merchant: r.normalizedMerchant,

@@ -57,6 +57,7 @@ const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Enter a date in YYYY
 export const createCommitmentSchema = z
   .object({
     name: z.string().trim().min(1, "Give this commitment a name.").max(120, "Name is too long."),
+    merchantIdentityId: z.string().uuid().nullable().optional(),
     categoryId: z.string().uuid("Choose a category for this commitment."),
     amountMinor: amountSchema,
     amountIsEstimate: z.boolean().default(false),
@@ -146,6 +147,7 @@ export type CreateCommitmentInput = z.infer<typeof createCommitmentSchema>;
 
 export const updateCommitmentSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
+  merchantIdentityId: z.string().uuid().nullable().optional(),
   categoryId: z.string().uuid().nullable().optional(),
   amountMinor: amountSchema.optional(),
   amountIsEstimate: z.boolean().optional(),

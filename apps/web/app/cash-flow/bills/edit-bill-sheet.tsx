@@ -20,6 +20,8 @@ import { FormField, errorId } from "@/components/spencare/form-field";
 import { toastConfirmed, toastError } from "@/lib/toast";
 import { parseMoneyInput, minorUnitsToDisplay } from "@/lib/money-input";
 import { updateBillAction } from "./actions";
+import { MerchantIdentityField } from "@/components/spencare/merchant-identity-field";
+import { createPrivateMerchantAction } from "@/app/cash-flow/transactions/actions";
 
 const RECURRENCE_LABELS: Record<(typeof RECURRENCE_INTERVALS)[number], string> = {
   weekly: "Weekly",
@@ -58,6 +60,7 @@ export function EditBillSheet({
   onUpdated: () => void;
 }) {
   const money = useMoneyField(bill.expected_amount_minor != null ? minorUnitsToDisplay(bill.expected_amount_minor, "INR") : "");
+  const [merchantIdentity, setMerchantIdentity] = useState({ merchantId: bill.merchant_identity_id ?? null, rawText: bill.merchant_pattern });
   const {
     control,
     register,
@@ -74,7 +77,11 @@ export function EditBillSheet({
   });
 
   async function onSubmit(data: UpdateBillInput) {
-    const result = await updateBillAction(bill.id, data);
+    const result = await updateBillAction(bill.id, {
+      ...data,
+      merchantPattern: merchantIdentity.rawText || data.merchantPattern,
+      merchantIdentityId: merchantIdentity.merchantId,
+    });
     if (!result.ok) {
       toastError(result.error.message);
       return;
@@ -92,10 +99,12 @@ export function EditBillSheet({
         </SheetHeader>
         <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4 px-4">
           <FormField id="edit-bill-merchant" label="Bill name" error={errors.merchantPattern?.message}>
-            <Input
+            <MerchantIdentityField
               id="edit-bill-merchant"
-              aria-describedby={errors.merchantPattern ? errorId("edit-bill-merchant") : undefined}
-              {...register("merchantPattern")}
+              value={merchantIdentity}
+              onChange={(v) => setMerchantIdentity(v)}
+              onCreateMerchant={createPrivateMerchantAction}
+              error={errors.merchantPattern?.message}
             />
           </FormField>
           <Controller

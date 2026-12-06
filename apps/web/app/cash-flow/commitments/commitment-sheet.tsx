@@ -31,6 +31,8 @@ import { parseMoneyInput, minorUnitsToDisplay } from "@/lib/money-input";
 import { CreditCard } from "lucide-react";
 import { getCategoryIcon } from "@/lib/category-icons";
 import { createCommitmentAction, updateCommitmentAction } from "./actions";
+import { MerchantIdentityField } from "@/components/spencare/merchant-identity-field";
+import { createPrivateMerchantAction } from "@/app/cash-flow/transactions/actions";
 import type { PlannedCommitmentRow } from "@spencare/domain-application";
 
 const CURRENCY = "INR";
@@ -161,6 +163,7 @@ interface CommitmentSheetProps {
 export function CommitmentSheet({ open, onOpenChange, onSaved, accounts, categories, existing }: CommitmentSheetProps) {
   const isEdit = !!existing;
   const amountField = useMoneyField(existing?.amount_minor);
+  const [merchantIdentity, setMerchantIdentity] = useState({ merchantId: existing?.merchant_identity_id ?? null as string | null, rawText: existing?.name ?? "" });
   // Contribution count: how many saving installments have already been set aside (for initial reservation on create).
   const [contributionCount, setContributionCount] = useState(0);
 
@@ -273,6 +276,7 @@ export function CommitmentSheet({ open, onOpenChange, onSaved, accounts, categor
       autoPayEnabled: e?.auto_pay_enabled ?? false,
       autoProtectEnabled: e?.auto_protect_enabled ?? false,
     });
+    setMerchantIdentity({ merchantId: e?.merchant_identity_id ?? null, rawText: e?.name ?? "" });
     setPreparationEnabled(!!(e?.saving_cadence || e?.reserve_account_id));
     setSavingDayRule(e?.saving_day_rule ?? null);
     setContributionCount(0);
@@ -339,6 +343,7 @@ export function CommitmentSheet({ open, onOpenChange, onSaved, accounts, categor
     if (isEdit && existing) {
       result = await updateCommitmentAction(existing.id, {
         name: data.name,
+        merchantIdentityId: merchantIdentity.merchantId,
         categoryId: data.categoryId,
         amountMinor: data.amountMinor,
         amountIsEstimate: data.amountIsEstimate,
@@ -359,7 +364,7 @@ export function CommitmentSheet({ open, onOpenChange, onSaved, accounts, categor
         autoProtectEnabled: data.autoProtectEnabled,
       });
     } else {
-      result = await createCommitmentAction(data);
+      result = await createCommitmentAction({ ...data, merchantIdentityId: merchantIdentity.merchantId });
     }
     if (!result.ok) {
       toastError(result.error.message);
@@ -395,12 +400,13 @@ export function CommitmentSheet({ open, onOpenChange, onSaved, accounts, categor
         <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4 px-4 pb-6">
           {/* Name */}
           <FormField id="c-name" label="What are you planning for?" error={msg(errors.name)}>
-            <Input
+            <MerchantIdentityField
               id="c-name"
+              value={merchantIdentity}
+              onChange={(v) => { setMerchantIdentity(v); setValue("name", v.rawText); }}
+              onCreateMerchant={createPrivateMerchantAction}
               placeholder="e.g. Star Health Insurance, Netflix"
-              aria-invalid={!!errors.name}
-              aria-describedby={errors.name ? errorId("c-name") : undefined}
-              {...register("name")}
+              error={msg(errors.name)}
             />
           </FormField>
 

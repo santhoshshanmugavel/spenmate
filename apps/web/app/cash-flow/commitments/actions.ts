@@ -70,6 +70,7 @@ export async function createCommitmentAction(input: CreateCommitmentInput) {
     );
     const commitment = await addCommitment(ctx, {
       name: data.name,
+      merchantIdentityId: data.merchantIdentityId ?? null,
       categoryId: data.categoryId ?? null,
       amountMinor: data.amountMinor,
       amountIsEstimate: data.amountIsEstimate,
@@ -108,6 +109,7 @@ export async function updateCommitmentAction(commitmentId: string, input: Update
     const data = parse.data;
     const commitment = await editCommitment(ctx, commitmentId, {
       ...(data.name !== undefined ? { name: data.name } : {}),
+      ...(data.merchantIdentityId !== undefined ? { merchantIdentityId: data.merchantIdentityId } : {}),
       ...(data.categoryId !== undefined ? { categoryId: data.categoryId } : {}),
       ...(data.amountMinor !== undefined ? { amountMinor: data.amountMinor } : {}),
       ...(data.amountIsEstimate !== undefined ? { amountIsEstimate: data.amountIsEstimate } : {}),

@@ -28,6 +28,7 @@ export interface TransactionRow {
   /** Plans domain (Gate 1-3) — optional Plan/Plan Item context. Never financial truth; see setTransactionPlanAssociation below. */
   plan_id: string | null;
   plan_item_id: string | null;
+  merchant_identity_id: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -41,7 +42,7 @@ export interface CategoryRow {
 }
 
 const TRANSACTION_COLUMNS =
-  "id, user_id, account_id, type, amount_minor, currency, category_id, item_name, merchant, description, occurred_at, status, transfer_pair_id, goal_id, bill_prediction_id, plan_id, plan_item_id, created_at, updated_at";
+  "id, user_id, account_id, type, amount_minor, currency, category_id, item_name, merchant, description, occurred_at, status, transfer_pair_id, goal_id, bill_prediction_id, plan_id, plan_item_id, merchant_identity_id, created_at, updated_at";
 
 export interface ListTransactionsOptions {
   accountId?: string;

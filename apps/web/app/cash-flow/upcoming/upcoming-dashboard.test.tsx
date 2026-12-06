@@ -2,7 +2,7 @@
 
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type {
   AccountRow,
   CategoryRow,
@@ -10,6 +10,11 @@ import type {
   UpcomingEvent,
 } from "@spencare/domain-application";
 import { UpcomingDashboard } from "./upcoming-dashboard";
+
+// Pin system time so month tabs are deterministic regardless of when tests run.
+// Tests use Nov 2026 event dates; Oct 2026 as "today" keeps Nov as a future tab.
+beforeAll(() => vi.useFakeTimers({ now: new Date("2026-10-15"), toFake: ["Date"] }));
+afterAll(() => vi.useRealTimers());
 
 // ── Module mocks ──────────────────────────────────────────────────────────────
 
@@ -74,6 +79,7 @@ function makeCommitment(overrides: Partial<PlannedCommitmentRow> = {}): PlannedC
     status: "active",
     notes: null,
     migrated_from_bill_id: null,
+    merchant_identity_id: null,
     auto_pay_enabled: false,
     auto_protect_enabled: false,
     payment_day_rule: 2,

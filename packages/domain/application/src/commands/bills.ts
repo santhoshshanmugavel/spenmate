@@ -79,6 +79,7 @@ export const createBill: Command<CreateBillInput, BillDefinitionRow> = {
         expectedAmountMinor: parsed.data.expectedAmountMinor ?? null,
         recurrenceInterval: parsed.data.recurrenceInterval,
         categoryId: parsed.data.categoryId ?? null,
+        merchantIdentityId: parsed.data.merchantIdentityId ?? null,
         initialExpectedDate,
       });
       return ok(row);
@@ -103,7 +104,10 @@ export const updateBill: Command<UpdateBillCommandInput, BillDefinitionRow> = {
       return err({ code: "validation_error", message: parsed.error.issues[0]?.message ?? "Invalid bill details." });
     }
     try {
-      const row = await updateBillRow(ctx.supabase, ctx.userId, billId, parsed.data);
+      const row = await updateBillRow(ctx.supabase, ctx.userId, billId, {
+        ...parsed.data,
+        merchantIdentityId: parsed.data.merchantIdentityId,
+      });
       return ok(row);
     } catch (e) {
       return err({ code: "update_failed", message: mapBillError(e, "Couldn't save your changes. Try again.") });

@@ -7,6 +7,7 @@ import { EditGoalSheet } from "./edit-goal-sheet";
 
 vi.mock("./actions", () => ({
   updateGoalAction: vi.fn(async () => ({ ok: true, value: {} })),
+  getGoalContributionPlanAction: vi.fn(async () => null),
 }));
 
 beforeEach(async () => {

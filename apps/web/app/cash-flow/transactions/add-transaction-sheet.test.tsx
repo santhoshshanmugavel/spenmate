@@ -12,7 +12,10 @@ vi.mock("./actions", () => ({
     ok: true,
     value: { id: "user-cat-1", user_id: "u1", name: "Subscriptions", icon: null, is_system: false },
   })),
+  confirmMerchantForTransactionAction: vi.fn(async () => ({ ok: true })),
+  createPrivateMerchantAction: vi.fn(async () => ({ id: "m1", canonical_name: "Test" })),
 }));
+vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ merchants: [] }) }));
 vi.mock("@/lib/toast", () => ({
   toastConfirmed: vi.fn(),
   toastError: vi.fn(),

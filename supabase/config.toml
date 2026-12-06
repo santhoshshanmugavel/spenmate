@@ -1,5 +1,15 @@
 # For detailed configuration reference documentation, visit:
 # https://supabase.com/docs/guides/local-development/cli/config
+#
+# LOCAL DEV — STORAGE WORKAROUND (required after every `supabase stop && supabase start`):
+# The local storage server v1.72.1 uses ON CONFLICT (bucket_id, name) but the schema only
+# has a unique index on (bucket_id, name, version). After a reset, re-add the missing index:
+#
+#   docker exec supabase_db_spencare psql -U supabase_admin -c \
+#     "CREATE UNIQUE INDEX IF NOT EXISTS storage_objects_bucketid_name_key ON storage.objects (bucket_id, name);"
+#
+# Without this index, merchant-logo uploads (and all storage upserts) fail with 42P10.
+# This index is NOT added by any migration — it only exists in the local dev Docker image.
 # A string used to distinguish different Supabase projects on the same host. Defaults to the
 # working directory name when running `supabase init`.
 project_id = "spencare"

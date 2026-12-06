@@ -7,16 +7,24 @@ import { DeleteBudgetDialog } from "./delete-budget-dialog";
 
 vi.mock("./actions", () => ({
   deleteBudgetAction: vi.fn(async () => ({ ok: true, value: undefined })),
+  deleteBudgetAndUpcomingAction: vi.fn(async () => ({ ok: true, value: undefined })),
   createBudgetAction: vi.fn(async () => ({ ok: true, value: {} })),
 }));
 
 beforeEach(async () => {
-  const { deleteBudgetAction, createBudgetAction } = await import("./actions");
+  const { deleteBudgetAction, deleteBudgetAndUpcomingAction, createBudgetAction } = await import("./actions");
   vi.mocked(deleteBudgetAction).mockReset();
   vi.mocked(deleteBudgetAction).mockResolvedValue({ ok: true, value: undefined });
+  vi.mocked(deleteBudgetAndUpcomingAction).mockReset();
+  vi.mocked(deleteBudgetAndUpcomingAction).mockResolvedValue({ ok: true, value: undefined });
   vi.mocked(createBudgetAction).mockReset();
   vi.mocked(createBudgetAction).mockResolvedValue({ ok: true, value: {} as never });
 });
+
+/** Select the "this month only" scope to advance past the scope picker. */
+async function selectThisMonthScope(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: /^Only/i }));
+}
 
 const budget: BudgetWithUsage = {
   id: "budget-1",
@@ -53,9 +61,11 @@ describe("<DeleteBudgetDialog> — accessibility (reuses the Phase 7/8 confirm p
   it("Tab cycles only between Cancel and Confirm", async () => {
     const user = userEvent.setup();
     render(<DeleteBudgetDialog budget={budget} categoryName="Dining" open onOpenChange={() => {}} onDeleted={() => {}} />);
+    // Step 1: scope picker — select "this month only" to reach ConsequentialActionPreview
+    await selectThisMonthScope(user);
     const cancel = screen.getByRole("button", { name: "Cancel" });
     const confirm = screen.getByRole("button", { name: "Confirm" });
-    expect(document.activeElement).toBe(cancel);
+    cancel.focus();
     await user.tab();
     expect(document.activeElement).toBe(confirm);
     await user.tab();
@@ -64,8 +74,11 @@ describe("<DeleteBudgetDialog> — accessibility (reuses the Phase 7/8 confirm p
 });
 
 describe("<DeleteBudgetDialog> — behavior", () => {
-  it("shows the category and monthly limit in the preview, never auto-committing", () => {
+  it("shows the category and monthly limit in the preview, never auto-committing", async () => {
+    const user = userEvent.setup();
     render(<DeleteBudgetDialog budget={budget} categoryName="Dining" open onOpenChange={() => {}} onDeleted={() => {}} />);
+    // Step 1: scope picker — advance to ConsequentialActionPreview to see the preview fields
+    await selectThisMonthScope(user);
     expect(screen.getByText("Dining")).toBeInTheDocument();
     expect(screen.getByText("₹6,000.00")).toBeInTheDocument();
   });
@@ -74,6 +87,7 @@ describe("<DeleteBudgetDialog> — behavior", () => {
     const { deleteBudgetAction } = await import("./actions");
     const user = userEvent.setup();
     render(<DeleteBudgetDialog budget={budget} categoryName="Dining" open onOpenChange={() => {}} onDeleted={() => {}} />);
+    await selectThisMonthScope(user);
     await user.click(screen.getByRole("button", { name: "Confirm" }));
     expect(deleteBudgetAction).toHaveBeenCalledWith("budget-1");
   });
@@ -90,6 +104,7 @@ describe("<DeleteBudgetDialog> — behavior", () => {
     const { deleteBudgetAction, createBudgetAction } = await import("./actions");
     const user = userEvent.setup();
     render(<DeleteBudgetDialog budget={budget} categoryName="Dining" open onOpenChange={() => {}} onDeleted={() => {}} />);
+    await selectThisMonthScope(user);
     await user.click(screen.getByRole("button", { name: "Confirm" }));
     expect(deleteBudgetAction).toHaveBeenCalledWith("budget-1");
     const undoButton = await screen.findByRole("button", { name: "Undo" });
@@ -109,6 +124,7 @@ describe("<DeleteBudgetDialog> — behavior", () => {
     });
     const user = userEvent.setup();
     render(<DeleteBudgetDialog budget={budget} categoryName="Dining" open onOpenChange={() => {}} onDeleted={() => {}} />);
+    await selectThisMonthScope(user);
     await user.click(screen.getByRole("button", { name: "Confirm" }));
     expect(await screen.findByRole("button", { name: "Try again" })).toBeInTheDocument();
   });

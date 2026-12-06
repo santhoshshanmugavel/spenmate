@@ -540,6 +540,29 @@ export {
   type PlanCategoryBreakdownEntry,
 } from "./queries/plans.js";
 
+export {
+  resolveMerchant,
+  resolveMerchantBatch,
+  searchMerchants,
+  getMerchant,
+  createMerchant,
+  updateMerchant,
+  confirmMerchantForTransaction,
+  getMerchantLogoUrl,
+  inferDomainFromRawText,
+  type ResolveMerchantInput,
+  type MerchantResolution,
+} from "./services/merchantResolver.js";
+export {
+  type MerchantRow,
+  type MerchantEntityType,
+  type MerchantVerificationStatus,
+  type MerchantIdentitySource,
+  type MerchantAssetRow,
+  type CreateMerchantInput,
+  type UpdateMerchantPatch,
+} from "@spencare/domain-infra";
+
 export { buildForecastInput } from "./queries/forecasting.js";
 export { captureScenarioBaseline } from "./queries/scenario.js";
 

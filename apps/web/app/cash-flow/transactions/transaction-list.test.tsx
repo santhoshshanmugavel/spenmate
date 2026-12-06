@@ -17,6 +17,8 @@ vi.mock("./actions", () => ({
   deleteTransactionAction: vi.fn(async () => ({ ok: true, value: undefined })),
   searchTransactionsAction: vi.fn(async () => ({ transactions: [], nextCursor: null, smartSaveBySrcTxId: {} })),
   getSmartSaveAllocationAction: vi.fn(async () => ({ allocation: null, excluded: false })),
+  confirmMerchantForTransactionAction: vi.fn(async () => ({ ok: true })),
+  createPrivateMerchantAction: vi.fn(async () => ({ id: "m1", canonical_name: "Test" })),
 }));
 
 const account: AccountRow = {
@@ -57,6 +59,7 @@ function expense(overrides: Partial<TransactionRow> = {}): TransactionRow {
     bill_prediction_id: null,
     plan_id: null,
     plan_item_id: null,
+    merchant_identity_id: null,
     created_at: "2026-08-25T00:00:00Z",
     updated_at: "2026-08-25T00:00:00Z",
     ...overrides,

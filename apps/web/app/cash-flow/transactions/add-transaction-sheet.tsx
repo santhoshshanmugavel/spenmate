@@ -30,7 +30,8 @@ import { FormField, errorId } from "@/components/spencare/form-field";
 import { toastConfirmed, toastError } from "@/lib/toast";
 import { CreateCategorySheet } from "@/components/spencare/create-category-sheet";
 import { parseMoneyInput } from "@/lib/money-input";
-import { createTransactionAction, transferAction } from "./actions";
+import { createTransactionAction, transferAction, confirmMerchantForTransactionAction, createPrivateMerchantAction } from "./actions";
+import { MerchantIdentityField } from "@/components/spencare/merchant-identity-field";
 
 /**
  * No source screen exists for Add Transaction -- both SP-081 and SP-089
@@ -173,6 +174,7 @@ function ExpenseIncomeForm({
   onDone: () => void;
 }) {
   const [createCatOpen, setCreateCatOpen] = useState(false);
+  const [merchantIdentity, setMerchantIdentity] = useState({ merchantId: null as string | null, rawText: "" });
   // Phase 28: Credit Card is a valid EXPENSE source but never an income
   // target (a credit card is borrowed credit, not something that receives
   // income) -- filtered here via the shared capability model rather than
@@ -209,12 +211,21 @@ function ExpenseIncomeForm({
   const selectedAccountId = watch("accountId");
   const selectedAccount = eligibleAccounts.find((a) => a.id === selectedAccountId);
 
-  async function onSubmit(data: CreateTransactionInput) {
-    const result = await createTransactionAction({ ...data, occurredAt: new Date(data.occurredAt).toISOString() });
+  async function onSubmit(data: Extract<CreateTransactionInput, { kind: "expense" | "income" }>) {
+    const result = await createTransactionAction({
+      ...data,
+      merchant: merchantIdentity.rawText,
+      occurredAt: new Date(data.occurredAt).toISOString(),
+    });
     if (!result.ok) {
       toastError(result.error.message);
       return;
     }
+    // Fire-and-forget merchant link; transaction is valid without it
+    if (merchantIdentity.merchantId && result.value.id) {
+      void confirmMerchantForTransactionAction(result.value.id, merchantIdentity.merchantId);
+    }
+    setMerchantIdentity({ merchantId: null, rawText: "" });
     toastConfirmed(kind === "expense" ? "Expense added." : "Income added.");
     onDone();
   }
@@ -280,7 +291,13 @@ function ExpenseIncomeForm({
         <Input id="txn-item-name" placeholder="Eg: MacBook Pro, Netflix subscription" {...register("itemName")} />
       </FormField>
       <FormField id="txn-merchant" label={kind === "expense" ? "Merchant / Store name (optional)" : "Source (optional)"}>
-        <Input id="txn-merchant" placeholder="Eg: Swiggy, Amazon" {...register("merchant")} />
+        <MerchantIdentityField
+          id="txn-merchant"
+          value={merchantIdentity}
+          onChange={(v) => { setMerchantIdentity(v); setValue("merchant", v.rawText); }}
+          onCreateMerchant={createPrivateMerchantAction}
+          placeholder="Eg: Swiggy, Amazon"
+        />
       </FormField>
       <FormField id="txn-note" label="Note (optional)">
         <Textarea id="txn-note" placeholder="Any extra context about this transaction" {...register("description")} />

@@ -44,6 +44,7 @@ export interface BillDefinitionRow {
   id: string;
   user_id: string;
   merchant_pattern: string;
+  merchant_identity_id: string | null;
   category_id: string | null;
   expected_amount_minor: number | null;
   expected_amount_tolerance_pct: number | null;
@@ -55,13 +56,14 @@ export interface BillDefinitionRow {
 }
 
 const BILL_DEFINITION_COLUMNS =
-  "id, user_id, merchant_pattern, category_id, expected_amount_minor, expected_amount_tolerance_pct, recurrence_interval, detection_source, created_at, updated_at, deleted_at";
+  "id, user_id, merchant_pattern, merchant_identity_id, category_id, expected_amount_minor, expected_amount_tolerance_pct, recurrence_interval, detection_source, created_at, updated_at, deleted_at";
 
 export interface CreateBillDefinitionPatch {
   merchantPattern: string;
   expectedAmountMinor: number | null;
   recurrenceInterval: RecurrenceInterval;
   categoryId: string | null;
+  merchantIdentityId?: string | null;
   /**
    * The bill's first predicted occurrence, already computed by the
    * application layer via the tested `predictNextOccurrence(todayIso(),
@@ -96,6 +98,7 @@ export async function callCreateBill(
     p_expected_amount_minor: patch.expectedAmountMinor ?? undefined,
     p_category_id: patch.categoryId ?? undefined,
     p_initial_expected_date: patch.initialExpectedDate ?? undefined,
+    p_merchant_identity_id: patch.merchantIdentityId ?? undefined,
   });
   if (error) throw error;
   return data as BillDefinitionRow;
@@ -103,6 +106,7 @@ export async function callCreateBill(
 
 export interface UpdateBillDefinitionPatch {
   merchantPattern?: string;
+  merchantIdentityId?: string | null;
   expectedAmountMinor?: number | null;
   recurrenceInterval?: RecurrenceInterval;
   categoryId?: string | null;
@@ -118,6 +122,7 @@ export async function updateBillDefinition(
     .from("bill_definitions")
     .update({
       ...(patch.merchantPattern !== undefined ? { merchant_pattern: patch.merchantPattern } : {}),
+      ...(patch.merchantIdentityId !== undefined ? { merchant_identity_id: patch.merchantIdentityId } : {}),
       ...(patch.expectedAmountMinor !== undefined ? { expected_amount_minor: patch.expectedAmountMinor } : {}),
       ...(patch.recurrenceInterval !== undefined ? { recurrence_interval: patch.recurrenceInterval } : {}),
       ...(patch.categoryId !== undefined ? { category_id: patch.categoryId } : {}),

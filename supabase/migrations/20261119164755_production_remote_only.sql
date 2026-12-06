@@ -1,0 +1,7 @@
+-- Spencare -- STUB: this migration was applied directly in production on 2026-11-19
+-- and has no corresponding local file (remote-only deployment of vehicles, EPFO,
+-- financial plans, loans, planned commitments, and related tables).
+--
+-- This file exists only so `supabase db push --remote` can verify that the
+-- remote migration version is accounted for locally. It contains no SQL because
+-- the migration has already been applied in production and must not be re-run.

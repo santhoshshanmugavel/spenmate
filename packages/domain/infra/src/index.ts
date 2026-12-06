@@ -118,6 +118,9 @@ export {
   type UpdateCaptureCandidateInput,
 } from "./captureCandidatesRepo.js";
 
+export * from "./merchantsRepo.js";
+export * from "./merchantAssetsRepo.js";
+export { fetchLogoViaApi, fetchLogoWithOutcome, type LogoResult, type LogoFetchOutcome } from "./logoProviderAdapter.js";
 export { linkTransferPair as linkGmailTransferPair } from "./gmailFinancialCandidatesRepo.js";
 export {
   findSmartSaveAllocationByTransaction,

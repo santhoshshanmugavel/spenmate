@@ -30,7 +30,10 @@ import type { Database } from "@spencare/domain-infra";
 // JWT for authenticated endpoints, no token for sign-in) -- it must never
 // be redirected to `/login` by the browser-session middleware.
 // ATC Phase 2: `/api/capture` uses the same JWT Bearer pattern as `/api/mobile`.
-const SELF_AUTHENTICATING_API_PATHS = ["/api/cron", "/api/mcp", "/api/telegram", "/api/mobile", "/api/capture", "/oauth/token", "/oauth/register", "/.well-known"];
+// Phase 5 (merchant logos): `/api/admin` uses CRON_SECRET Bearer auth — same
+// pattern as `/api/cron`. Without this exemption, the middleware redirects it
+// to /login before the route's own auth check is ever reached.
+const SELF_AUTHENTICATING_API_PATHS = ["/api/cron", "/api/admin", "/api/mcp", "/api/telegram", "/api/mobile", "/api/capture", "/oauth/token", "/oauth/register", "/.well-known"];
 
 const PUBLIC_PATHS = ["/login", "/signup", "/forgot-password", "/reset-password", "/auth"];
 const MFA_EXEMPT_PATHS = ["/verify-2fa", "/auth", "/logout"];

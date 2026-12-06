@@ -46,8 +46,8 @@ export async function proposeConfirmation(
       user_id: userId,
       source: input.source,
       command_type: input.commandType,
-      payload: input.payload as Json,
-      preview: input.preview as Json,
+      payload: input.payload as NonNullable<Json>,
+      preview: input.preview as NonNullable<Json>,
       expires_at: expiresAt,
     })
     .select()

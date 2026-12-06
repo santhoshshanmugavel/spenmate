@@ -7,6 +7,8 @@
 // "Safe to Spend" instruction: never in the UI, full test matrix before any
 // feature screen depends on it.
 
+export { normalizeMerchantName, extractDomainHint, levenshteinDistance } from "./merchantNormalizer.js";
+
 export {
   Money,
   InvalidMoneyError,

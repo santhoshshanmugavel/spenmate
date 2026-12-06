@@ -27,6 +27,7 @@ const expectedAmountMinorSchema = z
 
 export const createBillSchema = z.object({
   merchantPattern: z.string().trim().min(1, "Give this bill a name.").max(120, "That name is too long."),
+  merchantIdentityId: z.string().uuid().nullable().optional(),
   expectedAmountMinor: expectedAmountMinorSchema,
   recurrenceInterval: z.enum(RECURRENCE_INTERVALS),
   categoryId: z.string().uuid().nullable().optional(),
@@ -35,6 +36,7 @@ export type CreateBillInput = z.infer<typeof createBillSchema>;
 
 export const updateBillSchema = z.object({
   merchantPattern: z.string().trim().min(1, "Give this bill a name.").max(120, "That name is too long.").optional(),
+  merchantIdentityId: z.string().uuid().nullable().optional(),
   expectedAmountMinor: expectedAmountMinorSchema,
   recurrenceInterval: z.enum(RECURRENCE_INTERVALS).optional(),
   categoryId: z.string().uuid().nullable().optional(),

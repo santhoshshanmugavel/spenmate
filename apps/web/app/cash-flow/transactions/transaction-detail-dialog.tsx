@@ -18,6 +18,7 @@ import { accountTag, transactionHint } from "@/lib/transaction-presentation";
 import { EditTransactionSheet } from "./edit-transaction-sheet";
 import { DeleteTransactionDialog } from "./delete-transaction-dialog";
 import { getSmartSaveAllocationAction, excludeFromSmartSaveAction, removeFromSmartSaveExclusionAction, type SmartSaveTransactionData } from "./actions";
+import { MerchantIdentity } from "@/components/spencare/merchant-identity";
 
 /**
  * The "Transaction Spensa Sidekick" (Phase 30B reference-fidelity
@@ -165,9 +166,12 @@ export function TransactionDetailDialog({
                   </div>
                 ) : null}
                 {displayMerchant ? (
-                  <div className="flex items-baseline justify-between gap-4 py-2 text-sm">
+                  <div className="flex items-center justify-between gap-4 py-2 text-sm">
                     <dt className="shrink-0 text-muted-foreground">Merchant</dt>
-                    <dd className="text-right">{displayMerchant}</dd>
+                    <dd className="flex items-center gap-1.5 text-right font-medium">
+                      <MerchantIdentity canonicalName={displayMerchant} size="sm" />
+                      {displayMerchant}
+                    </dd>
                   </div>
                 ) : null}
                 {category ? (

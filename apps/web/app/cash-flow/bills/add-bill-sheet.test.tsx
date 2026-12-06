@@ -8,6 +8,13 @@ import { AddBillSheet } from "./add-bill-sheet";
 vi.mock("./actions", () => ({
   createBillAction: vi.fn(async () => ({ ok: true, value: {} })),
 }));
+vi.mock("@/app/cash-flow/transactions/actions", () => ({
+  createPrivateMerchantAction: vi.fn(async () => ({ id: "m1", canonical_name: "Test" })),
+}));
+
+// Silence fetch (merchant autocomplete) in tests — returns empty results
+vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ merchants: [] }) }));
+
 vi.mock("@/lib/toast", () => ({
   toastConfirmed: vi.fn(),
   toastError: vi.fn(),
@@ -75,6 +82,17 @@ describe("<AddBillSheet> — behavior", () => {
   it("defaults recurrence to monthly", () => {
     render(<AddBillSheet open onOpenChange={() => {}} onCreated={() => {}} categories={categories} />);
     expect(screen.getByRole("combobox", { name: "Repeats" })).toHaveTextContent("Monthly");
+  });
+
+  it("Phase 4: includes merchantIdentityId: null in the action call when no merchant identity is selected", async () => {
+    const { createBillAction } = await import("./actions");
+    const user = userEvent.setup();
+    render(<AddBillSheet open onOpenChange={() => {}} onCreated={() => {}} categories={categories} />);
+    await user.type(screen.getByLabelText("Bill name"), "Electricity");
+    await user.click(screen.getByRole("button", { name: "Add bill" }));
+    expect(createBillAction).toHaveBeenCalledWith(
+      expect.objectContaining({ merchantIdentityId: null }),
+    );
   });
 
   it("surfaces a server error without crashing or calling onCreated", async () => {

@@ -87,10 +87,32 @@ export interface ConfirmError {
 }
 
 const CONFIRM_ERROR_MESSAGES: Record<string, string> = {
+  // confirmation lifecycle
   confirmation_not_found: "That proposal wasn't found, or belongs to someone else.",
   confirmation_not_pending: "That proposal was already confirmed, cancelled, or has expired.",
-  confirmation_expired: "That proposal has expired. Ask again to propose it a new one.",
+  confirmation_expired: "That proposal has expired. Ask again to propose a new one.",
   not_authorized: "You're not authorized to confirm that proposal.",
+  // create_transaction / mark_bill_paid / transfer
+  account_not_eligible: "That account can't be used for this transaction — it may be archived or the wrong type.",
+  category_not_found: "That category wasn't found.",
+  category_required: "A category is required.",
+  unsupported_transaction_type: "That transaction type isn't supported.",
+  invalid_amount: "The amount must be greater than zero.",
+  // generic record mutations
+  record_not_found: "That record wasn't found, or belongs to someone else.",
+  unsupported_command_type: "That command type isn't supported.",
+  already_actioned: "That item was already accepted or rejected.",
+  // plan operations
+  plan_not_found: "That plan wasn't found.",
+  plan_not_empty: "The plan can't be deleted because it still has items.",
+  plan_item_not_found: "That plan item wasn't found.",
+  invalid_transition: "That status change isn't allowed.",
+  // association failures
+  goal_association_failed: "Couldn't link that goal — it may not exist.",
+  commitment_association_failed: "Couldn't link that commitment — it may not exist.",
+  account_association_failed: "Couldn't link that account — it may not exist.",
+  transaction_association_failed: "Couldn't link that transaction — it may not exist.",
+  validation_error: "One or more fields failed validation.",
 };
 
 /**
@@ -104,7 +126,8 @@ export async function confirmCommand(ctx: AuthContext, confirmationId: string, a
     return { ok: true, result };
   } catch (err) {
     const code = extractErrorCode(err);
-    return { ok: false, error: { code, message: CONFIRM_ERROR_MESSAGES[code] ?? "Could not confirm that action." } };
+    const message = CONFIRM_ERROR_MESSAGES[code] ?? rawErrorMessage(err) ?? "Could not confirm that action.";
+    return { ok: false, error: { code, message } };
   }
 }
 
@@ -119,12 +142,25 @@ export async function getProposal(ctx: AuthContext, confirmationId: string) {
 /** Supabase/PostgREST RPC errors are plain {code, details, hint, message} objects, never real Error instances -- same shape-safe extraction established since Phase 11. */
 function extractErrorCode(err: unknown): string {
   if (err && typeof err === "object") {
-    const maybeMessage = "message" in err ? String((err as { message: unknown }).message) : "";
+    // Check all string fields that PostgREST populates for raise exception codes.
+    const candidates = ["message", "details", "hint"].map((k) =>
+      k in err ? String((err as Record<string, unknown>)[k]) : ""
+    );
     for (const code of Object.keys(CONFIRM_ERROR_MESSAGES)) {
-      if (maybeMessage.includes(code)) return code;
+      if (candidates.some((c) => c.includes(code))) return code;
     }
   }
   return "unknown_error";
+}
+
+/** Returns the raw error message from a Supabase/PostgREST error for diagnostic fallback. */
+function rawErrorMessage(err: unknown): string | undefined {
+  if (err && typeof err === "object" && "message" in err) {
+    const msg = String((err as { message: unknown }).message);
+    return msg || undefined;
+  }
+  if (err instanceof Error) return err.message || undefined;
+  return undefined;
 }
 
 export { describeAmountForProvider };

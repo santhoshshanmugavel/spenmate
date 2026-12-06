@@ -14,6 +14,8 @@ import {
   editCaptureCandidate,
   dismissCaptureCandidate,
   acceptCaptureCandidate,
+  confirmMerchantForTransaction,
+  createMerchant,
   type AuthContext,
   type SearchTransactionsOptions,
   type SearchTransactionsResult,
@@ -235,6 +237,38 @@ export async function removeFromSmartSaveExclusionAction(
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "Failed to re-include." };
   }
+}
+
+/** Links a transaction to a canonical merchant and marks it user_confirmed. */
+export async function confirmMerchantForTransactionAction(
+  transactionId: string,
+  merchantId: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const ctx = await requireAuthContext();
+    await confirmMerchantForTransaction(ctx.supabase, ctx.userId, merchantId, transactionId);
+    revalidatePath("/cash-flow/transactions");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Failed to link merchant." };
+  }
+}
+
+/** Creates a private merchant for the authenticated user. Used by the autocomplete "Create" flow. */
+export async function createPrivateMerchantAction(
+  canonicalName: string,
+): Promise<{ id: string; canonical_name: string }> {
+  const ctx = await requireAuthContext();
+  const { normalizeMerchantName } = await import("@spencare/domain-core");
+  const normalizedName = normalizeMerchantName(canonicalName) ?? canonicalName.toLowerCase().trim();
+  const row = await createMerchant(ctx.supabase, ctx.userId, {
+    canonicalName,
+    normalizedName,
+    entityType: "business",
+    identitySource: "user_manual",
+    verificationStatus: "user_confirmed",
+  });
+  return { id: row.id, canonical_name: row.canonical_name };
 }
 
 export async function excludeFromSmartSaveAction(

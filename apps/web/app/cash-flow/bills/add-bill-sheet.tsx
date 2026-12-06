@@ -20,6 +20,8 @@ import { FormField, errorId } from "@/components/spencare/form-field";
 import { toastConfirmed, toastError } from "@/lib/toast";
 import { parseMoneyInput } from "@/lib/money-input";
 import { createBillAction } from "./actions";
+import { MerchantIdentityField } from "@/components/spencare/merchant-identity-field";
+import { createPrivateMerchantAction } from "@/app/cash-flow/transactions/actions";
 
 /**
  * SP-231/232/084/091's "+Add bill" flow has no captured non-AI form in
@@ -66,11 +68,13 @@ export function AddBillSheet({
   categories: CategoryRow[];
 }) {
   const money = useMoneyField();
+  const [merchantIdentity, setMerchantIdentity] = useState({ merchantId: null as string | null, rawText: "" });
   const {
     control,
     register,
     handleSubmit,
     reset,
+    setValue,
     formState: { errors, isSubmitting },
   } = useForm({
     resolver: zodResolver(createBillSchema),
@@ -83,12 +87,17 @@ export function AddBillSheet({
   });
 
   async function onSubmit(data: CreateBillInput) {
-    const result = await createBillAction(data);
+    const result = await createBillAction({
+      ...data,
+      merchantPattern: merchantIdentity.rawText || data.merchantPattern,
+      merchantIdentityId: merchantIdentity.merchantId,
+    });
     if (!result.ok) {
       toastError(result.error.message);
       return;
     }
     toastConfirmed("Bill added.");
+    setMerchantIdentity({ merchantId: null, rawText: "" });
     reset({ merchantPattern: "", expectedAmountMinor: null, recurrenceInterval: "monthly", categoryId: null });
     onCreated();
   }
@@ -102,11 +111,13 @@ export function AddBillSheet({
         </SheetHeader>
         <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4 px-4">
           <FormField id="bill-merchant" label="Bill name" error={errors.merchantPattern?.message}>
-            <Input
+            <MerchantIdentityField
               id="bill-merchant"
+              value={merchantIdentity}
+              onChange={(v) => { setMerchantIdentity(v); setValue("merchantPattern", v.rawText); }}
+              onCreateMerchant={createPrivateMerchantAction}
               placeholder="Eg: Netflix, Electricity"
-              aria-describedby={errors.merchantPattern ? errorId("bill-merchant") : undefined}
-              {...register("merchantPattern")}
+              error={errors.merchantPattern?.message}
             />
           </FormField>
           <Controller

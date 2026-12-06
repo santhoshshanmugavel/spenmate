@@ -21,7 +21,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { FormField } from "@/components/spencare/form-field";
 import { toastConfirmed, toastError } from "@/lib/toast";
 import { parseMoneyInput, minorUnitsToDisplay } from "@/lib/money-input";
-import { updateTransactionAction } from "./actions";
+import { updateTransactionAction, confirmMerchantForTransactionAction, createPrivateMerchantAction } from "./actions";
+import { MerchantIdentityField } from "@/components/spencare/merchant-identity-field";
 
 /**
  * Income/expense only -- api-architecture.md §5.1 scopes updateTransaction
@@ -61,6 +62,10 @@ export function EditTransactionSheet({
     : [...eligibleAccounts, ...accounts.filter((a) => a.id === transaction.account_id)];
   const txnCurrency = accounts.find((a) => a.id === transaction.account_id)?.currency ?? "INR";
   const [display, setDisplay] = useState(minorUnitsToDisplay(transaction.amount_minor, txnCurrency));
+  const [merchantIdentity, setMerchantIdentity] = useState({
+    merchantId: transaction.merchant_identity_id ?? null,
+    rawText: transaction.merchant ?? "",
+  });
   const toDatetimeLocal = (iso: string) => {
     const d = new Date(iso);
     return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -84,10 +89,18 @@ export function EditTransactionSheet({
   });
 
   async function onSubmit(data: UpdateTransactionInput) {
-    const result = await updateTransactionAction(transaction.id, { ...data, occurredAt: new Date(data.occurredAt).toISOString() });
+    const result = await updateTransactionAction(transaction.id, {
+      ...data,
+      merchant: merchantIdentity.rawText,
+      occurredAt: new Date(data.occurredAt).toISOString(),
+    });
     if (!result.ok) {
       toastError(result.error.message);
       return;
+    }
+    // Link merchant if newly selected (don't re-link if unchanged)
+    if (merchantIdentity.merchantId && merchantIdentity.merchantId !== transaction.merchant_identity_id) {
+      void confirmMerchantForTransactionAction(transaction.id, merchantIdentity.merchantId);
     }
     toastConfirmed("Transaction updated.");
     onSaved();
@@ -160,7 +173,12 @@ export function EditTransactionSheet({
             <Input id="edit-txn-item-name" {...register("itemName")} />
           </FormField>
           <FormField id="edit-txn-merchant" label="Merchant / Store name (optional)">
-            <Input id="edit-txn-merchant" {...register("merchant")} />
+            <MerchantIdentityField
+              id="edit-txn-merchant"
+              value={merchantIdentity}
+              onChange={(v) => { setMerchantIdentity(v); }}
+              onCreateMerchant={createPrivateMerchantAction}
+            />
           </FormField>
           <FormField id="edit-txn-note" label="Note (optional)">
             <Textarea id="edit-txn-note" placeholder="Any extra context about this transaction" {...register("description")} />

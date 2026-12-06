@@ -32,6 +32,7 @@ const bill: BillDefinitionRow = {
   expected_amount_tolerance_pct: null,
   recurrence_interval: "monthly",
   detection_source: "manual",
+  merchant_identity_id: null,
   created_at: "2026-01-01T00:00:00Z",
   updated_at: "2026-01-01T00:00:00Z",
   deleted_at: null,

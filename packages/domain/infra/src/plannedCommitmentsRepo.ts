@@ -10,6 +10,7 @@ export interface PlannedCommitmentRow {
   id: string;
   user_id: string;
   name: string;
+  merchant_identity_id: string | null;
   category_id: string | null;
   amount_minor: number;
   amount_is_estimate: boolean;
@@ -82,6 +83,7 @@ export interface PlannedCommitmentOccurrenceWithCommitment extends PlannedCommit
 
 export interface CreatePlannedCommitmentPatch {
   name: string;
+  merchantIdentityId?: string | null;
   categoryId: string | null;
   amountMinor: number;
   amountIsEstimate: boolean;
@@ -113,6 +115,7 @@ export interface CreatePlannedCommitmentPatch {
 
 export interface UpdatePlannedCommitmentPatch {
   name?: string;
+  merchantIdentityId?: string | null;
   categoryId?: string | null;
   amountMinor?: number;
   amountIsEstimate?: boolean;
@@ -137,7 +140,7 @@ export interface UpdatePlannedCommitmentPatch {
 }
 
 const COMMITMENT_COLUMNS =
-  "id, user_id, name, category_id, amount_minor, amount_is_estimate, currency, payment_frequency, next_payment_date, saving_cadence, saving_amount_minor, first_saving_date, funding_account_id, payment_account_id, reserve_account_id, tenure_type, tenure_payments, tenure_end_date, status, notes, migrated_from_bill_id, auto_pay_enabled, auto_protect_enabled, payment_day_rule, saving_day_rule, created_at, updated_at, deleted_at";
+  "id, user_id, name, merchant_identity_id, category_id, amount_minor, amount_is_estimate, currency, payment_frequency, next_payment_date, saving_cadence, saving_amount_minor, first_saving_date, funding_account_id, payment_account_id, reserve_account_id, tenure_type, tenure_payments, tenure_end_date, status, notes, migrated_from_bill_id, auto_pay_enabled, auto_protect_enabled, payment_day_rule, saving_day_rule, created_at, updated_at, deleted_at";
 
 const OCCURRENCE_COLUMNS =
   "id, commitment_id, user_id, due_date, amount_minor, reserved_minor, status, matched_transaction_id, paid_at, created_at, updated_at";
@@ -155,6 +158,7 @@ export async function createPlannedCommitment(
     .insert({
       user_id: userId,
       name: patch.name,
+      merchant_identity_id: patch.merchantIdentityId ?? null,
       category_id: patch.categoryId,
       amount_minor: patch.amountMinor,
       amount_is_estimate: patch.amountIsEstimate,
@@ -221,6 +225,7 @@ export async function updatePlannedCommitment(
   const { data, error } = await (client.from("planned_commitments") as any)
     .update({
       ...(patch.name !== undefined ? { name: patch.name } : {}),
+      ...(patch.merchantIdentityId !== undefined ? { merchant_identity_id: patch.merchantIdentityId } : {}),
       ...(patch.categoryId !== undefined ? { category_id: patch.categoryId } : {}),
       ...(patch.amountMinor !== undefined ? { amount_minor: patch.amountMinor } : {}),
       ...(patch.amountIsEstimate !== undefined ? { amount_is_estimate: patch.amountIsEstimate } : {}),

@@ -24,6 +24,7 @@ export interface CaptureCandidateRow {
   transfer_confidence: number | null;
   review_status: CaptureCandidateReviewStatus;
   created_transaction_id: string | null;
+  merchant_identity_id: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -53,6 +54,7 @@ export interface UpdateCaptureCandidateInput {
   categoryId?: string | null;
   reviewStatus?: CaptureCandidateReviewStatus;
   createdTransactionId?: string | null;
+  merchantIdentityId?: string | null;
 }
 
 export async function insertCaptureCandidate(
@@ -161,6 +163,7 @@ export async function updateCaptureCandidate(
   if (input.categoryId !== undefined) patch.category_id = input.categoryId;
   if (input.reviewStatus !== undefined) patch.review_status = input.reviewStatus;
   if (input.createdTransactionId !== undefined) patch.created_transaction_id = input.createdTransactionId;
+  if (input.merchantIdentityId !== undefined) patch.merchant_identity_id = input.merchantIdentityId;
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data, error } = await (client as any)

@@ -5,6 +5,7 @@ interface FakeBillDefinition {
   id: string;
   user_id: string;
   merchant_pattern: string;
+  merchant_identity_id: string | null;
   category_id: string | null;
   expected_amount_minor: number | null;
   recurrence_interval: string;
@@ -61,6 +62,7 @@ vi.mock("@spencare/domain-infra", () => ({
       id,
       user_id: userId,
       merchant_pattern: patch.merchantPattern as string,
+      merchant_identity_id: (patch.merchantIdentityId as string | null) ?? null,
       category_id: (patch.categoryId as string | null) ?? null,
       expected_amount_minor: (patch.expectedAmountMinor as number | null) ?? null,
       recurrence_interval: patch.recurrenceInterval as string,
@@ -242,6 +244,36 @@ describe("createBill", () => {
   });
 });
 
+describe("createBill — Phase 4: merchantIdentityId persistence", () => {
+  it("passes merchantIdentityId to callCreateBill atomically when provided", async () => {
+    const { callCreateBill } = await import("@spencare/domain-infra");
+    vi.mocked(callCreateBill).mockClear();
+    const merchantId = "a1b2c3d4-e29b-41d4-9716-000000000001";
+    const result = await createBill.execute(makeCtx(), {
+      merchantPattern: "Netflix",
+      recurrenceInterval: "monthly",
+      merchantIdentityId: merchantId,
+    });
+    expect(result.ok).toBe(true);
+    expect(vi.mocked(callCreateBill)).toHaveBeenCalledWith(
+      expect.anything(),
+      "user-a",
+      expect.objectContaining({ merchantIdentityId: merchantId }),
+    );
+  });
+
+  it("passes merchantIdentityId: null to callCreateBill when absent", async () => {
+    const { callCreateBill } = await import("@spencare/domain-infra");
+    vi.mocked(callCreateBill).mockClear();
+    await createBill.execute(makeCtx(), { merchantPattern: "Netflix", recurrenceInterval: "monthly" });
+    expect(vi.mocked(callCreateBill)).toHaveBeenCalledWith(
+      expect.anything(),
+      "user-a",
+      expect.objectContaining({ merchantIdentityId: null }),
+    );
+  });
+});
+
 describe("updateBill", () => {
   it("updates only the supplied fields", async () => {
     const created = await createBill.execute(makeCtx(), { merchantPattern: "Netflix", recurrenceInterval: "monthly" });
@@ -254,6 +286,35 @@ describe("updateBill", () => {
   it("rejects a missing bill id", async () => {
     const result = await updateBill.execute(makeCtx(), { billId: "" });
     expect(result.ok).toBe(false);
+  });
+
+  it("passes merchantIdentityId to updateBillDefinition when provided", async () => {
+    const { updateBillDefinition } = await import("@spencare/domain-infra");
+    vi.mocked(updateBillDefinition).mockClear();
+    const created = await createBill.execute(makeCtx(), { merchantPattern: "Netflix", recurrenceInterval: "monthly" });
+    if (!created.ok) throw new Error("setup failed");
+    const merchantId = "a1b2c3d4-e29b-41d4-9716-000000000002";
+    await updateBill.execute(makeCtx(), { billId: created.value.id, merchantIdentityId: merchantId });
+    expect(vi.mocked(updateBillDefinition)).toHaveBeenLastCalledWith(
+      expect.anything(),
+      "user-a",
+      created.value.id,
+      expect.objectContaining({ merchantIdentityId: merchantId }),
+    );
+  });
+
+  it("passes merchantIdentityId: null (clear) to updateBillDefinition", async () => {
+    const { updateBillDefinition } = await import("@spencare/domain-infra");
+    vi.mocked(updateBillDefinition).mockClear();
+    const created = await createBill.execute(makeCtx(), { merchantPattern: "Netflix", recurrenceInterval: "monthly" });
+    if (!created.ok) throw new Error("setup failed");
+    await updateBill.execute(makeCtx(), { billId: created.value.id, merchantIdentityId: null });
+    expect(vi.mocked(updateBillDefinition)).toHaveBeenLastCalledWith(
+      expect.anything(),
+      "user-a",
+      created.value.id,
+      expect.objectContaining({ merchantIdentityId: null }),
+    );
   });
 
   it("is NOT marked consequential", () => {

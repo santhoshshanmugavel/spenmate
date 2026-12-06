@@ -152,4 +152,22 @@ describe("updateSession — self-authenticating API paths bypass the session/red
     // the round trip through login, or the OAuth request context is lost.
     expect(response.headers.get("location")).toContain(encodeURIComponent("/oauth/authorize"));
   });
+
+  it("passes an unauthenticated /api/admin/seed-merchant-logos request through -- CRON_SECRET gated, never cookie-based (Phase 5 merchant logos)", async () => {
+    const { updateSession } = await import("./middleware.js");
+    const request = new NextRequest("http://localhost:3000/api/admin/seed-merchant-logos", {
+      method: "POST",
+      headers: { authorization: "Bearer some-cron-secret" },
+    });
+    const response = await updateSession(request);
+    expect(response.status).not.toBe(307);
+    expect(response.headers.get("location")).toBeNull();
+  });
+
+  it("passes any unauthenticated /api/admin/* request through -- the admin namespace uses its own auth (Phase 5)", async () => {
+    const { updateSession } = await import("./middleware.js");
+    const request = new NextRequest("http://localhost:3000/api/admin/some-future-endpoint");
+    const response = await updateSession(request);
+    expect(response.headers.get("location")).toBeNull();
+  });
 });
