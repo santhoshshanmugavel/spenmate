@@ -97,6 +97,7 @@ export async function POST(request: Request) {
   if (dryRun) {
     return NextResponse.json({
       dryRun: true,
+      hasApiKey: !!process.env.LOGO_DEV_API_KEY,
       merchantsWithoutLogos: rows.length,
       creditsEstimate: rows.length * 2,
       merchants: rows.map((m) => ({ id: m.id, name: m.canonical_name, domain: m.website_domain })),
