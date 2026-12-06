@@ -65,6 +65,7 @@ export function EditBillSheet({
     control,
     register,
     handleSubmit,
+    watch,
     formState: { errors, isSubmitting },
   } = useForm({
     resolver: zodResolver(updateBillSchema),
@@ -75,6 +76,9 @@ export function EditBillSheet({
       categoryId: bill.category_id,
     },
   });
+
+  const selectedCategoryId = watch("categoryId");
+  const categoryIcon = categories.find((c) => c.id === selectedCategoryId)?.icon ?? null;
 
   async function onSubmit(data: UpdateBillInput) {
     const result = await updateBillAction(bill.id, {
@@ -105,6 +109,7 @@ export function EditBillSheet({
               onChange={(v) => setMerchantIdentity(v)}
               onCreateMerchant={createPrivateMerchantAction}
               error={errors.merchantPattern?.message}
+              categoryIconName={categoryIcon}
             />
           </FormField>
           <Controller

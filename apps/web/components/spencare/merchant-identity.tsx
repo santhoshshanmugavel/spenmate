@@ -39,19 +39,19 @@ export function MerchantIdentity({ canonicalName, logoUrl, categoryIconName, siz
   // Return null only when there is truly nothing to show
   if (!logoUrl && !CategoryIcon && canonicalName == null) return null;
 
-  const dim = size === "sm" ? "h-5 w-5 text-[10px]" : "h-6 w-6 text-xs";
-  const iconDim = size === "sm" ? "h-3 w-3" : "h-3.5 w-3.5";
+  const dim = size === "sm" ? "h-8 w-8 text-[11px]" : "h-10 w-10 text-xs";
+  const iconDim = size === "sm" ? "h-4 w-4" : "h-5 w-5";
   const color = stableColor(canonicalName ?? "");
 
   if (logoUrl) {
     return (
-      <span className={cn("inline-flex flex-shrink-0 items-center justify-center rounded-full overflow-hidden", dim, className)}>
+      <span className={cn("inline-flex flex-shrink-0 items-center justify-center rounded-lg overflow-hidden bg-muted", dim, className)}>
         <img
           src={logoUrl}
           alt={canonicalName ?? ""}
           loading="lazy"
           decoding="async"
-          className={cn("rounded-full object-cover", dim)}
+          className={cn("rounded-lg object-contain", dim)}
         />
       </span>
     );

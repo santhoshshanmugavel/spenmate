@@ -213,6 +213,8 @@ export function CommitmentSheet({ open, onOpenChange, onSaved, accounts, categor
   });
 
   const tenureType = watch("tenureType");
+  const selectedCategoryId = watch("categoryId");
+  const categoryIcon = categories.find((c) => c.id === selectedCategoryId)?.icon ?? null;
   const savingCadence = watch("savingCadence");
   const paymentFrequency = watch("paymentFrequency");
   const reserveAccountId = watch("reserveAccountId");
@@ -407,6 +409,7 @@ export function CommitmentSheet({ open, onOpenChange, onSaved, accounts, categor
               onCreateMerchant={createPrivateMerchantAction}
               placeholder="e.g. Star Health Insurance, Netflix"
               error={msg(errors.name)}
+              categoryIconName={categoryIcon}
             />
           </FormField>
 

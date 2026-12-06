@@ -15,12 +15,14 @@ import {
   logSmartSaveCaptureFailure,
   checkSmartSaveExclusion,
   getTransaction as getTransactionRow,
+  linkTransactionMerchant,
   type TransactionRow,
   type TransferResult,
 } from "@spencare/domain-infra";
 import { err, ok, type AuthContext, type Command, type Result } from "../types.js";
 import { reversePaymentAllocation } from "../services/creditCardPayment.js";
 import { captureExpenseSmartSave, recaptureExpenseSmartSave } from "./smartSave.js";
+import { resolveMerchant } from "../services/merchantResolver.js";
 
 /**
  * api-architecture.md §9: "packages/domain/application/transactions.ts
@@ -75,6 +77,18 @@ export const createTransaction: Command<CreateTransactionInput, TransactionRow> 
               e instanceof Error ? e.message : String(e),
             ).catch(() => {});
           });
+      }
+      // Auto-resolve merchant for high-confidence matches (never blocks the transaction).
+      // Only fires when no explicit merchant is linked; the form's confirmMerchantForTransaction
+      // call will override this if the user selected a merchant from the autocomplete.
+      if (row.merchant && !row.merchant_identity_id) {
+        resolveMerchant(ctx.supabase, ctx.userId, { rawName: row.merchant })
+          .then((resolution) => {
+            if (resolution?.confidence === "high") {
+              linkTransactionMerchant(ctx.supabase, ctx.userId, row.id, resolution.merchant.id).catch(() => {});
+            }
+          })
+          .catch(() => {});
       }
       return ok(row);
     } catch (e) {

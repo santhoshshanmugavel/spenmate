@@ -30,6 +30,8 @@ interface MerchantIdentityFieldProps {
   id?: string;
   /** Pre-fetched logo URL for the currently accepted merchant (shows before user searches). */
   initialLogoUrl?: string | null;
+  /** Lucide icon name from the form's currently selected category — used as fallback when no logo. */
+  categoryIconName?: string | null;
 }
 
 /**
@@ -47,6 +49,7 @@ export function MerchantIdentityField({
   error,
   id,
   initialLogoUrl,
+  categoryIconName,
 }: MerchantIdentityFieldProps) {
   const [open, setOpen] = useState(false);
   const [inputText, setInputText] = useState(value.rawText);
@@ -217,7 +220,7 @@ export function MerchantIdentityField({
                   disabled && "cursor-not-allowed opacity-50",
                 )}
               >
-                <MerchantIdentity canonicalName={acceptedName} logoUrl={acceptedLogoUrl ?? initialLogoUrl ?? null} size="sm" />
+                <MerchantIdentity canonicalName={acceptedName} logoUrl={acceptedLogoUrl ?? initialLogoUrl ?? null} categoryIconName={categoryIconName} size="sm" />
                 <span className="flex-1 truncate font-medium">{acceptedName}</span>
                 {!disabled && (
                   <button

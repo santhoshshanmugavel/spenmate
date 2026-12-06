@@ -77,6 +77,7 @@ export function EditTransactionSheet({
     control,
     register,
     handleSubmit,
+    watch,
     formState: { errors, isSubmitting },
   } = useForm({
     resolver: zodResolver(updateTransactionSchema),
@@ -90,6 +91,9 @@ export function EditTransactionSheet({
       occurredAt: toDatetimeLocal(transaction.occurred_at),
     },
   });
+
+  const selectedCategoryId = watch("categoryId");
+  const categoryIcon = categories.find((c) => c.id === selectedCategoryId)?.icon ?? null;
 
   async function onSubmit(data: UpdateTransactionInput) {
     const result = await updateTransactionAction(transaction.id, {
@@ -183,6 +187,7 @@ export function EditTransactionSheet({
               onChange={(v) => { setMerchantIdentity(v); }}
               onCreateMerchant={createPrivateMerchantAction}
               initialLogoUrl={initialMerchantLogoUrl}
+              categoryIconName={categoryIcon}
             />
           </FormField>
           <FormField id="edit-txn-note" label="Note (optional)">

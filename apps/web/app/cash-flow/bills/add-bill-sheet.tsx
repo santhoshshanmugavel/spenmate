@@ -75,6 +75,7 @@ export function AddBillSheet({
     handleSubmit,
     reset,
     setValue,
+    watch,
     formState: { errors, isSubmitting },
   } = useForm({
     resolver: zodResolver(createBillSchema),
@@ -85,6 +86,9 @@ export function AddBillSheet({
       categoryId: null as string | null,
     },
   });
+
+  const selectedCategoryId = watch("categoryId");
+  const categoryIcon = categories.find((c) => c.id === selectedCategoryId)?.icon ?? null;
 
   async function onSubmit(data: CreateBillInput) {
     const result = await createBillAction({
@@ -118,6 +122,7 @@ export function AddBillSheet({
               onCreateMerchant={createPrivateMerchantAction}
               placeholder="Eg: Netflix, Electricity"
               error={errors.merchantPattern?.message}
+              categoryIconName={categoryIcon}
             />
           </FormField>
           <Controller

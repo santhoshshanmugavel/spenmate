@@ -210,6 +210,8 @@ function ExpenseIncomeForm({
   });
   const selectedAccountId = watch("accountId");
   const selectedAccount = eligibleAccounts.find((a) => a.id === selectedAccountId);
+  const selectedCategoryId = watch("categoryId");
+  const categoryIcon = categories.find((c) => c.id === selectedCategoryId)?.icon ?? null;
 
   async function onSubmit(data: Extract<CreateTransactionInput, { kind: "expense" | "income" }>) {
     const result = await createTransactionAction({
@@ -297,6 +299,7 @@ function ExpenseIncomeForm({
           onChange={(v) => { setMerchantIdentity(v); setValue("merchant", v.rawText); }}
           onCreateMerchant={createPrivateMerchantAction}
           placeholder="Eg: Swiggy, Amazon"
+          categoryIconName={categoryIcon}
         />
       </FormField>
       <FormField id="txn-note" label="Note (optional)">

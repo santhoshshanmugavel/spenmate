@@ -23,10 +23,12 @@ import {
 } from "@spencare/domain-infra";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60; // 31 merchants × 700ms ≈ 22s; needs Pro plan max
+export const maxDuration = 60; // extends Vercel function timeout; pg_net still has a separate 5s caller timeout
 
-const MAX_BATCH = 50;
-const DEFAULT_BATCH = 10;
+// pg_net hard-kills its caller after 5s. 6 × 700ms ≈ 4.2s — safe within that window.
+// When called directly (not via pg_net) the caller timeout does not apply.
+const MAX_BATCH = 6;
+const DEFAULT_BATCH = 6;
 // 100 req/min rate limit → 600ms minimum; 700ms adds safety margin
 const INTER_REQUEST_MS = 700;
 
