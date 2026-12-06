@@ -19,6 +19,8 @@ import type {
   BillDefinitionRow,
 } from "@spencare/domain-application";
 import { getCategoryIcon } from "@/lib/category-icons";
+import { MerchantIdentity } from "@/components/spencare/merchant-identity";
+import type { MerchantDisplay } from "@/lib/merchant-display";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { ListRow } from "@/components/spencare/list-row";
@@ -217,6 +219,7 @@ export function UpcomingDashboard({
   accounts,
   categories,
   masked,
+  merchantById = {},
 }: {
   events: UpcomingEvent[];
   commitments: PlannedCommitmentRow[];
@@ -224,6 +227,7 @@ export function UpcomingDashboard({
   accounts: AccountRow[];
   categories: CategoryRow[];
   masked: boolean;
+  merchantById?: Record<string, MerchantDisplay>;
 }) {
   const router = useRouter();
   const [, startTransition] = useTransition();
@@ -331,7 +335,14 @@ export function UpcomingDashboard({
     return (
       <div key={b.id} className="space-y-1">
         <ListRow
-          icon={<CalendarClock className="size-4 text-muted-foreground" />}
+          icon={
+            <MerchantIdentity
+              canonicalName={b.bill_definitions.merchant_pattern}
+              logoUrl={merchantById[b.bill_definitions.merchant_identity_id ?? ""]?.logo_url ?? null}
+              categoryIconName={b.bill_definitions.category_id ? (categoryById.get(b.bill_definitions.category_id)?.icon ?? null) : null}
+              size="sm"
+            />
+          }
           title={b.bill_definitions.merchant_pattern}
           subtitle={
             <DueDateLabel isoDate={b.expected_date} />
@@ -373,8 +384,6 @@ export function UpcomingDashboard({
       const paymentAccount = ev.paymentAccountId ? accountById.get(ev.paymentAccountId) : null;
       const isCredit = paymentAccount?.type === "credit_card";
       const category = ev.categoryId ? categoryById.get(ev.categoryId) : null;
-      const CategoryIcon = (category ? getCategoryIcon(category.icon) : null) ?? (isCredit ? CreditCard : CalendarClock);
-
       const occurrenceId = ev.occurrenceId;
       const reservedMinor = ev.reservedMinor ?? 0;
 
@@ -409,7 +418,14 @@ export function UpcomingDashboard({
       return (
         <ListRow
           key={ev.id}
-          icon={<CategoryIcon className="size-4 text-muted-foreground" />}
+          icon={
+            <MerchantIdentity
+              canonicalName={ev.title}
+              logoUrl={merchantById[commitment?.merchant_identity_id ?? ""]?.logo_url ?? null}
+              categoryIconName={category?.icon ?? null}
+              size="sm"
+            />
+          }
           title={ev.title}
           subtitle={
             <span className="flex flex-wrap items-center gap-2">

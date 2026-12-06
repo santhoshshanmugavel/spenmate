@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { Store } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getCategoryIcon } from "@/lib/category-icons";
@@ -35,6 +36,7 @@ function stableColor(name: string): string {
  * Used as the visual identity chip in autocomplete rows and detail views.
  */
 export function MerchantIdentity({ canonicalName, logoUrl, categoryIconName, size = "md", className }: MerchantIdentityProps) {
+  const [logoError, setLogoError] = useState(false);
   const CategoryIcon = getCategoryIcon(categoryIconName ?? null);
   // Return null only when there is truly nothing to show
   if (!logoUrl && !CategoryIcon && canonicalName == null) return null;
@@ -46,7 +48,7 @@ export function MerchantIdentity({ canonicalName, logoUrl, categoryIconName, siz
   const categoryColor = stableColor(categoryIconName ?? "");
   const fallbackColor = stableColor(canonicalName ?? "");
 
-  if (logoUrl) {
+  if (logoUrl && !logoError) {
     return (
       <span className={cn("inline-flex flex-shrink-0 items-center justify-center rounded-lg overflow-hidden bg-muted", dim, className)}>
         <img
@@ -55,6 +57,7 @@ export function MerchantIdentity({ canonicalName, logoUrl, categoryIconName, siz
           loading="lazy"
           decoding="async"
           className={cn("rounded-lg object-contain", dim)}
+          onError={() => setLogoError(true)}
         />
       </span>
     );

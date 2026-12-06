@@ -32,7 +32,7 @@ import { CreditCard } from "lucide-react";
 import { getCategoryIcon } from "@/lib/category-icons";
 import { createCommitmentAction, updateCommitmentAction } from "./actions";
 import { MerchantIdentityField } from "@/components/spencare/merchant-identity-field";
-import { createPrivateMerchantAction } from "@/app/cash-flow/transactions/actions";
+import { createPrivateMerchantAction, getMerchantForTransactionAction } from "@/app/cash-flow/transactions/actions";
 import type { PlannedCommitmentRow } from "@spencare/domain-application";
 
 const CURRENCY = "INR";
@@ -164,6 +164,12 @@ export function CommitmentSheet({ open, onOpenChange, onSaved, accounts, categor
   const isEdit = !!existing;
   const amountField = useMoneyField(existing?.amount_minor);
   const [merchantIdentity, setMerchantIdentity] = useState({ merchantId: existing?.merchant_identity_id ?? null as string | null, rawText: existing?.name ?? "" });
+  const [initialLogoUrl, setInitialLogoUrl] = useState<string | null>(null);
+  useEffect(() => {
+    const id = existing?.merchant_identity_id;
+    if (!id) { setInitialLogoUrl(null); return; }
+    getMerchantForTransactionAction(id).then(d => setInitialLogoUrl(d?.logo_url ?? null));
+  }, [existing?.merchant_identity_id]);
   // Contribution count: how many saving installments have already been set aside (for initial reservation on create).
   const [contributionCount, setContributionCount] = useState(0);
 
@@ -410,6 +416,7 @@ export function CommitmentSheet({ open, onOpenChange, onSaved, accounts, categor
               placeholder="e.g. Star Health Insurance, Netflix"
               error={msg(errors.name)}
               categoryIconName={categoryIcon}
+              initialLogoUrl={initialLogoUrl}
             />
           </FormField>
 
