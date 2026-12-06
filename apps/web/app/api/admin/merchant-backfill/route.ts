@@ -302,6 +302,7 @@ export async function POST(request: Request) {
     const { data: commitments, error: cmtErr } = await (serviceClient.from("planned_commitments") as any)
       .select("id, user_id, name")
       .is("merchant_identity_id", null)
+      .is("deleted_at", null)
       .not("name", "is", null)
       .range(offset, offset + limit - 1);
 
