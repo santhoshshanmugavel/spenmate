@@ -35,7 +35,7 @@ const _csp = [
   `script-src 'self' 'unsafe-inline' https://www.clarity.ms`,
   "style-src 'self' 'unsafe-inline'",
   `connect-src 'self' ${_supabaseOrigin} ${_supabaseWs} https://www.clarity.ms`,
-  `img-src 'self' data: blob: ${_supabaseOrigin}`,
+  `img-src 'self' data: blob: https://img.logo.dev ${_supabaseOrigin}`,
   "font-src 'self'",
   "object-src 'none'",
   "frame-src 'none'",
