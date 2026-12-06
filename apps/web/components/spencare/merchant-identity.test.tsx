@@ -4,9 +4,10 @@ import { describe, expect, it } from "vitest";
 import { MerchantIdentity } from "./merchant-identity";
 
 describe("MerchantIdentity", () => {
-  it("renders initials from canonical name", () => {
-    render(<MerchantIdentity canonicalName="Swiggy" />);
-    expect(screen.getByText("S")).toBeInTheDocument();
+  it("renders a Store icon fallback for a canonical name without logo or category icon", () => {
+    const { container } = render(<MerchantIdentity canonicalName="Swiggy" />);
+    expect(container.querySelector("svg")).toBeInTheDocument();
+    expect(container.querySelector("span")).toBeInTheDocument();
   });
 
   it("renders nothing when canonicalName is null", () => {
@@ -19,9 +20,9 @@ describe("MerchantIdentity", () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it("uses uppercase first letter as initials", () => {
-    render(<MerchantIdentity canonicalName="amazon" />);
-    expect(screen.getByText("A")).toBeInTheDocument();
+  it("renders a Store icon fallback regardless of canonicalName casing", () => {
+    const { container } = render(<MerchantIdentity canonicalName="amazon" />);
+    expect(container.querySelector("svg")).toBeInTheDocument();
   });
 
   it("renders an img element when logoUrl is provided", () => {
@@ -31,11 +32,11 @@ describe("MerchantIdentity", () => {
     expect(img).toHaveAttribute("alt", "Netflix");
   });
 
-  it("produces consistent initials for the same name", () => {
-    const { rerender } = render(<MerchantIdentity canonicalName="Uber" />);
-    expect(screen.getByText("U")).toBeInTheDocument();
+  it("renders Store icon consistently for the same name", () => {
+    const { container, rerender } = render(<MerchantIdentity canonicalName="Uber" />);
+    const firstClass = container.querySelector("span")?.className;
     rerender(<MerchantIdentity canonicalName="Uber" />);
-    expect(screen.getByText("U")).toBeInTheDocument();
+    expect(container.querySelector("span")?.className).toBe(firstClass);
   });
 
   it("renders category icon when categoryIconName is provided and no logoUrl", () => {
@@ -50,9 +51,9 @@ describe("MerchantIdentity", () => {
     expect(screen.getByRole("img")).toHaveAttribute("src", "https://example.com/logo.png");
   });
 
-  it("falls back to initials when categoryIconName is unrecognised", () => {
-    render(<MerchantIdentity canonicalName="Swiggy" categoryIconName="NotARealIcon" />);
-    expect(screen.getByText("S")).toBeInTheDocument();
+  it("falls back to Store icon when categoryIconName is unrecognised", () => {
+    const { container } = render(<MerchantIdentity canonicalName="Swiggy" categoryIconName="NotARealIcon" />);
+    expect(container.querySelector("svg")).toBeInTheDocument();
   });
 
   it("passes accessibility check", async () => {

@@ -25,7 +25,7 @@ function prediction(overrides: Partial<BillPredictionWithDefinition> = {}): Bill
     matched_at: null,
     created_at: "2026-08-01T00:00:00Z",
     updated_at: "2026-08-01T00:00:00Z",
-    bill_definitions: { merchant_pattern: "Netflix", category_id: null, recurrence_interval: "monthly", deleted_at: null },
+    bill_definitions: { merchant_pattern: "Netflix", category_id: null, recurrence_interval: "monthly", deleted_at: null, merchant_identity_id: null },
     matched_transaction: null,
     ...overrides,
   };
@@ -45,25 +45,25 @@ function clientReturning(rows: unknown[]) {
 
 describe("listBillPredictions -- excludes an open/overdue prediction once its bill is deleted", () => {
   it("hides a still-open prediction whose bill_definitions.deleted_at is set", async () => {
-    const client = clientReturning([prediction({ status: "open", bill_definitions: { merchant_pattern: "Netflix", category_id: null, recurrence_interval: "monthly", deleted_at: "2026-08-30T00:00:00Z" } })]);
+    const client = clientReturning([prediction({ status: "open", bill_definitions: { merchant_pattern: "Netflix", category_id: null, recurrence_interval: "monthly", deleted_at: "2026-08-30T00:00:00Z", merchant_identity_id: null } })]);
     const result = await listBillPredictions(client, "user-1");
     expect(result).toEqual([]);
   });
 
   it("hides a still-overdue prediction whose bill has been deleted", async () => {
-    const client = clientReturning([prediction({ status: "overdue", bill_definitions: { merchant_pattern: "Netflix", category_id: null, recurrence_interval: "monthly", deleted_at: "2026-08-30T00:00:00Z" } })]);
+    const client = clientReturning([prediction({ status: "overdue", bill_definitions: { merchant_pattern: "Netflix", category_id: null, recurrence_interval: "monthly", deleted_at: "2026-08-30T00:00:00Z", merchant_identity_id: null } })]);
     const result = await listBillPredictions(client, "user-1");
     expect(result).toEqual([]);
   });
 
   it("keeps a MATCHED (already-paid) prediction visible even after its bill is deleted -- history must survive", async () => {
-    const paid = prediction({ status: "matched", matched_transaction_id: "txn-1", bill_definitions: { merchant_pattern: "Netflix", category_id: null, recurrence_interval: "monthly", deleted_at: "2026-08-30T00:00:00Z" } });
+    const paid = prediction({ status: "matched", matched_transaction_id: "txn-1", bill_definitions: { merchant_pattern: "Netflix", category_id: null, recurrence_interval: "monthly", deleted_at: "2026-08-30T00:00:00Z", merchant_identity_id: null } });
     const result = await listBillPredictions(clientReturning([paid]), "user-1");
     expect(result).toEqual([paid]);
   });
 
   it("keeps a SKIPPED prediction visible even after its bill is deleted", async () => {
-    const skipped = prediction({ status: "skipped", bill_definitions: { merchant_pattern: "Netflix", category_id: null, recurrence_interval: "monthly", deleted_at: "2026-08-30T00:00:00Z" } });
+    const skipped = prediction({ status: "skipped", bill_definitions: { merchant_pattern: "Netflix", category_id: null, recurrence_interval: "monthly", deleted_at: "2026-08-30T00:00:00Z", merchant_identity_id: null } });
     const result = await listBillPredictions(clientReturning([skipped]), "user-1");
     expect(result).toEqual([skipped]);
   });

@@ -23,6 +23,7 @@ import {
 } from "@spencare/domain-infra";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60; // 31 merchants × 700ms ≈ 22s; needs Pro plan max
 
 const MAX_BATCH = 50;
 const DEFAULT_BATCH = 10;

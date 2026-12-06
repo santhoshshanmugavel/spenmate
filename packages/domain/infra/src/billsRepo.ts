@@ -231,12 +231,12 @@ export interface BillPredictionRow {
  * open/overdue prediction, which has no linked transaction yet.
  */
 export interface BillPredictionWithDefinition extends BillPredictionRow {
-  bill_definitions: Pick<BillDefinitionRow, "merchant_pattern" | "category_id" | "recurrence_interval" | "deleted_at">;
+  bill_definitions: Pick<BillDefinitionRow, "merchant_pattern" | "category_id" | "recurrence_interval" | "deleted_at" | "merchant_identity_id">;
   matched_transaction: { amount_minor: number } | null;
 }
 
 const BILL_PREDICTION_COLUMNS_WITH_DEFINITION =
-  "id, bill_definition_id, user_id, expected_date, expected_amount_minor, status, matched_transaction_id, matched_at, created_at, updated_at, bill_definitions(merchant_pattern, category_id, recurrence_interval, deleted_at), matched_transaction:transactions!bill_predictions_matched_transaction_fk(amount_minor)";
+  "id, bill_definition_id, user_id, expected_date, expected_amount_minor, status, matched_transaction_id, matched_at, created_at, updated_at, bill_definitions(merchant_pattern, category_id, recurrence_interval, deleted_at, merchant_identity_id), matched_transaction:transactions!bill_predictions_matched_transaction_fk(amount_minor)";
 
 /**
  * Phase 24 forensic finding, live-reproduced: deleting a bill definition

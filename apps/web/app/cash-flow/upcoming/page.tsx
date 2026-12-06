@@ -19,6 +19,7 @@ import { NotificationBell } from "@/components/spencare/notification-bell";
 import { CashFlowTabs } from "@/components/spencare/cash-flow-tabs";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
+import { buildMerchantDisplayMap, type MerchantDisplay } from "@/lib/merchant-display";
 import { UpcomingDashboard } from "./upcoming-dashboard";
 import { getProfileForDisplay } from "@spencare/domain-application";
 
@@ -58,6 +59,15 @@ export default async function UpcomingPage() {
   ]);
   const contributionEligibleAccounts = filterByCapability(accounts, "goalContributionSource");
 
+  // Batch-fetch merchant logos for commitments and bills.
+  const merchantIds = [
+    ...commitments.flatMap(c => c.merchant_identity_id ? [c.merchant_identity_id] : []),
+    ...bills.flatMap(b => b.bill_definitions.merchant_identity_id ? [b.bill_definitions.merchant_identity_id] : []),
+  ];
+  const merchantById: Record<string, MerchantDisplay> = merchantIds.length
+    ? await buildMerchantDisplayMap(supabase, ctx.serviceRoleSupabase, user.id, merchantIds).catch(() => ({}))
+    : {};
+
   const navAvatarUrl: string | null =
     _displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
 
@@ -90,6 +100,7 @@ export default async function UpcomingPage() {
           accounts={accounts}
           categories={categories}
           masked={profile?.privacy_mode_enabled ?? false}
+          merchantById={merchantById}
         />
       </div>
     </AppShell>

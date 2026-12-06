@@ -4,22 +4,18 @@ import { getMerchantsByIds, batchGetMerchantLogoSignedUrls, type TypedSupabaseCl
 export type MerchantDisplay = { canonical_name: string; logo_url: string | null };
 
 /**
- * Batch-fetches merchant display data (name + signed logo URL) for a set of
- * transactions. One DB query + one Storage batch call — no N+1 regardless of
- * how many linked merchants are on the page.
+ * Core: batch-fetches merchant display data for an explicit list of merchant IDs.
  */
-export async function buildMerchantById(
+export async function buildMerchantDisplayMap(
   supabase: TypedSupabaseClient,
   serviceClient: TypedSupabaseClient,
   userId: string,
-  transactions: TransactionRow[],
+  ids: string[],
 ): Promise<Record<string, MerchantDisplay>> {
-  const ids = [...new Set(
-    transactions.flatMap(t => t.merchant_identity_id ? [t.merchant_identity_id] : []),
-  )];
-  if (!ids.length) return {};
+  const unique = [...new Set(ids)];
+  if (!unique.length) return {};
 
-  const merchants = await getMerchantsByIds(supabase, userId, ids);
+  const merchants = await getMerchantsByIds(supabase, userId, unique);
   const withLogo = merchants.filter(m => m.logo_asset_id);
   const paths = withLogo.map(m => `${m.id}/logo_dev.png`);
 
@@ -37,4 +33,19 @@ export async function buildMerchantById(
     };
   }
   return result;
+}
+
+/**
+ * Batch-fetches merchant display data (name + signed logo URL) for a set of
+ * transactions. One DB query + one Storage batch call — no N+1 regardless of
+ * how many linked merchants are on the page.
+ */
+export async function buildMerchantById(
+  supabase: TypedSupabaseClient,
+  serviceClient: TypedSupabaseClient,
+  userId: string,
+  transactions: TransactionRow[],
+): Promise<Record<string, MerchantDisplay>> {
+  const ids = transactions.flatMap(t => t.merchant_identity_id ? [t.merchant_identity_id] : []);
+  return buildMerchantDisplayMap(supabase, serviceClient, userId, ids);
 }

@@ -203,7 +203,7 @@ describe("POST /api/admin/seed-merchant-logos — live mode", () => {
     expect(infra.fetchLogoWithOutcome).not.toHaveBeenCalled();
   });
 
-  it("validates batchSize: clamps to max 25", async () => {
+  it("validates batchSize: clamps to max 50", async () => {
     const infra = await import("@spencare/domain-infra");
     const limitFn = vi.fn().mockResolvedValue({ data: [], error: null });
     vi.mocked(infra.createServiceRoleClient).mockReturnValue({
@@ -220,6 +220,6 @@ describe("POST /api/admin/seed-merchant-logos — live mode", () => {
 
     const POST = await importRoute();
     await POST(makeRequest({ dryRun: true, batchSize: 100 }));
-    expect(limitFn).toHaveBeenCalledWith(25); // clamped to MAX_BATCH
+    expect(limitFn).toHaveBeenCalledWith(50); // clamped to MAX_BATCH
   });
 });

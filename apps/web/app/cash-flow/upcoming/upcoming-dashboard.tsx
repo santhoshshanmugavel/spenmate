@@ -21,6 +21,7 @@ import type {
 } from "@spencare/domain-application";
 import { getCategoryIcon } from "@/lib/category-icons";
 import { MerchantIdentity } from "@/components/spencare/merchant-identity";
+import type { MerchantDisplay } from "@/lib/merchant-display";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { ListRow } from "@/components/spencare/list-row";
@@ -222,6 +223,7 @@ export function UpcomingDashboard({
   contributionEligibleAccounts = [],
   categories,
   masked,
+  merchantById = {},
 }: {
   events: UpcomingEvent[];
   commitments: PlannedCommitmentRow[];
@@ -231,6 +233,7 @@ export function UpcomingDashboard({
   contributionEligibleAccounts?: AccountRow[];
   categories: CategoryRow[];
   masked: boolean;
+  merchantById?: Record<string, MerchantDisplay>;
 }) {
   const router = useRouter();
   const [, startTransition] = useTransition();
@@ -343,7 +346,7 @@ export function UpcomingDashboard({
     return (
       <div key={b.id} className="space-y-1">
         <ListRow
-          icon={<MerchantIdentity canonicalName={b.bill_definitions.merchant_pattern} size="sm" categoryIconName={billCategory?.icon} />}
+          icon={<MerchantIdentity canonicalName={b.bill_definitions.merchant_pattern} logoUrl={merchantById[b.bill_definitions.merchant_identity_id ?? ""]?.logo_url} size="sm" categoryIconName={billCategory?.icon} />}
           title={b.bill_definitions.merchant_pattern}
           subtitle={
             <DueDateLabel isoDate={b.expected_date} />
@@ -420,7 +423,7 @@ export function UpcomingDashboard({
       return (
         <ListRow
           key={ev.id}
-          icon={<MerchantIdentity canonicalName={ev.title} size="sm" categoryIconName={category?.icon} />}
+          icon={<MerchantIdentity canonicalName={ev.title} logoUrl={merchantById[commitmentById.get(ev.sourceId)?.merchant_identity_id ?? ""]?.logo_url} size="sm" categoryIconName={category?.icon} />}
           title={ev.title}
           subtitle={
             <span className="flex flex-wrap items-center gap-2">
