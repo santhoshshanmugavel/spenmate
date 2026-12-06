@@ -4,7 +4,8 @@
  * Fetches logos from Logo.dev for shared merchants that have a website_domain
  * but no cached logo asset, then stores them in Supabase Storage.
  *
- * Secured with CRON_SECRET. POST-only. Dry-run makes zero writes and zero
+ * Secured with CRON_SECRET or SUPABASE_CRON_SECRET (same pattern as daily-summary).
+ * POST-only. Dry-run makes zero writes and zero
  * Logo.dev calls. Live mode is idempotent (skips already-seeded merchants),
  * resumable (fetch only un-seeded rows), and rate-limit-aware (700ms inter-
  * request delay; 100 req/min Logo.dev limit → 600ms minimum).
@@ -23,7 +24,7 @@ import {
 
 export const dynamic = "force-dynamic";
 
-const MAX_BATCH = 25;
+const MAX_BATCH = 50;
 const DEFAULT_BATCH = 10;
 // 100 req/min rate limit → 600ms minimum; 700ms adds safety margin
 const INTER_REQUEST_MS = 700;
@@ -31,10 +32,19 @@ const INTER_REQUEST_MS = 700;
 type SeedableRow = { id: string; canonical_name: string; website_domain: string };
 type MerchantOutcome = { merchantId: string; name: string; domain: string; outcome: string };
 
-export async function POST(request: Request) {
-  const auth = request.headers.get("authorization") ?? "";
+function verifyCronAuth(request: Request): boolean {
+  const auth = request.headers.get("authorization");
+  if (!auth) return false;
   const cronSecret = process.env.CRON_SECRET;
-  if (!cronSecret || auth !== `Bearer ${cronSecret}`) {
+  const supabaseCronSecret = process.env.SUPABASE_CRON_SECRET;
+  return (
+    (!!cronSecret && auth === `Bearer ${cronSecret}`) ||
+    (!!supabaseCronSecret && auth === `Bearer ${supabaseCronSecret}`)
+  );
+}
+
+export async function POST(request: Request) {
+  if (!verifyCronAuth(request)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
