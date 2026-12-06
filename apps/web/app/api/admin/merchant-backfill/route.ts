@@ -1,23 +1,24 @@
 /**
- * GET /api/admin/merchant-backfill
+ * GET /api/admin/merchant-backfill  — dry-run analysis only, no writes.
+ * POST /api/admin/merchant-backfill — applies merchant identity links.
  *
- * Dry-run only. Never modifies any data.
- * Secured with CRON_SECRET (Bearer token).
+ * Both secured with CRON_SECRET (Bearer token). Do not expose publicly.
  *
- * Returns a report of:
- * - Merchant registry coverage: shared merchants with/without logos,
- *   logo_dev asset processing status (never processed / processed / failed)
- * - Total transactions without a merchant_identity_id that have merchant text
- * - Top 50 unique raw merchant names by frequency
- * - Per-name: how many transactions, and whether it resolves to a known merchant
- *   via exact normalized-name match or fuzzy Levenshtein ≤ 2 against the shared
- *   curated registry.
- *
- * No writes, no Logo.dev calls, no LOGO_DEV_API_KEY access.
+ * POST body: { dryRun?: boolean, limit?: number, offset?: number,
+ *              target?: "transactions" | "bills" | "commitments" | "all" }
+ * POST safety:
+ *   - Only fetches records WHERE merchant_identity_id IS NULL (never overwrites confirmed)
+ *   - Only links confidence === "high" resolutions (ambiguous/low remain unresolved)
+ *   - dryRun defaults to true; pass dryRun: false explicitly to apply changes
+ *   - limit defaults to 50, max 500; use offset for pagination / resumability
+ *   - Each record failure is caught individually — partial failures never abort the batch
+ *   - Returns a full audit record for every row processed
  */
 
 import { NextResponse } from "next/server";
-import { createServiceRoleClient } from "@spencare/domain-infra";
+import { createServiceRoleClient, linkTransactionMerchant, updateBillDefinition, updatePlannedCommitment } from "@spencare/domain-infra";
+import { resolveMerchant } from "@spencare/domain-application";
+import type { TypedSupabaseClient } from "@spencare/domain-infra";
 import { normalizeMerchantName, levenshteinDistance } from "@spencare/domain-core";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -152,4 +153,200 @@ export async function GET(request: Request) {
     resolvable: resolvable.slice(0, 20),
     unresolvable: unresolvable.slice(0, 20),
   });
+}
+
+// ---------------------------------------------------------------------------
+// POST — applies merchant identity links in bulk
+// ---------------------------------------------------------------------------
+
+type BackfillTarget = "transactions" | "bills" | "commitments" | "all";
+
+interface AuditEntry {
+  target: string;
+  id: string;
+  userId: string;
+  rawName: string;
+  resolution: string;
+  outcome: "linked" | "dry_run" | "skipped_low_confidence" | "skipped_no_match" | "error";
+  error?: string;
+}
+
+export async function POST(request: Request) {
+  const auth = request.headers.get("authorization");
+  const cronSecret = process.env.CRON_SECRET;
+  const supabaseCronSecret = process.env.SUPABASE_CRON_SECRET;
+  const isAuthorized =
+    (!!cronSecret && auth === `Bearer ${cronSecret}`) ||
+    (!!supabaseCronSecret && auth === `Bearer ${supabaseCronSecret}`);
+  if (!isAuthorized) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  let body: unknown;
+  try { body = await request.json(); } catch {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
+  if (typeof body !== "object" || body === null) {
+    return NextResponse.json({ error: "Body must be a JSON object" }, { status: 400 });
+  }
+
+  const {
+    dryRun: rawDryRun,
+    limit: rawLimit,
+    offset: rawOffset,
+    target: rawTarget,
+  } = body as { dryRun?: unknown; limit?: unknown; offset?: unknown; target?: unknown };
+
+  // dryRun defaults to true — caller must pass false explicitly
+  const dryRun = rawDryRun === false ? false : true;
+  const limit = typeof rawLimit === "number" ? Math.min(Math.max(1, Math.floor(rawLimit)), 500) : 50;
+  const offset = typeof rawOffset === "number" ? Math.max(0, Math.floor(rawOffset)) : 0;
+  const target: BackfillTarget =
+    rawTarget === "transactions" || rawTarget === "bills" || rawTarget === "commitments" || rawTarget === "all"
+      ? rawTarget
+      : "all";
+
+  const serviceClient = createServiceRoleClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_ROLE_KEY!,
+  ) as TypedSupabaseClient;
+
+  const audit: AuditEntry[] = [];
+
+  // ---- transactions --------------------------------------------------------
+  if (target === "transactions" || target === "all") {
+    const { data: txns, error: txnErr } = await serviceClient
+      .from("transactions")
+      .select("id, user_id, merchant")
+      .is("merchant_identity_id", null)
+      .is("deleted_at", null)
+      .in("type", ["income", "expense"])
+      .not("merchant", "is", null)
+      .range(offset, offset + limit - 1);
+
+    if (txnErr) {
+      return NextResponse.json({ error: "DB query failed (transactions)", detail: String(txnErr) }, { status: 500 });
+    }
+
+    for (const row of txns ?? []) {
+      const rawName = row.merchant as string;
+      let entry: AuditEntry = { target: "transaction", id: row.id, userId: row.user_id, rawName, resolution: "none", outcome: "skipped_no_match" };
+      try {
+        const resolution = await resolveMerchant(serviceClient, row.user_id, { rawName });
+        if (!resolution) {
+          entry.outcome = "skipped_no_match";
+        } else if (resolution.confidence !== "high") {
+          entry.resolution = resolution.merchant.canonical_name;
+          entry.outcome = "skipped_low_confidence";
+        } else {
+          entry.resolution = resolution.merchant.canonical_name;
+          if (dryRun) {
+            entry.outcome = "dry_run";
+          } else {
+            await linkTransactionMerchant(serviceClient, row.user_id, row.id, resolution.merchant.id);
+            entry.outcome = "linked";
+          }
+        }
+      } catch (e) {
+        entry.outcome = "error";
+        entry.error = e instanceof Error ? e.message : String(e);
+      }
+      audit.push(entry);
+    }
+  }
+
+  // ---- bills ---------------------------------------------------------------
+  if (target === "bills" || target === "all") {
+    const { data: bills, error: billErr } = await serviceClient
+      .from("bill_definitions")
+      .select("id, user_id, merchant_pattern")
+      .is("merchant_identity_id", null)
+      .is("deleted_at", null)
+      .not("merchant_pattern", "is", null)
+      .range(offset, offset + limit - 1);
+
+    if (billErr) {
+      return NextResponse.json({ error: "DB query failed (bills)", detail: String(billErr) }, { status: 500 });
+    }
+
+    for (const row of bills ?? []) {
+      const rawName = row.merchant_pattern as string;
+      let entry: AuditEntry = { target: "bill", id: row.id, userId: row.user_id, rawName, resolution: "none", outcome: "skipped_no_match" };
+      try {
+        const resolution = await resolveMerchant(serviceClient, row.user_id, { rawName });
+        if (!resolution) {
+          entry.outcome = "skipped_no_match";
+        } else if (resolution.confidence !== "high") {
+          entry.resolution = resolution.merchant.canonical_name;
+          entry.outcome = "skipped_low_confidence";
+        } else {
+          entry.resolution = resolution.merchant.canonical_name;
+          if (dryRun) {
+            entry.outcome = "dry_run";
+          } else {
+            await updateBillDefinition(serviceClient, row.user_id, row.id, { merchantIdentityId: resolution.merchant.id });
+            entry.outcome = "linked";
+          }
+        }
+      } catch (e) {
+        entry.outcome = "error";
+        entry.error = e instanceof Error ? e.message : String(e);
+      }
+      audit.push(entry);
+    }
+  }
+
+  // ---- commitments ---------------------------------------------------------
+  if (target === "commitments" || target === "all") {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { data: commitments, error: cmtErr } = await (serviceClient.from("planned_commitments") as any)
+      .select("id, user_id, name")
+      .is("merchant_identity_id", null)
+      .not("name", "is", null)
+      .range(offset, offset + limit - 1);
+
+    if (cmtErr) {
+      return NextResponse.json({ error: "DB query failed (commitments)", detail: String(cmtErr) }, { status: 500 });
+    }
+
+    for (const row of (commitments ?? []) as { id: string; user_id: string; name: string }[]) {
+      let entry: AuditEntry = { target: "commitment", id: row.id, userId: row.user_id, rawName: row.name, resolution: "none", outcome: "skipped_no_match" };
+      try {
+        const resolution = await resolveMerchant(serviceClient, row.user_id, { rawName: row.name });
+        if (!resolution) {
+          entry.outcome = "skipped_no_match";
+        } else if (resolution.confidence !== "high") {
+          entry.resolution = resolution.merchant.canonical_name;
+          entry.outcome = "skipped_low_confidence";
+        } else {
+          entry.resolution = resolution.merchant.canonical_name;
+          if (dryRun) {
+            entry.outcome = "dry_run";
+          } else {
+            await updatePlannedCommitment(serviceClient, row.user_id, row.id, { merchantIdentityId: resolution.merchant.id });
+            entry.outcome = "linked";
+          }
+        }
+      } catch (e) {
+        entry.outcome = "error";
+        entry.error = e instanceof Error ? e.message : String(e);
+      }
+      audit.push(entry);
+    }
+  }
+
+  const summary = {
+    dryRun,
+    target,
+    limit,
+    offset,
+    total: audit.length,
+    linked: audit.filter((a) => a.outcome === "linked").length,
+    dry_run: audit.filter((a) => a.outcome === "dry_run").length,
+    skipped_low_confidence: audit.filter((a) => a.outcome === "skipped_low_confidence").length,
+    skipped_no_match: audit.filter((a) => a.outcome === "skipped_no_match").length,
+    errors: audit.filter((a) => a.outcome === "error").length,
+  };
+
+  return NextResponse.json({ summary, audit });
 }

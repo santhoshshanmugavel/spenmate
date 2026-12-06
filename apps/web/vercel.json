@@ -19,6 +19,10 @@
     {
       "path": "/api/cron/smart-save-recovery",
       "schedule": "0 3 * * *"
+    },
+    {
+      "path": "/api/cron/merchant-resolve-recovery",
+      "schedule": "30 3 * * *"
     }
   ]
 }
