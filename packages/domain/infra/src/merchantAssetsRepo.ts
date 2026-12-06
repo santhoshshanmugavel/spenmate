@@ -90,6 +90,24 @@ export async function getMerchantLogoSignedUrl(
   return data.signedUrl;
 }
 
+/** Batch-signs multiple storage paths in a single API call. Returns a map of path → signedUrl. */
+export async function batchGetMerchantLogoSignedUrls(
+  client: TypedSupabaseClient,
+  paths: string[],
+  expiresInSeconds = 3600,
+): Promise<Map<string, string>> {
+  if (!paths.length) return new Map();
+  const { data, error } = await client.storage
+    .from("merchant-logos")
+    .createSignedUrls(paths, expiresInSeconds);
+  if (error) throw error;
+  const result = new Map<string, string>();
+  for (const item of (data ?? [])) {
+    if (item.signedUrl && item.path) result.set(item.path, item.signedUrl);
+  }
+  return result;
+}
+
 /** Uploads a logo PNG to the merchant-logos bucket. Returns the storage path. */
 export async function uploadMerchantLogo(
   client: TypedSupabaseClient,

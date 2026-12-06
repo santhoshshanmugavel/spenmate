@@ -28,6 +28,8 @@ interface MerchantIdentityFieldProps {
   disabled?: boolean;
   error?: string;
   id?: string;
+  /** Pre-fetched logo URL for the currently accepted merchant (shows before user searches). */
+  initialLogoUrl?: string | null;
 }
 
 /**
@@ -44,12 +46,16 @@ export function MerchantIdentityField({
   disabled = false,
   error,
   id,
+  initialLogoUrl,
 }: MerchantIdentityFieldProps) {
   const [open, setOpen] = useState(false);
   const [inputText, setInputText] = useState(value.rawText);
   const [acceptedName, setAcceptedName] = useState<string | null>(
     value.merchantId ? value.rawText : null,
   );
+  // Logo URL for the accepted chip: set by accept() when user picks from search,
+  // or falls back to initialLogoUrl (pre-fetched for the already-linked merchant).
+  const [acceptedLogoUrl, setAcceptedLogoUrl] = useState<string | null>(null);
   const [suggestions, setSuggestions] = useState<MerchantSearchResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -129,6 +135,7 @@ export function MerchantIdentityField({
   function accept(m: MerchantSearchResult) {
     setInputText(m.canonical_name);
     setAcceptedName(m.canonical_name);
+    setAcceptedLogoUrl(m.logo_url);
     setSuggestions([]);
     setActiveIndex(-1);
     setOpen(false);
@@ -155,6 +162,7 @@ export function MerchantIdentityField({
   function handleClear() {
     setInputText("");
     setAcceptedName(null);
+    setAcceptedLogoUrl(null);
     setSuggestions([]);
     setOpen(false);
     setActiveIndex(-1);
@@ -209,7 +217,7 @@ export function MerchantIdentityField({
                   disabled && "cursor-not-allowed opacity-50",
                 )}
               >
-                <MerchantIdentity canonicalName={acceptedName} size="sm" />
+                <MerchantIdentity canonicalName={acceptedName} logoUrl={acceptedLogoUrl ?? initialLogoUrl ?? null} size="sm" />
                 <span className="flex-1 truncate font-medium">{acceptedName}</span>
                 {!disabled && (
                   <button

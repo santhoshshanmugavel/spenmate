@@ -25,7 +25,8 @@ import {
 import type { CreateCategoryInput, CreateTransactionInput, UpdateTransactionInput } from "@spencare/validation";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
-import { getMerchantLogoSignedUrl } from "@spencare/domain-infra";
+import { getMerchantLogoSignedUrl, getAsset } from "@spencare/domain-infra";
+import { buildMerchantById, type MerchantDisplay } from "@/lib/merchant-display";
 
 /** Every transaction action resolves AuthContext from the verified session -- never a client-supplied user id (system model §22, api-architecture.md §1). */
 async function requireAuthContext(): Promise<AuthContext> {
@@ -60,18 +61,21 @@ export async function listTransactionsAction() {
  */
 export async function searchTransactionsAction(
   input: SearchTransactionsOptions = {},
-): Promise<SearchTransactionsResult & { smartSaveBySrcTxId: Record<string, "confirmed" | "pending_cc"> }> {
+): Promise<SearchTransactionsResult & { smartSaveBySrcTxId: Record<string, "confirmed" | "pending_cc">; merchantById: Record<string, MerchantDisplay> }> {
   const ctx = await requireAuthContext();
   const result = await searchTransactions(ctx, input);
   const expenseIds = result.transactions.filter((t) => t.type === "expense").map((t) => t.id);
-  const ssAllocations = await listSmartSaveAllocationsByTransactionIds(ctx.supabase, ctx.userId, expenseIds).catch(() => []);
+  const [ssAllocations, merchantById] = await Promise.all([
+    listSmartSaveAllocationsByTransactionIds(ctx.supabase, ctx.userId, expenseIds).catch(() => []),
+    buildMerchantById(ctx.supabase, ctx.serviceRoleSupabase, ctx.userId, result.transactions).catch(() => ({})),
+  ]);
   const smartSaveBySrcTxId: Record<string, "confirmed" | "pending_cc"> = {};
   for (const a of ssAllocations) {
     if (a.status === "confirmed" || a.status === "pending_cc") {
       smartSaveBySrcTxId[a.source_transaction_id] = a.status;
     }
   }
-  return { ...result, smartSaveBySrcTxId };
+  return { ...result, smartSaveBySrcTxId, merchantById };
 }
 
 export async function listCategoriesAction() {
@@ -271,7 +275,10 @@ export async function getMerchantForTransactionAction(
   let logo_url: string | null = null;
   if (merchant.logo_asset_id) {
     const serviceClient = createServiceRoleSupabaseClient();
-    logo_url = await getMerchantLogoSignedUrl(serviceClient, `${merchant.id}/logo_dev.png`).catch(() => null);
+    const asset = await getAsset(serviceClient, merchant.id).catch(() => null);
+    if (asset?.storage_path) {
+      logo_url = await getMerchantLogoSignedUrl(serviceClient, asset.storage_path).catch(() => null);
+    }
   }
   return { canonical_name: merchant.canonical_name, logo_url };
 }

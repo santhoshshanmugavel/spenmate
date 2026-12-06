@@ -37,6 +37,7 @@ export function EditTransactionSheet({
   categories,
   open,
   onOpenChange,
+  initialMerchantLogoUrl,
   onSaved,
 }: {
   transaction: TransactionRow;
@@ -44,6 +45,8 @@ export function EditTransactionSheet({
   categories: CategoryRow[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Logo URL for the currently linked merchant, so the accepted chip shows the logo immediately. */
+  initialMerchantLogoUrl?: string | null;
   onSaved: () => void;
 }) {
   // Phase 28: reassignment must respect the SAME capability rule
@@ -179,6 +182,7 @@ export function EditTransactionSheet({
               value={merchantIdentity}
               onChange={(v) => { setMerchantIdentity(v); }}
               onCreateMerchant={createPrivateMerchantAction}
+              initialLogoUrl={initialMerchantLogoUrl}
             />
           </FormField>
           <FormField id="edit-txn-note" label="Note (optional)">

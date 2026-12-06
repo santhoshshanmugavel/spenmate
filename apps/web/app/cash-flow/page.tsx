@@ -22,6 +22,7 @@ import { NotificationBell } from "@/components/spencare/notification-bell";
 import { CashFlowTabs } from "@/components/spencare/cash-flow-tabs";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
+import { buildMerchantById } from "@/lib/merchant-display";
 import { CashFlowOverview } from "./cash-flow-overview";
 
 export type { UpcomingProjection };
@@ -78,6 +79,7 @@ export default async function CashFlowOverviewPage(props: PageProps<"/cash-flow"
       getProfileForDisplay(ctx).catch(() => null),
     ]);
 
+  const merchantById = await buildMerchantById(supabase, ctx.serviceRoleSupabase, user.id, recentTransactions).catch(() => ({}));
   const selectedAccount = accountId ? (accounts.find((a) => a.id === accountId) ?? null) : null;
 
   const navAvatarUrl: string | null = displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
@@ -107,6 +109,7 @@ export default async function CashFlowOverviewPage(props: PageProps<"/cash-flow"
           expenseByCategory={expenseByCategory}
           incomeByCategory={incomeByCategory}
           recentTransactions={recentTransactions}
+          merchantById={merchantById}
           upcomingProjection={upcomingProjection}
           budgetUsages={budgetUsages}
           bills={bills}

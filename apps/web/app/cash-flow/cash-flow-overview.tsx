@@ -48,6 +48,8 @@ import { CommitmentActions } from "./upcoming/commitment-actions";
 import { CommitmentSheet } from "./upcoming/commitment-sheet";
 import { getCategoryIcon } from "@/lib/category-icons";
 import { toastError } from "@/lib/toast";
+import { MerchantIdentity } from "@/components/spencare/merchant-identity";
+import type { MerchantDisplay } from "@/lib/merchant-display";
 
 /**
  * The Cash Flow workspace (SP-081 base, Phase 30B reference-fidelity
@@ -126,6 +128,7 @@ export function CashFlowOverview({
   recentTransactions,
   upcomingProjection,
   budgetUsages,
+  merchantById = {},
   bills = [],
   commitments = [],
 }: {
@@ -139,6 +142,7 @@ export function CashFlowOverview({
   expenseByCategory: CategorySlice[];
   incomeByCategory: CategorySlice[];
   recentTransactions: TransactionRow[];
+  merchantById?: Record<string, MerchantDisplay>;
   upcomingProjection: UpcomingProjection;
   budgetUsages: BudgetWithUsage[];
   bills?: BillPredictionWithDefinition[];
@@ -445,12 +449,16 @@ export function CashFlowOverview({
                             const account = accountById.get(t.account_id);
                             const category = t.category_id ? categoryById.get(t.category_id) : undefined;
                             const { displayTitle, effectiveItemName, displayMerchant } = getTransactionDisplay(t);
+                            const merchantDisplay = t.merchant_identity_id ? merchantById[t.merchant_identity_id] : undefined;
+                            const merchantName = merchantDisplay?.canonical_name ?? displayMerchant;
                             return (
                               <ListRow
                                 key={t.id}
-                                icon={iconForTransaction(t.type)}
+                                icon={merchantDisplay
+                                  ? <MerchantIdentity canonicalName={merchantDisplay.canonical_name} logoUrl={merchantDisplay.logo_url} size="sm" categoryIconName={category?.icon} />
+                                  : iconForTransaction(t.type)}
                                 title={displayTitle}
-                                subtitle={effectiveItemName && displayMerchant ? displayMerchant : transactionHint(t, category)}
+                                subtitle={effectiveItemName && merchantName ? merchantName : transactionHint(t, category)}
                                 metadata={[
                                   category ? <span key="cat">{category.name}</span> : null,
                                   account ? <span key="acct">{accountTag(account)}</span> : null,

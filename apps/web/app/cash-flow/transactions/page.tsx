@@ -2,6 +2,7 @@ import { getProfile, listAccounts, listCategories, searchTransactions, type Auth
 } from "@spencare/domain-application";
 import { hasCapability } from "@spencare/domain-core";
 import { listSmartSaveAllocationsByTransactionIds } from "@spencare/domain-infra";
+import { buildMerchantById } from "@/lib/merchant-display";
 import { AppShell } from "@/components/spencare/app-shell";
 import { NavigationRail } from "@/components/spencare/navigation-rail";
 import { PRIMARY_NAV_ITEMS } from "@/lib/nav-items";
@@ -50,10 +51,13 @@ export default async function TransactionsPage() {
     listCaptureCandidatesQuery(ctx, "pending").catch(() => []),
     getProfileForDisplay(ctx).catch(() => null),
   ]);
-  const ssAllocations = await listSmartSaveAllocationsByTransactionIds(
-    supabase, user.id,
-    initialPage.transactions.filter((t) => t.type === "expense").map((t) => t.id),
-  ).catch(() => []);
+  const [ssAllocations, initialMerchantById] = await Promise.all([
+    listSmartSaveAllocationsByTransactionIds(
+      supabase, user.id,
+      initialPage.transactions.filter((t) => t.type === "expense").map((t) => t.id),
+    ).catch(() => []),
+    buildMerchantById(supabase, ctx.serviceRoleSupabase, user.id, initialPage.transactions).catch(() => ({})),
+  ]);
 
   // Build a lookup of transactionId → status for the initial page rows
   const smartSaveAllocationMap = new Map(
@@ -107,6 +111,7 @@ export default async function TransactionsPage() {
           categories={categories}
           masked={profile?.privacy_mode_enabled ?? false}
           smartSaveAllocationMap={smartSaveAllocationMap}
+          initialMerchantById={initialMerchantById}
         />
       </div>
     </AppShell>

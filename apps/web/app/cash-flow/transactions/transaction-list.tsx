@@ -24,6 +24,8 @@ import { EmptyState } from "@/components/spencare/empty-state";
 import { formatMinorUnits } from "@/lib/currency-format";
 import { accountTag, daySubtotalMinor, formatGroupDate, groupByDate, toLocalDate, transactionHint } from "@/lib/transaction-presentation";
 import { transactionTypeIcon } from "@/lib/transaction-type-icon";
+import { MerchantIdentity } from "@/components/spencare/merchant-identity";
+import type { MerchantDisplay } from "@/lib/merchant-display";
 import { AddTransactionSheet } from "./add-transaction-sheet";
 import { TransactionDetailDialog } from "./transaction-detail-dialog";
 import { DeleteTransactionDialog } from "./delete-transaction-dialog";
@@ -83,6 +85,7 @@ export function TransactionList({
   categories,
   masked,
   smartSaveAllocationMap,
+  initialMerchantById,
 }: {
   initialTransactions: TransactionRow[];
   initialNextCursor: Cursor;
@@ -94,6 +97,8 @@ export function TransactionList({
   masked: boolean;
   /** Pre-fetched Smart Save allocation status per transaction id (expense rows only). */
   smartSaveAllocationMap?: ReadonlyMap<string, "confirmed" | "pending_cc">;
+  /** Pre-fetched merchant display data (canonical name + signed logo URL) keyed by merchant id. */
+  initialMerchantById?: Record<string, MerchantDisplay>;
 }) {
   const router = useRouter();
   const [addOpen, setAddOpen] = useState(false);
@@ -115,6 +120,9 @@ export function TransactionList({
   // Local SS map state — initialized from SSR prop, kept in sync with each client-side search result.
   const [ssMap, setSsMap] = useState<ReadonlyMap<string, "confirmed" | "pending_cc">>(
     smartSaveAllocationMap ?? new Map(),
+  );
+  const [merchantById, setMerchantById] = useState<Record<string, MerchantDisplay>>(
+    initialMerchantById ?? {},
   );
 
   // Request-sequencing guard: an older in-flight response from a stale
@@ -163,6 +171,9 @@ export function TransactionList({
           }
           return new Map(Object.entries(page.smartSaveBySrcTxId));
         });
+        setMerchantById((prev) =>
+          opts.append ? { ...prev, ...page.merchantById } : page.merchantById,
+        );
       } finally {
         if (requestId === latestRequestId.current) {
           if (opts.append) setLoadingMore(false);
@@ -373,14 +384,18 @@ export function TransactionList({
                   const account = accountById.get(t.account_id);
                   const category = t.category_id ? categoryById.get(t.category_id) : undefined;
                   const { displayTitle, effectiveItemName, displayMerchant } = getTransactionDisplay(t);
-                  const subtitle = effectiveItemName && displayMerchant
-                    ? displayMerchant
+                  const merchantDisplay = t.merchant_identity_id ? merchantById[t.merchant_identity_id] : undefined;
+                  const merchantName = merchantDisplay?.canonical_name ?? displayMerchant;
+                  const subtitle = effectiveItemName && merchantName
+                    ? merchantName
                     : transactionHint(t, category);
                   const ssStatus = t.type === "expense" ? ssMap.get(t.id) : undefined;
                   return (
                     <ListRow
                       key={t.id}
-                      icon={transactionTypeIcon(t.type)}
+                      icon={merchantDisplay
+                        ? <MerchantIdentity canonicalName={merchantDisplay.canonical_name} logoUrl={merchantDisplay.logo_url} size="sm" categoryIconName={category?.icon} />
+                        : transactionTypeIcon(t.type)}
                       title={displayTitle}
                       subtitle={subtitle}
                       metadata={[

@@ -312,6 +312,7 @@ export function TransactionDetailDialog({
           categories={categories}
           open={editing}
           onOpenChange={setEditing}
+          initialMerchantLogoUrl={merchantLogoUrl}
           onSaved={() => {
             setEditing(false);
             onMutated();

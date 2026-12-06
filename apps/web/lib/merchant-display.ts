@@ -1,0 +1,40 @@
+import type { TransactionRow } from "@spencare/domain-application";
+import { getMerchantsByIds, batchGetMerchantLogoSignedUrls, type TypedSupabaseClient } from "@spencare/domain-infra";
+
+export type MerchantDisplay = { canonical_name: string; logo_url: string | null };
+
+/**
+ * Batch-fetches merchant display data (name + signed logo URL) for a set of
+ * transactions. One DB query + one Storage batch call — no N+1 regardless of
+ * how many linked merchants are on the page.
+ */
+export async function buildMerchantById(
+  supabase: TypedSupabaseClient,
+  serviceClient: TypedSupabaseClient,
+  userId: string,
+  transactions: TransactionRow[],
+): Promise<Record<string, MerchantDisplay>> {
+  const ids = [...new Set(
+    transactions.flatMap(t => t.merchant_identity_id ? [t.merchant_identity_id] : []),
+  )];
+  if (!ids.length) return {};
+
+  const merchants = await getMerchantsByIds(supabase, userId, ids);
+  const withLogo = merchants.filter(m => m.logo_asset_id);
+  const paths = withLogo.map(m => `${m.id}/logo_dev.png`);
+
+  let signedUrls = new Map<string, string>();
+  if (paths.length) {
+    signedUrls = await batchGetMerchantLogoSignedUrls(serviceClient, paths).catch(() => new Map());
+  }
+
+  const result: Record<string, MerchantDisplay> = {};
+  for (const m of merchants) {
+    const path = m.logo_asset_id ? `${m.id}/logo_dev.png` : null;
+    result[m.id] = {
+      canonical_name: m.canonical_name,
+      logo_url: path ? (signedUrls.get(path) ?? null) : null,
+    };
+  }
+  return result;
+}

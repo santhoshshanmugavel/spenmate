@@ -81,6 +81,23 @@ export async function getMerchant(
   return data;
 }
 
+/** Fetches multiple merchants by IDs in a single query, scoped to userId (private or shared). */
+export async function getMerchantsByIds(
+  client: TypedSupabaseClient,
+  userId: string,
+  ids: string[],
+): Promise<MerchantRow[]> {
+  if (!ids.length) return [];
+  const { data, error } = await (client as never as {
+    from: (t: string) => { select: (c: string) => { in: (k: string, v: string[]) => { or: (f: string) => Promise<{ data: MerchantRow[] | null; error: unknown }> } } }
+  }).from("merchants")
+    .select(MERCHANT_COLUMNS)
+    .in("id", ids)
+    .or(`user_id.is.null,user_id.eq.${userId}`);
+  if (error) throw error;
+  return data ?? [];
+}
+
 export async function updateMerchant(
   client: TypedSupabaseClient,
   userId: string,
