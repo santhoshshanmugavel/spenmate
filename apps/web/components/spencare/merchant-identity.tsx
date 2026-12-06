@@ -41,7 +41,10 @@ export function MerchantIdentity({ canonicalName, logoUrl, categoryIconName, siz
 
   const dim = size === "sm" ? "h-8 w-8 text-[11px]" : "h-10 w-10 text-xs";
   const iconDim = size === "sm" ? "h-4 w-4" : "h-5 w-5";
-  const color = stableColor(canonicalName ?? "");
+  // Category icons hash on category name so the same category always uses the same color.
+  // Unknown-merchant Store fallback hashes on merchant name for per-merchant stability.
+  const categoryColor = stableColor(categoryIconName ?? "");
+  const fallbackColor = stableColor(canonicalName ?? "");
 
   if (logoUrl) {
     return (
@@ -63,7 +66,7 @@ export function MerchantIdentity({ canonicalName, logoUrl, categoryIconName, siz
         className={cn(
           "inline-flex flex-shrink-0 items-center justify-center rounded-full",
           dim,
-          color,
+          categoryColor,
           className,
         )}
         aria-hidden="true"
@@ -78,7 +81,7 @@ export function MerchantIdentity({ canonicalName, logoUrl, categoryIconName, siz
       className={cn(
         "inline-flex flex-shrink-0 items-center justify-center rounded-full",
         dim,
-        color,
+        fallbackColor,
         className,
       )}
       aria-hidden="true"
