@@ -50,7 +50,7 @@ export function applySecurityHeaders(response: NextResponse): NextResponse {
     "default-src 'self'",
     scriptSrc,
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob:" + (supabaseOrigin ? ` ${supabaseOrigin}` : ""),
+    "img-src 'self' data: blob: https://img.logo.dev" + (supabaseOrigin ? ` ${supabaseOrigin}` : ""),
     "font-src 'self' data:",
     connectSrc,
     "frame-ancestors 'none'",
