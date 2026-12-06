@@ -35,18 +35,20 @@ function stableColor(name: string): string {
  * Used as the visual identity chip in autocomplete rows and detail views.
  */
 export function MerchantIdentity({ canonicalName, logoUrl, categoryIconName, size = "md", className }: MerchantIdentityProps) {
-  if (!canonicalName) return null;
+  const CategoryIcon = getCategoryIcon(categoryIconName ?? null);
+  // Return null only when there is truly nothing to show
+  if (!logoUrl && !CategoryIcon && canonicalName == null) return null;
 
   const dim = size === "sm" ? "h-5 w-5 text-[10px]" : "h-6 w-6 text-xs";
   const iconDim = size === "sm" ? "h-3 w-3" : "h-3.5 w-3.5";
-  const color = stableColor(canonicalName);
+  const color = stableColor(canonicalName ?? "");
 
   if (logoUrl) {
     return (
       <span className={cn("inline-flex flex-shrink-0 items-center justify-center rounded-full overflow-hidden", dim, className)}>
         <img
           src={logoUrl}
-          alt={canonicalName}
+          alt={canonicalName ?? ""}
           loading="lazy"
           decoding="async"
           className={cn("rounded-full object-cover", dim)}
@@ -55,7 +57,6 @@ export function MerchantIdentity({ canonicalName, logoUrl, categoryIconName, siz
     );
   }
 
-  const CategoryIcon = getCategoryIcon(categoryIconName ?? null);
   if (CategoryIcon) {
     return (
       <span

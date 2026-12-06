@@ -396,7 +396,7 @@ export function TransactionList({
                       icon={
                         t.type === "transfer" || t.type === "goal_contribution" || t.type === "goal_withdrawal"
                           ? transactionTypeIcon(t.type)
-                          : <MerchantIdentity canonicalName={merchantDisplay?.canonical_name ?? displayTitle} logoUrl={merchantDisplay?.logo_url} size="sm" categoryIconName={category?.icon} />
+                          : <MerchantIdentity canonicalName={merchantDisplay?.canonical_name || displayTitle || displayMerchant} logoUrl={merchantDisplay?.logo_url} size="sm" categoryIconName={category?.icon} />
                       }
                       title={displayTitle}
                       subtitle={subtitle}
