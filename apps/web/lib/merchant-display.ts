@@ -24,12 +24,18 @@ export async function buildMerchantDisplayMap(
     signedUrls = await batchGetMerchantLogoSignedUrls(serviceClient, paths).catch(() => new Map());
   }
 
+  const cdnKey = process.env.LOGO_DEV_API_KEY;
   const result: Record<string, MerchantDisplay> = {};
   for (const m of merchants) {
     const path = m.logo_asset_id ? `${m.id}/logo_dev.png` : null;
+    const storageUrl = path ? (signedUrls.get(path) ?? null) : null;
+    const cdnUrl =
+      !storageUrl && m.website_domain && cdnKey
+        ? `https://img.logo.dev/${encodeURIComponent(m.website_domain)}?token=${cdnKey}&format=png&size=128&fallback=404`
+        : null;
     result[m.id] = {
       canonical_name: m.canonical_name,
-      logo_url: path ? (signedUrls.get(path) ?? null) : null,
+      logo_url: storageUrl ?? cdnUrl,
     };
   }
   return result;
