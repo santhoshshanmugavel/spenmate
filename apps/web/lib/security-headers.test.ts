@@ -28,7 +28,7 @@ describe("applySecurityHeaders", () => {
     const response = applySecurityHeaders(NextResponse.next());
     const csp = response.headers.get("Content-Security-Policy")!;
     expect(csp).toContain("connect-src 'self' http://127.0.0.1:54321");
-    expect(csp).toContain("img-src 'self' data: blob: http://127.0.0.1:54321");
+    expect(csp).toContain("img-src 'self' data: blob: https://img.logo.dev http://127.0.0.1:54321");
     expect(csp).not.toContain("connect-src *");
   });
 

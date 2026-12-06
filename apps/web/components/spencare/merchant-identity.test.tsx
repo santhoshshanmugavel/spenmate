@@ -56,6 +56,37 @@ describe("MerchantIdentity", () => {
     expect(container.querySelector("svg")).toBeInTheDocument();
   });
 
+  it("category icon color is stable across the same category regardless of merchant name", () => {
+    const { container: a } = render(<MerchantIdentity canonicalName="Swiggy" categoryIconName="Utensils" />);
+    const { container: b } = render(<MerchantIdentity canonicalName="Zomato" categoryIconName="Utensils" />);
+    // Both have the same categoryIconName → same background color class
+    expect(a.querySelector("span")?.className).toBe(b.querySelector("span")?.className);
+  });
+
+  it("category icon color differs for different categories", () => {
+    const { container: a } = render(<MerchantIdentity canonicalName="Swiggy" categoryIconName="Utensils" />);
+    const { container: b } = render(<MerchantIdentity canonicalName="Swiggy" categoryIconName="Car" />);
+    // Different categoryIconName → potentially different color (hash-dependent, but Utensils ≠ Car)
+    expect(a.querySelector("span")?.className).not.toBe(b.querySelector("span")?.className);
+  });
+
+  it("Store fallback color is stable for the same merchant name", () => {
+    const { container: a } = render(<MerchantIdentity canonicalName="SomeMerchant" />);
+    const { container: b } = render(<MerchantIdentity canonicalName="SomeMerchant" />);
+    expect(a.querySelector("span")?.className).toBe(b.querySelector("span")?.className);
+  });
+
+  it("Store fallback color differs from category icon color when names hash differently", () => {
+    // canonicalName and categoryIconName are different strings → colors may differ
+    const { container: withCategory } = render(
+      <MerchantIdentity canonicalName="SomeMerchant" categoryIconName="Utensils" />,
+    );
+    const { container: withoutCategory } = render(<MerchantIdentity canonicalName="SomeMerchant" />);
+    // withCategory uses stableColor("Utensils"), withoutCategory uses stableColor("SomeMerchant")
+    // "Utensils" and "SomeMerchant" hash to different buckets, so classes differ
+    expect(withCategory.querySelector("span")?.className).not.toBe(withoutCategory.querySelector("span")?.className);
+  });
+
   it("passes accessibility check", async () => {
     const { container } = render(<MerchantIdentity canonicalName="Swiggy" />);
     expect(await axe(container)).toHaveNoViolations();

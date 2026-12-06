@@ -97,7 +97,7 @@ export function TransactionList({
   masked: boolean;
   /** Pre-fetched Smart Save allocation status per transaction id (expense rows only). */
   smartSaveAllocationMap?: ReadonlyMap<string, "confirmed" | "pending_cc">;
-  /** Pre-fetched merchant display data (canonical name + signed logo URL) keyed by merchant id. */
+  /** Pre-fetched merchant display data (canonical name + signed logo URL) keyed by transaction id. */
   initialMerchantById?: Record<string, MerchantDisplay>;
 }) {
   const router = useRouter();
@@ -384,7 +384,7 @@ export function TransactionList({
                   const account = accountById.get(t.account_id);
                   const category = t.category_id ? categoryById.get(t.category_id) : undefined;
                   const { displayTitle, effectiveItemName, displayMerchant } = getTransactionDisplay(t);
-                  const merchantDisplay = t.merchant_identity_id ? merchantById[t.merchant_identity_id] : undefined;
+                  const merchantDisplay = merchantById[t.id];
                   const merchantName = merchantDisplay?.canonical_name ?? displayMerchant;
                   const subtitle = effectiveItemName && merchantName
                     ? merchantName

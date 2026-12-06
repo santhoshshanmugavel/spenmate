@@ -346,7 +346,7 @@ export function UpcomingDashboard({
     return (
       <div key={b.id} className="space-y-1">
         <ListRow
-          icon={<MerchantIdentity canonicalName={b.bill_definitions.merchant_pattern} logoUrl={merchantById[b.bill_definitions.merchant_identity_id ?? ""]?.logo_url} size="sm" categoryIconName={billCategory?.icon} />}
+          icon={<MerchantIdentity canonicalName={b.bill_definitions.merchant_pattern} logoUrl={merchantById[b.bill_definitions.merchant_identity_id ?? b.id]?.logo_url ?? null} size="sm" categoryIconName={billCategory?.icon} />}
           title={b.bill_definitions.merchant_pattern}
           subtitle={
             <DueDateLabel isoDate={b.expected_date} />
@@ -423,7 +423,7 @@ export function UpcomingDashboard({
       return (
         <ListRow
           key={ev.id}
-          icon={<MerchantIdentity canonicalName={ev.title} logoUrl={merchantById[commitmentById.get(ev.sourceId)?.merchant_identity_id ?? ""]?.logo_url} size="sm" categoryIconName={category?.icon} />}
+          icon={<MerchantIdentity canonicalName={ev.title} logoUrl={merchantById[commitmentById.get(ev.sourceId)?.merchant_identity_id ?? (commitmentById.get(ev.sourceId)?.id ?? "")]?.logo_url ?? null} size="sm" categoryIconName={category?.icon} />}
           title={ev.title}
           subtitle={
             <span className="flex flex-wrap items-center gap-2">
@@ -725,7 +725,7 @@ export function UpcomingDashboard({
     const isFullyProtected = reservedMinor >= amountMinor && amountMinor > 0;
     const toProtectMinor = Math.max(0, amountMinor - reservedMinor);
     const isPaused = c.status === "paused";
-    const commitmentMerchant = c.merchant_identity_id ? merchantById[c.merchant_identity_id] : undefined;
+    const commitmentMerchant = merchantById[c.merchant_identity_id ?? c.id];
     const commitmentCategory = categories.find(cat => cat.id === c.category_id);
 
     const accountChips: string[] = [];

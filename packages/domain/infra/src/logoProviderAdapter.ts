@@ -43,10 +43,11 @@ export async function fetchLogoViaApi(domain: string): Promise<LogoResult | null
  * Charged at 2 credits per successful fetch (Community plan).
  */
 export async function fetchLogoWithOutcome(domain: string): Promise<LogoFetchOutcome> {
-  const apiKey = process.env["LOGO_DEV_API_KEY"];
+  // Seeding uses the publishable key on the CDN (pk_ works; sk_ returns 401 on img.logo.dev)
+  const apiKey = process.env["LOGO_DEV_PUBLISHABLE_KEY"];
   if (!apiKey) return { status: "error" };
 
-  const url = `https://img.logo.dev/${encodeURIComponent(domain)}?token=${apiKey}&format=png&size=128`;
+  const url = `https://img.logo.dev/${encodeURIComponent(domain)}?token=${apiKey}&format=png&size=128&fallback=404`;
 
   let response: Response;
   try {

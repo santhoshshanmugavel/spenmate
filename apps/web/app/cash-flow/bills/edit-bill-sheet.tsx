@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { RECURRENCE_INTERVALS, updateBillSchema, type UpdateBillInput } from "@spencare/validation";
@@ -21,7 +21,7 @@ import { toastConfirmed, toastError } from "@/lib/toast";
 import { parseMoneyInput, minorUnitsToDisplay } from "@/lib/money-input";
 import { updateBillAction } from "./actions";
 import { MerchantIdentityField } from "@/components/spencare/merchant-identity-field";
-import { createPrivateMerchantAction } from "@/app/cash-flow/transactions/actions";
+import { createPrivateMerchantAction, getMerchantForTransactionAction } from "@/app/cash-flow/transactions/actions";
 
 const RECURRENCE_LABELS: Record<(typeof RECURRENCE_INTERVALS)[number], string> = {
   weekly: "Weekly",
@@ -61,6 +61,11 @@ export function EditBillSheet({
 }) {
   const money = useMoneyField(bill.expected_amount_minor != null ? minorUnitsToDisplay(bill.expected_amount_minor, "INR") : "");
   const [merchantIdentity, setMerchantIdentity] = useState({ merchantId: bill.merchant_identity_id ?? null, rawText: bill.merchant_pattern });
+  const [initialLogoUrl, setInitialLogoUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!bill.merchant_identity_id) { setInitialLogoUrl(null); return; }
+    getMerchantForTransactionAction(bill.merchant_identity_id).then(d => setInitialLogoUrl(d?.logo_url ?? null));
+  }, [bill.merchant_identity_id]);
   const {
     control,
     register,
@@ -110,6 +115,7 @@ export function EditBillSheet({
               onCreateMerchant={createPrivateMerchantAction}
               error={errors.merchantPattern?.message}
               categoryIconName={categoryIcon}
+              initialLogoUrl={initialLogoUrl}
             />
           </FormField>
           <Controller
