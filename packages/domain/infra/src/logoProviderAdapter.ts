@@ -19,7 +19,7 @@ export type LogoFetchOutcome =
   | { status: "not_found" }
   | { status: "quota_exceeded" }   // 402 — stop seeding, credits exhausted
   | { status: "rate_limited" }     // 429 — back off and retry
-  | { status: "error" };           // network error or unexpected HTTP status
+  | { status: "error"; httpStatus?: number };  // network error or unexpected HTTP status
 
 /**
  * Fetches a logo for the given domain via the Logo.dev Logos API.
@@ -60,7 +60,7 @@ export async function fetchLogoWithOutcome(domain: string): Promise<LogoFetchOut
   if (response.status === 404) return { status: "not_found" };
   if (response.status === 402) return { status: "quota_exceeded" };
   if (response.status === 429) return { status: "rate_limited" };
-  if (!response.ok) return { status: "error" };
+  if (!response.ok) return { status: "error", httpStatus: response.status };
 
   const contentType = response.headers.get("content-type") ?? "image/png";
   const mimeType = contentType.split(";")[0]!.trim();

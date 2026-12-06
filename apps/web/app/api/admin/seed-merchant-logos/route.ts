@@ -129,7 +129,10 @@ export async function POST(request: Request) {
     }
 
     if (fetchOutcome.status !== "ok") {
-      results.push({ merchantId: merchant.id, name: merchant.canonical_name, domain: merchant.website_domain, outcome: fetchOutcome.status });
+      const detail = fetchOutcome.status === "error" && fetchOutcome.httpStatus
+        ? `error:${fetchOutcome.httpStatus}`
+        : fetchOutcome.status;
+      results.push({ merchantId: merchant.id, name: merchant.canonical_name, domain: merchant.website_domain, outcome: detail });
       await sleep(INTER_REQUEST_MS);
       continue;
     }
