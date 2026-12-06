@@ -38,6 +38,23 @@ describe("MerchantIdentity", () => {
     expect(screen.getByText("U")).toBeInTheDocument();
   });
 
+  it("renders category icon when categoryIconName is provided and no logoUrl", () => {
+    const { container } = render(<MerchantIdentity canonicalName="Swiggy" categoryIconName="Utensils" />);
+    // No initials text — icon replaces them
+    expect(container.querySelector("svg")).toBeInTheDocument();
+    expect(container.querySelector("span")).not.toHaveTextContent("S");
+  });
+
+  it("renders logo over category icon when both are provided", () => {
+    render(<MerchantIdentity canonicalName="Swiggy" logoUrl="https://example.com/logo.png" categoryIconName="Utensils" />);
+    expect(screen.getByRole("img")).toHaveAttribute("src", "https://example.com/logo.png");
+  });
+
+  it("falls back to initials when categoryIconName is unrecognised", () => {
+    render(<MerchantIdentity canonicalName="Swiggy" categoryIconName="NotARealIcon" />);
+    expect(screen.getByText("S")).toBeInTheDocument();
+  });
+
   it("passes accessibility check", async () => {
     const { container } = render(<MerchantIdentity canonicalName="Swiggy" />);
     expect(await axe(container)).toHaveNoViolations();

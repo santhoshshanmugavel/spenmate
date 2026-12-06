@@ -17,7 +17,7 @@ import { Money } from "@/components/spencare/money";
 import { accountTag, transactionHint } from "@/lib/transaction-presentation";
 import { EditTransactionSheet } from "./edit-transaction-sheet";
 import { DeleteTransactionDialog } from "./delete-transaction-dialog";
-import { getSmartSaveAllocationAction, excludeFromSmartSaveAction, removeFromSmartSaveExclusionAction, type SmartSaveTransactionData } from "./actions";
+import { getSmartSaveAllocationAction, excludeFromSmartSaveAction, removeFromSmartSaveExclusionAction, getMerchantForTransactionAction, type SmartSaveTransactionData } from "./actions";
 import { MerchantIdentity } from "@/components/spencare/merchant-identity";
 
 /**
@@ -80,6 +80,15 @@ export function TransactionDetailDialog({
   const [ssData, setSsData] = useState<SmartSaveTransactionData | null>(null);
   const [ssExcluding, setSsExcluding] = useState(false);
   const [ssReincluding, setSsReincluding] = useState(false);
+  const [merchantData, setMerchantData] = useState<{ canonical_name: string; logo_url: string | null } | null>(null);
+
+  // Lazy-fetch merchant identity (canonical name + logo) when sheet opens
+  useEffect(() => {
+    if (!open || !transaction.merchant_identity_id) { setMerchantData(null); return; }
+    getMerchantForTransactionAction(transaction.merchant_identity_id)
+      .then((m) => setMerchantData(m))
+      .catch(() => setMerchantData(null));
+  }, [open, transaction.merchant_identity_id]);
 
   // Lazy-fetch Smart Save data when the sheet opens for an eligible expense
   useEffect(() => {
@@ -103,7 +112,10 @@ export function TransactionDetailDialog({
   }
   const value = DomainMoney.fromMinorUnits(BigInt(transaction.amount_minor), transaction.currency as never);
   const canEdit = transaction.type === "income" || transaction.type === "expense";
-  const { displayTitle, effectiveItemName, displayMerchant } = getTransactionDisplay(transaction);
+  const { displayTitle, effectiveItemName, displayMerchant: rawDisplayMerchant } = getTransactionDisplay(transaction);
+  // When a merchant identity is linked, prefer its canonical name + logo over raw bank text
+  const displayMerchant = merchantData?.canonical_name ?? rawDisplayMerchant;
+  const merchantLogoUrl = merchantData?.logo_url ?? null;
   const title = displayTitle;
   const hint = transactionHint(transaction, category);
 
@@ -169,7 +181,7 @@ export function TransactionDetailDialog({
                   <div className="flex items-center justify-between gap-4 py-2 text-sm">
                     <dt className="shrink-0 text-muted-foreground">Merchant</dt>
                     <dd className="flex items-center gap-1.5 text-right font-medium">
-                      <MerchantIdentity canonicalName={displayMerchant} size="sm" />
+                      <MerchantIdentity canonicalName={displayMerchant} logoUrl={merchantLogoUrl} size="sm" categoryIconName={category?.icon} />
                       {displayMerchant}
                     </dd>
                   </div>

@@ -16,6 +16,7 @@ import {
   acceptCaptureCandidate,
   confirmMerchantForTransaction,
   createMerchant,
+  getMerchant,
   type AuthContext,
   type SearchTransactionsOptions,
   type SearchTransactionsResult,
@@ -24,6 +25,7 @@ import {
 import type { CreateCategoryInput, CreateTransactionInput, UpdateTransactionInput } from "@spencare/validation";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
+import { getMerchantLogoSignedUrl } from "@spencare/domain-infra";
 
 /** Every transaction action resolves AuthContext from the verified session -- never a client-supplied user id (system model §22, api-architecture.md §1). */
 async function requireAuthContext(): Promise<AuthContext> {
@@ -243,15 +245,35 @@ export async function removeFromSmartSaveExclusionAction(
 export async function confirmMerchantForTransactionAction(
   transactionId: string,
   merchantId: string,
+  rawMerchantText?: string | null,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
     const ctx = await requireAuthContext();
-    await confirmMerchantForTransaction(ctx.supabase, ctx.userId, merchantId, transactionId);
+    await confirmMerchantForTransaction(ctx.supabase, ctx.userId, merchantId, transactionId, rawMerchantText);
     revalidatePath("/cash-flow/transactions");
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "Failed to link merchant." };
   }
+}
+
+/**
+ * Returns canonical merchant name and logo URL for a linked merchant.
+ * Called client-side when the transaction detail panel opens for a transaction
+ * that has merchant_identity_id set. Returns null when no identity is linked.
+ */
+export async function getMerchantForTransactionAction(
+  merchantIdentityId: string,
+): Promise<{ canonical_name: string; logo_url: string | null } | null> {
+  const ctx = await requireAuthContext();
+  const merchant = await getMerchant(ctx.supabase, ctx.userId, merchantIdentityId);
+  if (!merchant) return null;
+  let logo_url: string | null = null;
+  if (merchant.logo_asset_id) {
+    const serviceClient = createServiceRoleSupabaseClient();
+    logo_url = await getMerchantLogoSignedUrl(serviceClient, `${merchant.id}/logo_dev.png`).catch(() => null);
+  }
+  return { canonical_name: merchant.canonical_name, logo_url };
 }
 
 /** Creates a private merchant for the authenticated user. Used by the autocomplete "Create" flow. */

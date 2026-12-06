@@ -19,6 +19,8 @@ import {
   searchMerchantsIndexed,
   upsertMerchantByNormalizedName,
   findConfirmedMerchantByNormalizedName,
+  findConfirmedMerchantByAlias,
+  appendMerchantAlias,
   findMerchantByDomain,
   getMerchant as dbGetMerchant,
   updateMerchant as dbUpdateMerchant,
@@ -98,6 +100,13 @@ export async function resolveMerchant(
   );
   if (confirmedPrivate) {
     return { merchant: confirmedPrivate, confidence: "high", tier: 2 };
+  }
+
+  // User-confirmed private merchant where normalizedInput matches a stored alias
+  // (e.g. "swiggy order" → Swiggy after a past correction stored "swiggy order" as alias).
+  const confirmedByAlias = await findConfirmedMerchantByAlias(client, userId, normalizedInput);
+  if (confirmedByAlias) {
+    return { merchant: confirmedByAlias, confidence: "high", tier: 2 };
   }
 
   // ── Tier 3 ──────────────────────────────────────────────────────────────────
@@ -229,18 +238,38 @@ export async function updateMerchant(
   return dbUpdateMerchant(client, userId, id, patch);
 }
 
-/** Marks a merchant as user_confirmed and links it to a transaction. */
+/**
+ * Links a merchant to a transaction. For private merchants, also marks as
+ * user_confirmed and stores the raw bank text as an alias for future auto-match.
+ * Shared merchants (user_id IS NULL) are linked as-is — their curation status
+ * is global and must not be overwritten by per-user confirmation.
+ */
 export async function confirmMerchantForTransaction(
   client: TypedSupabaseClient,
   userId: string,
   merchantId: string,
   transactionId: string,
+  rawMerchantText?: string | null,
 ): Promise<MerchantRow> {
-  const updated = await dbUpdateMerchant(client, userId, merchantId, {
-    verificationStatus: "user_confirmed",
-  });
+  const existing = await dbGetMerchant(client, userId, merchantId);
+  if (!existing) throw new Error(`Merchant ${merchantId} not found`);
+
+  let result = existing;
+  if (existing.user_id === userId) {
+    // Private merchant: mark confirmed and store alias
+    result = await dbUpdateMerchant(client, userId, merchantId, {
+      verificationStatus: "user_confirmed",
+    });
+    if (rawMerchantText) {
+      const alias = normalizeMerchantName(rawMerchantText);
+      if (alias && alias !== result.normalized_name) {
+        await appendMerchantAlias(client, userId, merchantId, alias);
+      }
+    }
+  }
+  // Shared merchant (user_id IS NULL): skip status update, link only
   await linkTransactionMerchant(client, userId, transactionId, merchantId);
-  return updated;
+  return result;
 }
 
 /**

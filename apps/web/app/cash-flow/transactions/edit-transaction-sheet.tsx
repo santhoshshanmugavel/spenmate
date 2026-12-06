@@ -98,9 +98,10 @@ export function EditTransactionSheet({
       toastError(result.error.message);
       return;
     }
-    // Link merchant if newly selected (don't re-link if unchanged)
+    // Link merchant if newly selected (don't re-link if unchanged).
+    // Pass original raw bank text as alias source so future transactions auto-resolve.
     if (merchantIdentity.merchantId && merchantIdentity.merchantId !== transaction.merchant_identity_id) {
-      void confirmMerchantForTransactionAction(transaction.id, merchantIdentity.merchantId);
+      void confirmMerchantForTransactionAction(transaction.id, merchantIdentity.merchantId, transaction.merchant ?? null);
     }
     toastConfirmed("Transaction updated.");
     onSaved();

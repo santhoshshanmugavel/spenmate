@@ -1,10 +1,13 @@
 "use client";
 
 import { cn } from "@/lib/utils";
+import { getCategoryIcon } from "@/lib/category-icons";
 
 interface MerchantIdentityProps {
   canonicalName?: string | null;
   logoUrl?: string | null;
+  /** Lucide icon name from the categories.icon column (e.g. "Utensils", "Car"). */
+  categoryIconName?: string | null;
   size?: "sm" | "md";
   className?: string;
 }
@@ -34,10 +37,11 @@ function stableColor(name: string): string {
  * Merchant avatar: initials circle with stable hash colour, logo-ready for Phase 5.
  * Used as the visual identity chip in autocomplete rows and detail views.
  */
-export function MerchantIdentity({ canonicalName, logoUrl, size = "md", className }: MerchantIdentityProps) {
+export function MerchantIdentity({ canonicalName, logoUrl, categoryIconName, size = "md", className }: MerchantIdentityProps) {
   if (!canonicalName) return null;
 
   const dim = size === "sm" ? "h-5 w-5 text-[10px]" : "h-6 w-6 text-xs";
+  const iconDim = size === "sm" ? "h-3 w-3" : "h-3.5 w-3.5";
   const color = stableColor(canonicalName);
 
   if (logoUrl) {
@@ -50,6 +54,23 @@ export function MerchantIdentity({ canonicalName, logoUrl, size = "md", classNam
           decoding="async"
           className={cn("rounded-full object-cover", dim)}
         />
+      </span>
+    );
+  }
+
+  const CategoryIcon = getCategoryIcon(categoryIconName ?? null);
+  if (CategoryIcon) {
+    return (
+      <span
+        className={cn(
+          "inline-flex flex-shrink-0 items-center justify-center rounded-full",
+          dim,
+          color,
+          className,
+        )}
+        aria-hidden="true"
+      >
+        <CategoryIcon className={iconDim} />
       </span>
     );
   }

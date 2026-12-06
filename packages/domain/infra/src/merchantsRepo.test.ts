@@ -5,6 +5,8 @@ import {
   updateMerchant,
   searchMerchantsIndexed,
   upsertMerchantByNormalizedName,
+  appendMerchantAlias,
+  findConfirmedMerchantByAlias,
   type MerchantRow,
 } from "./merchantsRepo.js";
 
@@ -177,5 +179,151 @@ describe("upsertMerchantByNormalizedName", () => {
       normalizedName: "swiggy",
     });
     expect(result.id).toBe(MERCHANT_ID);
+  });
+});
+
+describe("appendMerchantAlias", () => {
+  it("appends a new alias to a private merchant", async () => {
+    let written: string[] | undefined;
+    const client = {
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({ data: { id: MERCHANT_ID, aliases: ["existing"] }, error: null }),
+            }),
+          }),
+        }),
+        update: (r: { aliases: string[] }) => {
+          written = r.aliases;
+          return { eq: () => ({ eq: () => Promise.resolve({ error: null }) }) };
+        },
+      }),
+    } as never;
+    await appendMerchantAlias(client, USER_ID, MERCHANT_ID, "swiggy order");
+    expect(written).toEqual(["existing", "swiggy order"]);
+  });
+
+  it("is idempotent — does not duplicate existing alias", async () => {
+    let updateCalled = false;
+    const client = {
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({ data: { id: MERCHANT_ID, aliases: ["swiggy order"] }, error: null }),
+            }),
+          }),
+        }),
+        update: () => {
+          updateCalled = true;
+          return { eq: () => ({ eq: () => Promise.resolve({ error: null }) }) };
+        },
+      }),
+    } as never;
+    await appendMerchantAlias(client, USER_ID, MERCHANT_ID, "swiggy order");
+    expect(updateCalled).toBe(false);
+  });
+
+  it("skips shared merchants (user_id IS NULL — data is null)", async () => {
+    let updateCalled = false;
+    const client = {
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({ data: null, error: null }),
+            }),
+          }),
+        }),
+        update: () => {
+          updateCalled = true;
+          return { eq: () => ({ eq: () => Promise.resolve({ error: null }) }) };
+        },
+      }),
+    } as never;
+    await appendMerchantAlias(client, USER_ID, MERCHANT_ID, "some alias");
+    expect(updateCalled).toBe(false);
+  });
+
+  it("is a no-op for empty alias", async () => {
+    let queryCalled = false;
+    const client = {
+      from: () => {
+        queryCalled = true;
+        return {};
+      },
+    } as never;
+    await appendMerchantAlias(client, USER_ID, MERCHANT_ID, "");
+    expect(queryCalled).toBe(false);
+  });
+});
+
+describe("findConfirmedMerchantByAlias", () => {
+  it("returns merchant matching alias for this user", async () => {
+    const r = row({ verification_status: "user_confirmed" });
+    const client = {
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            eq: () => ({
+              contains: () => ({
+                maybeSingle: async () => ({ data: r, error: null }),
+              }),
+            }),
+          }),
+        }),
+      }),
+    } as never;
+    const result = await findConfirmedMerchantByAlias(client, USER_ID, "swiggy order");
+    expect(result?.id).toBe(MERCHANT_ID);
+  });
+
+  it("returns null when no alias match", async () => {
+    const client = {
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            eq: () => ({
+              contains: () => ({
+                maybeSingle: async () => ({ data: null, error: null }),
+              }),
+            }),
+          }),
+        }),
+      }),
+    } as never;
+    const result = await findConfirmedMerchantByAlias(client, USER_ID, "unknown");
+    expect(result).toBeNull();
+  });
+
+  it("returns null for empty alias without querying", async () => {
+    let queryCalled = false;
+    const client = { from: () => { queryCalled = true; return {}; } } as never;
+    const result = await findConfirmedMerchantByAlias(client, USER_ID, "");
+    expect(result).toBeNull();
+    expect(queryCalled).toBe(false);
+  });
+
+  it("user isolation — only queries rows scoped to userId", async () => {
+    let capturedUserId: string | undefined;
+    const client = {
+      from: () => ({
+        select: () => ({
+          eq: (k: string, v: string) => {
+            if (k === "user_id") capturedUserId = v;
+            return {
+              eq: () => ({
+                contains: () => ({
+                  maybeSingle: async () => ({ data: null, error: null }),
+                }),
+              }),
+            };
+          },
+        }),
+      }),
+    } as never;
+    await findConfirmedMerchantByAlias(client, "user-xyz", "swiggy order");
+    expect(capturedUserId).toBe("user-xyz");
   });
 });

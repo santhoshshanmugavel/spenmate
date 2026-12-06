@@ -274,6 +274,85 @@ export async function updateMerchantLogoAsset(
 }
 
 /**
+ * Appends a normalized alias to a user-owned merchant's aliases array.
+ * No-ops if the merchant is shared (user_id IS NULL), if the alias is already
+ * present, or if the alias is empty. Idempotent.
+ */
+export async function appendMerchantAlias(
+  client: TypedSupabaseClient,
+  userId: string,
+  merchantId: string,
+  normalizedAlias: string,
+): Promise<void> {
+  if (!normalizedAlias) return;
+  const { data, error: readErr } = await (client as never as {
+    from: (t: string) => {
+      select: (c: string) => {
+        eq: (k: string, v: string) => {
+          eq: (k: string, v: string) => {
+            maybeSingle: () => Promise<{ data: { id: string; aliases: string[] } | null; error: unknown }>
+          }
+        }
+      }
+    }
+  }).from("merchants")
+    .select("id, aliases")
+    .eq("id", merchantId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (readErr) throw readErr;
+  if (!data) return; // shared merchant — alias storage not supported on shared tier
+  const current: string[] = data.aliases ?? [];
+  if (current.includes(normalizedAlias)) return;
+  const { error: writeErr } = await (client as never as {
+    from: (t: string) => {
+      update: (r: object) => {
+        eq: (k: string, v: string) => {
+          eq: (k: string, v: string) => Promise<{ error: unknown }>
+        }
+      }
+    }
+  }).from("merchants")
+    .update({ aliases: [...current, normalizedAlias] })
+    .eq("id", merchantId)
+    .eq("user_id", userId);
+  if (writeErr) throw writeErr;
+}
+
+/**
+ * Finds a user-confirmed private merchant where aliases @> [normalizedAlias].
+ * Used by the tier-2b path of the resolver to match future transactions whose
+ * raw name normalizes to an alias stored during a past correction.
+ */
+export async function findConfirmedMerchantByAlias(
+  client: TypedSupabaseClient,
+  userId: string,
+  normalizedAlias: string,
+): Promise<MerchantRow | null> {
+  if (!normalizedAlias) return null;
+  const { data, error } = await (client as never as {
+    from: (t: string) => {
+      select: (c: string) => {
+        eq: (k: string, v: string) => {
+          eq: (k: string, v: string) => {
+            contains: (k: string, v: string[]) => {
+              maybeSingle: () => Promise<{ data: MerchantRow | null; error: unknown }>
+            }
+          }
+        }
+      }
+    }
+  }).from("merchants")
+    .select(MERCHANT_COLUMNS)
+    .eq("user_id", userId)
+    .eq("verification_status", "user_confirmed")
+    .contains("aliases", [normalizedAlias])
+    .maybeSingle();
+  if (error) throw error;
+  return data;
+}
+
+/**
  * Sets merchant_identity_id on a transaction (user_confirmed association).
  * Called by confirmMerchant in the resolver.
  */

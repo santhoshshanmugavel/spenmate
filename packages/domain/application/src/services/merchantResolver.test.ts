@@ -39,6 +39,8 @@ vi.mock("@spencare/domain-infra", async (importOriginal) => {
     updateMerchant: vi.fn(),
     linkTransactionMerchant: vi.fn(),
     findConfirmedMerchantByNormalizedName: vi.fn(),
+    findConfirmedMerchantByAlias: vi.fn(),
+    appendMerchantAlias: vi.fn(),
     findMerchantByDomain: vi.fn(),
     getAsset: vi.fn(),
     upsertAsset: vi.fn(),
@@ -58,6 +60,7 @@ const mockClient = {} as never;
 function mockNothingFound() {
   vi.mocked(infraMod.getMerchant).mockResolvedValue(null);
   vi.mocked(infraMod.findConfirmedMerchantByNormalizedName).mockResolvedValue(null);
+  vi.mocked(infraMod.findConfirmedMerchantByAlias).mockResolvedValue(null);
   vi.mocked(infraMod.searchMerchantsIndexed).mockResolvedValue([]);
   vi.mocked(infraMod.findMerchantByDomain).mockResolvedValue(null);
 }
@@ -535,8 +538,10 @@ describe("searchMerchants", () => {
 // confirmMerchantForTransaction
 // ─────────────────────────────────────────────────────────────────────────────
 describe("confirmMerchantForTransaction", () => {
-  it("updates to user_confirmed and links transaction", async () => {
+  it("updates to user_confirmed and links transaction for private merchant", async () => {
+    const existing = merchant({ user_id: USER_ID });
     const updated = merchant({ verification_status: "user_confirmed" });
+    vi.mocked(infraMod.getMerchant).mockResolvedValueOnce(existing);
     vi.mocked(infraMod.updateMerchant).mockResolvedValueOnce(updated);
     vi.mocked(infraMod.linkTransactionMerchant).mockResolvedValueOnce(undefined);
     const result = await confirmMerchantForTransaction(
@@ -546,6 +551,27 @@ describe("confirmMerchantForTransaction", () => {
     expect(vi.mocked(infraMod.linkTransactionMerchant)).toHaveBeenCalledWith(
       mockClient, USER_ID, "tx-999", MERCHANT_ID,
     );
+  });
+
+  it("links transaction without updating status for shared merchant (user_id IS NULL)", async () => {
+    const shared = merchant({ user_id: null });
+    vi.mocked(infraMod.getMerchant).mockResolvedValueOnce(shared);
+    vi.mocked(infraMod.linkTransactionMerchant).mockResolvedValueOnce(undefined);
+    const result = await confirmMerchantForTransaction(
+      mockClient, USER_ID, MERCHANT_ID, "tx-999",
+    );
+    expect(vi.mocked(infraMod.updateMerchant)).not.toHaveBeenCalled();
+    expect(vi.mocked(infraMod.linkTransactionMerchant)).toHaveBeenCalledWith(
+      mockClient, USER_ID, "tx-999", MERCHANT_ID,
+    );
+    expect(result.id).toBe(MERCHANT_ID);
+  });
+
+  it("throws when merchant not found", async () => {
+    vi.mocked(infraMod.getMerchant).mockResolvedValueOnce(null);
+    await expect(
+      confirmMerchantForTransaction(mockClient, USER_ID, "ghost-id", "tx-999"),
+    ).rejects.toThrow("not found");
   });
 });
 
