@@ -449,7 +449,7 @@ export function CashFlowOverview({
                             const account = accountById.get(t.account_id);
                             const category = t.category_id ? categoryById.get(t.category_id) : undefined;
                             const { displayTitle, effectiveItemName, displayMerchant } = getTransactionDisplay(t);
-                            const merchantDisplay = t.merchant_identity_id ? merchantById[t.merchant_identity_id] : undefined;
+                            const merchantDisplay = merchantById[t.id];
                             const merchantName = merchantDisplay?.canonical_name ?? displayMerchant;
                             return (
                               <ListRow

@@ -98,6 +98,23 @@ export async function getMerchantsByIds(
   return data ?? [];
 }
 
+/** Fetches merchants whose normalized_name is in `names`, scoped to userId (private or shared). */
+export async function getMerchantsByNormalizedNames(
+  client: TypedSupabaseClient,
+  userId: string,
+  names: string[],
+): Promise<MerchantRow[]> {
+  if (!names.length) return [];
+  const { data, error } = await (client as never as {
+    from: (t: string) => { select: (c: string) => { in: (k: string, v: string[]) => { or: (f: string) => Promise<{ data: MerchantRow[] | null; error: unknown }> } } }
+  }).from("merchants")
+    .select(MERCHANT_COLUMNS)
+    .in("normalized_name", names)
+    .or(`user_id.is.null,user_id.eq.${userId}`);
+  if (error) throw error;
+  return data ?? [];
+}
+
 export async function updateMerchant(
   client: TypedSupabaseClient,
   userId: string,

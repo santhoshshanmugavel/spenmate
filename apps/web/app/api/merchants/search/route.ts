@@ -24,7 +24,7 @@ export async function GET(request: Request) {
 
   // Generate signed URLs only for merchants that already have a cached logo asset.
   // Never fetches from Logo.dev during autocomplete — cache-first only.
-  const cdnKey = process.env.LOGO_DEV_API_KEY;
+  const cdnKey = process.env.LOGO_DEV_PUBLISHABLE_KEY;
   const serviceClient = createServiceRoleSupabaseClient();
   const merchants = await Promise.all(
     rows.map(async (m) => {

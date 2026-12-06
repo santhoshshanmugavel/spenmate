@@ -338,7 +338,7 @@ export function UpcomingDashboard({
           icon={
             <MerchantIdentity
               canonicalName={b.bill_definitions.merchant_pattern}
-              logoUrl={merchantById[b.bill_definitions.merchant_identity_id ?? ""]?.logo_url ?? null}
+              logoUrl={merchantById[b.bill_definitions.merchant_identity_id ?? b.id]?.logo_url ?? null}
               categoryIconName={b.bill_definitions.category_id ? (categoryById.get(b.bill_definitions.category_id)?.icon ?? null) : null}
               size="sm"
             />
@@ -421,7 +421,7 @@ export function UpcomingDashboard({
           icon={
             <MerchantIdentity
               canonicalName={ev.title}
-              logoUrl={merchantById[commitment?.merchant_identity_id ?? ""]?.logo_url ?? null}
+              logoUrl={merchantById[commitment?.merchant_identity_id ?? commitment?.id ?? ""]?.logo_url ?? null}
               categoryIconName={category?.icon ?? null}
               size="sm"
             />

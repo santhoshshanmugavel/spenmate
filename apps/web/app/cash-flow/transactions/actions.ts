@@ -280,8 +280,8 @@ export async function getMerchantForTransactionAction(
       logo_url = await getMerchantLogoSignedUrl(serviceClient, asset.storage_path).catch(() => null);
     }
   }
-  if (!logo_url && merchant.website_domain && process.env.LOGO_DEV_API_KEY) {
-    logo_url = `https://img.logo.dev/${encodeURIComponent(merchant.website_domain)}?token=${process.env.LOGO_DEV_API_KEY}&format=png&size=128&fallback=404`;
+  if (!logo_url && merchant.website_domain && process.env.LOGO_DEV_PUBLISHABLE_KEY) {
+    logo_url = `https://img.logo.dev/${encodeURIComponent(merchant.website_domain)}?token=${process.env.LOGO_DEV_PUBLISHABLE_KEY}&format=png&size=128&fallback=404`;
   }
   return { canonical_name: merchant.canonical_name, logo_url };
 }

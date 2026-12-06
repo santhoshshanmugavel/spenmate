@@ -17,7 +17,7 @@ import { NotificationBell } from "@/components/spencare/notification-bell";
 import { CashFlowTabs } from "@/components/spencare/cash-flow-tabs";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
-import { buildMerchantDisplayMap, type MerchantDisplay } from "@/lib/merchant-display";
+import { buildMerchantDisplayMap, buildMerchantDisplayMapByRawNames, type MerchantDisplay } from "@/lib/merchant-display";
 import { UpcomingDashboard } from "./upcoming-dashboard";
 import { getProfileForDisplay } from "@spencare/domain-application";
 
@@ -59,9 +59,25 @@ export default async function UpcomingPage() {
     ...commitments.flatMap(c => c.merchant_identity_id ? [c.merchant_identity_id] : []),
     ...bills.flatMap(b => b.bill_definitions.merchant_identity_id ? [b.bill_definitions.merchant_identity_id] : []),
   ];
-  const merchantById: Record<string, MerchantDisplay> = merchantIds.length
-    ? await buildMerchantDisplayMap(supabase, ctx.serviceRoleSupabase, user.id, merchantIds).catch(() => ({}))
-    : {};
+  const unlinkedNames = [
+    ...commitments.filter(c => !c.merchant_identity_id && c.name).map(c => c.name),
+    ...bills.filter(b => !b.bill_definitions.merchant_identity_id && b.bill_definitions.merchant_pattern).map(b => b.bill_definitions.merchant_pattern),
+  ];
+  const emptyMap: Record<string, MerchantDisplay> = {};
+  const [idMap, nameMap] = await Promise.all([
+    merchantIds.length ? buildMerchantDisplayMap(supabase, ctx.serviceRoleSupabase, user.id, merchantIds).catch(() => emptyMap) : Promise.resolve(emptyMap),
+    unlinkedNames.length ? buildMerchantDisplayMapByRawNames(supabase, ctx.serviceRoleSupabase, user.id, unlinkedNames).catch(() => emptyMap) : Promise.resolve(emptyMap),
+  ]);
+  const itemIdMap: Record<string, MerchantDisplay> = {};
+  for (const c of commitments.filter(c => !c.merchant_identity_id && c.name)) {
+    const d = nameMap[c.name.toLowerCase().trim()];
+    if (d) itemIdMap[c.id] = d;
+  }
+  for (const b of bills.filter(b => !b.bill_definitions.merchant_identity_id && b.bill_definitions.merchant_pattern)) {
+    const d = nameMap[b.bill_definitions.merchant_pattern.toLowerCase().trim()];
+    if (d) itemIdMap[b.id] = d;
+  }
+  const merchantById: Record<string, MerchantDisplay> = { ...idMap, ...itemIdMap };
 
   const navAvatarUrl: string | null =
     _displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
