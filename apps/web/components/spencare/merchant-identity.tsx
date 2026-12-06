@@ -1,5 +1,6 @@
 "use client";
 
+import { Store } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getCategoryIcon } from "@/lib/category-icons";
 
@@ -10,10 +11,6 @@ interface MerchantIdentityProps {
   categoryIconName?: string | null;
   size?: "sm" | "md";
   className?: string;
-}
-
-function getInitials(name: string): string {
-  return name.trim().charAt(0).toUpperCase() || "?";
 }
 
 const AVATAR_COLORS = [
@@ -78,14 +75,14 @@ export function MerchantIdentity({ canonicalName, logoUrl, categoryIconName, siz
   return (
     <span
       className={cn(
-        "inline-flex flex-shrink-0 items-center justify-center rounded-full font-semibold select-none",
+        "inline-flex flex-shrink-0 items-center justify-center rounded-full",
         dim,
         color,
         className,
       )}
       aria-hidden="true"
     >
-      {getInitials(canonicalName)}
+      <Store className={iconDim} />
     </span>
   );
 }

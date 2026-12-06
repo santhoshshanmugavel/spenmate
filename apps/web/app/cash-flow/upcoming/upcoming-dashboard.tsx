@@ -20,6 +20,7 @@ import type {
   GoalRow,
 } from "@spencare/domain-application";
 import { getCategoryIcon } from "@/lib/category-icons";
+import { MerchantIdentity } from "@/components/spencare/merchant-identity";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { ListRow } from "@/components/spencare/list-row";
@@ -338,10 +339,11 @@ export function UpcomingDashboard({
 
   const renderBill = (b: BillPredictionWithDefinition) => {
     const amountMinor = b.expected_amount_minor;
+    const billCategory = b.bill_definitions.category_id ? categoryById.get(b.bill_definitions.category_id) : null;
     return (
       <div key={b.id} className="space-y-1">
         <ListRow
-          icon={<CalendarClock className="size-4 text-muted-foreground" />}
+          icon={<MerchantIdentity canonicalName={b.bill_definitions.merchant_pattern} size="sm" categoryIconName={billCategory?.icon} />}
           title={b.bill_definitions.merchant_pattern}
           subtitle={
             <DueDateLabel isoDate={b.expected_date} />
@@ -383,7 +385,6 @@ export function UpcomingDashboard({
       const paymentAccount = ev.paymentAccountId ? accountById.get(ev.paymentAccountId) : null;
       const isCredit = paymentAccount?.type === "credit_card";
       const category = ev.categoryId ? categoryById.get(ev.categoryId) : null;
-      const CategoryIcon = (category ? getCategoryIcon(category.icon) : null) ?? (isCredit ? CreditCard : CalendarClock);
 
       const occurrenceId = ev.occurrenceId;
       const reservedMinor = ev.reservedMinor ?? 0;
@@ -419,7 +420,7 @@ export function UpcomingDashboard({
       return (
         <ListRow
           key={ev.id}
-          icon={<CategoryIcon className="size-4 text-muted-foreground" />}
+          icon={<MerchantIdentity canonicalName={ev.title} size="sm" categoryIconName={category?.icon} />}
           title={ev.title}
           subtitle={
             <span className="flex flex-wrap items-center gap-2">

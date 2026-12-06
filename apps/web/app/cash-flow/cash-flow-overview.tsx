@@ -454,9 +454,11 @@ export function CashFlowOverview({
                             return (
                               <ListRow
                                 key={t.id}
-                                icon={merchantDisplay
-                                  ? <MerchantIdentity canonicalName={merchantDisplay.canonical_name} logoUrl={merchantDisplay.logo_url} size="sm" categoryIconName={category?.icon} />
-                                  : iconForTransaction(t.type)}
+                                icon={
+                                  t.type === "transfer" || t.type === "goal_contribution" || t.type === "goal_withdrawal"
+                                    ? iconForTransaction(t.type)
+                                    : <MerchantIdentity canonicalName={merchantDisplay?.canonical_name ?? displayTitle} logoUrl={merchantDisplay?.logo_url} size="sm" categoryIconName={category?.icon} />
+                                }
                                 title={displayTitle}
                                 subtitle={effectiveItemName && merchantName ? merchantName : transactionHint(t, category)}
                                 metadata={[
