@@ -45,7 +45,7 @@ function mockTransactionsQuery(rows: unknown[]) {
         is: vi.fn().mockReturnValue({
           is: vi.fn().mockReturnValue({
             in: vi.fn().mockReturnValue({
-              not: vi.fn().mockReturnValue({
+              or: vi.fn().mockReturnValue({
                 range: vi.fn().mockResolvedValue({ data: rows, error: null }),
               }),
             }),
@@ -100,7 +100,7 @@ describe("POST /api/admin/merchant-backfill — dryRun defaults", () => {
           is: vi.fn().mockReturnValue({
             is: vi.fn().mockReturnValue({
               in: vi.fn().mockReturnValue({
-                not: vi.fn().mockReturnValue({
+                or: vi.fn().mockReturnValue({
                   range: vi.fn().mockResolvedValue({ data: [], error: null }),
                 }),
               }),
@@ -129,7 +129,7 @@ describe("POST /api/admin/merchant-backfill — dry_run mode", () => {
           is: vi.fn().mockReturnValue({
             is: vi.fn().mockReturnValue({
               in: vi.fn().mockReturnValue({
-                not: vi.fn().mockReturnValue({
+                or: vi.fn().mockReturnValue({
                   range: vi.fn().mockResolvedValue({ data: [txnRow], error: null }),
                 }),
               }),
@@ -167,7 +167,7 @@ describe("POST /api/admin/merchant-backfill — live mode", () => {
           is: vi.fn().mockReturnValue({
             is: vi.fn().mockReturnValue({
               in: vi.fn().mockReturnValue({
-                not: vi.fn().mockReturnValue({
+                or: vi.fn().mockReturnValue({
                   range: vi.fn().mockResolvedValue({ data: rows, error: null }),
                 }),
               }),
@@ -205,7 +205,7 @@ describe("POST /api/admin/merchant-backfill — live mode", () => {
           is: vi.fn().mockReturnValue({
             is: vi.fn().mockReturnValue({
               in: vi.fn().mockReturnValue({
-                not: vi.fn().mockReturnValue({
+                or: vi.fn().mockReturnValue({
                   range: vi.fn().mockResolvedValue({ data: rows, error: null }),
                 }),
               }),
@@ -242,7 +242,7 @@ describe("POST /api/admin/merchant-backfill — idempotency", () => {
           is: vi.fn().mockReturnValue({
             is: vi.fn().mockReturnValue({
               in: vi.fn().mockReturnValue({
-                not: vi.fn().mockReturnValue({
+                or: vi.fn().mockReturnValue({
                   range: vi.fn().mockResolvedValue({ data: [], error: null }),
                 }),
               }),
@@ -272,7 +272,7 @@ async function mockTxnClient(rows: unknown[]) {
         is: vi.fn().mockReturnValue({
           is: vi.fn().mockReturnValue({
             in: vi.fn().mockReturnValue({
-              not: vi.fn().mockReturnValue({
+              or: vi.fn().mockReturnValue({
                 range: vi.fn().mockResolvedValue({ data: rows, error: null }),
               }),
             }),

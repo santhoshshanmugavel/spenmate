@@ -79,25 +79,27 @@ export async function GET(request: Request) {
     },
   };
 
-  // Fetch up to 2000 unmapped transactions that have merchant text (read-only)
+  // Fetch up to 2000 unmapped transactions — includes item_name fallback for empty merchant
   const { data: rows, error } = await sb
     .from("transactions")
-    .select("merchant")
+    .select("merchant, item_name")
     .is("deleted_at", null)
     .is("merchant_identity_id", null)
-    .not("merchant", "is", null)
+    .or("merchant.not.is.null,item_name.not.is.null")
     .limit(2000);
 
   if (error) {
     return NextResponse.json({ error: "DB query failed", detail: String(error) }, { status: 500 });
   }
 
-  const allRows: { merchant: string }[] = (rows ?? []).filter((r): r is { merchant: string } => !!r.merchant);
+  const allRows: { effectiveName: string }[] = (rows ?? [])
+    .map(r => ({ effectiveName: (r.merchant as string | null)?.trim() || (r.item_name as string | null)?.trim() || "" }))
+    .filter(r => r.effectiveName.length > 0);
 
-  // Aggregate by raw merchant name
+  // Aggregate by effective name (merchant or item_name fallback)
   const freq = new Map<string, number>();
-  for (const { merchant } of allRows) {
-    freq.set(merchant, (freq.get(merchant) ?? 0) + 1);
+  for (const { effectiveName } of allRows) {
+    freq.set(effectiveName, (freq.get(effectiveName) ?? 0) + 1);
   }
   const topNames = [...freq.entries()]
     .sort((a, b) => b[1] - a[1])
@@ -112,28 +114,42 @@ export async function GET(request: Request) {
 
   const registry: { canonical_name: string; normalized_name: string }[] = sharedMerchants ?? [];
 
-  // Match each top name against the registry
+  // Match each top name against the registry (mirrors POST resolution logic)
   const candidates: BackfillCandidate[] = topNames.map(({ name, count }) => {
-    const norm = normalizeMerchantName(name);
-    if (!norm) return { rawName: name, transactionCount: count, normalizedName: "", resolvedTo: null, confidence: "none" };
+    const tryMatch = (n: string): { resolvedTo: string; confidence: "high" | "low" } | null => {
+      const norm = normalizeMerchantName(n);
+      if (!norm) return null;
 
-    const exact = registry.find((m) => m.normalized_name === norm);
-    if (exact) return { rawName: name, transactionCount: count, normalizedName: norm, resolvedTo: exact.canonical_name, confidence: "high" };
+      const exact = registry.find((m) => m.normalized_name === norm);
+      if (exact) return { resolvedTo: exact.canonical_name, confidence: "high" };
 
-    if (norm.length >= 3) {
-      let best: { canonical_name: string; normalized_name: string } | null = null;
-      let bestDist = 3;
-      let ambiguous = false;
-      for (const m of registry) {
-        const d = levenshteinDistance(m.normalized_name, norm, 2);
-        if (d < bestDist) { best = m; bestDist = d; ambiguous = false; }
-        else if (d === bestDist) { ambiguous = true; }
+      if (norm.length >= 3) {
+        let best: { canonical_name: string; normalized_name: string } | null = null;
+        let bestDist = 3;
+        let ambiguous = false;
+        for (const m of registry) {
+          const d = levenshteinDistance(m.normalized_name, norm, 2);
+          if (d < bestDist) { best = m; bestDist = d; ambiguous = false; }
+          else if (d === bestDist) { ambiguous = true; }
+        }
+        if (best && !ambiguous) return { resolvedTo: best.canonical_name, confidence: "low" };
       }
-      if (best && !ambiguous) {
-        return { rawName: name, transactionCount: count, normalizedName: norm, resolvedTo: best.canonical_name, confidence: "low" };
+      return null;
+    };
+
+    const norm = normalizeMerchantName(name) ?? "";
+    let match = tryMatch(name);
+
+    // Prefix fallback: try first word for multi-word item names (e.g. "Youtube Premium Membership")
+    if (!match) {
+      const firstWord = name.split(/\s+/)[0] ?? "";
+      if (firstWord.length >= 3 && firstWord !== name) {
+        const prefixMatch = tryMatch(firstWord);
+        if (prefixMatch?.confidence === "high") match = prefixMatch;
       }
     }
 
+    if (match) return { rawName: name, transactionCount: count, normalizedName: norm, resolvedTo: match.resolvedTo, confidence: match.confidence };
     return { rawName: name, transactionCount: count, normalizedName: norm, resolvedTo: null, confidence: "none" };
   });
 
@@ -247,11 +263,12 @@ export async function POST(request: Request) {
   if (target === "transactions" || target === "all") {
     const { data: txns, error: txnErr } = await serviceClient
       .from("transactions")
-      .select("id, user_id, merchant")
+      .select("id, user_id, merchant, item_name")
       .is("merchant_identity_id", null)
       .is("deleted_at", null)
       .in("type", ["income", "expense"])
-      .not("merchant", "is", null)
+      // Include rows with any non-null text field — empty-string merchant falls back to item_name
+      .or("merchant.not.is.null,item_name.not.is.null")
       .range(offset, offset + limit - 1);
 
     if (txnErr) {
@@ -259,10 +276,23 @@ export async function POST(request: Request) {
     }
 
     for (const row of txns ?? []) {
-      const rawName = row.merchant as string;
+      // Prefer merchant field; fall back to item_name when merchant is null or empty string
+      const rawName = (row.merchant as string | null)?.trim() || (row.item_name as string | null)?.trim() || "";
+      if (!rawName) continue;
       let entry: AuditEntry = { target: "transaction", id: row.id, userId: row.user_id, rawName, resolution: "none", outcome: "skipped_no_match" };
       try {
-        const resolution = await resolveMerchant(serviceClient, row.user_id, { rawName });
+        let resolution = await resolveMerchant(serviceClient, row.user_id, { rawName });
+
+        // For multi-word item names (e.g. "Youtube Premium Membership"), try the first
+        // word as a brand-prefix lookup. Only accepts high-confidence matches to stay safe.
+        if (!resolution) {
+          const firstWord = rawName.split(/\s+/)[0] ?? "";
+          if (firstWord.length >= 3 && firstWord !== rawName) {
+            const prefixRes = await resolveMerchant(serviceClient, row.user_id, { rawName: firstWord });
+            if (prefixRes?.confidence === "high") resolution = prefixRes;
+          }
+        }
+
         if (resolution) {
           entry.resolution = resolution.merchant.canonical_name;
           entry.outcome = resolution.confidence === "high" ? (dryRun ? "dry_run" : "linked") : "skipped_low_confidence";
