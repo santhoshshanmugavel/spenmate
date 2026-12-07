@@ -64,10 +64,14 @@ export async function GET(request: Request) {
       if (resp.ok) {
         const json = await resp.json() as { data?: Array<{ name: string; domain: string }> };
         const dbDomains = new Set(dbMerchants.map(m => m.website_domain).filter(Boolean));
-        const dbNames = new Set(dbMerchants.map(m => m.canonical_name.toLowerCase()));
+        // Dedup by both domain AND normalized name to prevent same brand appearing twice
+        const dbNameSlugs = new Set(
+          dbMerchants.map(m => m.canonical_name.toLowerCase().replace(/[^a-z0-9]/g, "")),
+        );
         for (const item of json.data ?? []) {
           if (candidates.length >= remaining) break;
-          if (dbDomains.has(item.domain) || dbNames.has(item.name.toLowerCase())) continue;
+          const itemSlug = item.name.toLowerCase().replace(/[^a-z0-9]/g, "");
+          if (dbDomains.has(item.domain) || dbNameSlugs.has(itemSlug)) continue;
           candidates.push({
             id: `logodev:${item.domain}`,
             canonical_name: item.name,
@@ -78,7 +82,8 @@ export async function GET(request: Request) {
           });
         }
       }
-    } catch { /* degrade gracefully — DB results still returned */ }
+      // 429 / other non-ok: degrade gracefully — DB results still returned
+    } catch { /* network error — DB results still returned */ }
   }
 
   return NextResponse.json({ merchants: [...dbMerchants, ...candidates] });
