@@ -3,11 +3,49 @@ import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 import { searchMerchants } from "@spencare/domain-application";
 import { getMerchantLogoSignedUrl } from "@spencare/domain-infra";
+import { logoDevCandidateMatches } from "../../../../lib/logo-dev-merchant-matcher";
 
 export const dynamic = "force-dynamic";
 
 function cdnLogoUrl(domain: string, cdnKey: string): string {
   return `https://img.logo.dev/${encodeURIComponent(domain)}?token=${cdnKey}&format=png&size=128&fallback=404`;
+}
+
+type MerchantResult = {
+  id: string;
+  canonical_name: string;
+  entity_type: string;
+  verification_status: string;
+  logo_url: string | null;
+  website_domain: string | null;
+};
+
+async function fetchLogoDevCandidates(
+  q: string,
+  limit: number,
+  cdnKey: string | undefined,
+): Promise<MerchantResult[]> {
+  const logoDevApiKey = process.env.LOGO_DEV_API_KEY;
+  if (!logoDevApiKey || q.trim().length < 2) return [];
+  try {
+    const url = `https://api.logo.dev/v2/search?q=${encodeURIComponent(q)}&method=typeahead&limit=${limit + 2}`;
+    const resp = await fetch(url, {
+      headers: { Authorization: `Bearer ${logoDevApiKey}` },
+      next: { revalidate: 60 },
+    });
+    if (!resp.ok) return [];
+    const json = await resp.json() as { data?: Array<{ name: string; domain: string }> };
+    return (json.data ?? [])
+      .filter(item => logoDevCandidateMatches(q, item.name, item.domain))
+      .map(item => ({
+        id: `logodev:${item.domain}`,
+        canonical_name: item.name,
+        entity_type: "business",
+        verification_status: "unverified",
+        logo_url: cdnKey ? cdnLogoUrl(item.domain, cdnKey) : null,
+        website_domain: item.domain,
+      }));
+  } catch { return []; }
 }
 
 export async function GET(request: Request) {
@@ -24,11 +62,16 @@ export async function GET(request: Request) {
 
   if (!q.trim()) return NextResponse.json({ merchants: [] });
 
-  const rows = await searchMerchants(supabase, user.id, q, limit);
-
-  // Generate signed URLs only for merchants that already have a cached logo asset.
   const cdnKey = process.env.LOGO_DEV_PUBLISHABLE_KEY;
   const serviceClient = createServiceRoleSupabaseClient();
+
+  // Both sources run in parallel regardless of which yields more results.
+  const [rows, logoDevCandidates] = await Promise.all([
+    searchMerchants(supabase, user.id, q, limit),
+    fetchLogoDevCandidates(q, limit, cdnKey),
+  ]);
+
+  // Generate signed URLs only for merchants that already have a cached logo asset.
   const dbMerchants = await Promise.all(
     rows.map(async (m) => {
       let logo_url: string | null = null;
@@ -49,42 +92,17 @@ export async function GET(request: Request) {
     }),
   );
 
-  // Fill remaining slots from Logo.dev Search API (typeahead).
-  // Uses sk_ key server-side only. Deduplicates against DB results.
-  const remaining = limit - dbMerchants.length;
-  const logoDevApiKey = process.env.LOGO_DEV_API_KEY;
-  const candidates: typeof dbMerchants = [];
-  if (remaining > 0 && q.trim().length >= 2 && logoDevApiKey) {
-    try {
-      const url = `https://api.logo.dev/v2/search?q=${encodeURIComponent(q)}&method=typeahead&limit=${remaining + 2}`;
-      const resp = await fetch(url, {
-        headers: { Authorization: `Bearer ${logoDevApiKey}` },
-        next: { revalidate: 60 },
-      });
-      if (resp.ok) {
-        const json = await resp.json() as { data?: Array<{ name: string; domain: string }> };
-        const dbDomains = new Set(dbMerchants.map(m => m.website_domain).filter(Boolean));
-        // Dedup by both domain AND normalized name to prevent same brand appearing twice
-        const dbNameSlugs = new Set(
-          dbMerchants.map(m => m.canonical_name.toLowerCase().replace(/[^a-z0-9]/g, "")),
-        );
-        for (const item of json.data ?? []) {
-          if (candidates.length >= remaining) break;
-          const itemSlug = item.name.toLowerCase().replace(/[^a-z0-9]/g, "");
-          if (dbDomains.has(item.domain) || dbNameSlugs.has(itemSlug)) continue;
-          candidates.push({
-            id: `logodev:${item.domain}`,
-            canonical_name: item.name,
-            entity_type: "business",
-            verification_status: "unverified",
-            logo_url: cdnKey ? cdnLogoUrl(item.domain, cdnKey) : null,
-            website_domain: item.domain,
-          });
-        }
-      }
-      // 429 / other non-ok: degrade gracefully — DB results still returned
-    } catch { /* network error — DB results still returned */ }
-  }
+  // Dedup Logo.dev candidates against DB results by domain and name slug.
+  const dbDomains = new Set(dbMerchants.map(m => m.website_domain).filter(Boolean));
+  const dbNameSlugs = new Set(
+    dbMerchants.map(m => m.canonical_name.toLowerCase().replace(/[^a-z0-9]/g, "")),
+  );
+  const freshCandidates = logoDevCandidates.filter(c => {
+    const slug = c.canonical_name.toLowerCase().replace(/[^a-z0-9]/g, "");
+    return !dbDomains.has(c.website_domain) && !dbNameSlugs.has(slug);
+  });
 
-  return NextResponse.json({ merchants: [...dbMerchants, ...candidates] });
+  // DB results rank first; Logo.dev candidates fill remaining slots up to limit.
+  const remaining = Math.max(0, limit - dbMerchants.length);
+  return NextResponse.json({ merchants: [...dbMerchants, ...freshCandidates.slice(0, remaining)] });
 }

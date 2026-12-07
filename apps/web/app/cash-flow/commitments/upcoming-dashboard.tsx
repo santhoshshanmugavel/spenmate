@@ -29,6 +29,7 @@ import { EmptyState } from "@/components/spencare/empty-state";
 import { CommitmentSheet } from "./commitment-sheet";
 import { CommitmentActions } from "./commitment-actions";
 import { PrepProtectActions } from "./prep-protect-actions";
+import { PrepUnprotectActions } from "./prep-unprotect-actions";
 import { ProjectedItemActions } from "./projected-item-actions";
 import { CreditCardPaymentDialog } from "./credit-card-actions";
 import { BillNowSheet } from "../bills/bill-now-sheet";
@@ -513,7 +514,7 @@ export function UpcomingDashboard({
         preparationNotPlanned: reserveAccountId == null,
       });
 
-      // Fully protected: collapse to compact read-only row
+      // Fully protected: compact row with optional unprotect
       if (prepStatus.kind === "ready") {
         return (
           <div
@@ -529,6 +530,15 @@ export function UpcomingDashboard({
               size="numeric"
               className="text-xs text-muted-foreground"
             />
+            {occurrenceId && commitment && (
+              <PrepUnprotectActions
+                occurrenceId={occurrenceId}
+                commitmentId={ev.sourceId}
+                amountMinor={ev.amountMinor}
+                commitment={commitment}
+                onChanged={refresh}
+              />
+            )}
           </div>
         );
       }
