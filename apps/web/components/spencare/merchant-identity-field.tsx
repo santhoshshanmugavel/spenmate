@@ -17,13 +17,14 @@ interface MerchantSearchResult {
   entity_type: string;
   verification_status: string;
   logo_url: string | null;
+  website_domain?: string | null;
 }
 
 interface MerchantIdentityFieldProps {
   value: MerchantIdentityValue;
   onChange: (v: MerchantIdentityValue) => void;
-  /** Called when user selects "Create <name>". Receives the trimmed input. */
-  onCreateMerchant?: (name: string) => Promise<{ id: string; canonical_name: string }>;
+  /** Called when user selects "Create <name>" or a Logo.dev candidate. */
+  onCreateMerchant?: (name: string, domain?: string | null) => Promise<{ id: string; canonical_name: string; logo_url?: string | null }>;
   placeholder?: string;
   disabled?: boolean;
   error?: string;
@@ -135,7 +136,26 @@ export function MerchantIdentityField({
     }
   }
 
-  function accept(m: MerchantSearchResult) {
+  async function accept(m: MerchantSearchResult) {
+    // Logo.dev candidate: create the merchant in DB first (attaches domain → logo)
+    if (m.id.startsWith("logodev:") && m.website_domain && onCreateMerchant) {
+      setCreating(true);
+      setOpen(false);
+      setSuggestions([]);
+      setActiveIndex(-1);
+      try {
+        const created = await onCreateMerchant(m.canonical_name, m.website_domain);
+        setInputText(created.canonical_name);
+        setAcceptedName(created.canonical_name);
+        setAcceptedLogoUrl(created.logo_url ?? m.logo_url);
+        onChange({ merchantId: created.id, rawText: created.canonical_name });
+      } catch {
+        // keep raw text
+      } finally {
+        setCreating(false);
+      }
+      return;
+    }
     setInputText(m.canonical_name);
     setAcceptedName(m.canonical_name);
     setAcceptedLogoUrl(m.logo_url);
@@ -154,6 +174,7 @@ export function MerchantIdentityField({
       const created = await onCreateMerchant(name);
       setInputText(created.canonical_name);
       setAcceptedName(created.canonical_name);
+      setAcceptedLogoUrl(created.logo_url ?? null);
       onChange({ merchantId: created.id, rawText: created.canonical_name });
     } catch {
       // keep raw text; user can still submit with it
@@ -188,7 +209,7 @@ export function MerchantIdentityField({
         if (!open) break;
         e.preventDefault();
         if (activeIndex >= 0 && activeIndex < suggestions.length) {
-          accept(suggestions[activeIndex]!);
+          void accept(suggestions[activeIndex]!);
         } else if (showCreate && activeIndex === suggestions.length) {
           void handleCreate();
         }
@@ -300,7 +321,7 @@ export function MerchantIdentityField({
                       : "hover:bg-accent/50",
                   )}
                   /* Use mousedown to prevent input blur before the click registers */
-                  onMouseDown={(e) => { e.preventDefault(); accept(m); }}
+                  onMouseDown={(e) => { e.preventDefault(); void accept(m); }}
                   onMouseEnter={() => setActiveIndex(i)}
                 >
                   <MerchantIdentity canonicalName={m.canonical_name} logoUrl={m.logo_url} size="sm" />

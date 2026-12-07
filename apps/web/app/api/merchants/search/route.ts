@@ -6,6 +6,10 @@ import { getMerchantLogoSignedUrl } from "@spencare/domain-infra";
 
 export const dynamic = "force-dynamic";
 
+function cdnLogoUrl(domain: string, cdnKey: string): string {
+  return `https://img.logo.dev/${encodeURIComponent(domain)}?token=${cdnKey}&format=png&size=128&fallback=404`;
+}
+
 export async function GET(request: Request) {
   const supabase = await createServerSupabaseClient();
   const {
@@ -23,17 +27,16 @@ export async function GET(request: Request) {
   const rows = await searchMerchants(supabase, user.id, q, limit);
 
   // Generate signed URLs only for merchants that already have a cached logo asset.
-  // Never fetches from Logo.dev during autocomplete — cache-first only.
   const cdnKey = process.env.LOGO_DEV_PUBLISHABLE_KEY;
   const serviceClient = createServiceRoleSupabaseClient();
-  const merchants = await Promise.all(
+  const dbMerchants = await Promise.all(
     rows.map(async (m) => {
       let logo_url: string | null = null;
       if (m.logo_asset_id) {
         logo_url = await getMerchantLogoSignedUrl(serviceClient, `${m.id}/logo_dev.png`).catch(() => null);
       }
       if (!logo_url && m.website_domain && cdnKey) {
-        logo_url = `https://img.logo.dev/${encodeURIComponent(m.website_domain)}?token=${cdnKey}&format=png&size=128&fallback=404`;
+        logo_url = cdnLogoUrl(m.website_domain, cdnKey);
       }
       return {
         id: m.id,
@@ -41,9 +44,42 @@ export async function GET(request: Request) {
         entity_type: m.entity_type,
         verification_status: m.verification_status,
         logo_url,
+        website_domain: m.website_domain ?? null,
       };
     }),
   );
 
-  return NextResponse.json({ merchants });
+  // Fill remaining slots from Logo.dev Search API (typeahead).
+  // Uses sk_ key server-side only. Deduplicates against DB results.
+  const remaining = limit - dbMerchants.length;
+  const logoDevApiKey = process.env.LOGO_DEV_API_KEY;
+  const candidates: typeof dbMerchants = [];
+  if (remaining > 0 && q.trim().length >= 2 && logoDevApiKey) {
+    try {
+      const url = `https://api.logo.dev/v2/search?q=${encodeURIComponent(q)}&method=typeahead&limit=${remaining + 2}`;
+      const resp = await fetch(url, {
+        headers: { Authorization: `Bearer ${logoDevApiKey}` },
+        next: { revalidate: 60 },
+      });
+      if (resp.ok) {
+        const json = await resp.json() as { data?: Array<{ name: string; domain: string }> };
+        const dbDomains = new Set(dbMerchants.map(m => m.website_domain).filter(Boolean));
+        const dbNames = new Set(dbMerchants.map(m => m.canonical_name.toLowerCase()));
+        for (const item of json.data ?? []) {
+          if (candidates.length >= remaining) break;
+          if (dbDomains.has(item.domain) || dbNames.has(item.name.toLowerCase())) continue;
+          candidates.push({
+            id: `logodev:${item.domain}`,
+            canonical_name: item.name,
+            entity_type: "business",
+            verification_status: "unverified",
+            logo_url: cdnKey ? cdnLogoUrl(item.domain, cdnKey) : null,
+            website_domain: item.domain,
+          });
+        }
+      }
+    } catch { /* degrade gracefully — DB results still returned */ }
+  }
+
+  return NextResponse.json({ merchants: [...dbMerchants, ...candidates] });
 }

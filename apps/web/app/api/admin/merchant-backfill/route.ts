@@ -16,7 +16,7 @@
  */
 
 import { NextResponse } from "next/server";
-import { createServiceRoleClient, linkTransactionMerchant, updateBillDefinition, updatePlannedCommitment } from "@spencare/domain-infra";
+import { createServiceRoleClient, linkTransactionMerchant, updateBillDefinition, updatePlannedCommitment, upsertMerchantByNormalizedName } from "@spencare/domain-infra";
 import { resolveMerchant } from "@spencare/domain-application";
 import type { TypedSupabaseClient } from "@spencare/domain-infra";
 import { normalizeMerchantName, levenshteinDistance } from "@spencare/domain-core";
@@ -171,6 +171,25 @@ interface AuditEntry {
   error?: string;
 }
 
+/** Looks up a domain via Logo.dev Search (method=match) for a known merchant name.
+ *  Uses sk_ key — server-side only. Returns null if no confident match or key missing. */
+async function logoDevMatchDomain(name: string): Promise<string | null> {
+  const apiKey = process.env.LOGO_DEV_API_KEY;
+  if (!apiKey) return null;
+  try {
+    const url = `https://api.logo.dev/v2/search?q=${encodeURIComponent(name)}&method=match&limit=1`;
+    const resp = await fetch(url, { headers: { Authorization: `Bearer ${apiKey}` } });
+    if (!resp.ok) return null;
+    const json = await resp.json() as { data?: Array<{ name: string; domain: string }> };
+    const first = json.data?.[0];
+    if (!first?.domain) return null;
+    // Accept only if Logo.dev name roughly matches ours (avoid false matches)
+    const normalize = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (!normalize(first.name).includes(normalize(name)) && !normalize(name).includes(normalize(first.name))) return null;
+    return first.domain;
+  } catch { return null; }
+}
+
 export async function POST(request: Request) {
   const auth = request.headers.get("authorization");
   const cronSecret = process.env.CRON_SECRET;
@@ -195,10 +214,13 @@ export async function POST(request: Request) {
     limit: rawLimit,
     offset: rawOffset,
     target: rawTarget,
-  } = body as { dryRun?: unknown; limit?: unknown; offset?: unknown; target?: unknown };
+    useLogoSearch: rawUseLogoSearch,
+  } = body as { dryRun?: unknown; limit?: unknown; offset?: unknown; target?: unknown; useLogoSearch?: unknown };
 
   // dryRun defaults to true — caller must pass false explicitly
   const dryRun = rawDryRun === false ? false : true;
+  // useLogoSearch defaults to false — Logo.dev API credits consumed per call
+  const useLogoSearch = rawUseLogoSearch === true;
   const limit = typeof rawLimit === "number" ? Math.min(Math.max(1, Math.floor(rawLimit)), 500) : 50;
   const offset = typeof rawOffset === "number" ? Math.max(0, Math.floor(rawOffset)) : 0;
   const target: BackfillTarget =
@@ -233,18 +255,24 @@ export async function POST(request: Request) {
       let entry: AuditEntry = { target: "transaction", id: row.id, userId: row.user_id, rawName, resolution: "none", outcome: "skipped_no_match" };
       try {
         const resolution = await resolveMerchant(serviceClient, row.user_id, { rawName });
-        if (!resolution) {
-          entry.outcome = "skipped_no_match";
-        } else if (resolution.confidence !== "high") {
+        if (resolution) {
           entry.resolution = resolution.merchant.canonical_name;
-          entry.outcome = "skipped_low_confidence";
-        } else {
-          entry.resolution = resolution.merchant.canonical_name;
-          if (dryRun) {
-            entry.outcome = "dry_run";
-          } else {
+          entry.outcome = resolution.confidence === "high" ? (dryRun ? "dry_run" : "linked") : "skipped_low_confidence";
+          if (!dryRun && resolution.confidence === "high") {
             await linkTransactionMerchant(serviceClient, row.user_id, row.id, resolution.merchant.id);
-            entry.outcome = "linked";
+          }
+        } else if (useLogoSearch) {
+          const domain = await logoDevMatchDomain(rawName);
+          if (domain) {
+            const norm = normalizeMerchantName(rawName) ?? rawName.toLowerCase().trim();
+            const created = await upsertMerchantByNormalizedName(serviceClient, row.user_id, {
+              userId: row.user_id, canonicalName: rawName, normalizedName: norm,
+              entityType: "business", identitySource: "backfill",
+              verificationStatus: "unverified", websiteDomain: domain,
+            });
+            entry.resolution = created.canonical_name;
+            entry.outcome = dryRun ? "dry_run" : "linked";
+            if (!dryRun) await linkTransactionMerchant(serviceClient, row.user_id, row.id, created.id);
           }
         }
       } catch (e) {
@@ -274,18 +302,24 @@ export async function POST(request: Request) {
       let entry: AuditEntry = { target: "bill", id: row.id, userId: row.user_id, rawName, resolution: "none", outcome: "skipped_no_match" };
       try {
         const resolution = await resolveMerchant(serviceClient, row.user_id, { rawName });
-        if (!resolution) {
-          entry.outcome = "skipped_no_match";
-        } else if (resolution.confidence !== "high") {
+        if (resolution) {
           entry.resolution = resolution.merchant.canonical_name;
-          entry.outcome = "skipped_low_confidence";
-        } else {
-          entry.resolution = resolution.merchant.canonical_name;
-          if (dryRun) {
-            entry.outcome = "dry_run";
-          } else {
+          entry.outcome = resolution.confidence === "high" ? (dryRun ? "dry_run" : "linked") : "skipped_low_confidence";
+          if (!dryRun && resolution.confidence === "high") {
             await updateBillDefinition(serviceClient, row.user_id, row.id, { merchantIdentityId: resolution.merchant.id });
-            entry.outcome = "linked";
+          }
+        } else if (useLogoSearch) {
+          const domain = await logoDevMatchDomain(rawName);
+          if (domain) {
+            const norm = normalizeMerchantName(rawName) ?? rawName.toLowerCase().trim();
+            const created = await upsertMerchantByNormalizedName(serviceClient, row.user_id, {
+              userId: row.user_id, canonicalName: rawName, normalizedName: norm,
+              entityType: "business", identitySource: "backfill",
+              verificationStatus: "unverified", websiteDomain: domain,
+            });
+            entry.resolution = created.canonical_name;
+            entry.outcome = dryRun ? "dry_run" : "linked";
+            if (!dryRun) await updateBillDefinition(serviceClient, row.user_id, row.id, { merchantIdentityId: created.id });
           }
         }
       } catch (e) {
@@ -314,18 +348,24 @@ export async function POST(request: Request) {
       let entry: AuditEntry = { target: "commitment", id: row.id, userId: row.user_id, rawName: row.name, resolution: "none", outcome: "skipped_no_match" };
       try {
         const resolution = await resolveMerchant(serviceClient, row.user_id, { rawName: row.name });
-        if (!resolution) {
-          entry.outcome = "skipped_no_match";
-        } else if (resolution.confidence !== "high") {
+        if (resolution) {
           entry.resolution = resolution.merchant.canonical_name;
-          entry.outcome = "skipped_low_confidence";
-        } else {
-          entry.resolution = resolution.merchant.canonical_name;
-          if (dryRun) {
-            entry.outcome = "dry_run";
-          } else {
+          entry.outcome = resolution.confidence === "high" ? (dryRun ? "dry_run" : "linked") : "skipped_low_confidence";
+          if (!dryRun && resolution.confidence === "high") {
             await updatePlannedCommitment(serviceClient, row.user_id, row.id, { merchantIdentityId: resolution.merchant.id });
-            entry.outcome = "linked";
+          }
+        } else if (useLogoSearch) {
+          const domain = await logoDevMatchDomain(row.name);
+          if (domain) {
+            const norm = normalizeMerchantName(row.name) ?? row.name.toLowerCase().trim();
+            const created = await upsertMerchantByNormalizedName(serviceClient, row.user_id, {
+              userId: row.user_id, canonicalName: row.name, normalizedName: norm,
+              entityType: "business", identitySource: "backfill",
+              verificationStatus: "unverified", websiteDomain: domain,
+            });
+            entry.resolution = created.canonical_name;
+            entry.outcome = dryRun ? "dry_run" : "linked";
+            if (!dryRun) await updatePlannedCommitment(serviceClient, row.user_id, row.id, { merchantIdentityId: created.id });
           }
         }
       } catch (e) {
