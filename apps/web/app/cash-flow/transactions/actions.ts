@@ -286,10 +286,11 @@ export async function getMerchantForTransactionAction(
   return { canonical_name: merchant.canonical_name, logo_url };
 }
 
-/** Creates a private merchant for the authenticated user. Used by the autocomplete "Create" flow. */
+/** Creates a private merchant for the authenticated user. Used by the autocomplete "Create" and Logo.dev candidate flows. */
 export async function createPrivateMerchantAction(
   canonicalName: string,
-): Promise<{ id: string; canonical_name: string }> {
+  websiteDomain?: string | null,
+): Promise<{ id: string; canonical_name: string; logo_url?: string | null }> {
   const ctx = await requireAuthContext();
   const { normalizeMerchantName } = await import("@spencare/domain-core");
   const normalizedName = normalizeMerchantName(canonicalName) ?? canonicalName.toLowerCase().trim();
@@ -299,8 +300,13 @@ export async function createPrivateMerchantAction(
     entityType: "business",
     identitySource: "user_manual",
     verificationStatus: "user_confirmed",
+    websiteDomain: websiteDomain ?? null,
   });
-  return { id: row.id, canonical_name: row.canonical_name };
+  let logo_url: string | null = null;
+  if (row.website_domain && process.env.LOGO_DEV_PUBLISHABLE_KEY) {
+    logo_url = `https://img.logo.dev/${encodeURIComponent(row.website_domain)}?token=${process.env.LOGO_DEV_PUBLISHABLE_KEY}&format=png&size=128&fallback=404`;
+  }
+  return { id: row.id, canonical_name: row.canonical_name, logo_url };
 }
 
 export async function excludeFromSmartSaveAction(

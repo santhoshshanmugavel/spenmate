@@ -415,3 +415,63 @@ export async function payCreditCardAction(input: {
   revalidatePath("/cash-flow/transactions");
   return { ok: true as const };
 }
+
+export async function unprotectOccurrenceAction(input: {
+  occurrenceId: string;
+  commitmentId: string;
+  amountMinor: number;
+}) {
+  if (!input.occurrenceId || !input.commitmentId) {
+    return { ok: false as const, error: { message: "Invalid input." } };
+  }
+  if (!Number.isInteger(input.amountMinor) || input.amountMinor <= 0) {
+    return { ok: false as const, error: { message: "Amount must be greater than zero." } };
+  }
+
+  const ctx = await requireAuthContext();
+  try {
+    const { data: occ, error: occErr } = await ctx.supabase
+      .from("planned_commitment_occurrences")
+      .select("id, status, reserved_minor")
+      .eq("id", input.occurrenceId)
+      .eq("user_id", ctx.userId)
+      .eq("commitment_id", input.commitmentId)
+      .maybeSingle();
+    if (occErr) throw occErr;
+    if (!occ) return { ok: false as const, error: { message: "Payment occurrence not found." } };
+    if ((occ as { status: string }).status !== "upcoming") {
+      return { ok: false as const, error: { message: "This occurrence cannot be modified." } };
+    }
+
+    const currentReserved = (occ as { reserved_minor: number }).reserved_minor;
+    if (currentReserved <= 0) {
+      return { ok: false as const, error: { message: "Nothing is protected for this period." } };
+    }
+
+    const removeAmount = Math.min(input.amountMinor, currentReserved);
+    const newReserved = currentReserved - removeAmount;
+
+    const { error: updateErr } = await ctx.supabase
+      .from("planned_commitment_occurrences")
+      .update({ reserved_minor: newReserved })
+      .eq("id", input.occurrenceId)
+      .eq("user_id", ctx.userId);
+    if (updateErr) throw updateErr;
+
+    await ctx.serviceRoleSupabase.from("audit_log").insert({
+      user_id: ctx.userId,
+      actor: "web",
+      action: "unprotect_occurrence",
+      entity_type: "commitment_occurrence",
+      entity_id: input.occurrenceId,
+      before: { reserved_minor: currentReserved },
+      after: { reserved_minor: newReserved },
+
+    });
+
+    revalidateAll();
+    return { ok: true as const };
+  } catch (e) {
+    return { ok: false as const, error: { message: e instanceof Error ? e.message : "Failed to remove protection." } };
+  }
+}

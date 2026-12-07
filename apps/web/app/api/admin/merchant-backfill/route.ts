@@ -16,10 +16,11 @@
  */
 
 import { NextResponse } from "next/server";
-import { createServiceRoleClient, linkTransactionMerchant, updateBillDefinition, updatePlannedCommitment } from "@spencare/domain-infra";
+import { createServiceRoleClient, linkTransactionMerchant, updateBillDefinition, updatePlannedCommitment, upsertMerchantByNormalizedName } from "@spencare/domain-infra";
 import { resolveMerchant } from "@spencare/domain-application";
 import type { TypedSupabaseClient } from "@spencare/domain-infra";
 import { normalizeMerchantName, levenshteinDistance } from "@spencare/domain-core";
+import { logoDevCandidateMatches } from "../../../../lib/logo-dev-merchant-matcher";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 export const dynamic = "force-dynamic";
@@ -78,25 +79,27 @@ export async function GET(request: Request) {
     },
   };
 
-  // Fetch up to 2000 unmapped transactions that have merchant text (read-only)
+  // Fetch up to 2000 unmapped transactions — includes item_name fallback for empty merchant
   const { data: rows, error } = await sb
     .from("transactions")
-    .select("merchant")
+    .select("merchant, item_name")
     .is("deleted_at", null)
     .is("merchant_identity_id", null)
-    .not("merchant", "is", null)
+    .or("merchant.not.is.null,item_name.not.is.null")
     .limit(2000);
 
   if (error) {
     return NextResponse.json({ error: "DB query failed", detail: String(error) }, { status: 500 });
   }
 
-  const allRows: { merchant: string }[] = (rows ?? []).filter((r): r is { merchant: string } => !!r.merchant);
+  const allRows: { effectiveName: string }[] = (rows ?? [])
+    .map(r => ({ effectiveName: (r.merchant as string | null)?.trim() || (r.item_name as string | null)?.trim() || "" }))
+    .filter(r => r.effectiveName.length > 0);
 
-  // Aggregate by raw merchant name
+  // Aggregate by effective name (merchant or item_name fallback)
   const freq = new Map<string, number>();
-  for (const { merchant } of allRows) {
-    freq.set(merchant, (freq.get(merchant) ?? 0) + 1);
+  for (const { effectiveName } of allRows) {
+    freq.set(effectiveName, (freq.get(effectiveName) ?? 0) + 1);
   }
   const topNames = [...freq.entries()]
     .sort((a, b) => b[1] - a[1])
@@ -111,28 +114,42 @@ export async function GET(request: Request) {
 
   const registry: { canonical_name: string; normalized_name: string }[] = sharedMerchants ?? [];
 
-  // Match each top name against the registry
+  // Match each top name against the registry (mirrors POST resolution logic)
   const candidates: BackfillCandidate[] = topNames.map(({ name, count }) => {
-    const norm = normalizeMerchantName(name);
-    if (!norm) return { rawName: name, transactionCount: count, normalizedName: "", resolvedTo: null, confidence: "none" };
+    const tryMatch = (n: string): { resolvedTo: string; confidence: "high" | "low" } | null => {
+      const norm = normalizeMerchantName(n);
+      if (!norm) return null;
 
-    const exact = registry.find((m) => m.normalized_name === norm);
-    if (exact) return { rawName: name, transactionCount: count, normalizedName: norm, resolvedTo: exact.canonical_name, confidence: "high" };
+      const exact = registry.find((m) => m.normalized_name === norm);
+      if (exact) return { resolvedTo: exact.canonical_name, confidence: "high" };
 
-    if (norm.length >= 3) {
-      let best: { canonical_name: string; normalized_name: string } | null = null;
-      let bestDist = 3;
-      let ambiguous = false;
-      for (const m of registry) {
-        const d = levenshteinDistance(m.normalized_name, norm, 2);
-        if (d < bestDist) { best = m; bestDist = d; ambiguous = false; }
-        else if (d === bestDist) { ambiguous = true; }
+      if (norm.length >= 3) {
+        let best: { canonical_name: string; normalized_name: string } | null = null;
+        let bestDist = 3;
+        let ambiguous = false;
+        for (const m of registry) {
+          const d = levenshteinDistance(m.normalized_name, norm, 2);
+          if (d < bestDist) { best = m; bestDist = d; ambiguous = false; }
+          else if (d === bestDist) { ambiguous = true; }
+        }
+        if (best && !ambiguous) return { resolvedTo: best.canonical_name, confidence: "low" };
       }
-      if (best && !ambiguous) {
-        return { rawName: name, transactionCount: count, normalizedName: norm, resolvedTo: best.canonical_name, confidence: "low" };
+      return null;
+    };
+
+    const norm = normalizeMerchantName(name) ?? "";
+    let match = tryMatch(name);
+
+    // Prefix fallback: try first word for multi-word item names (e.g. "Youtube Premium Membership")
+    if (!match) {
+      const firstWord = name.split(/\s+/)[0] ?? "";
+      if (firstWord.length >= 3 && firstWord !== name) {
+        const prefixMatch = tryMatch(firstWord);
+        if (prefixMatch?.confidence === "high") match = prefixMatch;
       }
     }
 
+    if (match) return { rawName: name, transactionCount: count, normalizedName: norm, resolvedTo: match.resolvedTo, confidence: match.confidence };
     return { rawName: name, transactionCount: count, normalizedName: norm, resolvedTo: null, confidence: "none" };
   });
 
@@ -171,6 +188,32 @@ interface AuditEntry {
   error?: string;
 }
 
+/**
+ * Looks up a domain via Logo.dev Search (method=match) for a known merchant name.
+ * Uses sk_ API key — server-side only. Returns null if no high-confidence match
+ * or if the API key is missing/unavailable (rate limit, error).
+ *
+ * Uses logoDevCandidateMatches for strict name comparison — rejects generic terms,
+ * short-name false matches, and low-edit-distance ambiguities.
+ */
+async function logoDevMatchDomain(name: string): Promise<string | null> {
+  const apiKey = process.env.LOGO_DEV_API_KEY;
+  if (!apiKey || !name.trim()) return null;
+  try {
+    // Fetch top 3 candidates to maximise match probability while keeping cost low.
+    const url = `https://api.logo.dev/v2/search?q=${encodeURIComponent(name)}&method=match&limit=3`;
+    const resp = await fetch(url, { headers: { Authorization: `Bearer ${apiKey}` } });
+    if (!resp.ok) return null; // 429 rate limit or server error — degrade gracefully
+    const json = await resp.json() as { data?: Array<{ name: string; domain: string }> };
+    for (const candidate of json.data ?? []) {
+      if (logoDevCandidateMatches(name, candidate.name, candidate.domain)) {
+        return candidate.domain;
+      }
+    }
+    return null;
+  } catch { return null; }
+}
+
 export async function POST(request: Request) {
   const auth = request.headers.get("authorization");
   const cronSecret = process.env.CRON_SECRET;
@@ -195,10 +238,13 @@ export async function POST(request: Request) {
     limit: rawLimit,
     offset: rawOffset,
     target: rawTarget,
-  } = body as { dryRun?: unknown; limit?: unknown; offset?: unknown; target?: unknown };
+    useLogoSearch: rawUseLogoSearch,
+  } = body as { dryRun?: unknown; limit?: unknown; offset?: unknown; target?: unknown; useLogoSearch?: unknown };
 
   // dryRun defaults to true — caller must pass false explicitly
   const dryRun = rawDryRun === false ? false : true;
+  // useLogoSearch defaults to false — Logo.dev API credits consumed per call
+  const useLogoSearch = rawUseLogoSearch === true;
   const limit = typeof rawLimit === "number" ? Math.min(Math.max(1, Math.floor(rawLimit)), 500) : 50;
   const offset = typeof rawOffset === "number" ? Math.max(0, Math.floor(rawOffset)) : 0;
   const target: BackfillTarget =
@@ -217,11 +263,12 @@ export async function POST(request: Request) {
   if (target === "transactions" || target === "all") {
     const { data: txns, error: txnErr } = await serviceClient
       .from("transactions")
-      .select("id, user_id, merchant")
+      .select("id, user_id, merchant, item_name")
       .is("merchant_identity_id", null)
       .is("deleted_at", null)
       .in("type", ["income", "expense"])
-      .not("merchant", "is", null)
+      // Include rows with any non-null text field — empty-string merchant falls back to item_name
+      .or("merchant.not.is.null,item_name.not.is.null")
       .range(offset, offset + limit - 1);
 
     if (txnErr) {
@@ -229,22 +276,47 @@ export async function POST(request: Request) {
     }
 
     for (const row of txns ?? []) {
-      const rawName = row.merchant as string;
+      // Prefer merchant field; fall back to item_name when merchant is null or empty string
+      const rawName = (row.merchant as string | null)?.trim() || (row.item_name as string | null)?.trim() || "";
+      if (!rawName) continue;
       let entry: AuditEntry = { target: "transaction", id: row.id, userId: row.user_id, rawName, resolution: "none", outcome: "skipped_no_match" };
       try {
-        const resolution = await resolveMerchant(serviceClient, row.user_id, { rawName });
+        let resolution = await resolveMerchant(serviceClient, row.user_id, { rawName });
+
+        // For multi-word item names (e.g. "Youtube Premium Membership"), try the first
+        // word as a brand-prefix lookup. Only accepts high-confidence matches to stay safe.
         if (!resolution) {
-          entry.outcome = "skipped_no_match";
-        } else if (resolution.confidence !== "high") {
+          const firstWord = rawName.split(/\s+/)[0] ?? "";
+          if (firstWord.length >= 3 && firstWord !== rawName) {
+            const prefixRes = await resolveMerchant(serviceClient, row.user_id, { rawName: firstWord });
+            if (prefixRes?.confidence === "high") resolution = prefixRes;
+          }
+        }
+
+        if (resolution) {
           entry.resolution = resolution.merchant.canonical_name;
-          entry.outcome = "skipped_low_confidence";
-        } else {
-          entry.resolution = resolution.merchant.canonical_name;
-          if (dryRun) {
-            entry.outcome = "dry_run";
-          } else {
+          entry.outcome = resolution.confidence === "high" ? (dryRun ? "dry_run" : "linked") : "skipped_low_confidence";
+          if (!dryRun && resolution.confidence === "high") {
             await linkTransactionMerchant(serviceClient, row.user_id, row.id, resolution.merchant.id);
-            entry.outcome = "linked";
+          }
+        } else if (useLogoSearch) {
+          const domain = await logoDevMatchDomain(rawName);
+          if (domain) {
+            if (dryRun) {
+              // Dry-run: report proposed domain only — no DB writes
+              entry.resolution = `logodev:${domain}`;
+              entry.outcome = "dry_run";
+            } else {
+              const norm = normalizeMerchantName(rawName) || rawName.toLowerCase().trim();
+              const created = await upsertMerchantByNormalizedName(serviceClient, row.user_id, {
+                userId: row.user_id, canonicalName: rawName, normalizedName: norm,
+                entityType: "business", identitySource: "backfill",
+                verificationStatus: "unverified", websiteDomain: domain,
+              });
+              entry.resolution = created.canonical_name;
+              entry.outcome = "linked";
+              await linkTransactionMerchant(serviceClient, row.user_id, row.id, created.id);
+            }
           }
         }
       } catch (e) {
@@ -274,18 +346,29 @@ export async function POST(request: Request) {
       let entry: AuditEntry = { target: "bill", id: row.id, userId: row.user_id, rawName, resolution: "none", outcome: "skipped_no_match" };
       try {
         const resolution = await resolveMerchant(serviceClient, row.user_id, { rawName });
-        if (!resolution) {
-          entry.outcome = "skipped_no_match";
-        } else if (resolution.confidence !== "high") {
+        if (resolution) {
           entry.resolution = resolution.merchant.canonical_name;
-          entry.outcome = "skipped_low_confidence";
-        } else {
-          entry.resolution = resolution.merchant.canonical_name;
-          if (dryRun) {
-            entry.outcome = "dry_run";
-          } else {
+          entry.outcome = resolution.confidence === "high" ? (dryRun ? "dry_run" : "linked") : "skipped_low_confidence";
+          if (!dryRun && resolution.confidence === "high") {
             await updateBillDefinition(serviceClient, row.user_id, row.id, { merchantIdentityId: resolution.merchant.id });
-            entry.outcome = "linked";
+          }
+        } else if (useLogoSearch) {
+          const domain = await logoDevMatchDomain(rawName);
+          if (domain) {
+            if (dryRun) {
+              entry.resolution = `logodev:${domain}`;
+              entry.outcome = "dry_run";
+            } else {
+              const norm = normalizeMerchantName(rawName) || rawName.toLowerCase().trim();
+              const created = await upsertMerchantByNormalizedName(serviceClient, row.user_id, {
+                userId: row.user_id, canonicalName: rawName, normalizedName: norm,
+                entityType: "business", identitySource: "backfill",
+                verificationStatus: "unverified", websiteDomain: domain,
+              });
+              entry.resolution = created.canonical_name;
+              entry.outcome = "linked";
+              await updateBillDefinition(serviceClient, row.user_id, row.id, { merchantIdentityId: created.id });
+            }
           }
         }
       } catch (e) {
@@ -314,18 +397,29 @@ export async function POST(request: Request) {
       let entry: AuditEntry = { target: "commitment", id: row.id, userId: row.user_id, rawName: row.name, resolution: "none", outcome: "skipped_no_match" };
       try {
         const resolution = await resolveMerchant(serviceClient, row.user_id, { rawName: row.name });
-        if (!resolution) {
-          entry.outcome = "skipped_no_match";
-        } else if (resolution.confidence !== "high") {
+        if (resolution) {
           entry.resolution = resolution.merchant.canonical_name;
-          entry.outcome = "skipped_low_confidence";
-        } else {
-          entry.resolution = resolution.merchant.canonical_name;
-          if (dryRun) {
-            entry.outcome = "dry_run";
-          } else {
+          entry.outcome = resolution.confidence === "high" ? (dryRun ? "dry_run" : "linked") : "skipped_low_confidence";
+          if (!dryRun && resolution.confidence === "high") {
             await updatePlannedCommitment(serviceClient, row.user_id, row.id, { merchantIdentityId: resolution.merchant.id });
-            entry.outcome = "linked";
+          }
+        } else if (useLogoSearch) {
+          const domain = await logoDevMatchDomain(row.name);
+          if (domain) {
+            if (dryRun) {
+              entry.resolution = `logodev:${domain}`;
+              entry.outcome = "dry_run";
+            } else {
+              const norm = normalizeMerchantName(row.name) || row.name.toLowerCase().trim();
+              const created = await upsertMerchantByNormalizedName(serviceClient, row.user_id, {
+                userId: row.user_id, canonicalName: row.name, normalizedName: norm,
+                entityType: "business", identitySource: "backfill",
+                verificationStatus: "unverified", websiteDomain: domain,
+              });
+              entry.resolution = created.canonical_name;
+              entry.outcome = "linked";
+              await updatePlannedCommitment(serviceClient, row.user_id, row.id, { merchantIdentityId: created.id });
+            }
           }
         }
       } catch (e) {

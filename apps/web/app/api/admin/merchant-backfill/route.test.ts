@@ -4,12 +4,14 @@ const mockResolveMerchant = vi.fn();
 const mockLinkTransactionMerchant = vi.fn();
 const mockUpdateBillDefinition = vi.fn();
 const mockUpdatePlannedCommitment = vi.fn();
+const mockUpsertMerchantByNormalizedName = vi.fn();
 
 vi.mock("@spencare/domain-infra", () => ({
   createServiceRoleClient: vi.fn(() => ({})),
   linkTransactionMerchant: mockLinkTransactionMerchant,
   updateBillDefinition: mockUpdateBillDefinition,
   updatePlannedCommitment: mockUpdatePlannedCommitment,
+  upsertMerchantByNormalizedName: mockUpsertMerchantByNormalizedName,
 }));
 
 vi.mock("@spencare/domain-application", () => ({
@@ -43,7 +45,7 @@ function mockTransactionsQuery(rows: unknown[]) {
         is: vi.fn().mockReturnValue({
           is: vi.fn().mockReturnValue({
             in: vi.fn().mockReturnValue({
-              not: vi.fn().mockReturnValue({
+              or: vi.fn().mockReturnValue({
                 range: vi.fn().mockResolvedValue({ data: rows, error: null }),
               }),
             }),
@@ -61,6 +63,7 @@ async function importRoute() {
 
 beforeEach(() => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   vi.stubEnv("CRON_SECRET", CRON_SECRET);
   vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://test.supabase.co");
   vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "service-role-key");
@@ -97,7 +100,7 @@ describe("POST /api/admin/merchant-backfill — dryRun defaults", () => {
           is: vi.fn().mockReturnValue({
             is: vi.fn().mockReturnValue({
               in: vi.fn().mockReturnValue({
-                not: vi.fn().mockReturnValue({
+                or: vi.fn().mockReturnValue({
                   range: vi.fn().mockResolvedValue({ data: [], error: null }),
                 }),
               }),
@@ -126,7 +129,7 @@ describe("POST /api/admin/merchant-backfill — dry_run mode", () => {
           is: vi.fn().mockReturnValue({
             is: vi.fn().mockReturnValue({
               in: vi.fn().mockReturnValue({
-                not: vi.fn().mockReturnValue({
+                or: vi.fn().mockReturnValue({
                   range: vi.fn().mockResolvedValue({ data: [txnRow], error: null }),
                 }),
               }),
@@ -164,7 +167,7 @@ describe("POST /api/admin/merchant-backfill — live mode", () => {
           is: vi.fn().mockReturnValue({
             is: vi.fn().mockReturnValue({
               in: vi.fn().mockReturnValue({
-                not: vi.fn().mockReturnValue({
+                or: vi.fn().mockReturnValue({
                   range: vi.fn().mockResolvedValue({ data: rows, error: null }),
                 }),
               }),
@@ -202,7 +205,7 @@ describe("POST /api/admin/merchant-backfill — live mode", () => {
           is: vi.fn().mockReturnValue({
             is: vi.fn().mockReturnValue({
               in: vi.fn().mockReturnValue({
-                not: vi.fn().mockReturnValue({
+                or: vi.fn().mockReturnValue({
                   range: vi.fn().mockResolvedValue({ data: rows, error: null }),
                 }),
               }),
@@ -239,7 +242,7 @@ describe("POST /api/admin/merchant-backfill — idempotency", () => {
           is: vi.fn().mockReturnValue({
             is: vi.fn().mockReturnValue({
               in: vi.fn().mockReturnValue({
-                not: vi.fn().mockReturnValue({
+                or: vi.fn().mockReturnValue({
                   range: vi.fn().mockResolvedValue({ data: [], error: null }),
                 }),
               }),
@@ -254,5 +257,242 @@ describe("POST /api/admin/merchant-backfill — idempotency", () => {
     expect(json.summary.total).toBe(0);
     expect(json.summary.linked).toBe(0);
     expect(mockLinkTransactionMerchant).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Logo.dev search path — dry-run zero-write guarantee
+// ---------------------------------------------------------------------------
+
+async function mockTxnClient(rows: unknown[]) {
+  const { createServiceRoleClient } = await import("@spencare/domain-infra");
+  (createServiceRoleClient as ReturnType<typeof vi.fn>).mockReturnValue({
+    from: vi.fn().mockReturnValue({
+      select: vi.fn().mockReturnValue({
+        is: vi.fn().mockReturnValue({
+          is: vi.fn().mockReturnValue({
+            in: vi.fn().mockReturnValue({
+              or: vi.fn().mockReturnValue({
+                range: vi.fn().mockResolvedValue({ data: rows, error: null }),
+              }),
+            }),
+          }),
+        }),
+      }),
+    }),
+  });
+}
+
+function mockLogoDevFetch(candidateName: string, candidateDomain: string) {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+    ok: true,
+    json: () => Promise.resolve({ data: [{ name: candidateName, domain: candidateDomain }] }),
+  }));
+}
+
+// Bills query chain: from -> select -> is -> is -> not -> range (no .in() step)
+async function mockBillsClient(rows: unknown[]) {
+  const { createServiceRoleClient } = await import("@spencare/domain-infra");
+  (createServiceRoleClient as ReturnType<typeof vi.fn>).mockReturnValue({
+    from: vi.fn().mockReturnValue({
+      select: vi.fn().mockReturnValue({
+        is: vi.fn().mockReturnValue({
+          is: vi.fn().mockReturnValue({
+            not: vi.fn().mockReturnValue({
+              range: vi.fn().mockResolvedValue({ data: rows, error: null }),
+            }),
+          }),
+        }),
+      }),
+    }),
+  });
+}
+
+// Commitments query chain: same structure as bills
+async function mockCommitmentsClient(rows: unknown[]) {
+  const { createServiceRoleClient } = await import("@spencare/domain-infra");
+  (createServiceRoleClient as ReturnType<typeof vi.fn>).mockReturnValue({
+    from: vi.fn().mockReturnValue({
+      select: vi.fn().mockReturnValue({
+        is: vi.fn().mockReturnValue({
+          is: vi.fn().mockReturnValue({
+            not: vi.fn().mockReturnValue({
+              range: vi.fn().mockResolvedValue({ data: rows, error: null }),
+            }),
+          }),
+        }),
+      }),
+    }),
+  });
+}
+
+describe("POST /api/admin/merchant-backfill — useLogoSearch dry-run writes nothing", () => {
+  it("does NOT call upsertMerchantByNormalizedName or linkTransactionMerchant when dryRun=true", async () => {
+    vi.stubEnv("LOGO_DEV_API_KEY", "sk_test");
+    mockLogoDevFetch("Blinkit", "blinkit.com");
+    await mockTxnClient([{ id: "txn-1", user_id: "user-1", merchant: "Blinkit" }]);
+    mockResolveMerchant.mockResolvedValue(null);
+
+    const { POST } = await importRoute();
+    const res = await POST(makeRequest({ dryRun: true, target: "transactions", useLogoSearch: true }));
+    const json = await res.json() as { summary: { dry_run: number; linked: number } };
+
+    expect(json.summary.dry_run).toBe(1);
+    expect(json.summary.linked).toBe(0);
+    expect(mockUpsertMerchantByNormalizedName).not.toHaveBeenCalled();
+    expect(mockLinkTransactionMerchant).not.toHaveBeenCalled();
+  });
+
+  it("reports logodev:<domain> as resolution in dry-run", async () => {
+    vi.stubEnv("LOGO_DEV_API_KEY", "sk_test");
+    mockLogoDevFetch("Swiggy", "swiggy.com");
+    await mockTxnClient([{ id: "txn-2", user_id: "user-2", merchant: "Swiggy" }]);
+    mockResolveMerchant.mockResolvedValue(null);
+
+    const { POST } = await importRoute();
+    const res = await POST(makeRequest({ dryRun: true, target: "transactions", useLogoSearch: true }));
+    const json = await res.json() as { audit: Array<{ resolution: string; outcome: string }> };
+
+    expect(json.audit[0].outcome).toBe("dry_run");
+    expect(json.audit[0].resolution).toBe("logodev:swiggy.com");
+  });
+});
+
+describe("POST /api/admin/merchant-backfill — useLogoSearch live mode writes", () => {
+  it("calls upsertMerchantByNormalizedName then links when dryRun=false", async () => {
+    vi.stubEnv("LOGO_DEV_API_KEY", "sk_test");
+    mockLogoDevFetch("Blinkit", "blinkit.com");
+    await mockTxnClient([{ id: "txn-3", user_id: "user-3", merchant: "Blinkit" }]);
+    mockResolveMerchant.mockResolvedValue(null);
+    mockUpsertMerchantByNormalizedName.mockResolvedValue({ id: "new-m-1", canonical_name: "Blinkit" });
+    mockLinkTransactionMerchant.mockResolvedValue(undefined);
+
+    const { POST } = await importRoute();
+    const res = await POST(makeRequest({ dryRun: false, target: "transactions", useLogoSearch: true }));
+    const json = await res.json() as { summary: { linked: number } };
+
+    expect(json.summary.linked).toBe(1);
+    expect(mockUpsertMerchantByNormalizedName).toHaveBeenCalledOnce();
+    expect(mockLinkTransactionMerchant).toHaveBeenCalledOnce();
+    expect(mockLinkTransactionMerchant).toHaveBeenCalledWith(
+      expect.anything(), "user-3", "txn-3", "new-m-1",
+    );
+  });
+
+  it("skips upsert and link when Logo.dev returns no matching candidate", async () => {
+    vi.stubEnv("LOGO_DEV_API_KEY", "sk_test");
+    // Logo.dev returns a name that does NOT match the query
+    mockLogoDevFetch("SomeOtherBrand", "other.com");
+    await mockTxnClient([{ id: "txn-4", user_id: "user-4", merchant: "Zepto" }]);
+    mockResolveMerchant.mockResolvedValue(null);
+
+    const { POST } = await importRoute();
+    const res = await POST(makeRequest({ dryRun: false, target: "transactions", useLogoSearch: true }));
+    const json = await res.json() as { summary: { linked: number; skipped_no_match: number } };
+
+    expect(json.summary.linked).toBe(0);
+    expect(json.summary.skipped_no_match).toBe(1);
+    expect(mockUpsertMerchantByNormalizedName).not.toHaveBeenCalled();
+    expect(mockLinkTransactionMerchant).not.toHaveBeenCalled();
+  });
+
+  it("skips Logo.dev when API key is absent", async () => {
+    // No LOGO_DEV_API_KEY env var — fetch should never be called
+    const mockFetch = vi.fn();
+    vi.stubGlobal("fetch", mockFetch);
+    await mockTxnClient([{ id: "txn-5", user_id: "user-5", merchant: "Blinkit" }]);
+    mockResolveMerchant.mockResolvedValue(null);
+
+    const { POST } = await importRoute();
+    await POST(makeRequest({ dryRun: false, target: "transactions", useLogoSearch: true }));
+
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(mockUpsertMerchantByNormalizedName).not.toHaveBeenCalled();
+  });
+
+  it("degrades gracefully when Logo.dev returns HTTP 429", async () => {
+    vi.stubEnv("LOGO_DEV_API_KEY", "sk_test");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 429 }));
+    await mockTxnClient([{ id: "txn-6", user_id: "user-6", merchant: "Zomato" }]);
+    mockResolveMerchant.mockResolvedValue(null);
+
+    const { POST } = await importRoute();
+    const res = await POST(makeRequest({ dryRun: false, target: "transactions", useLogoSearch: true }));
+    const json = await res.json() as { summary: { skipped_no_match: number } };
+
+    expect(json.summary.skipped_no_match).toBe(1);
+    expect(mockUpsertMerchantByNormalizedName).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Logo.dev dry-run zero-write guarantee — BILLS
+// ---------------------------------------------------------------------------
+
+describe("POST /api/admin/merchant-backfill — useLogoSearch dry-run writes nothing (bills)", () => {
+  it("does NOT call upsertMerchantByNormalizedName or updateBillDefinition when dryRun=true", async () => {
+    vi.stubEnv("LOGO_DEV_API_KEY", "sk_test");
+    mockLogoDevFetch("Netflix", "netflix.com");
+    await mockBillsClient([{ id: "bill-1", user_id: "user-1", merchant_pattern: "Netflix" }]);
+    mockResolveMerchant.mockResolvedValue(null);
+
+    const { POST } = await importRoute();
+    const res = await POST(makeRequest({ dryRun: true, target: "bills", useLogoSearch: true }));
+    const json = await res.json() as { summary: { dry_run: number; linked: number } };
+
+    expect(json.summary.dry_run).toBe(1);
+    expect(json.summary.linked).toBe(0);
+    expect(mockUpsertMerchantByNormalizedName).not.toHaveBeenCalled();
+    expect(mockUpdateBillDefinition).not.toHaveBeenCalled();
+  });
+
+  it("reports logodev:<domain> as resolution in dry-run for bills", async () => {
+    vi.stubEnv("LOGO_DEV_API_KEY", "sk_test");
+    mockLogoDevFetch("Spotify", "spotify.com");
+    await mockBillsClient([{ id: "bill-2", user_id: "user-2", merchant_pattern: "Spotify" }]);
+    mockResolveMerchant.mockResolvedValue(null);
+
+    const { POST } = await importRoute();
+    const res = await POST(makeRequest({ dryRun: true, target: "bills", useLogoSearch: true }));
+    const json = await res.json() as { audit: Array<{ resolution: string; outcome: string }> };
+
+    expect(json.audit[0].outcome).toBe("dry_run");
+    expect(json.audit[0].resolution).toBe("logodev:spotify.com");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Logo.dev dry-run zero-write guarantee — COMMITMENTS
+// ---------------------------------------------------------------------------
+
+describe("POST /api/admin/merchant-backfill — useLogoSearch dry-run writes nothing (commitments)", () => {
+  it("does NOT call upsertMerchantByNormalizedName or updatePlannedCommitment when dryRun=true", async () => {
+    vi.stubEnv("LOGO_DEV_API_KEY", "sk_test");
+    mockLogoDevFetch("Airtel", "airtel.in");
+    await mockCommitmentsClient([{ id: "cmt-1", user_id: "user-1", name: "Airtel" }]);
+    mockResolveMerchant.mockResolvedValue(null);
+
+    const { POST } = await importRoute();
+    const res = await POST(makeRequest({ dryRun: true, target: "commitments", useLogoSearch: true }));
+    const json = await res.json() as { summary: { dry_run: number; linked: number } };
+
+    expect(json.summary.dry_run).toBe(1);
+    expect(json.summary.linked).toBe(0);
+    expect(mockUpsertMerchantByNormalizedName).not.toHaveBeenCalled();
+    expect(mockUpdatePlannedCommitment).not.toHaveBeenCalled();
+  });
+
+  it("reports logodev:<domain> as resolution in dry-run for commitments", async () => {
+    vi.stubEnv("LOGO_DEV_API_KEY", "sk_test");
+    mockLogoDevFetch("Jio", "jio.com");
+    await mockCommitmentsClient([{ id: "cmt-2", user_id: "user-2", name: "Jio" }]);
+    mockResolveMerchant.mockResolvedValue(null);
+
+    const { POST } = await importRoute();
+    const res = await POST(makeRequest({ dryRun: true, target: "commitments", useLogoSearch: true }));
+    const json = await res.json() as { audit: Array<{ resolution: string; outcome: string }> };
+
+    expect(json.audit[0].outcome).toBe("dry_run");
+    expect(json.audit[0].resolution).toBe("logodev:jio.com");
   });
 });
