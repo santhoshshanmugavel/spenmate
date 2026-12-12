@@ -22,7 +22,7 @@ import { NotificationBell } from "@/components/spencare/notification-bell";
 import { CashFlowTabs } from "@/components/spencare/cash-flow-tabs";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
-import { buildMerchantById } from "@/lib/merchant-display";
+import { buildMerchantById, buildMerchantDisplayMap, buildMerchantDisplayMapByRawNames, type MerchantDisplay } from "@/lib/merchant-display";
 import { CashFlowOverview } from "./cash-flow-overview";
 
 export type { UpcomingProjection };
@@ -79,7 +79,22 @@ export default async function CashFlowOverviewPage(props: PageProps<"/cash-flow"
       getProfileForDisplay(ctx).catch(() => null),
     ]);
 
-  const merchantById = await buildMerchantById(supabase, ctx.serviceRoleSupabase, user.id, recentTransactions).catch(() => ({}));
+  const baseMerchantById = await buildMerchantById(supabase, ctx.serviceRoleSupabase, user.id, recentTransactions).catch(() => ({}));
+
+  // Build commitment merchant entries so the overview's upcoming tab shows correct logos
+  const commitmentMerchantIds = [...new Set(commitments.flatMap(c => c.merchant_identity_id ? [c.merchant_identity_id] : []))];
+  const unlinkedCommitmentNames = [...new Set(commitments.filter(c => !c.merchant_identity_id && c.name).map(c => c.name))];
+  const emptyMerchantMap: Record<string, MerchantDisplay> = {};
+  const [commitmentIdMap, commitmentNameMap] = await Promise.all([
+    commitmentMerchantIds.length ? buildMerchantDisplayMap(supabase, ctx.serviceRoleSupabase, user.id, commitmentMerchantIds).catch(() => emptyMerchantMap) : Promise.resolve(emptyMerchantMap),
+    unlinkedCommitmentNames.length ? buildMerchantDisplayMapByRawNames(supabase, ctx.serviceRoleSupabase, user.id, unlinkedCommitmentNames).catch(() => emptyMerchantMap) : Promise.resolve(emptyMerchantMap),
+  ]);
+  const commitmentMerchantById: Record<string, MerchantDisplay> = { ...commitmentIdMap };
+  for (const c of commitments.filter(c => !c.merchant_identity_id && c.name)) {
+    const d = commitmentNameMap[c.name.toLowerCase().trim()];
+    if (d) commitmentMerchantById[c.id] = d;
+  }
+  const merchantById = { ...baseMerchantById, ...commitmentMerchantById };
   const selectedAccount = accountId ? (accounts.find((a) => a.id === accountId) ?? null) : null;
 
   const navAvatarUrl: string | null = displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);

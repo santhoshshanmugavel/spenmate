@@ -3,7 +3,7 @@
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowDownLeft, ArrowUpRight, ArrowLeftRight, CalendarClock, CreditCard, PiggyBank, Search, Sparkles, Target } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, ArrowLeftRight, CalendarClock, CreditCard, Search, Sparkles, Target } from "lucide-react";
 import { Money as DomainMoney, ACCOUNT_TYPE_LABELS, filterByCapability, getSpendableMinor, getTransactionDisplay } from "@spencare/domain-core";
 import type {
   AccountRow,
@@ -46,7 +46,6 @@ import { EditBillSheet } from "./bills/edit-bill-sheet";
 import { getBillAction } from "./bills/actions";
 import { CommitmentActions } from "./upcoming/commitment-actions";
 import { CommitmentSheet } from "./upcoming/commitment-sheet";
-import { getCategoryIcon } from "@/lib/category-icons";
 import { toastError } from "@/lib/toast";
 import { MerchantIdentity } from "@/components/spencare/merchant-identity";
 import type { MerchantDisplay } from "@/lib/merchant-display";
@@ -533,7 +532,6 @@ export function CashFlowOverview({
                                 const paymentAccount = e.paymentAccountId ? accountById.get(e.paymentAccountId) : null;
                                 const isCredit = paymentAccount?.type === "credit_card";
                                 const category = e.categoryId ? categoryById.get(e.categoryId) : null;
-                                const CategoryIcon = (category ? getCategoryIcon(category.icon) : null) ?? (isCredit ? CreditCard : CalendarClock);
                                 const fakeOcc = e.occurrenceId && commitment ? ({
                                   id: e.occurrenceId,
                                   commitment_id: e.sourceId,
@@ -559,7 +557,7 @@ export function CashFlowOverview({
                                 return (
                                   <ListRow
                                     key={e.id}
-                                    icon={<CategoryIcon className="size-4 text-muted-foreground" />}
+                                    icon={<MerchantIdentity canonicalName={e.title} logoUrl={merchantById[commitment?.merchant_identity_id ?? (commitment?.id ?? "")]?.logo_url ?? null} size="sm" categoryIconName={category?.icon} />}
                                     title={e.title}
                                     subtitle={e.subtitle ?? undefined}
                                     metadata={[category ? <span key="cat">{category.name}</span> : null].filter(Boolean)}
@@ -589,10 +587,12 @@ export function CashFlowOverview({
                               }
 
                               if (e.kind === "commitment_preparation") {
+                                const prepCommitment = commitmentById.get(e.sourceId);
+                                const prepCategory = e.categoryId ? categoryById.get(e.categoryId) : null;
                                 return (
                                   <ListRow
                                     key={e.id}
-                                    icon={<PiggyBank className="size-4 text-muted-foreground opacity-60" />}
+                                    icon={<MerchantIdentity canonicalName={e.title} logoUrl={merchantById[prepCommitment?.merchant_identity_id ?? (prepCommitment?.id ?? "")]?.logo_url ?? null} size="sm" categoryIconName={prepCategory?.icon} />}
                                     title={e.title}
                                     subtitle={e.subtitle ?? undefined}
                                     trailing={<Money value={DomainMoney.fromMinorUnits(BigInt(e.amountMinor), e.currency as never)} masked={masked} size="numeric" tone="positive" />}
