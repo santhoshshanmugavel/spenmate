@@ -28,6 +28,11 @@ const creditCard: AccountRow = {
   type: "credit_card",
   credit_limit_minor: 20000000,
   credit_used_minor: 18500000,
+  card_debt_minor: 18500000,
+  issuer_credit_balance_minor: 0,
+  cash_advance_pool_minor: 0,
+  available_credit_minor: 1500000,
+  utilization_percent: 92.5,
 };
 
 describe("<AccountCard> — accessibility", () => {
@@ -86,7 +91,13 @@ describe("<AccountCard> — credit card utilization", () => {
 
     rerender(
       <AccountCard
-        account={{ ...creditCard, credit_used_minor: 1000000 }}
+        account={{
+          ...creditCard,
+          credit_used_minor: -999999,
+          card_debt_minor: 1000000,
+          available_credit_minor: 19000000,
+          utilization_percent: 5,
+        }}
         masked={false}
         onEdit={() => {}}
         onDelete={() => {}}

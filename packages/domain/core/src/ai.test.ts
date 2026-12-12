@@ -16,7 +16,20 @@ function bankAccount(overrides: Partial<Extract<AiAccountSummaryInput, { type: "
 }
 
 function creditCardAccount(overrides: Partial<Extract<AiAccountSummaryInput, { type: "credit_card" }>> = {}): AiAccountSummaryInput {
-  return { id: "c1", name: "HDFC Credit Card", type: "credit_card", currency: "INR", spendable: false, creditLimitMinor: 10000000, creditUsedMinor: 3000000, ...overrides };
+  return {
+    id: "c1",
+    name: "HDFC Credit Card",
+    type: "credit_card",
+    currency: "INR",
+    spendable: false,
+    creditLimitMinor: 10000000,
+    cardDebtMinor: 3000000,
+    issuerCreditBalanceMinor: 0,
+    cashAdvancePoolMinor: 0,
+    availableCreditMinor: 7000000,
+    utilizationPercent: 30,
+    ...overrides,
+  };
 }
 
 describe("redactFinancialSnapshot — Privacy Mode OFF", () => {

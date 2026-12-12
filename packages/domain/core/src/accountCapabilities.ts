@@ -265,29 +265,20 @@ export function filterByCapability<T extends { type: AccountType }, K extends ke
 }
 
 /**
- * The single spendable-capacity figure for an account, per the Phase 28
- * override's explicit and repeated instruction: a credit card's
- * contribution is its AVAILABLE credit (`limit - used`, clamped at 0),
- * never its limit. Returns null for a type with no meaningful spendable
- * figure (Investment) -- callers must not coerce that to 0 and silently
- * include it, they must exclude it entirely (Investment is not
- * `safeToSpendEligible`).
+ * Returns the owned spendable balance for bank/cash accounts only. Credit
+ * cards are excluded here: available credit is supplied by the shared
+ * credit-card accounting projection, never recomputed from account fields.
+ * Non-spendable account types return null.
  */
 export function getSpendableMinor(account: {
   type: AccountType;
   balanceMinor: number | null;
-  creditLimitMinor: number | null;
-  creditUsedMinor: number | null;
 }): number | null {
   switch (account.type) {
     case "bank":
     case "cash":
       return account.balanceMinor ?? 0;
-    case "credit_card": {
-      const limit = account.creditLimitMinor ?? 0;
-      const used = account.creditUsedMinor ?? 0;
-      return Math.max(0, limit - used);
-    }
+    case "credit_card":
     case "investment":
     case "epfo":
       // EPFO is wealth, not spendable cash. Its value derives from the

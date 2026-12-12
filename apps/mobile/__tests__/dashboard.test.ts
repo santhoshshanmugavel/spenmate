@@ -39,8 +39,8 @@ const buildDashboard = (overrides: Partial<DashboardResponse> = {}): DashboardRe
     creditAvailableTotal: money(0),
   },
   accounts: [
-    { id: "a1", name: "HDFC", type: "bank", currency: "INR", balance_minor: 100000, market_value_minor: null, credit_limit_minor: null, credit_used_minor: null, is_archived: false },
-    { id: "a2", name: "Amex", type: "credit_card", currency: "INR", balance_minor: 0, market_value_minor: null, credit_limit_minor: 200000, credit_used_minor: 50000, is_archived: false },
+    { id: "a1", name: "HDFC", type: "bank", currency: "INR", balance_minor: 100000, market_value_minor: null, credit_limit_minor: null, card_debt_minor: 0, issuer_credit_balance_minor: 0, cash_advance_pool_minor: 0, available_credit_minor: 0, utilization_percent: 0, is_archived: false },
+    { id: "a2", name: "Amex", type: "credit_card", currency: "INR", balance_minor: 0, market_value_minor: null, credit_limit_minor: 200000, card_debt_minor: 50000, issuer_credit_balance_minor: 0, cash_advance_pool_minor: 0, available_credit_minor: 150000, utilization_percent: 25, is_archived: false },
   ],
   goals: [
     { id: "g1", name: "Emergency Fund", target_amount_minor: 500000, saved_amount_minor: 250000, target_date: null, status: "active" },
@@ -112,8 +112,8 @@ describe("Dashboard data rules", () => {
   it("filters archived accounts out of visible list", () => {
     const d = buildDashboard({
       accounts: [
-        { id: "a1", name: "Active", type: "bank", currency: "INR", balance_minor: 100000, market_value_minor: null, credit_limit_minor: null, credit_used_minor: null, is_archived: false },
-        { id: "a2", name: "Archived", type: "bank", currency: "INR", balance_minor: 5000, market_value_minor: null, credit_limit_minor: null, credit_used_minor: null, is_archived: true },
+        { id: "a1", name: "Active", type: "bank", currency: "INR", balance_minor: 100000, market_value_minor: null, credit_limit_minor: null, card_debt_minor: 0, issuer_credit_balance_minor: 0, cash_advance_pool_minor: 0, available_credit_minor: 0, utilization_percent: 0, is_archived: false },
+        { id: "a2", name: "Archived", type: "bank", currency: "INR", balance_minor: 5000, market_value_minor: null, credit_limit_minor: null, card_debt_minor: 0, issuer_credit_balance_minor: 0, cash_advance_pool_minor: 0, available_credit_minor: 0, utilization_percent: 0, is_archived: true },
       ],
     });
     const visible = d.accounts.filter((a) => !a.is_archived);
@@ -629,32 +629,30 @@ describe("Safe-to-Spend — no_accounts state", () => {
 
 // ── Credit card account list display ─────────────────────────────────────────
 //
-// In AccountsCard, credit cards show `balance_minor` (typically 0 — not the
-// amount owed). The `credit_used_minor` contributes to Net Worth as a liability
-// but is NOT displayed in the account row to avoid implying it is an asset.
-// Verified: SBI Card shows ₹0 on the rendered dashboard with credit_used=₹25,000.
+// On the wealth dashboard, a credit card's asset display remains balance_minor.
+// Account management surfaces display projected debt separately.
 
 describe("Credit card account list display", () => {
-  it("credit card display value is balance_minor, not credit_used_minor", () => {
+  it("credit card display value is balance_minor, not projected debt", () => {
     // home.tsx line 111: for non-investment, display = balance_minor
     const cc = {
       type: "credit_card",
       balance_minor: 0,
       market_value_minor: null as null | number,
-      credit_used_minor: 2500000,
+      card_debt_minor: 2500000,
     };
     const displayMinor =
       cc.type === "investment" ? cc.market_value_minor : cc.balance_minor;
     expect(displayMinor).toBe(0);
-    expect(displayMinor).not.toBe(cc.credit_used_minor);
+    expect(displayMinor).not.toBe(cc.card_debt_minor);
   });
 
-  it("credit_used_minor equals Net Worth totalLiabilities for a single credit card", () => {
+  it("projected card debt equals Net Worth totalLiabilities for a single credit card", () => {
     const creditUsed = 2500000;
     const d = buildDashboard({
       accounts: [
-        { id: "a1", name: "HDFC", type: "bank", currency: "INR", balance_minor: 10000000, market_value_minor: null, credit_limit_minor: null, credit_used_minor: null, is_archived: false },
-        { id: "cc1", name: "SBI Card", type: "credit_card", currency: "INR", balance_minor: 0, market_value_minor: null, credit_limit_minor: 10000000, credit_used_minor: creditUsed, is_archived: false },
+        { id: "a1", name: "HDFC", type: "bank", currency: "INR", balance_minor: 10000000, market_value_minor: null, credit_limit_minor: null, card_debt_minor: 0, issuer_credit_balance_minor: 0, cash_advance_pool_minor: 0, available_credit_minor: 0, utilization_percent: 0, is_archived: false },
+        { id: "cc1", name: "SBI Card", type: "credit_card", currency: "INR", balance_minor: 0, market_value_minor: null, credit_limit_minor: 10000000, card_debt_minor: creditUsed, issuer_credit_balance_minor: 0, cash_advance_pool_minor: 0, available_credit_minor: 7500000, utilization_percent: 25, is_archived: false },
       ],
       netWorth: {
         netWorth: money(10000000 - creditUsed),
@@ -663,14 +661,14 @@ describe("Credit card account list display", () => {
       },
     });
     const liabilities = parseInt(d.netWorth.totalLiabilities.amountMinorUnits, 10);
-    const ccUsed = d.accounts.find((a) => a.type === "credit_card")?.credit_used_minor ?? 0;
+    const ccUsed = d.accounts.find((a) => a.type === "credit_card")?.card_debt_minor ?? 0;
     expect(liabilities).toBe(ccUsed);
   });
 
   it("credit limit is NOT an asset and never appears in Net Worth totalAssets", () => {
     const d = buildDashboard({
       accounts: [
-        { id: "cc1", name: "SBI Card", type: "credit_card", currency: "INR", balance_minor: 0, market_value_minor: null, credit_limit_minor: 10000000, credit_used_minor: 2500000, is_archived: false },
+        { id: "cc1", name: "SBI Card", type: "credit_card", currency: "INR", balance_minor: 0, market_value_minor: null, credit_limit_minor: 10000000, card_debt_minor: 2500000, issuer_credit_balance_minor: 0, cash_advance_pool_minor: 0, available_credit_minor: 7500000, utilization_percent: 25, is_archived: false },
       ],
       netWorth: {
         netWorth: money(-2500000),

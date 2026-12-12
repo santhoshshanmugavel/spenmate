@@ -77,7 +77,7 @@ export interface PlannedCommitmentOccurrenceRow {
 export interface PlannedCommitmentOccurrenceWithCommitment extends PlannedCommitmentOccurrenceRow {
   planned_commitments: Pick<
     PlannedCommitmentRow,
-    "name" | "category_id" | "payment_frequency" | "payment_account_id" | "reserve_account_id" | "funding_account_id" | "deleted_at"
+    "name" | "merchant_identity_id" | "category_id" | "payment_frequency" | "payment_account_id" | "reserve_account_id" | "funding_account_id" | "deleted_at"
   >;
 }
 
@@ -146,7 +146,7 @@ const OCCURRENCE_COLUMNS =
   "id, commitment_id, user_id, due_date, amount_minor, reserved_minor, status, matched_transaction_id, paid_at, created_at, updated_at";
 
 const OCCURRENCE_WITH_COMMITMENT_COLUMNS =
-  `${OCCURRENCE_COLUMNS}, planned_commitments(name, category_id, payment_frequency, payment_account_id, reserve_account_id, funding_account_id, deleted_at)`;
+  `${OCCURRENCE_COLUMNS}, planned_commitments(name, merchant_identity_id, category_id, payment_frequency, payment_account_id, reserve_account_id, funding_account_id, deleted_at)`;
 
 export async function createPlannedCommitment(
   client: TypedSupabaseClient,

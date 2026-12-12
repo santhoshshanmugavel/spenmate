@@ -10,9 +10,17 @@ import {
   getProfile,
   toAiAccountSummariesForContext,
   getCreditCardBillingStatus,
+  requireCreditCardAccounting,
   type AuthContext,
 } from "@spencare/domain-application";
-import { lastDayOfMonth, redactFinancialSnapshot, redactBudgetSummaries, redactGoalSummaries, redactBillSummaries, redactCashFlowSummary } from "@spencare/domain-core";
+import {
+  lastDayOfMonth,
+  redactFinancialSnapshot,
+  redactBudgetSummaries,
+  redactGoalSummaries,
+  redactBillSummaries,
+  redactCashFlowSummary,
+} from "@spencare/domain-core";
 import type {
   AiFinancialSnapshotRedacted,
   AiBudgetSummaryRedacted,
@@ -43,8 +51,12 @@ export interface AiNetWorthRedacted {
 export interface AiCreditCardSummary {
   accountId: string;
   accountName: string;
-  /** Live running outstanding balance (credit_used_minor). Redacted when privacy mode. */
+  /** Non-negative debt owed to the issuer. Redacted when privacy mode. */
   outstandingMinor: number | null;
+  /** Refund-derived issuer credit, separate from card debt. */
+  issuerCreditBalanceMinor: number | null;
+  /** Unapplied overpayment available as a cash advance pool. */
+  cashAdvancePoolMinor: number | null;
   /** Spending in the current open (unbilled) cycle. Redacted when privacy mode. */
   unbilledMinor: number | null;
   /** Balance from the most recently closed statement. Redacted when privacy mode. */
@@ -66,7 +78,8 @@ export interface AiContext {
    * Phase 28: resolved -- the Net Worth formula was unresolved as of this
    * file's earlier phase (see the removed doc comment on `buildAiContext`
    * below); the Phase 28 override gives an unambiguous formula (assets:
-   * Bank+Cash+Investment; liability: Credit Card's `credit_used_minor`).
+   * Bank+Cash+Investment+projected card-credit assets; liability: projected
+   * non-negative card debt).
    * Deliberately a SEPARATE field from `financialSnapshot.safeToSpend` --
    * never merge these two concepts.
    */
@@ -173,17 +186,22 @@ export async function buildAiContext(ctx: AuthContext, uiContext?: AiContext["ui
   const ccBillingResults = await Promise.all(
     ccAccounts.map(async (a) => ({ account: a, billing: await getCreditCardBillingStatus(ctx, a, todayIso) })),
   );
-  const creditCards: AiCreditCardSummary[] = ccBillingResults.map(({ account: a, billing }) => ({
-    accountId: a.id,
-    accountName: a.name,
-    outstandingMinor: privacyModeEnabled ? null : (a.credit_used_minor ?? 0),
-    unbilledMinor: privacyModeEnabled ? null : (billing?.openCycleBalanceMinor ?? 0),
-    statementBalanceMinor: privacyModeEnabled ? null : (billing?.statementBalanceMinor ?? 0),
-    paymentStatus: billing?.paymentStatus ?? null,
-    statementCloseDay: a.statement_close_day ?? null,
-    nextStatementCloseDate: billing?.snapshot.openCycle.cycleEnd ?? null,
-    nextDueDate: billing?.snapshot.openCycle.dueDate ?? null,
-  }));
+  const creditCards: AiCreditCardSummary[] = ccBillingResults.map(({ account: a, billing }) => {
+    const accounting = requireCreditCardAccounting(a);
+    return {
+      accountId: a.id,
+      accountName: a.name,
+      outstandingMinor: privacyModeEnabled ? null : accounting.cardDebtMinor,
+      issuerCreditBalanceMinor: privacyModeEnabled ? null : accounting.issuerCreditBalanceMinor,
+      cashAdvancePoolMinor: privacyModeEnabled ? null : accounting.cashAdvancePoolMinor,
+      unbilledMinor: privacyModeEnabled ? null : (billing?.openCycleBalanceMinor ?? 0),
+      statementBalanceMinor: privacyModeEnabled ? null : (billing?.statementBalanceMinor ?? 0),
+      paymentStatus: billing?.paymentStatus ?? null,
+      statementCloseDay: a.statement_close_day ?? null,
+      nextStatementCloseDate: billing?.snapshot.openCycle.cycleEnd ?? null,
+      nextDueDate: billing?.snapshot.openCycle.dueDate ?? null,
+    };
+  });
   // CC payment obligations with remaining balance — distinct from recurring bill predictions.
   const ccPaymentItems = ccBillingResults
     .filter(({ billing }) => billing !== null && billing.obligation.remainingMinor > 0)

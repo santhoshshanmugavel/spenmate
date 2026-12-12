@@ -82,7 +82,7 @@ export default async function AnalyticsPage({
     expenseMinor: p.totals.expenseMinor,
   }));
 
-  const currentMonth = trend.at(-1)?.totals ?? { incomeMinor: 0, expenseMinor: 0, netMinor: 0 };
+  const currentMonth = trend.at(-1)?.totals ?? { incomeMinor: 0, expenseMinor: 0, refundMinor: 0, netMinor: 0 };
 
   const categoryById = new Map(categories.map((c) => [c.id, c]));
   const slices: CategorySlicePlain[] = categorySlicesRaw.map((c) => ({

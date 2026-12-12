@@ -10,9 +10,9 @@ import { Money, type CurrencyCode } from "./Money.js";
  * ... must NOT increase Net Worth. Do not merge these concepts."
  *
  * Formula (per ACCOUNT_CAPABILITIES): assets = Bank + Cash + Investment
- * balances/values (`netWorthAsset: true`); liabilities = Credit Card's
- * `credit_used_minor` (`netWorthLiability: true`, the only liability type
- * today). netWorth = assets - liabilities. Never clamped -- a user who
+ * balances/values plus projected issuer-credit/cash-prepayment receivables;
+ * liabilities = non-negative projected card debt. netWorth = assets -
+ * liabilities. Never clamped -- a user who
  * owes more on credit cards than they hold in assets has a genuinely
  * negative net worth, and hiding that would be dishonest, consistent with
  * Safe-to-Spend's own "never clamped" precedent (safeToSpend.ts).
@@ -27,7 +27,7 @@ import { Money, type CurrencyCode } from "./Money.js";
 export interface NetWorthInput {
   /** Bank + Cash + Investment balances/values -- the caller assembles these using ACCOUNT_CAPABILITIES' `netWorthAsset` flag, never a fifth type. */
   assetBalances: Money[];
-  /** Credit Card `credit_used_minor` amounts (ACCOUNT_CAPABILITIES' `netWorthLiability` flag) -- the credit LIMIT and AVAILABLE credit are never inputs here. */
+  /** Non-negative card debt from the shared accounting projection. */
   liabilityBalances: Money[];
 }
 

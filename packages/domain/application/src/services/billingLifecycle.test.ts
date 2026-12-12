@@ -110,6 +110,33 @@ function makeCtx(userId: string, tableStore: Record<string, Row[]>) {
     supabase: {
       from: vi.fn().mockImplementation((name: string) => makeQueryBuilder(name)),
       rpc: vi.fn().mockImplementation((fn: string, args: Record<string, unknown>) => {
+        if (fn === "upsert_cc_obligation") {
+          const rows = tableStore["credit_card_payment_obligations"] ?? [];
+          let row = rows.find(r => r.account_id === args.p_account_id && r.statement_date === args.p_statement_date);
+          const isNew = !row;
+          if (!row) {
+            row = {
+              id: `id-${rows.length + 1}`, user_id: args.p_user_id,
+              account_id: args.p_account_id, statement_date: args.p_statement_date,
+              period_start: args.p_period_start, period_end: args.p_period_end,
+              statement_balance_minor: args.p_statement_balance_minor,
+              paid_minor: 0, due_date: args.p_due_date,
+            };
+            rows.push(row);
+            tableStore["credit_card_payment_obligations"] = rows;
+          }
+          const gross = Number(row.statement_balance_minor ?? args.p_statement_balance_minor);
+          const paid = Number(row.paid_minor ?? 0);
+          const remaining = Math.max(0, gross - paid);
+          const status = remaining === 0 ? "paid" : paid > 0 ? "partial" : "unpaid";
+          row.status = status;
+          return Promise.resolve({ data: {
+            id: row.id, account_id: row.account_id, statement_date: row.statement_date,
+            period_start: row.period_start, period_end: row.period_end,
+            statement_balance_minor: gross, paid_minor: paid, remaining_minor: remaining,
+            status, due_date: row.due_date, is_new: isNew,
+          }, error: null });
+        }
         if (fn === "apply_payment_to_obligation") {
           const obl = (tableStore["credit_card_payment_obligations"] ?? []).find(
             (r) => r.id === args.p_obligation_id && r.user_id === args.p_user_id,

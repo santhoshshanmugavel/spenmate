@@ -119,6 +119,8 @@ export async function GET(request: Request): Promise<Response> {
           goal_id: transaction.goal_id,
           is_itemized: Boolean(transaction.is_itemized),
           refund_of_item_id: transaction.refund_of_item_id ?? null,
+          refund_event_id: transaction.refund_event_id ?? null,
+          refund_status: transaction.refund_status ?? null,
           items: items.map((item) => ({
             id: item.id,
             item_name: item.item_name,
@@ -179,6 +181,8 @@ export async function GET(request: Request): Promise<Response> {
       goal_id: t.goal_id,
       is_itemized: Boolean(t.is_itemized),
       refund_of_item_id: t.refund_of_item_id ?? null,
+      refund_event_id: t.refund_event_id ?? null,
+      refund_status: t.refund_status ?? null,
       item_count: itemSummaryById.get(t.id)?.item_count ?? 0,
       item_category_ids: itemSummaryById.get(t.id)?.category_ids ?? [],
       item_category_names: (itemSummaryById.get(t.id)?.category_ids ?? []).map((id) => categoryMap.get(id) ?? "Category"),

@@ -35,6 +35,7 @@ interface CreditCardPaymentDialogProps {
   creditCardAccount: AccountRow;
   accounts: AccountRow[];
   outstandingMinor: number;
+  masked?: boolean;
   onPaid: () => void;
 }
 
@@ -44,6 +45,7 @@ export function CreditCardPaymentDialog({
   creditCardAccount,
   accounts,
   outstandingMinor,
+  masked = false,
   onPaid,
 }: CreditCardPaymentDialogProps) {
   const [fromAccountId, setFromAccountId] = useState("");
@@ -76,7 +78,9 @@ export function CreditCardPaymentDialog({
     });
     setLoading(false);
     if (!result.ok) { toastError(result.error.message); return; }
-    toastConfirmed(`${creditCardAccount.name} payment of ${minorUnitsToDisplay(amountMinor, CURRENCY)} recorded.`);
+    toastConfirmed(masked
+      ? `${creditCardAccount.name} payment recorded.`
+      : `${creditCardAccount.name} payment of ${minorUnitsToDisplay(amountMinor, CURRENCY)} recorded.`);
     onOpenChange(false);
     onPaid();
   }
@@ -88,9 +92,9 @@ export function CreditCardPaymentDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Pay {creditCardAccount.name}</DialogTitle>
-          <DialogDescription>
-            Record a payment toward this credit card. The amount will be transferred from the selected bank account.
-          </DialogDescription>
+        <DialogDescription>
+          Record a payment toward this credit card. The amount will be transferred from the selected bank account.
+        </DialogDescription>
         </DialogHeader>
         <div className="space-y-4 py-2">
           {outstandingMinor > 0 && (
@@ -98,16 +102,20 @@ export function CreditCardPaymentDialog({
               <span className="text-muted-foreground">Outstanding balance</span>
               <Money
                 value={DomainMoney.fromMinorUnits(BigInt(outstandingMinor), CURRENCY)}
-                masked={false}
+                masked={masked}
                 size="body"
               />
             </div>
           )}
+          <p className="text-xs text-muted-foreground">
+            Payments are applied to the oldest unpaid statement first. Any excess is kept as card credit for a future bill.
+          </p>
 
           <div className="space-y-1.5">
             <Label htmlFor="cc-pay-amount" className="text-sm">Payment amount (INR)</Label>
             <Input
               id="cc-pay-amount"
+              type={masked ? "password" : "text"}
               inputMode="decimal"
               placeholder="0"
               value={amountDisplay}

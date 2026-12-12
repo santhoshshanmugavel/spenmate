@@ -381,8 +381,10 @@ interface CreditRuleInput extends UserTarget {
   serviceRoleSupabase: TypedSupabaseClient;
   accountId: string;
   accountName: string;
-  creditUsedMinor: number;
+  cardDebtMinor: number;
   creditLimitMinor: number;
+  availableCreditMinor: number;
+  utilizationPercent: number;
   currency?: string;
 }
 
@@ -394,12 +396,15 @@ const CREDIT_THRESHOLDS = [
 ];
 
 export async function checkCreditUtilization(input: CreditRuleInput, _stats?: NotificationRunStats): Promise<void> {
-  const { serviceRoleSupabase, userId, userEmail, accountId, accountName, creditUsedMinor, creditLimitMinor } = input;
+  const {
+    serviceRoleSupabase, userId, userEmail, accountId, accountName,
+    cardDebtMinor, creditLimitMinor, availableCreditMinor, utilizationPercent,
+  } = input;
   const currency = input.currency ?? "INR";
 
   if (creditLimitMinor <= 0) return;
 
-  const utilizationPct = (creditUsedMinor / creditLimitMinor) * 100;
+  const utilizationPct = utilizationPercent;
 
   let highestCrossed: (typeof CREDIT_THRESHOLDS)[number] | null = null;
   for (const t of CREDIT_THRESHOLDS) {
@@ -426,9 +431,9 @@ export async function checkCreditUtilization(input: CreditRuleInput, _stats?: No
     financialContext: {
       accountName,
       utilizationPct: Math.round(utilizationPct),
-      usedMinor: creditUsedMinor,
-      limitMinor: creditLimitMinor,
-      remainingMinor: creditLimitMinor - creditUsedMinor,
+        usedMinor: cardDebtMinor,
+        limitMinor: creditLimitMinor,
+        remainingMinor: availableCreditMinor,
       currency,
     },
     category: "account",

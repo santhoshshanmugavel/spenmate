@@ -166,7 +166,7 @@ export function TransactionList({
           search: query.trim() || undefined,
           categoryId: categoryId === ALL ? undefined : categoryId,
           accountId: accountId === ALL ? undefined : accountId,
-          type: typeFilter === ALL ? undefined : (typeFilter as "income" | "expense" | "transfer"),
+          type: typeFilter === ALL ? undefined : (typeFilter as "income" | "expense" | "transfer" | "refund"),
           occurredFrom: occurredFrom || undefined,
           occurredTo: occurredTo || undefined,
           cursor: opts.cursor ?? undefined,
@@ -319,6 +319,7 @@ export function TransactionList({
             <SelectContent>
               <SelectItem value={ALL}>All types</SelectItem>
               <SelectItem value="income">Income</SelectItem>
+                  <SelectItem value="refund">Refunds</SelectItem>
               <SelectItem value="expense">Expenses</SelectItem>
               <SelectItem value="transfer">Transfers</SelectItem>
             </SelectContent>
@@ -538,6 +539,7 @@ export function TransactionList({
                 <SelectContent>
                   <SelectItem value={ALL}>All types</SelectItem>
                   <SelectItem value="income">Income</SelectItem>
+                  <SelectItem value="refund">Refunds</SelectItem>
                   <SelectItem value="expense">Expenses</SelectItem>
                   <SelectItem value="transfer">Transfers</SelectItem>
                 </SelectContent>
@@ -591,6 +593,7 @@ export function TransactionList({
           category={detail.category_id ? categoryById.get(detail.category_id) : undefined}
           accounts={accounts}
           categories={categories}
+          merchantDisplay={merchantById[detail.id]}
           open={!!detail}
           onOpenChange={(o) => {
             if (!o) setDetail(null);

@@ -5,7 +5,7 @@ import { Controller, useForm, type Control, type FieldErrors } from "react-hook-
 import { zodResolver } from "@hookform/resolvers/zod";
 import { updateAccountSchema, type UpdateAccountInput } from "@spencare/validation";
 import type { AccountRow } from "@spencare/domain-application";
-import { calculateCreditCardBillCycle } from "@spencare/domain-core";
+import { calculateCreditCardBillCycle, isSameMonthCreditCardBillingConfigValid } from "@spencare/domain-core";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -39,19 +39,42 @@ function formatDate(iso: string): string {
   return new Date(y, m - 1, d).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 }
 
-function BillingCyclePreview({ paymentDueDay }: { paymentDueDay: number | null }) {
+function BillingCyclePreview({
+  paymentDueDay,
+  statementCloseDay,
+  dueDateRelationship,
+}: {
+  paymentDueDay: number | null;
+  statementCloseDay: number | null;
+  dueDateRelationship: "same_month" | "following_month" | null;
+}) {
   if (paymentDueDay == null) return null;
+  if (
+    statementCloseDay != null &&
+    dueDateRelationship === "same_month" &&
+    !isSameMonthCreditCardBillingConfigValid(statementCloseDay, paymentDueDay)
+  ) {
+    return (
+      <p role="alert" className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning">
+        This due day cannot follow statement close in every month. Choose the following-month relationship.
+      </p>
+    );
+  }
   const today = todayIsoLocal();
-  const snapshot = calculateCreditCardBillCycle(today, { billDueDay: paymentDueDay });
+  const snapshot = calculateCreditCardBillCycle(today, {
+    billDueDay: paymentDueDay,
+    ...(statementCloseDay != null ? { statementCloseDay } : {}),
+    ...(dueDateRelationship ? { dueDateRelationship } : {}),
+  });
   return (
     <div className="rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground space-y-1">
       <div className="flex justify-between">
-        <span>Next bill due</span>
+        <span>Next statement closes</span>
         <span className="font-medium text-foreground">{formatDate(snapshot.openCycle.cycleEnd)}</span>
       </div>
       <div className="flex justify-between">
-        <span>Following bill due</span>
-        <span>{formatDate(snapshot.nextCycle.cycleEnd)}</span>
+        <span>Payment due</span>
+        <span>{formatDate(snapshot.openCycle.dueDate)}</span>
       </div>
     </div>
   );
@@ -65,28 +88,63 @@ function CreditCardBillingFields({
   errors: FieldErrors<UpdateAccountInput>;
 }) {
   return (
-    <Controller
-      control={control}
-      name="paymentDueDay"
-      render={({ field }) => (
-        <>
+    <>
+      <Controller
+        control={control}
+        name="statementCloseDay"
+        render={({ field }) => (
           <FormField
-            id="edit-bill-due-day"
-            label="Payment due"
-            error={errors.paymentDueDay?.message}
-            hint={field.value ? `Every month on the ${dayOfMonthLabel(field.value)}` : "Leave unset if you don't know your payment due date yet."}
+            id="edit-statement-close-day"
+            label="Statement generation day"
+            error={errors.statementCloseDay?.message}
+            hint="Purchases through this day belong to the statement. Leave unset to close on the payment due day."
           >
             <DayOfMonthSelect
-              id="edit-bill-due-day"
+              id="edit-statement-close-day"
               value={field.value ?? null}
               onChange={field.onChange}
-              placeholder="Not set"
+              placeholder="Same as payment due day"
             />
           </FormField>
-          <BillingCyclePreview paymentDueDay={field.value ?? null} />
-        </>
-      )}
-    />
+        )}
+      />
+      <Controller
+        control={control}
+        name="paymentDueDay"
+        render={({ field }) => (
+          <>
+            <FormField
+              id="edit-bill-due-day"
+              label="Payment due day"
+              error={errors.paymentDueDay?.message}
+              hint={field.value ? `Every month on the ${dayOfMonthLabel(field.value)}` : "Leave unset if you don't know your payment due date yet."}
+            >
+              <DayOfMonthSelect
+                id="edit-bill-due-day"
+                value={field.value ?? null}
+                onChange={field.onChange}
+                placeholder="Not set"
+              />
+            </FormField>
+          </>
+        )}
+      />
+      <Controller
+        control={control}
+        name="dueDateRelationship"
+        render={({ field }) => (
+          <FormField id="edit-due-relationship" label="Payment due relationship" hint="Used only when a separate statement generation day is set.">
+            <Select value={field.value ?? "following_month"} onValueChange={field.onChange}>
+              <SelectTrigger id="edit-due-relationship"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="same_month">Same calendar month</SelectItem>
+                <SelectItem value="following_month">Following calendar month</SelectItem>
+              </SelectContent>
+            </Select>
+          </FormField>
+        )}
+      />
+    </>
   );
 }
 
@@ -97,7 +155,7 @@ function CreditCardBillingFields({
  */
 function valueFieldFor(account: AccountRow): { key: keyof UpdateAccountInput; label: string; initial: number } {
   if (account.type === "credit_card") {
-    return { key: "creditUsedMinor", label: "Current outstanding balance", initial: account.credit_used_minor ?? 0 };
+    return { key: "creditUsedMinor", label: "Current outstanding balance", initial: account.card_debt_minor ?? 0 };
   }
   if (account.type === "investment") {
     return { key: "marketValueMinor", label: "Current value", initial: account.market_value_minor ?? 0 };
@@ -130,6 +188,7 @@ export function EditAccountSheet({
   const {
     register,
     control,
+    watch,
     handleSubmit,
     formState: { errors, isSubmitting },
   } = useForm({
@@ -137,7 +196,11 @@ export function EditAccountSheet({
     defaultValues: {
       name: account.name,
       [valueField.key]: valueField.initial,
-      ...(account.type === "credit_card" ? { paymentDueDay: account.payment_due_day ?? null } : {}),
+      ...(account.type === "credit_card" ? {
+        paymentDueDay: account.payment_due_day ?? null,
+        statementCloseDay: account.statement_close_day ?? null,
+        dueDateRelationship: account.due_date_relationship ?? "following_month" as const,
+      } : {}),
     },
   });
 
@@ -211,7 +274,14 @@ export function EditAccountSheet({
             />
           </FormField>
           {account.type === "credit_card" ? (
-            <CreditCardBillingFields control={control} errors={errors} />
+            <>
+              <CreditCardBillingFields control={control} errors={errors} />
+              <BillingCyclePreview
+                paymentDueDay={watch("paymentDueDay") ?? null}
+                statementCloseDay={watch("statementCloseDay") ?? null}
+                dueDateRelationship={watch("dueDateRelationship") ?? null}
+              />
+            </>
           ) : null}
           {account.type === "credit_card" && bankAccounts.length > 0 ? (
             <FormField

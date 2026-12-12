@@ -170,6 +170,17 @@ describe("createBudget", () => {
     }
   });
 
+  it("keeps user-entered manual budget creation available without transaction history", async () => {
+    const result = await createBudget.execute(makeCtx(), {
+      categoryId,
+      amountMinor: 765432,
+      periodStart: "2026-08-01",
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.value.amount_minor).toBe(765432);
+  });
+
   it("rejects a duplicate (same category + month) with a clear error, not a raw DB message", async () => {
     await createBudget.execute(makeCtx(), { categoryId, amountMinor: 500000, periodStart: "2026-08-01" });
     const result = await createBudget.execute(makeCtx(), { categoryId, amountMinor: 100000, periodStart: "2026-08-01" });

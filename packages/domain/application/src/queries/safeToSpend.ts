@@ -1,7 +1,6 @@
 import {
   Money,
   calculateSafeToSpend,
-  getSpendableMinor,
   isIncludedInSafeToSpend,
   ACCOUNT_CAPABILITIES,
   type SafeToSpendResult,
@@ -11,13 +10,13 @@ import {
   getUpcomingBillsTotal,
   getCommitmentReservedTotal,
   getSmartSaveConfirmedMinor,
-  listAccounts as listAccountsRow,
   listCreditCardPaymentSources,
   deriveCardPaymentReserveState,
   type AccountRow,
 } from "@spencare/domain-infra";
 import type { AuthContext } from "../types.js";
 import { listBudgetsWithUsage } from "./budgets.js";
+import { ensureCreditCardAccounting, listAccounts, requireCreditCardAccounting } from "./accounts.js";
 
 /**
  * The one place real data meets the pure `calculateSafeToSpend` function
@@ -68,7 +67,7 @@ function currentPeriodStart(): string {
 }
 
 export async function getSafeToSpend(ctx: AuthContext, preloadedAccounts?: AccountRow[]): Promise<SafeToSpendResult> {
-  const accounts = preloadedAccounts ?? await listAccountsRow(ctx.supabase, ctx.userId, {});
+  const accounts = await ensureCreditCardAccounting(ctx, preloadedAccounts ?? await listAccounts(ctx));
   // Capability-driven inclusion (Phase 2 cleanup, Spec 2.20): "owned
   // spendable" is any account the capability map marks
   // safeToSpendEligible=true. For bank + cash that is unchanged; for
@@ -78,18 +77,13 @@ export async function getSafeToSpend(ctx: AuthContext, preloadedAccounts?: Accou
   const ownedAccounts = accounts.filter((a) => isIncludedInSafeToSpend(a.type));
   const creditAccounts = accounts.filter((a) => ACCOUNT_CAPABILITIES[a.type].netWorthLiability);
 
-  const toSpendable = (a: (typeof accounts)[number], currency: string) =>
+  const toOwnedSpendable = (a: (typeof accounts)[number], currency: string) =>
     Money.fromMinorUnits(
-      BigInt(
-        getSpendableMinor({
-          type: a.type,
-          balanceMinor: a.balance_minor,
-          creditLimitMinor: a.credit_limit_minor,
-          creditUsedMinor: a.credit_used_minor,
-        }) ?? 0,
-      ),
+      BigInt(a.type === "bank" || a.type === "cash" ? a.balance_minor ?? 0 : 0),
       currency,
     );
+  const toAvailableCredit = (a: (typeof accounts)[number], currency: string) =>
+    Money.fromMinorUnits(BigInt(requireCreditCardAccounting(a).availableCreditMinor), currency);
 
   // api-architecture.md §8.4: "No accounts at all: calculateSafeToSpend is
   // not called -- the caller ... short-circuits to state: 'no_accounts'
@@ -113,14 +107,14 @@ export async function getSafeToSpend(ctx: AuthContext, preloadedAccounts?: Accou
       commitmentReservedTotal: Money.zero(currency),
       smartSaveReservedTotal: Money.zero(currency),
       ownedSpendableTotal: Money.zero(currency),
-      creditAvailableTotal: Money.sum(currency, creditAccounts.map((a) => toSpendable(a, currency))),
+      creditAvailableTotal: Money.sum(currency, creditAccounts.map((a) => toAvailableCredit(a, currency))),
     };
   }
 
   const currency = ownedAccounts[0]!.currency;
-  const cashBalances = ownedAccounts.map((a) => toSpendable(a, currency));
+  const cashBalances = ownedAccounts.map((a) => toOwnedSpendable(a, currency));
   const ownedSpendableTotal = Money.sum(currency, cashBalances);
-  const creditAvailableTotal = Money.sum(currency, creditAccounts.map((a) => toSpendable(a, currency)));
+  const creditAvailableTotal = Money.sum(currency, creditAccounts.map((a) => toAvailableCredit(a, currency)));
 
   const [usages, goalsAggregate, upcomingBillsMinor, commitmentReservedMinor, paymentSources, smartSaveMinor] = await Promise.all([
     listBudgetsWithUsage(ctx, currentPeriodStart()),

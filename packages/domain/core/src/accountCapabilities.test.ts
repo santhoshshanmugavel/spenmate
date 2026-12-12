@@ -151,31 +151,19 @@ describe("hasCapability / filterByCapability", () => {
 
 describe("getSpendableMinor", () => {
   it("Bank/Cash: the raw balance", () => {
-    expect(getSpendableMinor({ type: "bank", balanceMinor: 50000, creditLimitMinor: null, creditUsedMinor: null })).toBe(50000);
-    expect(getSpendableMinor({ type: "cash", balanceMinor: 500, creditLimitMinor: null, creditUsedMinor: null })).toBe(500);
+    expect(getSpendableMinor({ type: "bank", balanceMinor: 50000 })).toBe(50000);
+    expect(getSpendableMinor({ type: "cash", balanceMinor: 500 })).toBe(500);
   });
 
-  it("Credit Card: limit minus used, per the Phase 28 override's worked example (limit 100,000, used 35,000 -> 65,000)", () => {
-    expect(
-      getSpendableMinor({ type: "credit_card", balanceMinor: null, creditLimitMinor: 10000000, creditUsedMinor: 3500000 }),
-    ).toBe(6500000);
-  });
-
-  it("Credit Card: never negative even if used exceeds limit", () => {
-    expect(
-      getSpendableMinor({ type: "credit_card", balanceMinor: null, creditLimitMinor: 1000, creditUsedMinor: 5000 }),
-    ).toBe(0);
-  });
-
-  it("Credit Card: treats null limit/used as zero, not a crash", () => {
-    expect(getSpendableMinor({ type: "credit_card", balanceMinor: null, creditLimitMinor: null, creditUsedMinor: null })).toBe(0);
+  it("Credit Card: returns null so callers must use the shared accounting projection", () => {
+    expect(getSpendableMinor({ type: "credit_card", balanceMinor: null })).toBeNull();
   });
 
   it("Investment: null -- never a fabricated spendable figure, callers must exclude it entirely", () => {
-    expect(getSpendableMinor({ type: "investment", balanceMinor: null, creditLimitMinor: null, creditUsedMinor: null })).toBeNull();
+    expect(getSpendableMinor({ type: "investment", balanceMinor: null })).toBeNull();
   });
 
   it("EPFO: null (same reason as investment -- it is wealth, not cash)", () => {
-    expect(getSpendableMinor({ type: "epfo", balanceMinor: null, creditLimitMinor: null, creditUsedMinor: null })).toBeNull();
+    expect(getSpendableMinor({ type: "epfo", balanceMinor: null })).toBeNull();
   });
 });

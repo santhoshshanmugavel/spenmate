@@ -28,6 +28,11 @@ const creditCardAccount: AccountRow = {
   balance_minor: 0,
   credit_limit_minor: 10_000_000,
   credit_used_minor: 5_000_000,
+  card_debt_minor: 5_000_000,
+  issuer_credit_balance_minor: 0,
+  cash_advance_pool_minor: 0,
+  available_credit_minor: 5_000_000,
+  utilization_percent: 50,
 };
 const investmentAccount: AccountRow = {
   ...bankAccount,
@@ -142,7 +147,14 @@ describe("getSafeToSpend — context assembly and userId propagation", () => {
   });
 
   it("Phase 29: creditAvailableTotal uses the credit card's AVAILABLE credit, never its limit, even though it no longer affects the Safe-to-Spend number itself", async () => {
-    accountsFixture = [bankAccount, { ...creditCardAccount, credit_limit_minor: 10000000, credit_used_minor: 3500000 }];
+    accountsFixture = [bankAccount, {
+      ...creditCardAccount,
+      credit_limit_minor: 10000000,
+      credit_used_minor: -999999,
+      card_debt_minor: 3500000,
+      available_credit_minor: 6500000,
+      utilization_percent: 35,
+    }];
     budgetUsagesFixture = [];
     goalsAggregateFixture = { count: 0, totalMinor: 0 };
     upcomingBillsFixture = 0;

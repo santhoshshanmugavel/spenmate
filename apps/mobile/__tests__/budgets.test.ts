@@ -13,6 +13,9 @@ import {
   statusColor,
   statusLabel,
   calcPercentClamped,
+  shouldMaskBudgetAmounts,
+  displayBudgetAmount,
+  displayBudgetRemaining,
 } from "../app/(protected)/budgets";
 import type { BudgetWithUsageJSON, BudgetStatus } from "../lib/api";
 
@@ -106,6 +109,41 @@ describe("calcPercentClamped", () => {
   it("rounds fractional values", () => {
     expect(calcPercentClamped(33.7)).toBe(34);
     expect(calcPercentClamped(66.3)).toBe(66);
+  });
+});
+
+describe("Budget Privacy Mode display", () => {
+  it("unmasks only when the API explicitly establishes Privacy Mode is disabled", () => {
+    expect(shouldMaskBudgetAmounts({ privacyState: "disabled", amountsMasked: false })).toBe(false);
+    expect(shouldMaskBudgetAmounts({ privacyState: "enabled", amountsMasked: false })).toBe(true);
+    expect(shouldMaskBudgetAmounts({ privacyState: "unknown", amountsMasked: false })).toBe(true);
+    expect(shouldMaskBudgetAmounts({ amountsMasked: false })).toBe(true);
+    expect(shouldMaskBudgetAmounts(undefined)).toBe(true);
+  });
+
+  it("never formats an amount in masked mode", () => {
+    expect(displayBudgetAmount(987654321, "limit", true)).toBe("••••");
+  });
+
+  it("formats amounts only when the API explicitly says they are unmasked", () => {
+    expect(displayBudgetAmount(123456, "spent", false)).toMatch(/₹1,234\.56 spent/);
+  });
+
+  it("masks remaining/over-budget figures without disclosing the status in Privacy Mode", () => {
+    const budget: BudgetWithUsageJSON = {
+      id: "b1",
+      categoryId: "c1",
+      periodStart: "2026-10-01",
+      periodEnd: "2026-10-31",
+      isRecurring: false,
+      limitMinor: 500000,
+      spentMinor: 620000,
+      remainingMinor: -120000,
+      percentUsed: 124,
+      status: "exceeded",
+    };
+    expect(displayBudgetRemaining(budget, true)).toBe("••••");
+    expect(displayBudgetRemaining(budget, false)).toMatch(/₹1,200\.00 over budget/);
   });
 });
 

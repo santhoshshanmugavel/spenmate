@@ -299,4 +299,16 @@ describe("GET /api/mobile/transactions — response shape", () => {
     const body = await res.json();
     expect(body.transactions[0].category_name).toBeNull();
   });
+
+  it("exposes refund-event metadata so the mobile UI can protect refunded transactions from edits", async () => {
+    listTransactionsSpy.mockResolvedValue([{
+      ...MOCK_TRANSACTION,
+      refund_event_id: "refund-event-1",
+      refund_status: "refund_partial",
+    }]);
+    const res = await GET(buildRequest());
+    const body = await res.json();
+    expect(body.transactions[0].refund_event_id).toBe("refund-event-1");
+    expect(body.transactions[0].refund_status).toBe("refund_partial");
+  });
 });

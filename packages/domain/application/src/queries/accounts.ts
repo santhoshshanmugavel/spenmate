@@ -1,4 +1,4 @@
-import { getAccount as getAccountRow, listAccounts as listAccountsRow, type AccountRow } from "@spencare/domain-infra";
+import { getAccount as getAccountRow, listAccounts as listAccountsRow, getCreditCardAccounting, type AccountRow } from "@spencare/domain-infra";
 import { billingConfigFromAccount, getCurrentBillCycle, getCurrentStatementPeriod, resolvePaymentDueDate } from "@spencare/domain-core";
 import type { AuthContext } from "../types.js";
 
@@ -6,20 +6,92 @@ export async function listAccounts(
   ctx: AuthContext,
   options: { includeArchived?: boolean } = {},
 ): Promise<AccountRow[]> {
-  return listAccountsRow(ctx.supabase, ctx.userId, options);
+  const accounts = await listAccountsRow(ctx.supabase, ctx.userId, options);
+  return ensureCreditCardAccounting(ctx, accounts);
 }
 
 export async function getAccount(ctx: AuthContext, accountId: string): Promise<AccountRow | null> {
-  return getAccountRow(ctx.supabase, ctx.userId, accountId);
+  const account = await getAccountRow(ctx.supabase, ctx.userId, accountId);
+  if (!account) return null;
+  return (await ensureCreditCardAccounting(ctx, [account]))[0] ?? account;
+}
+
+export async function ensureCreditCardAccounting(ctx: AuthContext, accounts: AccountRow[]): Promise<AccountRow[]> {
+  const cards = accounts.filter((a) => a.type === "credit_card");
+  const missingProjection = cards.filter((a) =>
+    a.card_debt_minor === undefined ||
+    a.issuer_credit_balance_minor === undefined ||
+    a.cash_advance_pool_minor === undefined ||
+    a.available_credit_minor === undefined ||
+    a.utilization_percent === undefined,
+  );
+  if (missingProjection.length === 0) return accounts;
+  const positions = await Promise.all(missingProjection.map((a) => getCreditCardAccounting(ctx.supabase, ctx.userId, a.id)));
+  const byId = new Map(positions.filter((p): p is NonNullable<typeof p> => p !== null).map((p) => [p.account_id, p]));
+  return accounts.map((a) => {
+    const p = byId.get(a.id);
+    if (a.type === "credit_card" && !p) {
+      if (
+        a.card_debt_minor !== undefined &&
+        a.issuer_credit_balance_minor !== undefined &&
+        a.cash_advance_pool_minor !== undefined &&
+        a.available_credit_minor !== undefined &&
+        a.utilization_percent !== undefined
+      ) return a;
+      throw new Error(`Credit-card accounting projection unavailable for account ${a.id}`);
+    }
+    if (!p) return a;
+    return {
+      ...a,
+      card_debt_minor: p.card_debt_minor,
+      issuer_credit_balance_minor: p.issuer_credit_balance_minor,
+      cash_advance_pool_minor: p.cash_advance_pool_minor,
+      available_credit_minor: p.available_credit_minor,
+      utilization_percent: p.utilization_percent,
+    };
+  });
+}
+
+/** Return only fields supplied by the shared database accounting projection. */
+export function requireCreditCardAccounting(account: AccountRow): {
+  cardDebtMinor: number;
+  issuerCreditBalanceMinor: number;
+  cashAdvancePoolMinor: number;
+  availableCreditMinor: number;
+  utilizationPercent: number;
+} {
+  if (account.type !== "credit_card") throw new Error("Credit-card accounting requested for a non-card account");
+  const {
+    card_debt_minor,
+    issuer_credit_balance_minor,
+    cash_advance_pool_minor,
+    available_credit_minor,
+    utilization_percent,
+  } = account;
+  if (
+    card_debt_minor === undefined ||
+    issuer_credit_balance_minor === undefined ||
+    cash_advance_pool_minor === undefined ||
+    available_credit_minor === undefined ||
+    utilization_percent === undefined
+  ) {
+    throw new Error(`Credit-card accounting projection missing for account ${account.id}`);
+  }
+  return {
+    cardDebtMinor: card_debt_minor,
+    issuerCreditBalanceMinor: issuer_credit_balance_minor,
+    cashAdvancePoolMinor: cash_advance_pool_minor,
+    availableCreditMinor: available_credit_minor,
+    utilizationPercent: utilization_percent,
+  };
 }
 
 /**
  * Type-appropriate derived balance figures ONLY -- never a cross-account
  * aggregate. Phase 7 §8/§9: an account's balance is not Safe to Spend,
  * Budget Remaining, Goal Reserved, or any other cross-account concept;
- * `availableCreditMinor` (limit - used) is a per-account derived value the
- * architecture explicitly names (domain-architecture.md §3), not an
- * invented calculation.
+ * `availableCreditMinor` is read from the shared credit-card accounting
+ * projection, not independently recomputed by this query.
  */
 export type AccountBalance =
   | { type: "bank" | "cash"; currency: string; balanceMinor: number }
@@ -27,10 +99,12 @@ export type AccountBalance =
       type: "credit_card";
       currency: string;
       creditLimitMinor: number;
-      creditUsedMinor: number;
+      cardDebtMinor: number;
       availableCreditMinor: number;
-      /** GREATEST(0, -credit_used_minor): non-cash credit balance owed to card holder. */
-      creditBalanceMinor: number;
+      /** Refund-derived issuer credit, distinct from cash advances. */
+      issuerCreditBalanceMinor: number;
+      cashAdvancePoolMinor: number;
+      utilizationPercent: number;
     }
   | { type: "investment"; currency: string; marketValueMinor: number }
   // EPFO: totalMinor is derived from the EPFO ledger (never from a cached
@@ -72,6 +146,7 @@ export async function computeStatementBalanceForPeriod(
     .eq("user_id", ctx.userId)
     .eq("account_id", accountId)
     .eq("type", "expense")
+    .is("refund_event_id", null)
     .gte("occurred_at", periodStart + "T00:00:00+05:30")
     .lte("occurred_at", periodEnd + "T23:59:59+05:30")
     .is("deleted_at", null);
@@ -93,7 +168,8 @@ export async function computeStatementBalanceForPeriod(
 
 /**
  * Computes the current (open, not-yet-closed) billing cycle for a credit
- * card account using its bill_due_day (stored in payment_due_day), then
+ * card account using its configured statement close day (falling back to
+ * payment_due_day for legacy single-date accounts), then
  * sums expenses that have landed in that cycle so far. Returns null when
  * the card has no bill_due_day configured.
  *
@@ -105,9 +181,9 @@ export async function computeStatementBalanceForPeriod(
  * The returned shape retains the historical `statementDate` /
  * `periodStart` / `periodEnd` / `statementBalanceMinor` names for
  * backward-compat with callers that haven't been renamed yet; the
- * semantics now map onto the single-date model: statementDate IS the
- * next bill due date, period bounds are the open cycle's bounds
- * [cycleStart, cycleEnd), and paymentDueDate equals statementDate.
+ * semantics map onto the configured billing model: statementDate IS the
+ * next statement close date, period bounds are the open cycle's bounds
+ * [cycleStart, cycleEnd), and paymentDueDate is the configured due date.
  */
 export async function getCreditCardStatementSummary(
   ctx: AuthContext,
@@ -173,19 +249,21 @@ export async function getAccountBalance(
   ctx: AuthContext,
   accountId: string,
 ): Promise<AccountBalance | null> {
-  const account = await getAccountRow(ctx.supabase, ctx.userId, accountId);
+  const account = await getAccount(ctx, accountId);
   if (!account) return null;
 
   if (account.type === "credit_card") {
     const limit = account.credit_limit_minor ?? 0;
-    const used = account.credit_used_minor ?? 0;
+    const accounting = requireCreditCardAccounting(account);
     return {
       type: "credit_card",
       currency: account.currency,
       creditLimitMinor: limit,
-      creditUsedMinor: used,
-      availableCreditMinor: limit - used,
-      creditBalanceMinor: Math.max(0, -used),
+      cardDebtMinor: accounting.cardDebtMinor,
+      availableCreditMinor: accounting.availableCreditMinor,
+      issuerCreditBalanceMinor: accounting.issuerCreditBalanceMinor,
+      cashAdvancePoolMinor: accounting.cashAdvancePoolMinor,
+      utilizationPercent: accounting.utilizationPercent,
     };
   }
   if (account.type === "investment") {

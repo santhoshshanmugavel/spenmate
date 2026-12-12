@@ -515,8 +515,10 @@ describe("action URL regression — balance, credit, and CC events point to /set
       ...makeBase(),
       accountId: "cc1",
       accountName: "HDFC Regalia",
-      creditUsedMinor: 8000000,
+      cardDebtMinor: 8000000,
       creditLimitMinor: 10000000,
+      availableCreditMinor: 2000000,
+      utilizationPercent: 80,
       currency: "INR",
     });
     const call = vi.mocked(deliverNotification).mock.calls[0];

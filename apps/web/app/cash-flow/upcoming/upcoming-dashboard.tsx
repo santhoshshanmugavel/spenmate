@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { CalendarClock, CreditCard, LayoutList, Pause, Pencil, PiggyBank, Play, Plus, ShieldCheck, Target, Trash2, Zap } from "lucide-react";
+import { CalendarClock, CreditCard, LayoutList, Pause, Pencil, Play, Plus, ShieldCheck, Target, Trash2, Zap } from "lucide-react";
 import {
   Money as DomainMoney,
   derivePreparationStatus,
@@ -19,7 +19,6 @@ import type {
   BillDefinitionRow,
   GoalRow,
 } from "@spencare/domain-application";
-import { getCategoryIcon } from "@/lib/category-icons";
 import { MerchantIdentity } from "@/components/spencare/merchant-identity";
 import type { MerchantDisplay } from "@/lib/merchant-display";
 import { Card, CardContent } from "@/components/ui/card";
@@ -480,8 +479,6 @@ export function UpcomingDashboard({
     if (ev.kind === "commitment_preparation") {
       const commitment = commitmentById.get(ev.sourceId);
       const category = ev.categoryId ? categoryById.get(ev.categoryId) : null;
-      const PrepIcon = (category ? getCategoryIcon(category.icon) : null) ?? PiggyBank;
-
       const occurrenceId = ev.preparationForOccurrenceId;
       const reserveAccountId = ev.reserveAccountId;
       const reserveAccount = reserveAccountId ? (accountById.get(reserveAccountId) ?? null) : null;
@@ -544,7 +541,7 @@ export function UpcomingDashboard({
       return (
         <ListRow
           key={ev.id}
-          icon={<PrepIcon className="size-4 text-muted-foreground opacity-60" />}
+          icon={<MerchantIdentity canonicalName={ev.title} logoUrl={merchantById[commitment?.merchant_identity_id ?? (commitment?.id ?? "")]?.logo_url ?? null} size="sm" categoryIconName={category?.icon} />}
           title={
             <span className="flex items-center gap-1.5">
               <span>{ev.title}</span>
@@ -1091,6 +1088,7 @@ export function UpcomingDashboard({
           creditCardAccount={ccPayAccount}
           accounts={accounts}
           outstandingMinor={ccPayOutstandingMinor}
+          masked={masked}
           onPaid={refresh}
         />
       )}

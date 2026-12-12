@@ -7,6 +7,9 @@ import {
   listCategories,
   type SearchTransactionsOptions,
   listBudgetsWithUsage,
+  getBudgetRecommendations,
+  redactBudgetRecommendations,
+  currentBudgetPeriodStart,
   listGoals,
   calculateProgress,
   getUpcomingBills,
@@ -42,6 +45,7 @@ import {
   listUpcoming,
   // Credit card billing
   getCreditCardBillingStatus,
+  requireCreditCardAccounting,
   listCardStatements,
   getCreditCardObligation,
   // Financial Plans (Gate 11)
@@ -49,6 +53,7 @@ import {
   getPlanDetail,
   type McpAuthContext,
 } from "@spencare/domain-application";
+import { getBudgetRecommendationsSchema } from "@spencare/validation";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { runScopedTool, isPrivacyModeEnabled } from "./helpers.js";
 
@@ -165,7 +170,7 @@ export function registerReadTools(server: McpServer, ctx: McpAuthContext): void 
         search: z.string().optional(),
         accountId: z.string().optional(),
         categoryId: z.string().optional(),
-        type: z.enum(["income", "expense", "transfer"]).optional(),
+        type: z.enum(["income", "expense", "transfer", "refund"]).optional(),
         occurredFrom: z.string().optional(),
         occurredTo: z.string().optional(),
         pageSize: z.number().int().min(1).max(100).optional(),
@@ -176,7 +181,7 @@ export function registerReadTools(server: McpServer, ctx: McpAuthContext): void 
       search?: string;
       accountId?: string;
       categoryId?: string;
-      type?: "income" | "expense" | "transfer";
+      type?: "income" | "expense" | "transfer" | "refund";
       occurredFrom?: string;
       occurredTo?: string;
       pageSize?: number;
@@ -204,14 +209,14 @@ export function registerReadTools(server: McpServer, ctx: McpAuthContext): void 
         return {
           transactions: result.transactions.map((t) => ({
             id: t.id,
-            type: t.type,
+            type: t.refund_event_id ? (t.type === "income" ? "refund" : "refund_reversal") : t.type,
             itemName: t.item_name,
             merchant: t.merchant,
             category: t.category_id ? (categoryNameById.get(t.category_id) ?? null) : null,
             itemCount: itemSummaryById.get(t.id)?.item_count ?? 0,
             itemCategories: (itemSummaryById.get(t.id)?.category_ids ?? []).map((id) => categoryNameById.get(id) ?? "Category"),
             occurredAt: t.occurred_at,
-            isRefund: Boolean(t.refund_of_item_id),
+            isRefund: Boolean(t.refund_of_item_id || t.refund_event_id),
             refundOfItemId: t.refund_of_item_id ?? null,
             amount: privacyModeEnabled ? { private: true } : { amountMinor: t.amount_minor, currency: t.currency },
           })),
@@ -225,14 +230,31 @@ export function registerReadTools(server: McpServer, ctx: McpAuthContext): void 
     { description: "Get the current month's budget status by category.", inputSchema: {} },
     async () =>
       runScopedTool(ctx, "getBudgetStatus", "read", async () => {
-        const now = new Date();
-        const periodStart = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
+        const periodStart = currentBudgetPeriodStart();
         const [usages, categories, privacyModeEnabled] = await Promise.all([listBudgetsWithUsage(ctx, periodStart), listCategories(ctx), isPrivacyModeEnabled(ctx)]);
         const categoryNameById = new Map(categories.map((c) => [c.id, c.name]));
         return redactBudgetSummaries(
           usages.map((u) => ({ id: u.id, categoryName: categoryNameById.get(u.categoryId) ?? "Category", limitMinor: u.limitMinor, spentMinor: u.spentMinor, currency: CURRENCY })),
           privacyModeEnabled,
         );
+      }),
+  );
+
+  server.registerTool(
+    "getBudgetRecommendations",
+    {
+      description:
+        "Return deterministic category budget suggestions based on the prior three completed months of recorded transactions. Linked refunds are deducted; transfers and ordinary income are excluded; no buffer is added. A category without recorded activity in every sample month is explicitly marked insufficient_history. Do not guess missing amounts.",
+      inputSchema: { periodStart: z.string().optional() },
+    },
+    async (rawInput: { periodStart?: string }) =>
+      runScopedTool(ctx, "getBudgetRecommendations", "read", async () => {
+        const input = getBudgetRecommendationsSchema.parse(rawInput ?? {});
+        const [recommendations, privacyModeEnabled] = await Promise.all([
+          getBudgetRecommendations(ctx, input.periodStart ?? currentBudgetPeriodStart()),
+          isPrivacyModeEnabled(ctx),
+        ]);
+        return redactBudgetRecommendations(recommendations, privacyModeEnabled);
       }),
   );
 
@@ -268,7 +290,7 @@ export function registerReadTools(server: McpServer, ctx: McpAuthContext): void 
     "listCategories",
     {
       description:
-        "List all the user's transaction categories (id + name). Call this first whenever you need to resolve a category name (e.g. 'Dining', 'Groceries') to a categoryId UUID before calling proposeAddExpense, proposeAddIncome, or proposeCreateBudget.",
+        "List all the user's transaction categories (id + name). Call this first whenever you need to resolve a category name (e.g. 'Dining', 'Groceries') to a categoryId UUID before calling proposeAddExpense or proposeAddIncome.",
       inputSchema: {},
     },
     async () =>
@@ -342,14 +364,14 @@ export function registerReadTools(server: McpServer, ctx: McpAuthContext): void 
         }
         return {
           id: txn.id,
-          type: txn.type,
+          type: txn.refund_event_id ? (txn.type === "income" ? "refund" : "refund_reversal") : txn.type,
           itemName: txn.item_name,
           merchant: txn.merchant,
           description: txn.description,
           category: txn.category_id ? (categoryNameById.get(txn.category_id) ?? null) : null,
           categoryId: txn.category_id,
           isItemized: Boolean(txn.is_itemized),
-          isRefund: Boolean(txn.refund_of_item_id),
+          isRefund: Boolean(txn.refund_of_item_id || txn.refund_event_id),
           refundOfItemId: txn.refund_of_item_id ?? null,
           accountId: txn.account_id,
           occurredAt: txn.occurred_at,
@@ -662,14 +684,15 @@ export function registerReadTools(server: McpServer, ctx: McpAuthContext): void 
           statement_close_day?: number | null;
           payment_due_day?: number | null;
           credit_limit_minor?: number | null;
-          credit_used_minor?: number | null;
         };
 
-        const currentOutstandingMinor = acctRow.credit_used_minor ?? 0;
+        const accounting = requireCreditCardAccounting(account);
+        const currentOutstandingMinor = accounting.cardDebtMinor;
+        const issuerCreditBalanceMinor = accounting.issuerCreditBalanceMinor;
+        const cashAdvancePoolMinor = accounting.cashAdvancePoolMinor;
         const creditLimitMinor = acctRow.credit_limit_minor ?? 0;
-        const availableCreditMinor = creditLimitMinor - currentOutstandingMinor;
-        const utilizationPercent =
-          creditLimitMinor > 0 ? Math.round((currentOutstandingMinor / creditLimitMinor) * 100) : null;
+        const availableCreditMinor = accounting.availableCreditMinor;
+        const utilizationPercent = Math.round(accounting.utilizationPercent);
 
         const todayIso = new Date().toISOString().slice(0, 10);
         const billing = await getCreditCardBillingStatus(
@@ -689,9 +712,11 @@ export function registerReadTools(server: McpServer, ctx: McpAuthContext): void 
             currency: account.currency,
             billDueDay: null,
             currentOutstandingMinor: privacyModeEnabled ? null : currentOutstandingMinor,
+            issuerCreditBalanceMinor: privacyModeEnabled ? null : issuerCreditBalanceMinor,
+            cashAdvancePoolMinor: privacyModeEnabled ? null : cashAdvancePoolMinor,
             availableCreditMinor: privacyModeEnabled ? null : availableCreditMinor,
             creditLimitMinor: privacyModeEnabled ? null : creditLimitMinor,
-            utilizationPercent,
+            utilizationPercent: privacyModeEnabled ? null : utilizationPercent,
             currentBillAmountMinor: null,
             paymentStatus: "no_bill_configured" as const,
             note: "Bill due day is not set for this card. No bill date can be calculated.",
@@ -716,9 +741,11 @@ export function registerReadTools(server: McpServer, ctx: McpAuthContext): void 
           /** Spending in the currently-open (not-yet-billed) cycle. This is NOT part of the current bill; it will appear on the NEXT bill. Never add this to billRemainingMinor. */
           openCycleBalanceMinor: privacyModeEnabled ? null : billing.openCycleBalanceMinor,
           currentOutstandingMinor: privacyModeEnabled ? null : currentOutstandingMinor,
+          issuerCreditBalanceMinor: privacyModeEnabled ? null : issuerCreditBalanceMinor,
+          cashAdvancePoolMinor: privacyModeEnabled ? null : cashAdvancePoolMinor,
           availableCreditMinor: privacyModeEnabled ? null : availableCreditMinor,
           creditLimitMinor: privacyModeEnabled ? null : creditLimitMinor,
-          utilizationPercent,
+          utilizationPercent: privacyModeEnabled ? null : utilizationPercent,
           paymentStatus: billing.paymentStatus,
           obligation: {
             status: billing.obligation.status,
@@ -816,7 +843,7 @@ export function registerReadTools(server: McpServer, ctx: McpAuthContext): void 
           })),
           transactions: transactions.map((t) => ({
             id: t.id,
-            type: t.type,
+            type: t.refund_event_id ? (t.type === "income" ? "refund" : "refund_reversal") : t.type,
             amount: amount(t.amount_minor, t.currency, "ACTUAL"),
             occurredAt: t.occurred_at,
             merchant: t.merchant,
@@ -933,7 +960,7 @@ export function registerReadTools(server: McpServer, ctx: McpAuthContext): void 
           periodEnd: obligation.periodEnd,
           transactions: result.transactions.map((t) => ({
             id: t.id,
-            type: t.type,
+            type: t.refund_event_id ? (t.type === "income" ? "refund" : "refund_reversal") : t.type,
             amountMinor: privacyModeEnabled ? null : t.amount_minor,
             currency: t.currency,
             merchant: t.merchant,
@@ -981,7 +1008,7 @@ export function registerReadTools(server: McpServer, ctx: McpAuthContext): void 
           openCycleBalanceMinor: privacyModeEnabled ? null : billing.openCycleBalanceMinor,
           transactions: result.transactions.map((t) => ({
             id: t.id,
-            type: t.type,
+            type: t.refund_event_id ? (t.type === "income" ? "refund" : "refund_reversal") : t.type,
             amountMinor: privacyModeEnabled ? null : t.amount_minor,
             currency: t.currency,
             merchant: t.merchant,

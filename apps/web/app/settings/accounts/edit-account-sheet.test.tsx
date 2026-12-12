@@ -95,45 +95,72 @@ describe("<EditAccountSheet> — field scope by account type", () => {
 });
 
 describe("<EditAccountSheet> — credit card billing", () => {
-  // Only "Payment due" is shown; "Statement closes" has been removed.
+  // Legacy cards with no separate statement close use the payment day as close.
   const creditCardWithBilling: AccountRow = { ...creditCard, statement_close_day: null, payment_due_day: 5 };
   const creditCardUnset: AccountRow = { ...creditCard, statement_close_day: null, payment_due_day: null };
 
   it("uses a day-of-month selector, not a free-form text field, for the Payment due input", () => {
     render(<EditAccountSheet account={creditCardUnset} open onOpenChange={() => {}} onSaved={() => {}} />);
-    const trigger = screen.getByLabelText("Payment due");
+    const trigger = screen.getByLabelText("Payment due day");
     expect(trigger.tagName).not.toBe("INPUT");
-    // Only "Payment due" is present; "Statement closes" is gone.
-    expect(screen.queryByLabelText("Statement closes")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Statement generation day")).toBeInTheDocument();
   });
 
   it("selecting a payment due day shows a live preview computed from the canonical calculator", async () => {
     const user = userEvent.setup();
     render(<EditAccountSheet account={creditCardUnset} open onOpenChange={() => {}} onSaved={() => {}} />);
-    expect(screen.queryByText("Next bill due")).not.toBeInTheDocument();
+    expect(screen.queryByText("Next statement closes")).not.toBeInTheDocument();
 
-    await user.click(screen.getByLabelText("Payment due"));
+    await user.click(screen.getByLabelText("Payment due day"));
     await user.click(await screen.findByRole("option", { name: "5th" }));
 
-    expect(await screen.findByText("Next bill due")).toBeInTheDocument();
-    expect(screen.getByText("Following bill due")).toBeInTheDocument();
+    expect(await screen.findByText("Next statement closes")).toBeInTheDocument();
   });
 
   it("pre-fills the Payment due selector from the account's payment_due_day and submits it unchanged", async () => {
     const { updateAccountAction } = await import("./actions");
     const user = userEvent.setup();
     render(<EditAccountSheet account={creditCardWithBilling} open onOpenChange={() => {}} onSaved={() => {}} />);
-    expect(screen.getByLabelText("Payment due")).toHaveTextContent("5th");
+    expect(screen.getByLabelText("Payment due day")).toHaveTextContent("5th");
 
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(updateAccountAction).toHaveBeenCalledWith(
       "acc-cc",
       expect.objectContaining({ paymentDueDay: 5 }),
     );
-    // statementCloseDay is null for a single-date account; null ≠ anything().
     expect(updateAccountAction).toHaveBeenCalledWith(
       "acc-cc",
-      expect.not.objectContaining({ statementCloseDay: expect.anything() }),
+      expect.objectContaining({ statementCloseDay: null }),
+    );
+  });
+
+  it("pre-fills and preserves the independent statement cutoff and due-month relationship", async () => {
+    const { updateAccountAction } = await import("./actions");
+    const user = userEvent.setup();
+    render(
+      <EditAccountSheet
+        account={{
+          ...creditCard,
+          statement_close_day: 20,
+          payment_due_day: 5,
+          due_date_relationship: "following_month",
+        }}
+        open
+        onOpenChange={() => {}}
+        onSaved={() => {}}
+      />,
+    );
+    expect(screen.getByLabelText("Statement generation day")).toHaveTextContent("20th");
+    expect(screen.getByLabelText("Payment due day")).toHaveTextContent("5th");
+    expect(screen.getByLabelText("Payment due relationship")).toHaveTextContent("Following calendar month");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(updateAccountAction).toHaveBeenCalledWith(
+      "acc-cc",
+      expect.objectContaining({
+        statementCloseDay: 20,
+        paymentDueDay: 5,
+        dueDateRelationship: "following_month",
+      }),
     );
   });
 
@@ -142,7 +169,7 @@ describe("<EditAccountSheet> — credit card billing", () => {
     const user = userEvent.setup();
     render(<EditAccountSheet account={creditCardWithBilling} open onOpenChange={() => {}} onSaved={() => {}} />);
 
-    await user.click(screen.getByLabelText("Payment due"));
+    await user.click(screen.getByLabelText("Payment due day"));
     await user.click(await screen.findByRole("option", { name: "Last day of month" }));
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 

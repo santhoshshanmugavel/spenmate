@@ -17,14 +17,14 @@ vi.mock("@/components/spencare/category-spending-chart", () => ({
 }));
 
 const comparison = {
-  current: { incomeMinor: 500000, expenseMinor: 300000, netMinor: 200000 },
-  previous: { incomeMinor: 400000, expenseMinor: 280000, netMinor: 120000 },
+  current: { incomeMinor: 500000, expenseMinor: 300000, refundMinor: 0, netMinor: 200000 },
+  previous: { incomeMinor: 400000, expenseMinor: 280000, refundMinor: 0, netMinor: 120000 },
   income: { currentMinor: 500000, previousMinor: 400000, deltaMinor: 100000, deltaPercent: 25 },
   expense: { currentMinor: 300000, previousMinor: 280000, deltaMinor: 20000, deltaPercent: 7.14 },
   net: { currentMinor: 200000, previousMinor: 120000, deltaMinor: 80000, deltaPercent: 66.67 },
 };
 
-const currentMonth = { incomeMinor: 500000, expenseMinor: 300000, netMinor: 200000 };
+const currentMonth = { incomeMinor: 500000, expenseMinor: 300000, refundMinor: 0, netMinor: 200000 };
 
 const trendPoints = [
   { periodStart: "2026-08-01", incomeMinor: 400000, expenseMinor: 280000 },

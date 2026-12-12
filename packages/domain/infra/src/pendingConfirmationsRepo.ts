@@ -102,11 +102,24 @@ export async function callConfirmCommand(client: TypedSupabaseClient, userId: st
     if (typeof transactionId === "string") {
       const { data: transaction, error: lookupError } = await client
         .from("transactions")
-        .select("is_itemized, refund_of_item_id")
+        .select("is_itemized, refund_of_item_id, refund_event_id")
         .eq("id", transactionId)
         .eq("user_id", userId)
         .maybeSingle();
       if (lookupError) throw lookupError;
+      if (pending.command_type === "deleteTransaction" && transaction?.refund_event_id) {
+        const { data, error } = await client.rpc("confirm_refund_transaction_delete" as never, {
+          p_user_id: userId,
+          p_confirmation_id: confirmationId,
+          p_actor: actor,
+        } as never);
+        if (error) throw error;
+        const result = data as Record<string, unknown>;
+        if (result && typeof result === "object" && typeof result.error === "string") {
+          throw new Error(result.error);
+        }
+        return result;
+      }
       useItemizedExecutor = Boolean(transaction?.is_itemized || transaction?.refund_of_item_id);
     }
   }
@@ -121,6 +134,24 @@ export async function callConfirmCommand(client: TypedSupabaseClient, userId: st
         p_confirmation_id: confirmationId,
         p_actor: actor,
       });
+  if (error) throw error;
+  const result = data as Record<string, unknown>;
+  if (result && typeof result === "object" && typeof result.error === "string") {
+    throw new Error(result.error);
+  }
+  return result;
+}
+
+/** MCP transfer execution is bound to a verified session and a human approval. */
+export async function callConfirmApprovedMcpTransfer(
+  client: TypedSupabaseClient,
+  confirmationId: string,
+  sessionId: string,
+): Promise<Record<string, unknown>> {
+  const { data, error } = await client.rpc("confirm_approved_mcp_transfer", {
+    p_confirmation_id: confirmationId,
+    p_session_id: sessionId,
+  });
   if (error) throw error;
   const result = data as Record<string, unknown>;
   if (result && typeof result === "object" && typeof result.error === "string") {

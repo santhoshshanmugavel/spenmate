@@ -16,6 +16,7 @@ export type McpErrorCode =
   | "CONFLICT"
   | "CONFIRMATION_EXPIRED"
   | "CONFIRMATION_REPLAYED"
+  | "BILLING_REFRESH_REQUIRED"
   | "DOMAIN_ERROR"
   | "INTERNAL_ERROR";
 
@@ -70,6 +71,9 @@ export function mcpErrorFromConfirmResult(code: string, message: string): McpToo
  */
 export function toSafeToolError(err: unknown): McpToolError {
   if (err instanceof McpToolError) return err;
+  if (err instanceof Error && err.name === "CreditCardBillingRefreshRequiredError") {
+    return new McpToolError("BILLING_REFRESH_REQUIRED", "Open Spencare to refresh this card's billing before asking MCP again.");
+  }
   if (err instanceof McpAuthenticationError) {
     const code: McpErrorCode = err.reason === "session_expired" ? "SESSION_EXPIRED" : err.reason === "session_revoked" ? "SESSION_REVOKED" : "AUTHENTICATION_FAILED";
     return new McpToolError(code, err.message);

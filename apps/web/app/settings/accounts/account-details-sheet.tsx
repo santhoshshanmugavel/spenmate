@@ -3,10 +3,11 @@
 import { useState } from "react";
 import {
   derivePreparationStatus,
+  deriveCreditCardPaymentStatus,
   Money as DomainMoney,
   type CreditCardPaymentStatus,
 } from "@spencare/domain-core";
-import type { AccountRow } from "@spencare/domain-application";
+import type { AccountRow, UnbilledCardActivity, CreditCardStatementDraft } from "@spencare/domain-application";
 import type { CardReserveDetail } from "@spencare/domain-infra";
 import {
   Sheet,
@@ -17,16 +18,21 @@ import {
 import { Button } from "@/components/ui/button";
 import { Money } from "@/components/spencare/money";
 import { Separator } from "@/components/ui/separator";
-import { Landmark, Banknote, CreditCard, CircleCheck, ChevronDown, ChevronRight, Briefcase, History } from "lucide-react";
+import { Landmark, Banknote, CreditCard, CircleCheck, ChevronDown, ChevronRight, Briefcase } from "lucide-react";
 import type { CreditCardObligation, StatementTransaction } from "@spencare/domain-application";
 import { EpfoAccountDetailsBody } from "./epfo-account-details-body";
 import { CreditCardPaymentDialog } from "@/app/cash-flow/upcoming/credit-card-actions";
+import { finalizeStatementAction, updateStatementReviewAction } from "./actions";
 
 const CURRENCY = "INR";
 
 function todayIsoLocal(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function todayIsoIst(): string {
+  return new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
 const PAYMENT_STATUS_LABELS: Record<CreditCardPaymentStatus, string> = {
@@ -44,6 +50,18 @@ function formatDate(iso: string): string {
   return d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 }
 
+function formatDateTimeIst(iso: string): string {
+  return new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short",
+  }).format(new Date(iso));
+}
+
+function ordinalSuffix(day: number): string {
+  const lastTwo = day % 100;
+  if (lastTwo >= 11 && lastTwo <= 13) return "th";
+  return day % 10 === 1 ? "st" : day % 10 === 2 ? "nd" : day % 10 === 3 ? "rd" : "th";
+}
+
 function Row({ label, children, highlighted }: { label: string; children: React.ReactNode; highlighted?: boolean }) {
   return (
     <div className={["flex items-center justify-between py-2.5", highlighted ? "text-foreground font-medium" : ""].join(" ")}>
@@ -53,8 +71,8 @@ function Row({ label, children, highlighted }: { label: string; children: React.
   );
 }
 
-function SectionHeading({ children }: { children: React.ReactNode }) {
-  return <p className="mt-4 mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{children}</p>;
+function SectionHeading({ children, id }: { children: React.ReactNode; id?: string }) {
+  return <h3 id={id} className="mt-5 mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{children}</h3>;
 }
 
 /** Plain, server-fetched billing status for the credit card currently being viewed (null while unknown/loading, or when billing days aren't configured). The paid/remaining fields are optional only because older server routes did not populate them; the current page.tsx fills them. */
@@ -62,6 +80,11 @@ export interface CreditCardBillingStatusView {
   statementBalanceMinor: number;
   paymentStatus: CreditCardPaymentStatus;
   obligationStatus: "unpaid" | "partial" | "paid";
+  obligationId?: string;
+  statementDate?: string;
+  periodStart?: string;
+  periodEnd?: string;
+  generatedAt?: string;
   /** Bill due date (= most recently closed cycle's dueDate). Null when the card is new/no closed cycle yet. */
   dueDate?: string | null;
   /** Minor units already paid against this bill. */
@@ -133,8 +156,10 @@ interface AccountDetailsSheetProps {
   /** Past obligation rows for this card, newest first. When supplied, a
    *  statement history section is shown. Only passed for credit card accounts. */
   statementHistory?: CreditCardObligation[];
+  statementDrafts?: CreditCardStatementDraft[];
   /** Lazily loads the line items for a statement when the user expands it. */
   onLoadStatementLines?: (obligationId: string) => Promise<StatementTransaction[]>;
+  onLoadUnbilledActivity?: (accountId: string) => Promise<UnbilledCardActivity | null>;
 }
 
 export function AccountDetailsSheet({
@@ -151,9 +176,20 @@ export function AccountDetailsSheet({
   onBillPaid,
   reserveBreakdown,
   statementHistory,
+  statementDrafts,
   onLoadStatementLines,
+  onLoadUnbilledActivity,
 }: AccountDetailsSheetProps) {
   const [payBillOpen, setPayBillOpen] = useState(false);
+  const [unbilledOpen, setUnbilledOpen] = useState(false);
+  const [unbilledActivity, setUnbilledActivity] = useState<UnbilledCardActivity | null>(null);
+  const [unbilledAccountId, setUnbilledAccountId] = useState<string | null>(null);
+  const [unbilledLoading, setUnbilledLoading] = useState(false);
+  const [unbilledError, setUnbilledError] = useState(false);
+  const [billedOpen, setBilledOpen] = useState(false);
+  const [billedLines, setBilledLines] = useState<StatementTransaction[] | null>(null);
+  const [billedLoading, setBilledLoading] = useState(false);
+  const [billedError, setBilledError] = useState(false);
   // Section expansion state. Each key corresponds to one reserve
   // category; the row stays collapsed until the user clicks the chevron.
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -175,6 +211,38 @@ export function AccountDetailsSheet({
         : account.type === "epfo"
           ? Briefcase
           : Landmark;
+
+  async function toggleUnbilledActivity() {
+    if (!account) return;
+    const opening = !unbilledOpen;
+    setUnbilledOpen(opening);
+    if (!opening || !onLoadUnbilledActivity || unbilledAccountId === account.id) return;
+    setUnbilledLoading(true);
+    setUnbilledError(false);
+    try {
+      setUnbilledActivity(await onLoadUnbilledActivity(account.id));
+      setUnbilledAccountId(account.id);
+    } catch {
+      setUnbilledError(true);
+    } finally {
+      setUnbilledLoading(false);
+    }
+  }
+
+  async function toggleBilledActivity() {
+    const opening = !billedOpen;
+    setBilledOpen(opening);
+    if (!opening || billedLines !== null || !onLoadStatementLines || !billingStatus?.obligationId) return;
+    setBilledLoading(true);
+    setBilledError(false);
+    try {
+      setBilledLines(await onLoadStatementLines(billingStatus.obligationId));
+    } catch {
+      setBilledError(true);
+    } finally {
+      setBilledLoading(false);
+    }
+  }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -295,22 +363,24 @@ export function AccountDetailsSheet({
         })()}
 
         {isCC && (() => {
-          const outstanding = account.credit_used_minor ?? 0;
+          const outstanding = account.card_debt_minor;
           const limit = account.credit_limit_minor ?? 0;
-          const available = Math.max(0, limit - outstanding);
-          // Use obligation row's authoritative paid/remaining; credit_used_minor includes
+          const available = account.available_credit_minor;
+          // Use obligation row's authoritative paid/remaining; card debt includes
           // open-cycle spending and gives wrong answers once the user starts the next cycle.
+          if (outstanding === undefined || available === undefined) {
+            return <p className="text-sm text-muted-foreground">Credit details unavailable.</p>;
+          }
           const paidMinor = billingStatus?.paidMinor ?? 0;
           const remainingMinor = billingStatus?.remainingMinor ?? outstanding;
+          const issuerCreditMinor = account.issuer_credit_balance_minor ?? 0;
+          const cashAdvanceMinor = account.cash_advance_pool_minor ?? 0;
           const bankSources = allAccounts.filter((a) => a.type === "bank" || a.type === "cash");
-          const canPayBill = bankSources.length > 0 && remainingMinor > 0;
+          const canPayBill = Boolean(billingStatus?.obligationId) && bankSources.length > 0 && remainingMinor > 0;
           return (
             <>
               <SectionHeading>Credit Card</SectionHeading>
               <div className="divide-y divide-border rounded-xl border bg-card px-4">
-                <Row label="Current outstanding" highlighted>
-                  <Money value={money(outstanding, account.currency)} masked={masked} size="numeric" />
-                </Row>
                 <Row label="Credit limit">
                   {limit > 0 ? (
                     <Money value={money(limit, account.currency)} masked={masked} size="numeric" className="text-muted-foreground" />
@@ -325,56 +395,176 @@ export function AccountDetailsSheet({
                     <span className="text-muted-foreground">Set credit limit to see this</span>
                   )}
                 </Row>
+                {issuerCreditMinor > 0 && (
+                  <Row label="Issuer credit">
+                    <Money value={money(issuerCreditMinor, account.currency)} masked={masked} size="numeric" className="text-success" />
+                  </Row>
+                )}
+                {cashAdvanceMinor > 0 && (
+                  <Row label="Cash advance available">
+                    <Money value={money(cashAdvanceMinor, account.currency)} masked={masked} size="numeric" className="text-success" />
+                  </Row>
+                )}
               </div>
+
+              {!billingStatus && (
+                <div className="mt-3 rounded-xl border bg-card p-4">
+                  <p className="text-xs text-muted-foreground">Total outstanding</p>
+                  <Money value={money(outstanding, account.currency)} masked={masked} size="numeric" className="mt-1 block text-lg font-semibold" />
+                </div>
+              )}
 
               {billingStatus && (
                 <>
-                  <SectionHeading>Bill</SectionHeading>
-                  <div className="divide-y divide-border rounded-xl border bg-card px-4">
-                    <Row label="Bill due">
-                      <span className="text-muted-foreground">
-                        {account.payment_due_day === 32 ? "Last day of month" : `${account.payment_due_day}th of month`}
-                      </span>
-                    </Row>
-                    <Row label="Next bill due" highlighted>
-                      <span>{billingStatus.nextBillDueDate ? formatDate(billingStatus.nextBillDueDate) : "—"}</span>
-                    </Row>
-                    <Row label="Bill amount">
-                      <Money
-                        value={money(billingStatus.statementBalanceMinor, account.currency)}
-                        masked={masked}
-                        size="numeric"
-                        className="text-muted-foreground"
-                      />
-                    </Row>
-                    <Row label="Paid">
-                      <Money
-                        value={money(paidMinor, account.currency)}
-                        masked={masked}
-                        size="numeric"
-                        className="text-muted-foreground"
-                      />
-                    </Row>
-                    <Row label="Remaining" highlighted>
-                      <Money value={money(remainingMinor, account.currency)} masked={masked} size="numeric" />
-                    </Row>
-                    <Row label="Status" highlighted>
-                      <span>{PAYMENT_STATUS_LABELS[billingStatus.paymentStatus]}</span>
-                    </Row>
-                    {(billingStatus.openCycleBalanceMinor ?? 0) > 0 && (
-                      <Row label="Unbilled spending">
-                        <span className="flex items-center gap-1">
-                          <Money
-                            value={money(billingStatus.openCycleBalanceMinor!, account.currency)}
-                            masked={masked}
-                            size="numeric"
-                            className="text-muted-foreground"
-                          />
-                          <span className="text-xs text-muted-foreground">not in this bill</span>
-                        </span>
-                      </Row>
-                    )}
+                  {statementDrafts?.map((draft) => (
+                    <StatementReview key={draft.id} draft={draft} currency={account.currency} masked={masked} />
+                  ))}
+                  <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-3" aria-label="Credit card balance summary">
+                    <div className="rounded-xl border bg-card p-3">
+                      <p className="text-xs text-muted-foreground">Total outstanding</p>
+                      <Money value={money(outstanding, account.currency)} masked={masked} size="numeric" className="mt-1 block text-base font-semibold" />
+                      <p className="mt-1 text-[11px] text-muted-foreground">All billed and unbilled card debt</p>
+                    </div>
+                    <div className="rounded-xl border bg-card p-3">
+                      <p className="text-xs text-muted-foreground">Current statement amount due</p>
+                      <Money value={money(remainingMinor, account.currency)} masked={masked} size="numeric" className="mt-1 block text-base font-semibold" />
+                      <p className="mt-1 text-[11px] text-muted-foreground">Remaining on the latest billed statement</p>
+                    </div>
+                    <div className="rounded-xl border bg-card p-3">
+                      <p className="text-xs text-muted-foreground">Unbilled amount</p>
+                      <Money value={money(billingStatus.openCycleBalanceMinor ?? 0, account.currency)} masked={masked} size="numeric" className="mt-1 block text-base font-semibold" />
+                      <p className="mt-1 text-[11px] text-muted-foreground">Current open statement cycle</p>
+                    </div>
                   </div>
+
+                  <section aria-labelledby={`cc-billed-heading-${account.id}`}>
+                    <SectionHeading id={`cc-billed-heading-${account.id}`}>Billed</SectionHeading>
+                    <div className="divide-y divide-border rounded-xl border bg-card px-4">
+                      <Row label="Statement amount">
+                        <Money value={money(billingStatus.statementBalanceMinor, account.currency)} masked={masked} size="numeric" />
+                      </Row>
+                      <Row label="Statement date">
+                        <span>{billingStatus.statementDate ? formatDate(billingStatus.statementDate) : "—"}</span>
+                      </Row>
+                      <Row label="Payment due date" highlighted>
+                        <span>{billingStatus.dueDate ? formatDate(billingStatus.dueDate) : "—"}</span>
+                      </Row>
+                      <Row label="Payment status" highlighted>
+                        <span>{PAYMENT_STATUS_LABELS[billingStatus.paymentStatus]}</span>
+                      </Row>
+                      <Row label="Paid">
+                        <Money value={money(paidMinor, account.currency)} masked={masked} size="numeric" className="text-muted-foreground" />
+                      </Row>
+                      <Row label="Remaining">
+                        <Money value={money(remainingMinor, account.currency)} masked={masked} size="numeric" />
+                      </Row>
+                      {billingStatus.periodStart && billingStatus.periodEnd && (
+                        <Row label="Statement period">
+                          <span>{formatDate(billingStatus.periodStart)} – {formatDate(billingStatus.periodEnd)}</span>
+                        </Row>
+                      )}
+                      {account.payment_due_day != null && (
+                        <Row label="Payment due day">
+                          <span>
+                            {account.payment_due_day === 32
+                              ? "Last day of month"
+                              : `${account.payment_due_day}${ordinalSuffix(account.payment_due_day)}`}
+                          </span>
+                        </Row>
+                      )}
+                      {account.statement_close_day != null && (
+                        <Row label="Statement close day">
+                          <span>
+                            {account.statement_close_day === 32
+                              ? "Last day of month"
+                              : `${account.statement_close_day}${ordinalSuffix(account.statement_close_day)}`}
+                          </span>
+                        </Row>
+                      )}
+                      {billingStatus.generatedAt && (
+                        <Row label="Generated">
+                          <span>{formatDate(billingStatus.generatedAt.slice(0, 10))}</span>
+                        </Row>
+                      )}
+                    </div>
+                    {onLoadStatementLines && billingStatus.obligationId && (
+                      <div className="mt-2 rounded-xl border bg-card px-4 py-3">
+                        <div className="flex items-center justify-between gap-3">
+                          <div>
+                            <p className="text-sm font-medium">Billed transactions</p>
+                            <p className="text-xs text-muted-foreground">Saved with this statement</p>
+                          </div>
+                          <Button type="button" size="sm" variant="outline" aria-expanded={billedOpen} onClick={toggleBilledActivity}>
+                            {billedOpen ? "Hide" : "View"}
+                          </Button>
+                        </div>
+                        {billedOpen && (
+                          <div className="mt-3 space-y-2">
+                            {billedLoading ? (
+                              <p className="text-xs text-muted-foreground">Loading billed transactions…</p>
+                            ) : billedError ? (
+                              <p role="alert" className="text-xs text-destructive">Could not load billed transactions. Try again.</p>
+                            ) : billedLines?.length ? (
+                              billedLines.map((line) => (
+                                <div key={line.id} className="flex items-center justify-between gap-3 text-xs">
+                                  <span className="min-w-0 truncate text-muted-foreground">
+                                    {line.merchant ?? line.itemName ?? "Card purchase"}
+                                    <span className="ml-1 text-[10px]">{formatDateTimeIst(line.occurredAt)}</span>
+                                  </span>
+                                  <Money value={money(line.amountMinor, account.currency)} masked={masked} size="numeric" />
+                                </div>
+                              ))
+                            ) : (
+                              <p className="text-xs text-muted-foreground">No billed transactions in this statement.</p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </section>
+
+                  <section aria-labelledby={`cc-unbilled-heading-${account.id}`}>
+                    <SectionHeading id={`cc-unbilled-heading-${account.id}`}>Unbilled</SectionHeading>
+                    <div className="rounded-xl border bg-card px-4 py-3">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <p className="text-sm font-medium">Unbilled transactions</p>
+                          <p className="text-xs text-muted-foreground">
+                            Included in the next statement after the current cycle closes
+                          </p>
+                        </div>
+                        <Button type="button" size="sm" variant="outline" aria-expanded={unbilledOpen} onClick={toggleUnbilledActivity}>
+                          {unbilledOpen ? "Hide" : "View"}
+                        </Button>
+                      </div>
+                      {unbilledOpen && (
+                        <div className="mt-3 space-y-2">
+                          {unbilledLoading ? (
+                            <p className="text-xs text-muted-foreground">Loading open-cycle transactions…</p>
+                          ) : unbilledError ? (
+                            <p role="alert" className="text-xs text-destructive">Could not load unbilled transactions. Try again.</p>
+                          ) : unbilledActivity?.transactions.length ? (
+                            <>
+                              <p className="text-xs text-muted-foreground">
+                                {formatDate(unbilledActivity.periodStart)} – before {formatDate(unbilledActivity.periodEndExclusive)}
+                              </p>
+                              {unbilledActivity.transactions.map((line) => (
+                                <div key={line.id} className="flex items-center justify-between gap-3 text-xs">
+                                  <span className="min-w-0 truncate text-muted-foreground">
+                                    {line.merchant ?? line.itemName ?? "Card purchase"}
+                                    <span className="ml-1 text-[10px]">{formatDateTimeIst(line.occurredAt)}</span>
+                                  </span>
+                                  <Money value={money(line.amountMinor, account.currency)} masked={masked} size="numeric" />
+                                </div>
+                              ))}
+                            </>
+                          ) : (
+                            <p className="text-xs text-muted-foreground">No unbilled purchases in the open cycle.</p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </section>
                   {canPayBill && (
                     <div className="mt-3">
                       <Button
@@ -392,6 +582,7 @@ export function AccountDetailsSheet({
                         creditCardAccount={account}
                         accounts={allAccounts}
                         outstandingMinor={remainingMinor}
+                        masked={masked}
                         onPaid={() => {
                           setPayBillOpen(false);
                           onBillPaid?.();
@@ -402,15 +593,17 @@ export function AccountDetailsSheet({
                 </>
               )}
 
-              {statementHistory && statementHistory.length > 0 && (
-                <>
-                  <SectionHeading>Statement History</SectionHeading>
+              {statementHistory && (
+                <section aria-labelledby={`cc-history-heading-${account.id}`}>
+                  <SectionHeading id={`cc-history-heading-${account.id}`}>Statement History</SectionHeading>
                   <div className="divide-y divide-border rounded-xl border bg-card px-4">
-                    {statementHistory.map((stmt) => (
+                    {statementHistory.length > 0 ? statementHistory.map((stmt) => (
                       <StatementHistoryRow key={stmt.id} stmt={stmt} masked={masked} money={money} account={account} onLoadLines={onLoadStatementLines} />
-                    ))}
+                    )) : (
+                      <p className="py-3 text-sm text-muted-foreground">No previous statements yet.</p>
+                    )}
                   </div>
-                </>
+                </section>
               )}
             </>
           );
@@ -445,8 +638,27 @@ function StatementHistoryRow({
   const [lines, setLines] = useState<StatementTransaction[] | null>(null);
   const [linesLoading, setLinesLoading] = useState(false);
   const Chevron = open ? ChevronDown : ChevronRight;
-  const statusLabel = OBLIGATION_STATUS_LABELS[stmt.status] ?? stmt.status;
-  const statusClass = stmt.status === "paid" ? "text-success" : stmt.status === "unpaid" ? "text-warning" : "text-muted-foreground";
+  const paymentStatus = deriveCreditCardPaymentStatus({
+    todayIso: todayIsoIst(),
+    dueDate: stmt.dueDate,
+    obligationStatus: stmt.status,
+    statementBalanceMinor: stmt.statementBalanceMinor,
+    remainingMinor: stmt.remainingMinor,
+  });
+  const statusLabel = paymentStatus === "overdue"
+    ? "Overdue"
+    : paymentStatus === "due_today"
+      ? "Due today"
+      : paymentStatus === "due_soon"
+        ? "Due soon"
+        : OBLIGATION_STATUS_LABELS[stmt.status] ?? stmt.status;
+  const statusClass = stmt.status === "paid" || stmt.remainingMinor === 0
+    ? "text-success"
+    : paymentStatus === "overdue"
+      ? "text-destructive"
+      : stmt.status === "unpaid"
+        ? "text-warning"
+        : "text-muted-foreground";
 
   async function handleToggle() {
     const next = !open;
@@ -487,6 +699,12 @@ function StatementHistoryRow({
               <span>{formatDate(stmt.dueDate)}</span>
             </div>
           )}
+          {stmt.generatedAt && (
+            <div className="flex justify-between text-muted-foreground">
+              <span>Generated</span>
+              <span>{formatDate(stmt.generatedAt.slice(0, 10))}</span>
+            </div>
+          )}
           <div className="flex justify-between text-muted-foreground">
             <span>Paid</span>
             <span><Money value={money(stmt.paidMinor, account.currency)} masked={masked} size="numeric" /></span>
@@ -508,7 +726,10 @@ function StatementHistoryRow({
                   </div>
                   {lines.map((line) => (
                     <div key={line.id} className="flex justify-between text-muted-foreground text-xs py-0.5">
-                      <span className="truncate max-w-[60%]">{line.merchant ?? line.itemName ?? "Unknown"}</span>
+                      <span className="min-w-0 max-w-[60%] truncate">
+                        {line.merchant ?? line.itemName ?? "Unknown"}
+                        <span className="ml-1 text-[10px]">{formatDateTimeIst(line.occurredAt)}</span>
+                      </span>
                       <Money value={money(line.amountMinor, account.currency)} masked={masked} size="numeric" />
                     </div>
                   ))}
@@ -525,6 +746,96 @@ function StatementHistoryRow({
 }
 
 type MoneyFactory = (minor: number, currency?: string) => DomainMoney;
+
+function StatementReview({
+  draft,
+  currency,
+  masked,
+}: {
+  draft: CreditCardStatementDraft;
+  currency: string;
+  masked: boolean;
+}) {
+  const [selections, setSelections] = useState<Record<string, boolean>>(
+    () => Object.fromEntries(draft.items.filter((item) => item.reviewRequired).map((item) => [item.draftItemId, item.isBilled])),
+  );
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const money = (minor: number) => DomainMoney.fromMinorUnits(BigInt(minor), currency);
+  const dateTime = (timestamp: string) => new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short",
+  }).format(new Date(timestamp));
+  async function confirmStatement() {
+    if (!window.confirm("Confirm this statement? Its amount and transaction membership will then be final and cannot be changed.")) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await updateStatementReviewAction(draft.id, Object.entries(selections).map(([itemId, isBilled]) => ({ itemId, isBilled })));
+      await finalizeStatementAction(draft.id);
+    } catch {
+      setError("Could not finalize this statement. Your selections are preserved; please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function changeSelection(itemId: string, isBilled: boolean) {
+    const next = { ...selections, [itemId]: isBilled };
+    setSelections(next);
+    try {
+      await updateStatementReviewAction(
+        draft.id,
+        Object.entries(next).map(([selectionId, selected]) => ({ itemId: selectionId, isBilled: selected })),
+      );
+    } catch {
+      setError("Could not save this selection. It may not survive a refresh; try again.");
+    }
+  }
+  return (
+    <section className="mt-4 rounded-xl border border-primary/30 bg-card p-4" aria-labelledby={`statement-review-${draft.id}`}>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 id={`statement-review-${draft.id}`} className="text-sm font-semibold">Review statement · {formatDate(draft.statementDate)}</h3>
+          <p className="text-xs text-muted-foreground">Choose how to classify transactions on the statement date, then confirm.</p>
+        </div>
+        <span className="text-xs text-muted-foreground">Due {formatDate(draft.dueDate)}</span>
+      </div>
+      {draft.items.length ? (
+        <div className="mt-3 divide-y divide-border">
+          {draft.items.map((item) => (
+            <div key={item.draftItemId} className="flex flex-wrap items-center justify-between gap-3 py-2">
+              <div className="min-w-0">
+                <p className="truncate text-sm">{item.merchant ?? item.itemName ?? "Card purchase"}{item.carriedForward ? " · carried forward" : ""}</p>
+                <p className="text-xs text-muted-foreground">{dateTime(item.occurredAt)}</p>
+              </div>
+              <div className="flex items-center gap-3">
+                <Money value={money(item.amountMinor)} masked={masked} size="numeric" />
+                {item.reviewRequired ? (
+                  <label className="flex min-h-11 items-center gap-2 text-xs">
+                    <input
+                      type="checkbox"
+                      checked={selections[item.draftItemId] ?? item.isBilled}
+                      onChange={(event) => void changeSelection(item.draftItemId, event.target.checked)}
+                      aria-label={`Billed: ${item.merchant ?? item.itemName ?? "Card purchase"} at ${dateTime(item.occurredAt)}`}
+                    />
+                    Billed
+                  </label>
+                ) : (
+                  <span className="text-xs text-muted-foreground">{item.isBilled ? "Billed" : "Unbilled"}</span>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="mt-3 text-sm text-muted-foreground">No transactions in this statement cycle.</p>
+      )}
+      {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
+      <Button type="button" className="mt-3 w-full sm:w-auto" disabled={busy} onClick={confirmStatement}>
+        {busy ? "Finalizing…" : "Confirm statement"}
+      </Button>
+    </section>
+  );
+}
 
 /**
  * One reserve row (Goals / Commitments / Loans / Card bills). Collapsed

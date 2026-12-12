@@ -29,7 +29,7 @@ vi.mock("../actions", () => ({
   updatePlanItemAction: vi.fn(async () => ({ ok: true, value: {} })),
   updatePlanItemStatusAction: vi.fn(async () => ({ ok: true, value: {} })),
   setTransactionPlanAction: vi.fn(async () => ({ ok: true, value: {} })),
-  searchTransactionsForPlanAction: vi.fn(async () => []),
+  searchTransactionsForPlanAction: vi.fn(async () => ({ transactions: [], nextCursor: null, archivedPlanIds: [] })),
   updatePlanImageAction: vi.fn(async () => ({ ok: true, value: { signedUrl: "https://signed.example/new.png" } })),
   removePlanImageAction: vi.fn(async () => ({ ok: true, value: {} })),
 }));

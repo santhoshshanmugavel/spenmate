@@ -1,3 +1,4 @@
+import { reportingTransactionType } from "@spencare/domain-core";
 import {
   addMonthsToPeriodStart,
   calculateCashFlowTotals,
@@ -5,8 +6,8 @@ import {
   comparePeriods,
   lastDayOfMonth,
   type CashFlowBreakdownMode,
-  type CashFlowTotals,
   type CashFlowTransactionInput,
+  type CashFlowTotals,
   type CategorySlice,
   type PeriodComparison,
 } from "@spencare/domain-core";
@@ -65,7 +66,7 @@ async function listPeriodTransactions(ctx: AuthContext, period: CashFlowPeriod):
 /** `TransactionRow` (infra, snake_case) -> `CashFlowTransactionInput` (domain-core, camelCase) -- the one, explicit mapping boundary between the two layers, so a missed field is a compile error here, not a silent `NaN` inside the pure aggregator. */
 function toCashFlowInput(row: TransactionRow): CashFlowTransactionInput {
   return {
-    type: row.type,
+    type: reportingTransactionType(row),
     amountMinor: row.amount_minor,
     categoryId: row.category_id,
     refundOfItemId: row.refund_of_item_id,
@@ -84,17 +85,22 @@ export async function getCashFlowByCategory(
   period: CashFlowPeriod,
   mode: CashFlowBreakdownMode,
 ): Promise<CategorySlice[]> {
+  const queryMode = mode === "income" ? "income" : "expense";
   const rows = await listCashFlowCategoryTransactions(ctx.supabase, ctx.userId, {
     periodStart: period.periodStart,
     periodEnd: period.periodEnd,
     accountId: period.accountId,
-    mode,
+    mode: queryMode,
   });
-  return calculateCategoryBreakdown(rows.map((row) => ({
-    type: mode,
-    amountMinor: row.amount_minor,
-    categoryId: row.category_id,
-  })), mode);
+  const inputs: CashFlowTransactionInput[] = rows.flatMap((row): CashFlowTransactionInput[] => {
+    if (mode === "refund") {
+      return row.amount_minor < 0
+        ? [{ type: "refund" as const, amountMinor: -row.amount_minor, categoryId: row.category_id }]
+        : [];
+    }
+    return [{ type: mode, amountMinor: row.amount_minor, categoryId: row.category_id }];
+  });
+  return calculateCategoryBreakdown(inputs, mode);
 }
 
 export interface CashFlowPeriodComparison {

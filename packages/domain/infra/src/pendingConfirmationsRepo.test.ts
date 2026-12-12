@@ -59,4 +59,28 @@ describe("callConfirmCommand — normalizes the RPC's non-throwing error shape",
     await callConfirmCommand(client, "user-1", "conf-1", "mcp");
     expect(calls).toEqual(["confirm_itemized_transaction"]);
   });
+
+  it("routes main refund-event delete confirmations through the refund reversal RPC", async () => {
+    const calls: string[] = [];
+    let read = 0;
+    const client = {
+      from: () => {
+        const result = read++ === 0
+          ? { id: "conf-1", command_type: "deleteTransaction", payload: { transactionId: "ledger-row" } }
+          : { refund_event_id: "refund-event" };
+        return {
+          select() { return this; },
+          eq() { return this; },
+          async maybeSingle() { return { data: result, error: null }; },
+        };
+      },
+      rpc: async (name: string) => {
+        calls.push(name);
+        return { data: { reversed: true }, error: null };
+      },
+    } as never;
+    const result = await callConfirmCommand(client, "user-1", "conf-1", "mcp");
+    expect(result).toEqual({ reversed: true });
+    expect(calls).toEqual(["confirm_refund_transaction_delete"]);
+  });
 });

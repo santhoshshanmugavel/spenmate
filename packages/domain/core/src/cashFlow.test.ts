@@ -35,7 +35,21 @@ describe("calculateCashFlowTotals", () => {
   });
 
   it("returns all zeros for an empty period, never an error", () => {
-    expect(calculateCashFlowTotals([])).toEqual({ incomeMinor: 0, expenseMinor: 0, netMinor: 0 });
+    expect(calculateCashFlowTotals([])).toEqual({ incomeMinor: 0, expenseMinor: 0, refundMinor: 0, netMinor: 0 });
+  });
+
+  it("treats refunds as contra-expenses and keeps them out of earned income", () => {
+    const full = calculateCashFlowTotals([
+      txn({ type: "expense", amountMinor: 150000 }),
+      txn({ type: "refund", amountMinor: 150000 }),
+    ]);
+    expect(full).toEqual({ incomeMinor: 0, expenseMinor: 0, refundMinor: 150000, netMinor: 0 });
+
+    const partial = calculateCashFlowTotals([
+      txn({ type: "expense", amountMinor: 150000 }),
+      txn({ type: "refund", amountMinor: 80000 }),
+    ]);
+    expect(partial).toEqual({ incomeMinor: 0, expenseMinor: 70000, refundMinor: 80000, netMinor: -70000 });
   });
 
   it("treats linked item refunds as expense reductions, not new income", () => {
@@ -44,7 +58,7 @@ describe("calculateCashFlowTotals", () => {
       txn({ type: "income", amountMinor: 10000, refundOfItemId: "item-eggs" }),
       txn({ type: "income", amountMinor: 20000 }),
     ]);
-    expect(result).toEqual({ incomeMinor: 20000, expenseMinor: 35000, netMinor: -15000 });
+    expect(result).toEqual({ incomeMinor: 20000, expenseMinor: 35000, refundMinor: 10000, netMinor: -15000 });
   });
 });
 
@@ -126,6 +140,23 @@ describe("calculateCategoryBreakdown", () => {
     ]);
     expect(calculateCategoryBreakdown(transactions, "income")).toEqual([
       { categoryId: "salary", amountMinor: 90000, percent: 100 },
+    ]);
+    expect(calculateCategoryBreakdown(transactions, "refund")).toEqual([
+      { categoryId: "groceries", amountMinor: 2500, percent: 100 },
+    ]);
+  });
+
+  it("nets a refund against the original category and exposes refunds separately", () => {
+    const txns = [
+      txn({ type: "expense", categoryId: "travel", amountMinor: 150000 }),
+      txn({ type: "refund", categoryId: "travel", amountMinor: 80000 }),
+    ];
+    expect(calculateCategoryBreakdown(txns, "income")).toEqual([]);
+    expect(calculateCategoryBreakdown(txns, "expense")).toMatchObject([
+      { categoryId: "travel", amountMinor: 70000 },
+    ]);
+    expect(calculateCategoryBreakdown(txns, "refund")).toMatchObject([
+      { categoryId: "travel", amountMinor: 80000 },
     ]);
   });
 

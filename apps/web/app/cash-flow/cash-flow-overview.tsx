@@ -3,7 +3,7 @@
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowDownLeft, ArrowUpRight, ArrowLeftRight, CalendarClock, CreditCard, PiggyBank, Search, Sparkles, Target } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, ArrowLeftRight, CalendarClock, CreditCard, Search, Sparkles, Target } from "lucide-react";
 import { Money as DomainMoney, ACCOUNT_TYPE_LABELS, filterByCapability, getSpendableMinor, getTransactionDisplay } from "@spencare/domain-core";
 import type {
   AccountRow,
@@ -46,7 +46,6 @@ import { EditBillSheet } from "./bills/edit-bill-sheet";
 import { getBillAction } from "./bills/actions";
 import { CommitmentActions } from "./upcoming/commitment-actions";
 import { CommitmentSheet } from "./upcoming/commitment-sheet";
-import { getCategoryIcon } from "@/lib/category-icons";
 import { toastError } from "@/lib/toast";
 import { MerchantIdentity } from "@/components/spencare/merchant-identity";
 import type { MerchantDisplay } from "@/lib/merchant-display";
@@ -164,6 +163,14 @@ export function CashFlowOverview({
   const categoryById = new Map(categories.map((c) => [c.id, c]));
   const accountById = new Map(accounts.map((a) => [a.id, a]));
   const commitmentById = new Map(commitments.map((c) => [c.id, c]));
+  const selectedSpendableMinor = selectedAccount === null
+    ? null
+    : selectedAccount.type === "credit_card"
+      ? selectedAccount.available_credit_minor ?? null
+      : getSpendableMinor({
+          type: selectedAccount.type,
+          balanceMinor: selectedAccount.balance_minor,
+        });
   // Bank/Cash/Credit Card are filterable here (Investment still excluded
   // -- no per-account decomposition the architecture supports for it).
   // Deliberately uses `expenseSource`, not `safeToSpendEligible` -- Phase
@@ -365,23 +372,17 @@ export function CashFlowOverview({
               {selectedAccount.name}
             </span>
             <div>
-              <Money
-                value={DomainMoney.fromMinorUnits(
-                  BigInt(
-                    getSpendableMinor({
-                      type: selectedAccount.type,
-                      balanceMinor: selectedAccount.balance_minor,
-                      creditLimitMinor: selectedAccount.credit_limit_minor,
-                      creditUsedMinor: selectedAccount.credit_used_minor,
-                    }) ?? 0,
-                  ),
-                  selectedAccount.currency as never,
-                )}
-                masked={masked}
-                size="hero"
-                tone="neutral"
-                className="text-2xl"
-              />
+              {selectedSpendableMinor === null ? (
+                <span className="text-sm text-muted-foreground">Credit details unavailable</span>
+              ) : (
+                <Money
+                  value={DomainMoney.fromMinorUnits(BigInt(selectedSpendableMinor), selectedAccount.currency as never)}
+                  masked={masked}
+                  size="hero"
+                  tone="neutral"
+                  className="text-2xl"
+                />
+              )}
             </div>
             {selectedAccount.type === "credit_card" ? (
               <p className="text-xs text-muted-foreground">Credit is not included in Safe to Spend.</p>
@@ -457,7 +458,7 @@ export function CashFlowOverview({
                                 icon={
                                   t.type === "transfer" || t.type === "goal_contribution" || t.type === "goal_withdrawal"
                                     ? iconForTransaction(t.type)
-                                    : <MerchantIdentity canonicalName={merchantDisplay?.canonical_name || displayTitle || displayMerchant} logoUrl={merchantDisplay?.logo_url} size="sm" categoryIconName={category?.icon} />
+                                    : <MerchantIdentity canonicalName={merchantDisplay?.canonical_name || displayMerchant || displayTitle} logoUrl={merchantDisplay?.logo_url} size="sm" categoryIconName={category?.icon} />
                                 }
                                 title={displayTitle}
                                 subtitle={effectiveItemName && merchantName ? merchantName : transactionHint(t, category)}
@@ -528,10 +529,7 @@ export function CashFlowOverview({
                             {group.items.map((e: UpcomingEvent) => {
                               if (e.kind === "commitment_payment") {
                                 const commitment = commitmentById.get(e.sourceId);
-                                const paymentAccount = e.paymentAccountId ? accountById.get(e.paymentAccountId) : null;
-                                const isCredit = paymentAccount?.type === "credit_card";
                                 const category = e.categoryId ? categoryById.get(e.categoryId) : null;
-                                const CategoryIcon = (category ? getCategoryIcon(category.icon) : null) ?? (isCredit ? CreditCard : CalendarClock);
                                 const fakeOcc = e.occurrenceId && commitment ? ({
                                   id: e.occurrenceId,
                                   commitment_id: e.sourceId,
@@ -557,7 +555,7 @@ export function CashFlowOverview({
                                 return (
                                   <ListRow
                                     key={e.id}
-                                    icon={<CategoryIcon className="size-4 text-muted-foreground" />}
+                                    icon={<MerchantIdentity canonicalName={e.title} logoUrl={merchantById[commitment?.merchant_identity_id ?? (commitment?.id ?? "")]?.logo_url ?? null} size="sm" categoryIconName={category?.icon} />}
                                     title={e.title}
                                     subtitle={e.subtitle ?? undefined}
                                     metadata={[category ? <span key="cat">{category.name}</span> : null].filter(Boolean)}
@@ -587,10 +585,12 @@ export function CashFlowOverview({
                               }
 
                               if (e.kind === "commitment_preparation") {
+                                const commitment = commitmentById.get(e.sourceId);
+                                const category = commitment?.category_id ? categoryById.get(commitment.category_id) : null;
                                 return (
                                   <ListRow
                                     key={e.id}
-                                    icon={<PiggyBank className="size-4 text-muted-foreground opacity-60" />}
+                                    icon={<MerchantIdentity canonicalName={e.title} logoUrl={merchantById[commitment?.merchant_identity_id ?? (commitment?.id ?? "")]?.logo_url ?? null} size="sm" categoryIconName={category?.icon} />}
                                     title={e.title}
                                     subtitle={e.subtitle ?? undefined}
                                     trailing={<Money value={DomainMoney.fromMinorUnits(BigInt(e.amountMinor), e.currency as never)} masked={masked} size="numeric" tone="positive" />}
@@ -834,6 +834,7 @@ export function CashFlowOverview({
       {detail ? (
         <TransactionDetailDialog
           transaction={detail}
+          merchantDisplay={merchantById[detail.id]}
           account={accountById.get(detail.account_id)}
           category={detail.category_id ? categoryById.get(detail.category_id) : undefined}
           accounts={accounts}

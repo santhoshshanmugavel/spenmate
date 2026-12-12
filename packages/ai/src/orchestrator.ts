@@ -283,7 +283,7 @@ function guessCommandType(toolName: string): ConfirmationCommandType {
       return "addContribution";
     case "proposeMarkBillPaid":
       return "markBillPaid";
-    case "proposeCreateBudget":
+    case "proposeRecommendedBudget":
       return "createBudget";
     case "proposeCreateGoal":
       return "createGoal";

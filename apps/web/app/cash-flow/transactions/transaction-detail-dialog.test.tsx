@@ -10,6 +10,7 @@ vi.mock("./actions", () => ({
   deleteTransactionAction: vi.fn(async () => ({ ok: true, value: undefined })),
   createTransactionAction: vi.fn(async () => ({ ok: true, value: {} })),
   getSmartSaveAllocationAction: vi.fn(async () => ({ allocation: null, excluded: false })),
+  getMerchantForTransactionAction: vi.fn(async () => null),
   confirmMerchantForTransactionAction: vi.fn(async () => ({ ok: true })),
   createPrivateMerchantAction: vi.fn(async () => ({ id: "m1", canonical_name: "Test" })),
 }));

@@ -68,6 +68,27 @@ export {
 } from "./commands/transactions.js";
 
 export {
+  recordRefund,
+  updateRefund,
+  deleteRefund,
+  transitionRefund,
+  reverseRefund,
+  type UpdateRefundCommandInput,
+  type DeleteRefundInput,
+} from "./commands/refunds.js";
+
+export {
+  createRefund as createRefundEvent,
+  updateRefundAndRecalculate,
+  deleteRefundAndRecalculate,
+  reverseRefund as reverseRefundEvent,
+  listRefundsForTransaction,
+  countActiveRefundMoneyEventsForTransaction,
+  type CreateRefundResult,
+  type ListRefundsForTransactionResult,
+} from "./services/refundService.js";
+
+export {
   createBudget,
   updateBudget,
   deleteBudget,
@@ -178,6 +199,8 @@ export {
   listAccounts,
   getAccount,
   getAccountBalance,
+  ensureCreditCardAccounting,
+  requireCreditCardAccounting,
   getCreditCardStatementSummary,
   computeStatementBalanceForPeriod,
   type AccountBalance,
@@ -207,6 +230,13 @@ export {
   listBudgetsWithUsage,
   type BudgetWithUsage,
 } from "./queries/budgets.js";
+export {
+  currentBudgetPeriodStart,
+  getBudgetRecommendations,
+  redactBudgetRecommendations,
+  type BudgetRecommendation,
+  type AiBudgetRecommendationSummary,
+} from "./queries/budgetRecommendations.js";
 export { getSafeToSpend } from "./queries/safeToSpend.js";
 export {
   captureExpenseSmartSave,
@@ -306,12 +336,14 @@ export { getDashboardSummary, type DashboardSummary, type DashboardCreditMetrics
 // architecturally forbidden to do -- mcp-architecture.md §1).
 export {
   proposeCommand,
+  proposeRecommendedBudgetCommand,
   confirmCommand,
   cancelPendingCommand,
   getProposal,
   describeAmountForProvider,
   type ProposalResult,
   type ProposalPreviewField,
+  type BudgetRecommendationProposalSource,
   type ConfirmResult,
   type ConfirmError,
 } from "./commands/confirmation.js";
@@ -611,11 +643,19 @@ export {
   listCardStatements,
   batchListCardStatements,
   getStatementTransactions,
+  getUnbilledCardActivity,
+  materializeCreditCardStatements,
+  listCreditCardStatementDrafts,
+  saveCreditCardStatementReview,
+  finalizeCreditCardStatement,
   type CreditCardObligation,
   type ObligationStatus,
   type PaymentMatchResult,
   type CreditCardBillingStatus,
   type StatementTransaction,
+  type UnbilledCardActivity,
+  type CreditCardStatementDraft,
+  type CreditCardStatementDraftItem,
   type PaymentLinkInconsistency,
 } from "./services/creditCardPayment.js";
 

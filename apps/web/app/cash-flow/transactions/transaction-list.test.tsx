@@ -19,6 +19,7 @@ vi.mock("./actions", () => ({
   getSmartSaveAllocationAction: vi.fn(async () => ({ allocation: null, excluded: false })),
   confirmMerchantForTransactionAction: vi.fn(async () => ({ ok: true })),
   createPrivateMerchantAction: vi.fn(async () => ({ id: "m1", canonical_name: "Test" })),
+  getMerchantForTransactionAction: vi.fn(async () => null),
 }));
 
 const account: AccountRow = {

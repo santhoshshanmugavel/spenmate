@@ -120,6 +120,8 @@ export {
 
 export * from "./merchantsRepo.js";
 export * from "./merchantAssetsRepo.js";
+export * from "./transactionRefundsRepo.js";
+export * from "./creditCardAccountingRepo.js";
 export { fetchLogoViaApi, fetchLogoWithOutcome, type LogoResult, type LogoFetchOutcome } from "./logoProviderAdapter.js";
 export { linkTransferPair as linkGmailTransferPair } from "./gmailFinancialCandidatesRepo.js";
 export {

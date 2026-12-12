@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -21,6 +21,7 @@ import {
   type BudgetWithUsageJSON,
   type BudgetStatus,
   type CategoryJSON,
+  type BudgetsResponse,
 } from "../../lib/api";
 
 // ── Money helpers ─────────────────────────────────────────────────────────────
@@ -76,16 +77,39 @@ export function calcPercentClamped(percentUsed: number): number {
   return Math.min(100, Math.max(0, Math.round(percentUsed)));
 }
 
+export function shouldMaskBudgetAmounts(response: Partial<BudgetsResponse> | null | undefined): boolean {
+  return response?.privacyState !== "disabled" || response.amountsMasked !== false;
+}
+
+export function displayBudgetAmount(
+  minor: number,
+  label: string,
+  amountsMasked: boolean,
+): string {
+  return amountsMasked ? "••••" : `${formatMoney(minor)} ${label}`;
+}
+
+export function displayBudgetRemaining(
+  budget: BudgetWithUsageJSON,
+  amountsMasked: boolean,
+): string {
+  if (amountsMasked) return "••••";
+  return budget.remainingMinor >= 0
+    ? `${formatMoney(budget.remainingMinor)} remaining`
+    : `${formatMoney(Math.abs(budget.remainingMinor))} over budget`;
+}
+
 // ── Budget card ───────────────────────────────────────────────────────────────
 
 interface BudgetCardProps {
   budget: BudgetWithUsageJSON;
   categoryName: string | undefined;
+  amountsMasked: boolean;
   onEdit: () => void;
   onDelete: () => void;
 }
 
-function BudgetCard({ budget, categoryName, onEdit, onDelete }: BudgetCardProps) {
+function BudgetCard({ budget, categoryName, amountsMasked, onEdit, onDelete }: BudgetCardProps) {
   const percent = calcPercentClamped(budget.percentUsed);
   const color = statusColor(budget.status);
 
@@ -93,26 +117,40 @@ function BudgetCard({ budget, categoryName, onEdit, onDelete }: BudgetCardProps)
     <View style={styles.card}>
       <View style={styles.cardHeader}>
         <Text style={styles.cardTitle}>{categoryName ?? budget.categoryId}</Text>
-        <Text style={[styles.statusBadge, { color }]}>{statusLabel(budget.status)}</Text>
+        <Text style={[styles.statusBadge, !amountsMasked && { color }]}>
+          {amountsMasked ? "Amounts hidden" : statusLabel(budget.status)}
+        </Text>
       </View>
 
       <View style={styles.progressBarTrack}>
-        <View style={[styles.progressBarFill, { width: `${percent}%`, backgroundColor: color }]} />
+        <View
+          style={[
+            styles.progressBarFill,
+            { width: amountsMasked ? "0%" : `${percent}%`, backgroundColor: color },
+          ]}
+        />
       </View>
 
       <View style={styles.amountsRow}>
-        <Text style={styles.amountText}>
-          {formatMoney(budget.spentMinor)} spent
+        <Text
+          style={styles.amountText}
+          accessibilityLabel={amountsMasked ? "Amount hidden" : displayBudgetAmount(budget.spentMinor, "spent", false)}
+        >
+          {displayBudgetAmount(budget.spentMinor, "spent", amountsMasked)}
         </Text>
-        <Text style={styles.amountText}>
-          {formatMoney(budget.limitMinor)} limit
+        <Text
+          style={styles.amountText}
+          accessibilityLabel={amountsMasked ? "Amount hidden" : displayBudgetAmount(budget.limitMinor, "limit", false)}
+        >
+          {displayBudgetAmount(budget.limitMinor, "limit", amountsMasked)}
         </Text>
       </View>
 
-      <Text style={styles.remainingText}>
-        {budget.remainingMinor >= 0
-          ? `${formatMoney(budget.remainingMinor)} remaining`
-          : `${formatMoney(Math.abs(budget.remainingMinor))} over budget`}
+      <Text
+        style={styles.remainingText}
+        accessibilityLabel={amountsMasked ? "Amount hidden" : undefined}
+      >
+        {displayBudgetRemaining(budget, amountsMasked)}
       </Text>
 
       <View style={styles.cardActions}>
@@ -137,6 +175,8 @@ export default function BudgetsScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [amountsMasked, setAmountsMasked] = useState(true);
+  const budgetRequestSequence = useRef(0);
 
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
@@ -155,16 +195,22 @@ export default function BudgetsScreen() {
   const periodStart = currentPeriodStart();
 
   const loadData = useCallback(async () => {
+    const requestSequence = ++budgetRequestSequence.current;
+    setAmountsMasked(true);
     if (!accessToken) return;
     try {
       const [budgetsRes, categoriesRes] = await Promise.all([
         api.getBudgets(accessToken, periodStart),
         api.getCategories(accessToken),
       ]);
+      if (requestSequence !== budgetRequestSequence.current) return;
       setBudgets(budgetsRes.budgets);
       setCategories(categoriesRes.categories);
+      setAmountsMasked(shouldMaskBudgetAmounts(budgetsRes));
       setError(null);
     } catch (e) {
+      if (requestSequence !== budgetRequestSequence.current) return;
+      setAmountsMasked(true);
       setError(e instanceof Error ? e.message : "Failed to load budgets.");
     }
   }, [accessToken, periodStart]);
@@ -262,7 +308,7 @@ export default function BudgetsScreen() {
 
   function openEdit(budget: BudgetWithUsageJSON) {
     setSelectedBudget(budget);
-    setEditAmount(String(budget.limitMinor / 100));
+    setEditAmount(amountsMasked ? "" : String(budget.limitMinor / 100));
     setEditApplyToUpcoming(false);
     setShowEditModal(true);
   }
@@ -318,6 +364,7 @@ export default function BudgetsScreen() {
           <BudgetCard
             budget={item}
             categoryName={categoryName(item.categoryId)}
+            amountsMasked={amountsMasked}
             onEdit={() => openEdit(item)}
             onDelete={() => confirmDelete(item)}
           />
@@ -368,8 +415,10 @@ export default function BudgetsScreen() {
           <Text style={styles.label}>Limit amount</Text>
           <TextInput
             style={styles.input}
-            placeholder="e.g. 5000"
+            placeholder={amountsMasked ? "••••" : "e.g. 5000"}
             keyboardType="decimal-pad"
+            secureTextEntry={amountsMasked}
+            accessibilityLabel="Limit amount in rupees"
             value={createAmount}
             onChangeText={setCreateAmount}
           />
@@ -420,8 +469,10 @@ export default function BudgetsScreen() {
           <Text style={styles.label}>New limit amount</Text>
           <TextInput
             style={styles.input}
-            placeholder="e.g. 5000"
+            placeholder={amountsMasked ? "••••" : "e.g. 5000"}
             keyboardType="decimal-pad"
+            secureTextEntry={amountsMasked}
+            accessibilityLabel="New limit amount in rupees"
             value={editAmount}
             onChangeText={setEditAmount}
           />

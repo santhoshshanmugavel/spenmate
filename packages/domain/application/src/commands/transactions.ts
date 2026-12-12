@@ -27,9 +27,9 @@ import {
   type TransferResult,
 } from "@spencare/domain-infra";
 import { err, ok, type AuthContext, type Command, type Result } from "../types.js";
-import { reversePaymentAllocation } from "../services/creditCardPayment.js";
 import { captureExpenseSmartSave, recaptureExpenseSmartSave } from "./smartSave.js";
 import { resolveMerchant } from "../services/merchantResolver.js";
+import { countActiveRefundMoneyEventsForTransaction } from "../services/refundService.js";
 
 /**
  * api-architecture.md §9: "packages/domain/application/transactions.ts
@@ -217,10 +217,9 @@ export const updateTransaction: Command<UpdateTransactionCommandInput, Transacti
       });
     }
     try {
-      // Transfers are edited via delete + recreate, not in-place update.
-      // Rejecting here prevents amount/account changes that would leave
-      // payment allocations silently stale.
       const existing = await getTransactionRow(ctx.supabase, ctx.userId, transactionId);
+
+      // Transfers are edited via delete + recreate, not in-place update.
       if (existing?.type === "transfer") {
         return err({ code: "unsupported_operation", message: "Transfers cannot be edited. Delete and recreate instead." });
       }
@@ -229,6 +228,16 @@ export const updateTransaction: Command<UpdateTransactionCommandInput, Transacti
       }
       if (existing?.refund_of_item_id) {
         return err({ code: "unsupported_operation", message: "Refund entries can only be corrected by deleting and recording the refund again." });
+      }
+
+      // Block edits on transactions with active refunds — the refund calculations
+      // depend on the original amount being stable. User should create a correction
+      // refund event instead of editing the original.
+      if (existing?.refund_status != null) {
+        return err({
+          code: "has_refunds",
+          message: "This transaction has refunds. Correct it by managing refund events instead of editing the original transaction.",
+        });
       }
       // UpdateTransactionInput excludes type changes — a type change is a different operation.
       const existingIsExpense = existing?.type === "expense";
@@ -413,11 +422,17 @@ export const deleteTransaction: Command<DeleteTransactionInput, void> = {
       return err({ code: "not_found", message: "That transaction no longer exists." });
     }
     try {
-      // Reverse any CC payment allocations before the transaction is soft-deleted.
-      // reversePaymentAllocation is a no-op when the transaction has no links.
-      if (existing.type === "transfer") {
-        await reversePaymentAllocation(ctx, input.transactionId);
+      // Block deletion if there are active refund events against this transaction.
+      const activeRefunds = await countActiveRefundMoneyEventsForTransaction(ctx, input.transactionId);
+      if (activeRefunds > 0) {
+        return err({
+          code: "has_refunds",
+          message: "This transaction has refunds. Delete the refunds first before deleting the transaction.",
+        });
       }
+
+      // Card-payment allocations are reversed in the same delete_transaction
+      // database transaction as the transfer ledger/balance soft-delete.
       // Reverse any Smart Save allocation tied to this transaction.
       // Idempotency key is deterministic: safe to retry on failure.
       const ssAlloc = await findSmartSaveAllocationByTransaction(
@@ -432,6 +447,7 @@ export const deleteTransaction: Command<DeleteTransactionInput, void> = {
       await callDeleteTransaction(ctx.supabase, ctx.userId, input.transactionId, {
         isItemized: existing.is_itemized,
         refundOfItemId: existing.refund_of_item_id,
+        refundEventId: existing.refund_event_id,
       });
       return ok(undefined);
     } catch (e) {

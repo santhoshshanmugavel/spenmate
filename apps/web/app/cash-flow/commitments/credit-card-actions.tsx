@@ -35,6 +35,7 @@ interface CreditCardPaymentDialogProps {
   creditCardAccount: AccountRow;
   accounts: AccountRow[];
   outstandingMinor: number;
+  masked?: boolean;
   onPaid: () => void;
 }
 

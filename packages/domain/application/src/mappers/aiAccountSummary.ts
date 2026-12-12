@@ -8,9 +8,8 @@ import type { AccountRow } from "@spencare/domain-infra";
  * "shared account mapping" both Spensa (`packages/ai`) and MCP
  * (`apps/mcp-server`) must use identically, and `apps/mcp-server` cannot
  * depend on `packages/ai`). `balance_minor` is only authoritative for
- * bank/cash (database-architecture.md §3) -- a `credit_card` row's
- * authoritative fields are `credit_limit_minor`/`credit_used_minor`
- * instead, and an `investment` row's is `market_value_minor`. Every place
+ * bank/cash (database-architecture.md §3) -- a credit card must already
+ * carry the shared accounting projection. Every place
  * that hands accounts to an AI surface (Spensa's ambient context and
  * on-demand tools, MCP's `getAccounts` tool) goes through this one
  * function, so the mapping -- and the credit-is-never-spendable-cash
@@ -27,6 +26,15 @@ import type { AccountRow } from "@spencare/domain-infra";
  */
 export function toAiAccountSummaryInput(a: AccountRow): AiAccountSummaryInput | null {
   if (a.type === "credit_card") {
+    if (
+      a.card_debt_minor === undefined ||
+      a.issuer_credit_balance_minor === undefined ||
+      a.cash_advance_pool_minor === undefined ||
+      a.available_credit_minor === undefined ||
+      a.utilization_percent === undefined
+    ) {
+      throw new Error(`Credit-card accounting projection missing for AI summary: ${a.id}`);
+    }
     return {
       id: a.id,
       name: a.name,
@@ -34,7 +42,11 @@ export function toAiAccountSummaryInput(a: AccountRow): AiAccountSummaryInput | 
       currency: a.currency,
       spendable: false,
       creditLimitMinor: a.credit_limit_minor ?? 0,
-      creditUsedMinor: a.credit_used_minor ?? 0,
+      cardDebtMinor: a.card_debt_minor,
+      issuerCreditBalanceMinor: a.issuer_credit_balance_minor,
+      cashAdvancePoolMinor: a.cash_advance_pool_minor,
+      availableCreditMinor: a.available_credit_minor,
+      utilizationPercent: a.utilization_percent,
     };
   }
   if (a.type === "investment") {

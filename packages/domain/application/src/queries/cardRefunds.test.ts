@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { computeStatementBalanceForPeriod } from "./accounts.js";
 import type { AuthContext } from "../types.js";
 
-function makeContext(rows: Array<{ type: string; amount_minor: number; refund_of_item_id: string | null; occurred_at: string; account_id: string; user_id: string; deleted_at: string | null }>) {
+function makeContext(rows: Array<{ type: string; amount_minor: number; refund_of_item_id: string | null; refund_event_id: string | null; occurred_at: string; account_id: string; user_id: string; deleted_at: string | null }>) {
   const client = {
     from() {
       let filtered = rows;
@@ -26,8 +26,10 @@ function makeContext(rows: Array<{ type: string; amount_minor: number; refund_of
       };
       builder.is = (key: string) => {
         filtered = filtered.filter((row) => row[key as keyof typeof row] === null);
-        return Promise.resolve({ data: filtered, error: null });
+        return builder;
       };
+      builder.then = (resolve: (value: { data: typeof filtered; error: null }) => unknown) =>
+        Promise.resolve({ data: filtered, error: null }).then(resolve);
       return builder;
     },
   };
@@ -36,7 +38,7 @@ function makeContext(rows: Array<{ type: string; amount_minor: number; refund_of
 
 describe("credit card refunds", () => {
   it("subtracts only linked refunds on the same card in the refund's own cycle", async () => {
-    const base = { user_id: "owner", account_id: "card", deleted_at: null };
+    const base = { user_id: "owner", account_id: "card", deleted_at: null, refund_event_id: null };
     const ctx = makeContext([
       { ...base, type: "expense", amount_minor: 45000, refund_of_item_id: null, occurred_at: "2026-01-10T10:00:00+05:30" },
       { ...base, type: "income", amount_minor: 4000, refund_of_item_id: "item", occurred_at: "2026-01-12T10:00:00+05:30" },
@@ -59,7 +61,7 @@ describe("credit card refunds", () => {
 // amount that gets committed to the obligation row is accurate.
 
 describe("frozen statement — itemized refund temporal scenarios", () => {
-  const base = { user_id: "owner", account_id: "card", deleted_at: null };
+  const base = { user_id: "owner", account_id: "card", deleted_at: null, refund_event_id: null };
   // Purchase date is within the Aug-6 → Sep-5 billing period
   const PURCHASE_DATE = "2026-09-01T10:00:00+05:30";
   const PERIOD_START = "2026-08-06";

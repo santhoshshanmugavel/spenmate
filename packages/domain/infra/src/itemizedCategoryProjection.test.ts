@@ -11,7 +11,7 @@ function clientWithRows(rows: unknown[][]) {
       queries.push(query);
       const data = rows[index++] ?? [];
       const builder: Record<string, unknown> = {};
-      for (const method of ["select", "eq", "in", "gte", "lte", "is", "not"]) {
+      for (const method of ["select", "eq", "in", "gte", "gt", "lt", "lte", "is", "not"]) {
         builder[method] = (...args: unknown[]) => {
           query.filters.push([method, ...args]);
           return builder;
@@ -35,17 +35,19 @@ describe("itemized category projections", () => {
         { category_id: "care", amount_minor: 27000 },
       ],
       [{ category_id: "groceries", amount_minor: 1000 }],
+      [{ category_id: "groceries", amount_minor: 2000 }],
     ]);
     const result = await listCashFlowCategoryTransactions(client, "user", {
       periodStart: "2026-08-01", periodEnd: "2026-08-31", accountId: "account", mode: "expense",
     });
-    expect(result.reduce((sum, row) => sum + row.amount_minor, 0)).toBe(44500);
+    expect(result.reduce((sum, row) => sum + row.amount_minor, 0)).toBe(42500);
     expect(result.filter((row) => row.category_id === "groceries")
-      .reduce((sum, row) => sum + row.amount_minor, 0)).toBe(9000);
+      .reduce((sum, row) => sum + row.amount_minor, 0)).toBe(7000);
     expect(queries[0]!.filters).toContainEqual(["eq", "account_id", "account"]);
     expect(queries[1]!.filters).toContainEqual(["eq", "transactions.account_id", "account"]);
     expect(queries[2]!.filters).toContainEqual(["eq", "account_id", "account"]);
-    expect(queries[0]!.filters).toContainEqual(["lte", "occurred_at", "2026-08-31T23:59:59.999+05:30"]);
+    expect(queries[0]!.filters).toContainEqual(["lt", "occurred_at", "2026-09-01T00:00:00+05:30"]);
+    expect(queries[3]!.filters).toContainEqual(["not", "refund_event_id", "is", null]);
   });
 
   it("returns negative category entries for refunds and includes the final day", async () => {
@@ -61,7 +63,7 @@ describe("itemized category projections", () => {
       { id: "purchase", category_id: "groceries", amount_minor: 10000 },
       { id: "refund", category_id: "groceries", amount_minor: -2500 },
     ]);
-    expect(queries[1]!.filters).toContainEqual(["lte", "transactions.occurred_at", "2026-08-31T23:59:59.999+05:30"]);
+    expect(queries[1]!.filters).toContainEqual(["lt", "transactions.occurred_at", "2026-09-01T00:00:00+05:30"]);
     expect(queries[2]!.filters).toContainEqual(["is", "transfer_pair_id", null]);
   });
 });

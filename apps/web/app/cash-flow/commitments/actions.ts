@@ -30,7 +30,8 @@ import {
   type CreateCommitmentInput,
   type UpdateCommitmentInput,
 } from "@spencare/validation";
-import { projectOccurrenceDates, type PaymentFrequency } from "@spencare/domain-core";
+import { projectOccurrenceDates, normalizeMerchantName, type PaymentFrequency } from "@spencare/domain-core";
+import { getMerchantsByNormalizedNames } from "@spencare/domain-infra";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 
@@ -49,7 +50,6 @@ async function requireAuthContext(): Promise<AuthContext> {
 }
 
 function revalidateAll() {
-  revalidatePath("/cash-flow/commitments");
   revalidatePath("/cash-flow/upcoming");
   revalidatePath("/home");
   revalidatePath("/settings/accounts");
@@ -68,9 +68,20 @@ export async function createCommitmentAction(input: CreateCommitmentInput) {
     const derivedDayRule = data.paymentDayRule ?? (
       data.nextPaymentDate ? parseInt(data.nextPaymentDate.slice(8, 10), 10) : null
     );
+    // Auto-resolve merchant from name when not explicitly linked (covers MCP-created commitments).
+    // Only assigns an exact curated match to avoid false confidence.
+    let resolvedMerchantId = data.merchantIdentityId ?? null;
+    if (!resolvedMerchantId && data.name) {
+      const norm = normalizeMerchantName(data.name);
+      if (norm) {
+        const byName = await getMerchantsByNormalizedNames(ctx.supabase, ctx.userId, [norm]).catch(() => []);
+        const curated = byName.filter(m => m.user_id === null && m.verification_status === "curated");
+        if (curated.length === 1) resolvedMerchantId = curated[0]!.id;
+      }
+    }
     const commitment = await addCommitment(ctx, {
       name: data.name,
-      merchantIdentityId: data.merchantIdentityId ?? null,
+      merchantIdentityId: resolvedMerchantId,
       categoryId: data.categoryId ?? null,
       amountMinor: data.amountMinor,
       amountIsEstimate: data.amountIsEstimate,

@@ -117,6 +117,15 @@ describe("sumByPeriod", () => {
     expect(sumByPeriod(txns, "income")).toBe(500);
     expect(sumByPeriod(txns, "expense")).toBe(2000);
   });
+
+  it("classifies refund-event ledger rows as contra-expense, not earned income", () => {
+    const txns = [
+      txn({ type: "expense", amount_minor: 45000 }),
+      txn({ type: "refund", amount_minor: 2500 }),
+    ];
+    expect(sumByPeriod(txns, "income")).toBe(0);
+    expect(sumByPeriod(txns, "expense")).toBe(42500);
+  });
 });
 
 describe("sumByCategory", () => {
@@ -148,6 +157,15 @@ describe("sumByCategory", () => {
     ];
     const result = sumByCategory(txns, "expense");
     expect(result.get("dining")).toBe(1000);
+  });
+
+  it("nets refund-event rows in their original category", () => {
+    const txns = [
+      txn({ type: "expense", category_id: "groceries", amount_minor: 10000 }),
+      txn({ type: "refund", category_id: "groceries", amount_minor: 2000 }),
+    ];
+    expect(sumByCategory(txns, "expense").get("groceries")).toBe(8000);
+    expect(sumByCategory(txns, "income").has("groceries")).toBe(false);
   });
 
   it("returns empty map for empty input", () => {

@@ -1,12 +1,17 @@
 import {
   callConfirmCommand,
+  callConfirmApprovedMcpTransfer,
   cancelConfirmation,
   getPendingConfirmation,
   proposeConfirmation,
   type ConfirmationSource,
 } from "@spencare/domain-infra";
 import type { ConfirmationCommandType } from "@spencare/validation";
+import { proposeRecommendedBudgetSchema } from "@spencare/validation";
 import { describeAmountForProvider } from "@spencare/domain-core";
+import type { BudgetRecommendation } from "../queries/budgetRecommendations.js";
+import { currentBudgetPeriodStart, getBudgetRecommendations } from "../queries/budgetRecommendations.js";
+import { listBudgets } from "../queries/budgets.js";
 import type { AuthContext } from "../types.js";
 
 /**
@@ -62,6 +67,102 @@ export async function proposeCommand(
   payload: Record<string, unknown>,
   preview: { summary: string; fields: ProposalPreviewField[] },
 ): Promise<ProposalResult> {
+  if (commandType === "createBudget") {
+    throw new Error(
+      "Budget proposals must use proposeRecommendedBudgetCommand. Manual budget creation uses the authenticated Budgets form.",
+    );
+  }
+  if (commandType === "updateBudget" || commandType === "deleteBudget" || commandType === "deleteBudgetAndUpcoming") {
+    throw new Error(
+      "Budget edits and deletions cannot be proposed through this generic path. Use the authenticated Budgets interface.",
+    );
+  }
+  return persistProposal(ctx, source, commandType, payload, preview);
+}
+
+export type BudgetRecommendationProposalSource = Extract<ConfirmationSource, "spensa">;
+
+/**
+ * The only provider-facing path that may create a pending budget proposal.
+ * It accepts no amount: the authoritative recommendation is recalculated
+ * here, then persisted with its source marker and evidence preview.
+ */
+export async function proposeRecommendedBudgetCommand(
+  ctx: AuthContext,
+  source: BudgetRecommendationProposalSource,
+  rawInput: unknown,
+  privacyModeEnabled: boolean,
+): Promise<ProposalResult> {
+  if (source !== "spensa") {
+    throw new Error("Unsupported source for a history-based budget proposal.");
+  }
+  const parsed = proposeRecommendedBudgetSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    throw new Error(parsed.error.issues[0]?.message ?? "Invalid budget recommendation request.");
+  }
+
+  const periodStart = parsed.data.periodStart ?? currentBudgetPeriodStart();
+  const [recommendations, existingBudgets] = await Promise.all([
+    getBudgetRecommendations(ctx, periodStart, { categoryId: parsed.data.categoryId }),
+    listBudgets(ctx, { periodStart }),
+  ]);
+  const recommendation = recommendations[0];
+  if (!recommendation) throw new Error("That category isn't available for budgeting.");
+  if (existingBudgets.some((budget) => budget.category_id === parsed.data.categoryId)) {
+    throw new Error("A budget already exists for that category and month. Edit it or choose another month.");
+  }
+  if (!recommendation.eligible) {
+    throw new Error(
+      recommendation.reason === "insufficient_history"
+        ? `I can't recommend a limit yet: recorded category activity is available in ${recommendation.observedMonths} of the 3 completed months. You can still create a manual budget.`
+        : "The recorded spending is outside the supported budget range. You can still create a manual budget.",
+    );
+  }
+
+  const amountText = describeAmountForProvider(
+    recommendation.suggestedLimitMinor,
+    "INR",
+    privacyModeEnabled,
+  );
+  const fields: ProposalPreviewField[] = [
+    { label: "Category", value: recommendation.categoryName },
+    { label: "Target month", value: periodStart },
+    { label: "Suggested monthly limit", value: amountText },
+    {
+      label: "Method",
+      value:
+        "For each of the 3 completed months, net category spend is expenses minus linked refunds, floored at zero. The limit is the average of those three monthly values, rounded up to the next minor unit; transfers and ordinary income are excluded; no buffer is added.",
+    },
+    ...recommendation.months.map((month) => ({
+      label: `${month.periodStart.slice(0, 7)} net recorded spend`,
+      value: describeAmountForProvider(Number(month.spendMinor), "INR", privacyModeEnabled),
+    })),
+  ];
+
+  return persistProposal(
+    ctx,
+    source,
+    "createBudget",
+    {
+      categoryId: recommendation.categoryId,
+      amountMinor: recommendation.suggestedLimitMinor,
+      periodStart,
+      budgetProposalKind: "history_recommendation",
+    },
+    {
+      summary: `Propose a ${amountText} monthly budget for ${recommendation.categoryName}, based on the prior 3 completed months.`,
+      fields,
+    },
+  );
+}
+
+async function persistProposal(
+  ctx: AuthContext,
+  source: ConfirmationSource,
+  commandType: ConfirmationCommandType,
+  payload: Record<string, unknown>,
+  preview: { summary: string; fields: ProposalPreviewField[] },
+): Promise<ProposalResult> {
   const row = await proposeConfirmation(ctx.supabase, ctx.userId, {
     source,
     commandType,
@@ -92,6 +193,10 @@ const CONFIRM_ERROR_MESSAGES: Record<string, string> = {
   confirmation_not_pending: "That proposal was already confirmed, cancelled, or has expired.",
   confirmation_expired: "That proposal has expired. Ask again to propose a new one.",
   not_authorized: "You're not authorized to confirm that proposal.",
+  human_approval_required: "Review and approve this transfer in the authenticated Spencare MCP settings before confirming it.",
+  human_approval_expired: "The transfer approval expired. Review it again in Spencare.",
+  proposal_changed: "The proposed transfer changed after approval. Review it again in Spencare.",
+  mcp_session_not_authorized: "This MCP session is no longer authorized to confirm the transfer.",
   // create_transaction / mark_bill_paid / transfer
   account_not_eligible: "That account can't be used for this transaction — it may be archived or the wrong type.",
   category_not_found: "That category wasn't found.",
@@ -122,11 +227,54 @@ const CONFIRM_ERROR_MESSAGES: Record<string, string> = {
  */
 export async function confirmCommand(ctx: AuthContext, confirmationId: string, actor: ConfirmationSource): Promise<ConfirmResult | ConfirmError> {
   try {
+    if (actor === "mcp") {
+      // MCP sessions do not carry a server-verifiable human-approval signal.
+      // Inspect the user-scoped stored command, not model-supplied source or
+      // payload metadata, and fail closed for every budget mutation.
+      const pending = await getPendingConfirmation(ctx.supabase, ctx.userId, confirmationId);
+      if (pending && pending.user_id !== ctx.userId) {
+        return {
+          ok: false,
+          error: { code: "confirmation_not_found", message: CONFIRM_ERROR_MESSAGES.confirmation_not_found! },
+        };
+      }
+      if (
+        pending &&
+        (pending.command_type === "createBudget" ||
+          pending.command_type === "updateBudget" ||
+          pending.command_type === "deleteBudget" ||
+          pending.command_type === "deleteBudgetAndUpcoming")
+      ) {
+        const message =
+          pending.command_type === "createBudget"
+            ? "MCP cannot confirm budget proposals. Open the authenticated Spencare web Spensa conversation containing this proposal and confirm it there."
+            : "MCP cannot confirm budget edits or deletions. Review or make those changes in the authenticated Spencare Budgets interface.";
+        return {
+          ok: false,
+          error: {
+            code: "mcp_budget_confirmation_disabled",
+            message,
+          },
+        };
+      }
+      if (pending?.command_type === "transfer") {
+        // The session id comes from the verified MCP bearer-token lookup, not
+        // tool arguments. The dedicated RPC verifies the session and the
+        // exact user-approved proposal again inside the payment transaction.
+        const sessionId = "mcpSessionId" in ctx ? ctx.mcpSessionId : undefined;
+        if (typeof sessionId !== "string" || !sessionId) {
+          return { ok: false, error: { code: "not_authorized", message: CONFIRM_ERROR_MESSAGES.not_authorized! } };
+        }
+        const result = await callConfirmApprovedMcpTransfer(ctx.supabase, confirmationId, sessionId);
+        return { ok: true, result };
+      }
+    }
     const result = await callConfirmCommand(ctx.supabase, ctx.userId, confirmationId, actor);
     return { ok: true, result };
   } catch (err) {
     const code = extractErrorCode(err);
-    const message = CONFIRM_ERROR_MESSAGES[code] ?? rawErrorMessage(err) ?? "Could not confirm that action.";
+    const message = CONFIRM_ERROR_MESSAGES[code]
+      ?? (actor === "mcp" ? "Could not confirm that action." : rawErrorMessage(err) ?? "Could not confirm that action.");
     return { ok: false, error: { code, message } };
   }
 }

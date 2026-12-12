@@ -17,6 +17,7 @@
 export type TransactionTypeForAggregation =
   | "income"
   | "expense"
+  | "refund"
   | "transfer"
   | "goal_contribution"
   | "goal_withdrawal";
@@ -71,6 +72,8 @@ export function sumByPeriod(
       total -= t.amount_minor;
     } else if (t.type === direction && !(direction === "income" && t.refund_of_item_id)) {
       total += t.amount_minor;
+    } else if (direction === "expense" && t.type === "refund") {
+      total -= t.amount_minor;
     }
   }
   return total;
@@ -87,8 +90,9 @@ export function sumByCategory(
   const result = new Map<string | null, number>();
   for (const t of filterToExternalTransactions(txns)) {
     const isRefund = t.type === "income" && Boolean(t.refund_of_item_id);
-    if (direction === "income" ? t.type !== "income" || isRefund : (t.type !== "expense" && !isRefund)) continue;
-    result.set(t.category_id, (result.get(t.category_id) ?? 0) + (isRefund ? -t.amount_minor : t.amount_minor));
+    const isRefundEvent = t.type === "refund";
+    if (direction === "income" ? t.type !== "income" || isRefund : (t.type !== "expense" && !isRefund && !isRefundEvent)) continue;
+    result.set(t.category_id, (result.get(t.category_id) ?? 0) + (isRefund || isRefundEvent ? -t.amount_minor : t.amount_minor));
   }
   return result;
 }
@@ -107,9 +111,10 @@ export function sumByMerchant(
   const totals = new Map<string, number>();
   for (const t of filterToExternalTransactions(txns)) {
     const isRefund = t.type === "income" && Boolean(t.refund_of_item_id);
-    if (direction === "income" ? t.type !== "income" || isRefund : (t.type !== "expense" && !isRefund)) continue;
+    const isRefundEvent = t.type === "refund";
+    if (direction === "income" ? t.type !== "income" || isRefund : (t.type !== "expense" && !isRefund && !isRefundEvent)) continue;
     const merchant = t.merchant?.trim() || t.description?.trim().split(/\s+/)[0] || "Unknown";
-    totals.set(merchant, (totals.get(merchant) ?? 0) + (isRefund ? -t.amount_minor : t.amount_minor));
+    totals.set(merchant, (totals.get(merchant) ?? 0) + (isRefund || isRefundEvent ? -t.amount_minor : t.amount_minor));
   }
   const sorted = [...totals.entries()]
     .map(([merchant, totalMinor]) => ({ merchant, totalMinor }))

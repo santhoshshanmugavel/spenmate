@@ -1247,7 +1247,7 @@ function TransactionDetailsModal({
     ["bank", "cash", "credit_card"].includes(account.type),
   );
   const editable = (transaction.type === "expense" || transaction.type === "income") &&
-    !transaction.refund_of_item_id;
+    !transaction.refund_of_item_id && !transaction.refund_event_id && !transaction.refund_status;
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>

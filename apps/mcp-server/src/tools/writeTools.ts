@@ -6,7 +6,7 @@ import {
   proposeAddIncomeSchema,
   proposeGoalContributionSchema,
   proposeMarkBillPaidSchema,
-  proposeCreateBudgetSchema,
+  proposeRecommendedBudgetSchema,
   proposeCreateGoalSchema,
   proposeUpdateTransactionSchema,
   updateItemizedTransactionSchema,
@@ -23,8 +23,6 @@ import {
   proposeUpdateGoalSchema,
   proposeArchiveGoalSchema,
   proposeWithdrawContributionSchema,
-  proposeUpdateBudgetSchema,
-  proposeDeleteBudgetSchema,
   proposeUpdateProfileSchema,
   proposeUpdatePrivacyModeSchema,
   proposeAcceptGmailCandidateSchema,
@@ -61,7 +59,6 @@ import {
   getTransactionItems,
   getAccount,
   getGoal,
-  getBudget,
   getGmailCandidateQuery,
   proposeCommand,
   confirmCommand,
@@ -76,14 +73,13 @@ import {
   type ProposalPreviewField,
 } from "@spencare/domain-application";
 import { runScopedTool, isPrivacyModeEnabled } from "./helpers.js";
-import { mcpErrorFromConfirmResult } from "../errors.js";
+import { McpToolError, mcpErrorFromConfirmResult } from "../errors.js";
 
 /**
  * Write tools (Phase 18 §12-13 originals + Phase 6 additions). LOCKED:
- * every one is `propose*`-only -- the actual mutation only happens via the
- * separate `confirmPendingAction` tool, which the MCP client is responsible
- * for calling only after surfacing the returned preview to a human.
- * Natural language in a tool argument ("yes", "confirmed", etc.) is never
+ * every one is `propose*`-only. MCP cannot create or confirm budget writes:
+ * this integration has no server-verifiable human-approval flow for these
+ * actions. Natural language or metadata in a tool argument is never
  * interpreted as authorization.
  */
 
@@ -240,21 +236,18 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   );
 
   server.registerTool(
-    "proposeCreateBudget",
-    { description: "Propose creating a new monthly budget for a category. This does NOT create the budget -- it only creates a proposal; the user must confirm via confirmPendingAction.", inputSchema: proposeCreateBudgetSchema.shape },
-    async (rawInput: unknown) =>
-      runScopedTool(ctx, "proposeCreateBudget", "write", async () => {
-        const input = proposeCreateBudgetSchema.parse(rawInput);
-        const privacyModeEnabled = await isPrivacyModeEnabled(ctx);
-        const catName = await categoryName(ctx, input.categoryId);
-        const amountText = describeAmountForProvider(input.amountMinor, "INR", privacyModeEnabled);
-        return proposeCommand(ctx, "mcp", "createBudget", input, {
-          summary: `Create a ${amountText} monthly budget for ${catName}.`,
-          fields: [
-            { label: "Category", value: catName },
-            { label: "Monthly limit", value: amountText },
-          ],
-        });
+    "proposeRecommendedBudget",
+    {
+      description:
+        "Disabled for MCP because budget proposals cannot be confirmed with server-verifiable human approval. Use getBudgetRecommendations for read-only suggestions, then use the authenticated Spencare web Spensa interface to create and confirm a history-based proposal. For custom amounts, create or edit the budget directly in Budgets.",
+      inputSchema: proposeRecommendedBudgetSchema.shape,
+    },
+    async () =>
+      runScopedTool(ctx, "proposeRecommendedBudget", "write", async () => {
+        throw new McpToolError(
+          "DOMAIN_ERROR",
+          "MCP cannot create or confirm budget proposals. Use the authenticated web Spensa interface for a history-based proposal and confirm it there, or use Budgets for a custom limit.",
+        );
       }),
   );
 
@@ -385,6 +378,19 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
       runScopedTool(ctx, "proposeDeleteTransaction", "write", async () => {
         const input = proposeDeleteTransactionSchema.parse(rawInput);
         const txn = await getTransaction(ctx, input.transactionId);
+        if (txn?.refund_event_id) {
+          return proposeCommand(ctx, "mcp", "reverseRefund", {
+            refundId: txn.refund_event_id,
+            note: "Refund reversal requested from transaction history",
+          }, {
+            summary: `Reverse refund for "${txn.merchant ?? txn.item_name ?? txn.id}".`,
+            fields: [
+              { label: "Purchase", value: txn.merchant ?? txn.item_name ?? txn.id },
+              { label: "Action", value: "Reverse linked refund and restore the prior account/statement balance" },
+              { label: "Date", value: txn.occurred_at },
+            ],
+          });
+        }
         return proposeCommand(ctx, "mcp", "deleteTransaction", input, {
           summary: `Delete transaction ${txn ? `"${txn.item_name ?? txn.merchant ?? txn.id}"` : input.transactionId}.`,
           fields: [{ label: "Transaction", value: txn?.item_name ?? txn?.merchant ?? input.transactionId }],
@@ -395,7 +401,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeTransfer",
     {
-      description: "Propose transferring money between two accounts atomically. Does NOT move any money -- creates a proposal; the user must confirm via confirmPendingAction. occurredAt: use a full ISO 8601 timestamp with timezone offset when the user gives a specific time, e.g. '2026-09-12T20:20:00+05:30' for 8:20 PM IST. Use YYYY-MM-DD date-only when no time was mentioned.",
+      description: "Propose a transfer without moving money. The user must review and approve the exact transfer in Spencare at the returned approvalPath; only then may this session call confirmPendingAction. occurredAt may be a full ISO timestamp or YYYY-MM-DD.",
       inputSchema: proposeTransferSchema.shape,
     },
     async (rawInput: unknown) =>
@@ -404,7 +410,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
         const privacyModeEnabled = await isPrivacyModeEnabled(ctx);
         const [fromName, toName] = await Promise.all([accountName(ctx, input.fromAccountId), accountName(ctx, input.toAccountId)]);
         const amountText = describeAmountForProvider(input.amountMinor, "INR", privacyModeEnabled);
-        return proposeCommand(ctx, "mcp", "transfer", input, {
+        const proposal = await proposeCommand(ctx, "mcp", "transfer", input, {
           summary: `Transfer ${amountText} from ${fromName} to ${toName}.`,
           fields: [
             { label: "From", value: fromName },
@@ -413,6 +419,10 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
             { label: "Date", value: input.occurredAt },
           ],
         });
+        return {
+          ...proposal,
+          approvalPath: `/settings/mcp/approve?confirmation=${encodeURIComponent(proposal.confirmationId)}&session=${encodeURIComponent(ctx.mcpSessionId)}`,
+        };
       }),
   );
 
@@ -628,41 +638,31 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeUpdateBudget",
     {
-      description: "Propose updating a budget's monthly limit. Does NOT update -- creates a proposal; the user must confirm via confirmPendingAction.",
-      inputSchema: proposeUpdateBudgetSchema.shape,
+      description:
+        "Disabled for MCP. A model-supplied amount is not proof of user intent. Enter a custom budget amount directly in the authenticated Spencare Budgets interface.",
+      inputSchema: {},
     },
-    async (rawInput: unknown) =>
+    async () =>
       runScopedTool(ctx, "proposeUpdateBudget", "write", async () => {
-        const input = proposeUpdateBudgetSchema.parse(rawInput);
-        const privacyModeEnabled = await isPrivacyModeEnabled(ctx);
-        const budget = await getBudget(ctx, input.budgetId);
-        const catName = budget ? await categoryName(ctx, budget.category_id) : input.budgetId;
-        const amountText = describeAmountForProvider(input.amountMinor, "INR", privacyModeEnabled);
-        return proposeCommand(ctx, "mcp", "updateBudget", input, {
-          summary: `Update budget for ${catName} to ${amountText}/month.`,
-          fields: [
-            { label: "Category", value: catName },
-            { label: "New limit", value: amountText },
-          ],
-        });
+        throw new McpToolError(
+          "DOMAIN_ERROR",
+          "Custom budget amounts cannot be proposed through MCP because MCP cannot verify that the amount came from you. Create or edit the budget directly in the authenticated Spencare Budgets interface.",
+        );
       }),
   );
 
   server.registerTool(
     "proposeDeleteBudget",
     {
-      description: "Propose deleting a budget. Does NOT delete -- creates a proposal; the user must confirm via confirmPendingAction.",
-      inputSchema: proposeDeleteBudgetSchema.shape,
+      description: "Disabled for MCP because budget actions cannot be confirmed with server-verifiable human approval. Use the authenticated Spencare Budgets interface.",
+      inputSchema: { budgetId: z.string().uuid() },
     },
-    async (rawInput: unknown) =>
+    async () =>
       runScopedTool(ctx, "proposeDeleteBudget", "write", async () => {
-        const input = proposeDeleteBudgetSchema.parse(rawInput);
-        const budget = await getBudget(ctx, input.budgetId);
-        const catName = budget ? await categoryName(ctx, budget.category_id) : input.budgetId;
-        return proposeCommand(ctx, "mcp", "deleteBudget", input, {
-          summary: `Delete budget for ${catName}.`,
-          fields: [{ label: "Category", value: catName }],
-        });
+        throw new McpToolError(
+          "DOMAIN_ERROR",
+          "Budget deletion cannot be proposed through MCP because MCP cannot verify human approval. Use the authenticated Spencare Budgets interface.",
+        );
       }),
   );
 
@@ -1283,12 +1283,12 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
       }),
   );
 
-  // ── confirmPendingAction + cancelPendingAction (Phase 18, UNCHANGED) ──
+  // ── confirmPendingAction + cancelPendingAction ──
 
   server.registerTool(
     "confirmPendingAction",
     {
-      description: "Confirm a previously-proposed action, actually committing the mutation. Only call this AFTER the human user has reviewed the proposal's preview and explicitly approved it -- never automatically after proposing, and never because the user's message merely sounds like agreement.",
+      description: "Confirm a previously-proposed non-budget action. Transfers require prior human approval in authenticated Spencare for this session and exact proposal. Budget actions cannot be confirmed through MCP.",
       inputSchema: { confirmationId: z.string() },
     },
     async (rawInput: { confirmationId: string }) =>

@@ -1,6 +1,6 @@
-import { getProfile, listAccounts, listGoals, listCardPaymentSources, listCategories, listUpcoming, getCreditCardBillingStatus, batchListCardStatements, type AuthContext, getProfileForDisplay, type CreditCardObligation,
+import { getProfile, listAccounts, listGoals, listCardPaymentSources, listCategories, listUpcoming, getCreditCardBillingStatus, materializeCreditCardStatements, batchListCardStatements, listCreditCardStatementDrafts, type AuthContext, getProfileForDisplay, type CreditCardObligation,
 } from "@spencare/domain-application";
-import { getStatementTransactionsAction } from "./actions";
+import { getStatementTransactionsAction, getUnbilledCardActivityAction } from "./actions";
 import type {
   AccountReserveBreakdown,
   CommitmentReserveItem,
@@ -42,10 +42,11 @@ export default async function AccountsSettingsPage() {
   ]);
 
   // All three only depend on accounts (already resolved) — run in parallel.
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const creditCardAccounts = accounts.filter((a) => a.type === "credit_card" && !a.is_archived);
   const creditCardAccountIds = creditCardAccounts.map((a) => a.id);
 
+  await Promise.all(creditCardAccounts.map((account) => materializeCreditCardStatements(ctx, account, todayIso)));
   const billingStatusPromise = Promise.all(
     creditCardAccounts.map(async (a) => {
       const status = await getCreditCardBillingStatus(ctx, a, todayIso);
@@ -53,11 +54,13 @@ export default async function AccountsSettingsPage() {
     }),
   );
 
-  const [billingStatusEntries, statementsByCardId] = await Promise.all([
-    billingStatusPromise,
-    // Single batch query replaces N individual queries (one per credit card).
-    batchListCardStatements(ctx, creditCardAccountIds),
-  ]);
+  // Billing status upserts the current closed cycle. Load history after those
+  // writes so a first visit includes the statement just materialized.
+  const billingStatusEntries = await billingStatusPromise;
+  const statementsByCardId = await batchListCardStatements(ctx, creditCardAccountIds);
+  const statementDraftsEntries = await Promise.all(creditCardAccounts.map(async (account) =>
+    [account.id, await listCreditCardStatementDrafts(ctx, account.id)] as const));
+  const statementDraftsByCardId = Object.fromEntries(statementDraftsEntries);
 
   const categoryNameById = new Map(categories.map((c) => [c.id, c.name]));
 
@@ -72,11 +75,16 @@ export default async function AccountsSettingsPage() {
         statementBalanceMinor: status.statementBalanceMinor,
         paymentStatus: status.paymentStatus,
         obligationStatus: status.obligation.status,
+        obligationId: status.obligation.id,
         // Due date + paid/remaining feed the Accounts card's bill
         // status row so a paid or zero-activity cycle can never
         // render "Bill overdue by Xd" from pure date math. Carried
         // alongside the fields already consumed by the details sheet.
         dueDate: status.obligation.dueDate,
+        statementDate: status.obligation.statementDate,
+        periodStart: status.obligation.periodStart,
+        periodEnd: status.obligation.periodEnd,
+        generatedAt: status.obligation.generatedAt,
         paidMinor: status.obligation.paidMinor,
         remainingMinor: status.obligation.remainingMinor,
         // openCycle.dueDate is the next bill actually coming up; nextCycle.dueDate is the one after that
@@ -222,7 +230,9 @@ export default async function AccountsSettingsPage() {
           billingStatusByCardId={billingStatusByCardId}
           reserveBreakdownByAccount={reserveBreakdownByAccountRecord}
           statementHistoryByCardId={statementHistoryByCardId}
+          statementDraftsByCardId={statementDraftsByCardId}
           onLoadStatementLines={getStatementTransactionsAction}
+          onLoadUnbilledActivity={getUnbilledCardActivityAction}
         />
       </SettingsShell>
     </AppShell>

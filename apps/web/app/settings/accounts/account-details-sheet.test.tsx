@@ -1,7 +1,17 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
 import type { AccountRow } from "@spencare/domain-application";
 import { AccountDetailsSheet } from "./account-details-sheet";
+
+const { finalizeDraft, saveReview } = vi.hoisted(() => ({
+  finalizeDraft: vi.fn(async () => ({ obligationId: "obligation", duplicate: false })),
+  saveReview: vi.fn(async () => undefined),
+}));
+vi.mock("./actions", () => ({
+  finalizeStatementAction: finalizeDraft,
+  updateStatementReviewAction: saveReview,
+}));
 
 const creditCard: AccountRow = {
   id: "acc-cc",
@@ -11,7 +21,12 @@ const creditCard: AccountRow = {
   currency: "INR",
   balance_minor: 0,
   credit_limit_minor: 10000000,
-  credit_used_minor: 2500000,
+  credit_used_minor: -999999,
+  card_debt_minor: 2500000,
+  issuer_credit_balance_minor: 0,
+  cash_advance_pool_minor: 0,
+  available_credit_minor: 7500000,
+  utilization_percent: 25,
   market_value_minor: null,
   is_archived: false,
   created_at: "2026-01-01T00:00:00Z",
@@ -35,7 +50,7 @@ function baseProps() {
 }
 
 describe("<AccountDetailsSheet> — credit card billing (single-date model)", () => {
-  it("shows current outstanding and the single Bill section with next bill due computed from billDueDay (payment_due_day)", () => {
+  it("shows distinct total outstanding, billed, and unbilled sections", () => {
     render(
       <AccountDetailsSheet
         account={creditCard}
@@ -43,20 +58,22 @@ describe("<AccountDetailsSheet> — credit card billing (single-date model)", ()
         billingStatus={{ statementBalanceMinor: 2000000, paymentStatus: "due_soon", obligationStatus: "unpaid" }}
       />,
     );
-    expect(screen.getByText("Current outstanding")).toBeInTheDocument();
     expect(screen.getByText("Credit limit")).toBeInTheDocument();
     expect(screen.getByText("Available credit")).toBeInTheDocument();
-    // Single Bill section (statement_close_day=null → isTwoDate=false).
-    expect(screen.getByText("Bill")).toBeInTheDocument();
-    expect(screen.getByText("Bill due")).toBeInTheDocument();
-    expect(screen.getByText("Next bill due")).toBeInTheDocument();
+    expect(screen.getByText("Total outstanding")).toBeInTheDocument();
+    expect(screen.getByText("Billed")).toBeInTheDocument();
+    expect(screen.getByText("Unbilled")).toBeInTheDocument();
+    expect(screen.getByText("Payment due day")).toBeInTheDocument();
+    expect(screen.getByText("Statement amount")).toBeInTheDocument();
+    expect(screen.getByText("Payment due date")).toBeInTheDocument();
+    expect(screen.getByText("Payment status")).toBeInTheDocument();
     // Old statement-close terminology is gone from the active UI.
     expect(screen.queryByText(/statement closes?/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/next statement close/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/next payment due/i)).not.toBeInTheDocument();
   });
 
-  it("shows bill amount / paid / remaining / status once a billing status is provided", () => {
+  it("shows statement amount, paid, remaining, and payment status", () => {
     render(
       <AccountDetailsSheet
         account={creditCard}
@@ -64,10 +81,78 @@ describe("<AccountDetailsSheet> — credit card billing (single-date model)", ()
         billingStatus={{ statementBalanceMinor: 2000000, paymentStatus: "due_soon", obligationStatus: "unpaid" }}
       />,
     );
-    expect(screen.getByText("Bill amount")).toBeInTheDocument();
+    expect(screen.getByText("Statement amount")).toBeInTheDocument();
     expect(screen.getByText("Paid")).toBeInTheDocument();
     expect(screen.getByText("Remaining")).toBeInTheDocument();
     expect(screen.getByText("Due soon")).toBeInTheDocument();
+  });
+
+  it("keeps statement due separate from total outstanding liability and exposes history/open cycle", async () => {
+    const user = userEvent.setup();
+    render(
+      <AccountDetailsSheet
+        account={{ ...creditCard, statement_close_day: 20, due_date_relationship: "following_month" }}
+        {...baseProps()}
+        billingStatus={{
+          statementBalanceMinor: 400000,
+          paymentStatus: "due_soon",
+          obligationStatus: "unpaid",
+          obligationId: "current-obligation",
+          dueDate: "2026-12-05",
+          statementDate: "2026-11-20",
+          periodStart: "2026-10-20",
+          periodEnd: "2026-11-19",
+          paidMinor: 0,
+          remainingMinor: 400000,
+        }}
+        statementHistory={[{
+          id: "statement-1",
+          accountId: "acc-cc",
+          statementDate: "2026-11-20",
+          periodStart: "2026-10-20",
+          periodEnd: "2026-11-19",
+          statementBalanceMinor: 400000,
+          paidMinor: 0,
+          adjustmentsMinor: 0,
+          remainingMinor: 400000,
+          status: "unpaid",
+          dueDate: "2026-12-05",
+        }]}
+        onLoadUnbilledActivity={async () => ({
+          periodStart: "2026-11-20",
+          periodEndExclusive: "2026-12-20",
+          transactions: [{
+            id: "unbilled-1",
+            merchant: "Cafe",
+            itemName: null,
+            amountMinor: 12500,
+            occurredAt: "2026-12-01",
+            categoryId: null,
+          }],
+        })}
+        onLoadStatementLines={async (obligationId) => [{
+          id: `line-${obligationId}`,
+          merchant: obligationId === "current-obligation" ? "Market" : "Previous purchase",
+          itemName: null,
+          amountMinor: 22500,
+          occurredAt: "2026-11-02",
+          categoryId: null,
+        }]}
+      />,
+    );
+    expect(screen.getByText("Total outstanding")).toBeInTheDocument();
+    expect(screen.getByText("Current statement amount due")).toBeInTheDocument();
+    expect(screen.getByText("Unbilled amount")).toBeInTheDocument();
+    expect(screen.getByText("Statement History")).toBeInTheDocument();
+    expect(screen.getByText("Unbilled transactions")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /20 Nov 2026/ }));
+    expect(await screen.findByText("Period")).toBeInTheDocument();
+    expect(await screen.findByText("Previous purchase")).toBeInTheDocument();
+    await user.click(screen.getAllByRole("button", { name: "View" })[0]!);
+    expect(await screen.findByText("Market")).toBeInTheDocument();
+    // After the billed "View" becomes "Hide", only the unbilled "View" remains at index 0
+    await user.click(screen.getByRole("button", { name: "View" }));
+    expect(await screen.findByText("Cafe")).toBeInTheDocument();
   });
 
   it("labels an overdue bill clearly", () => {
@@ -81,9 +166,42 @@ describe("<AccountDetailsSheet> — credit card billing (single-date model)", ()
     expect(screen.getByText("Overdue")).toBeInTheDocument();
   });
 
+  it("persists Billed/Unbilled selection and confirms the reviewed statement", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(
+      <AccountDetailsSheet
+        account={creditCard}
+        {...baseProps()}
+        billingStatus={{ statementBalanceMinor: 2000000, paymentStatus: "due_soon", obligationStatus: "unpaid" }}
+        statementDrafts={[{
+          id: "draft-1",
+          accountId: "acc-cc",
+          statementDate: "2026-11-20",
+          periodStart: "2026-10-20",
+          periodEnd: "2026-11-19",
+          dueDate: "2026-12-05",
+          status: "review",
+          items: [{
+            id: "txn-1", draftItemId: "draft-item-1", merchant: "Boundary purchase",
+            itemName: null, amountMinor: 12500, occurredAt: "2026-11-20T17:45:00+05:30",
+            categoryId: null, reviewRequired: true, isBilled: true, carriedForward: false,
+          }],
+        }]}
+      />,
+    );
+    const billedToggle = screen.getByRole("checkbox", { name: /Boundary purchase/ });
+    expect(billedToggle).toBeChecked();
+    expect(screen.getByText(/20 Nov 2026, 5:45 pm/)).toBeInTheDocument();
+    await user.click(billedToggle);
+    expect(saveReview).toHaveBeenCalledWith("draft-1", [{ itemId: "draft-item-1", isBilled: false }]);
+    await user.click(screen.getByRole("button", { name: "Confirm statement" }));
+    expect(finalizeDraft).toHaveBeenCalledWith("draft-1");
+  });
+
   it("does not render a Bill section when the bill due day isn't configured", () => {
     render(<AccountDetailsSheet account={{ ...creditCard, payment_due_day: null }} {...baseProps()} />);
-    expect(screen.queryByText("Bill")).not.toBeInTheDocument();
+    expect(screen.queryByText("Billed")).not.toBeInTheDocument();
     expect(screen.queryByText("Bill due")).not.toBeInTheDocument();
   });
 
@@ -104,7 +222,7 @@ describe("<AccountDetailsSheet> — credit card billing (single-date model)", ()
         account={creditCard}
         {...baseProps()}
         allAccounts={[creditCard, bank]}
-        billingStatus={{ statementBalanceMinor: 2000000, paymentStatus: "due_soon", obligationStatus: "unpaid" }}
+        billingStatus={{ statementBalanceMinor: 2000000, paymentStatus: "due_soon", obligationStatus: "unpaid", obligationId: "obl-1" }}
       />,
     );
     expect(screen.getByRole("button", { name: /pay bill/i })).toBeInTheDocument();

@@ -78,17 +78,17 @@ describe("getCashFlowOverview", () => {
       { ...purchase, id: "rest", type: "income", amount_minor: 3500, occurred_at: "2026-09-01", refund_of_item_id: "milk" },
       { ...purchase, id: "different-item", type: "income", amount_minor: 8000, occurred_at: "2026-09-02", refund_of_item_id: "biscuits" },
     ];
-    for (const [periodStart, periodEnd, expected] of [
-      ["2026-08-29", "2026-08-29", 45000],
-      ["2026-08-30", "2026-08-30", -2500],
-      ["2026-08-27", "2026-09-02", 31000],
-      ["2026-08-01", "2026-08-31", 42500],
-      ["2026-09-01", "2026-09-30", -11500],
+    for (const [periodStart, periodEnd, expected, expectedRefund] of [
+      ["2026-08-29", "2026-08-29", 45000, 0],
+      ["2026-08-30", "2026-08-30", -2500, 2500],
+      ["2026-08-27", "2026-09-02", 31000, 14000],
+      ["2026-08-01", "2026-08-31", 42500, 2500],
+      ["2026-09-01", "2026-09-30", -11500, 11500],
     ] as const) {
       listTransactionsMock.mockResolvedValueOnce([purchase, ...refunds]
         .filter((row) => row.occurred_at >= periodStart && row.occurred_at <= periodEnd));
       expect(await getCashFlowOverview(makeCtx(), { periodStart, periodEnd }))
-        .toEqual({ expenseMinor: expected, incomeMinor: 0, netMinor: -expected });
+        .toEqual({ expenseMinor: expected, incomeMinor: 0, refundMinor: expectedRefund, netMinor: -expected });
     }
   });
 });
