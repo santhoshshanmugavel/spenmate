@@ -127,7 +127,7 @@ function EditSingleTransactionSheet({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="w-full pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:w-3/4 sm:pb-6">
+      <SheetContent className="h-dvh w-full overflow-hidden sm:w-full sm:max-w-xl">
         <SheetHeader>
           <SheetTitle>Edit transaction</SheetTitle>
           <SheetDescription>Update the amount, category, account, or date.</SheetDescription>
@@ -341,12 +341,12 @@ function EditItemizedTransactionSheet({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="w-full pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:w-3/4 sm:pb-6">
+      <SheetContent className="h-dvh w-full overflow-hidden sm:w-full sm:max-w-xl">
         <SheetHeader>
           <SheetTitle>Edit itemized purchase</SheetTitle>
           <SheetDescription>Change the purchase details or its products. A recorded refund stays linked to its original item.</SheetDescription>
         </SheetHeader>
-        <div className="space-y-4 overflow-y-auto px-4 pb-2">
+        <div className="min-h-0 flex-1 space-y-4 overflow-x-hidden overflow-y-auto px-4 pb-2">
           <FormField id="edit-itemized-account" label="Account">
             <Select value={accountId} onValueChange={setAccountId}>
               <SelectTrigger id="edit-itemized-account"><SelectValue /></SelectTrigger>
@@ -407,7 +407,21 @@ function EditItemizedTransactionSheet({
             {items.map((item, index) => {
               const hasRefund = item.refundedMinor > 0;
               return (
-                <div key={item.key} className="grid grid-cols-1 gap-2 rounded-xl border border-border/70 p-3 sm:grid-cols-2">
+                <div key={item.key} className="grid min-w-0 grid-cols-1 gap-3 rounded-xl border border-border/70 p-3 sm:grid-cols-2 [&>div]:min-w-0">
+                  <div className="flex items-center justify-between gap-3 sm:col-span-2">
+                    <p className="text-sm font-medium">Product {index + 1}</p>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="size-11 shrink-0"
+                      disabled={hasRefund}
+                      aria-label={hasRefund ? `Item ${item.name} has a refund and cannot be removed` : `Remove item ${item.name || index + 1}`}
+                      onClick={() => setItems((current) => current.filter((row) => row.key !== item.key))}
+                    >
+                      <Trash2 className="size-4 text-destructive" aria-hidden="true" />
+                    </Button>
+                  </div>
                   <FormField id={`edit-item-${item.key}-name`} label={`Item ${index + 1}`}>
                     <Input id={`edit-item-${item.key}-name`} value={item.name} maxLength={200} onChange={(event) => updateItem(item.key, { name: event.target.value })} />
                   </FormField>
@@ -431,10 +445,10 @@ function EditItemizedTransactionSheet({
                       }}
                     />
                   </FormField>
-                  <div className="flex items-end gap-2">
+                  <div className="min-w-0">
                     <FormField id={`edit-item-${item.key}-category`} label="Category" className="min-w-0 flex-1">
                       <Select value={item.categoryId} onValueChange={(categoryId) => updateItem(item.key, { categoryId })} disabled={hasRefund}>
-                        <SelectTrigger id={`edit-item-${item.key}-category`}><SelectValue placeholder="Choose a category" /></SelectTrigger>
+                        <SelectTrigger id={`edit-item-${item.key}-category`} className="w-full min-w-0"><SelectValue placeholder="Choose a category" /></SelectTrigger>
                         <SelectContent>
                           {categoryOptions.map((category) => <SelectItem key={category.id} value={category.id}>{category.name}</SelectItem>)}
                         </SelectContent>
@@ -452,17 +466,6 @@ function EditItemizedTransactionSheet({
                         <Plus className="mr-1 size-3" aria-hidden="true" /> Create category
                       </Button>
                     </FormField>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="h-12 w-12 shrink-0"
-                      disabled={hasRefund}
-                      aria-label={hasRefund ? `Item ${item.name} has a refund and cannot be removed` : `Remove item ${item.name || index + 1}`}
-                      onClick={() => setItems((current) => current.filter((row) => row.key !== item.key))}
-                    >
-                      <Trash2 className="size-4 text-destructive" aria-hidden="true" />
-                    </Button>
                     {hasRefund ? <p className="col-span-full text-xs text-muted-foreground">Refunded {minorUnitsToDisplay(item.refundedMinor, currency)}; amount and category are locked.</p> : null}
                   </div>
                 </div>
@@ -473,7 +476,7 @@ function EditItemizedTransactionSheet({
               <Money value={DomainMoney.fromMinorUnits(BigInt(totalMinor), currency as never)} size="numeric" tone="negative" />
             </div>
           </section>
-          <SheetFooter className="px-0">
+          <SheetFooter className="sticky bottom-0 z-10 border-t border-border bg-popover px-0 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
             <Button type="button" size="touch" className="w-full" disabled={submitting || itemsLoading || !!loadError} onClick={() => void submit()}>
               {submitting ? "Saving…" : "Save changes"}
             </Button>

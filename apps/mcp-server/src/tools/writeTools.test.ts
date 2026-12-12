@@ -9,6 +9,7 @@ vi.mock("@spencare/domain-application", () => ({
   listCommitments: vi.fn(),
   getProfile: vi.fn(),
   getTransaction: vi.fn(),
+  getTransactionItems: vi.fn(),
   getAccount: vi.fn(),
   getGoal: vi.fn(),
   getGmailCandidateQuery: vi.fn(),
@@ -115,6 +116,66 @@ describe("registerWriteTools — proposeAddExpense (write-scoped session)", () =
 });
 
 describe("registerWriteTools — itemized expense", () => {
+  it("preserves existing products and date when only the merchant is updated", async () => {
+    const domain = await import("@spencare/domain-application");
+    const { registerWriteTools } = await import("./writeTools.js");
+    const transactionId = "11111111-1111-4111-8111-111111111111";
+    const accountId = "8cad1f12-3b01-4a55-9aa9-3ce1fef58491";
+    const categoryId = "289f5e56-21a8-4ee0-865f-c02c11f4d874";
+    const itemId = "22222222-2222-4222-8222-222222222222";
+    vi.mocked(domain.getProfile).mockResolvedValue({ privacy_mode_enabled: false } as never);
+    vi.mocked(domain.getTransaction).mockResolvedValue({
+      id: transactionId, is_itemized: true, account_id: accountId,
+      amount_minor: 6000, currency: "INR", merchant: "Old store", occurred_at: "2026-12-01T10:00:00Z",
+    } as never);
+    vi.mocked(domain.getTransactionItems).mockResolvedValue([{
+      id: itemId, item_name: "Milk", brand: "Amul", amount_minor: 6000, category_id: categoryId,
+    }] as never);
+    vi.mocked(domain.listAccounts).mockResolvedValue([{ id: accountId, name: "Bank", currency: "INR" }] as never);
+    vi.mocked(domain.listCategories).mockResolvedValue([{ id: categoryId, name: "Groceries" }] as never);
+    vi.mocked(domain.proposeCommand).mockResolvedValue({ confirmationId: "conf", summary: "Review", fields: [], expiresAt: "2026-12-01" });
+    const server = fakeServer();
+    registerWriteTools(server as never, ctxWithScopes(["write"]));
+    const result = await server.call("proposeUpdateTransaction", { transactionId, merchant: "New store" });
+    expect(result.isError).toBeUndefined();
+    expect(domain.proposeCommand).toHaveBeenCalledWith(expect.anything(), "mcp", "updateTransaction",
+      expect.objectContaining({
+        merchant: "New store", amountMinor: 6000, occurredAt: "2026-12-01T10:00:00Z",
+        items: [{ id: itemId, name: "Milk", brand: "Amul", amountMinor: 6000, categoryId }],
+      }), expect.anything());
+    expect(domain.confirmCommand).not.toHaveBeenCalled();
+  });
+
+  it("proposes replacement items with a recalculated total and preserved IDs", async () => {
+    const domain = await import("@spencare/domain-application");
+    const { registerWriteTools } = await import("./writeTools.js");
+    const transactionId = "11111111-1111-4111-8111-111111111111";
+    const accountId = "8cad1f12-3b01-4a55-9aa9-3ce1fef58491";
+    const categoryId = "289f5e56-21a8-4ee0-865f-c02c11f4d874";
+    const itemId = "22222222-2222-4222-8222-222222222222";
+    vi.mocked(domain.getProfile).mockResolvedValue({ privacy_mode_enabled: false } as never);
+    vi.mocked(domain.getTransaction).mockResolvedValue({
+      id: transactionId, is_itemized: true, account_id: accountId, currency: "USD",
+      amount_minor: 6000, merchant: "Store", occurred_at: "2026-12-01T10:00:00Z",
+    } as never);
+    vi.mocked(domain.getTransactionItems).mockResolvedValue([]);
+    vi.mocked(domain.listAccounts).mockResolvedValue([{ id: accountId, name: "Bank", currency: "USD" }] as never);
+    vi.mocked(domain.listCategories).mockResolvedValue([{ id: categoryId, name: "Groceries" }] as never);
+    vi.mocked(domain.proposeCommand).mockResolvedValue({ confirmationId: "conf", summary: "Review", fields: [], expiresAt: "2026-12-01" });
+    const items = [
+      { id: itemId, name: "Milk", amountMinor: 5000, categoryId },
+      { name: "Bread", amountMinor: 2000, categoryId },
+    ];
+    const server = fakeServer();
+    registerWriteTools(server as never, ctxWithScopes(["write"]));
+    const result = await server.call("proposeUpdateTransaction", { transactionId, items });
+    expect(result.isError).toBeUndefined();
+    expect(domain.proposeCommand).toHaveBeenCalledWith(expect.anything(), "mcp", "updateTransaction",
+      expect.objectContaining({ amountMinor: 7000, items }), expect.anything());
+    expect(domain.describeAmountForProvider).toHaveBeenCalledWith(7000, "USD", false);
+    expect(domain.confirmCommand).not.toHaveBeenCalled();
+  });
+
   it("offers one categorized purchase as a pending proposal without confirming", async () => {
     const domain = await import("@spencare/domain-application");
     const { registerWriteTools } = await import("./writeTools.js");

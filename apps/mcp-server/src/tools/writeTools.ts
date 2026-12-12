@@ -277,7 +277,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
     "proposeUpdateTransaction",
     {
       description:
-        "Propose editing an existing income or expense transaction. PATCH semantics: only supply the fields you want to change — everything else is preserved from the existing transaction. Only transactionId is required. Transfers cannot be edited; delete and recreate them. occurredAt: use a full ISO 8601 timestamp with timezone offset to preserve time-of-day, e.g. '2026-09-12T20:20:00+05:30'. Never default to the current time; omit occurredAt entirely if the user did not mention a new time.",
+        "Propose editing an existing income or expense transaction, including multi-item purchases. For an itemized purchase, omit items to preserve all products; when supplying items, provide the complete replacement list with existing item IDs retained. Item amounts must sum to the total. PATCH semantics: only supply the fields you want to change — everything else is preserved from the existing transaction. Only transactionId is required. Transfers cannot be edited; delete and recreate them. occurredAt: use a full ISO 8601 timestamp with timezone offset to preserve time-of-day, e.g. '2026-09-12T20:20:00+05:30'. Never default to the current time; omit occurredAt entirely if the user did not mention a new time.",
       inputSchema: proposeUpdateTransactionSchema.shape,
     },
     async (rawInput: unknown) =>
@@ -310,7 +310,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
           const account = await accountName(ctx, merged.accountId);
           const categories = await listCategories(ctx);
           const categoryNames = new Map(categories.map((category) => [category.id, category.name]));
-          const amountText = describeAmountForProvider(merged.amountMinor, "INR", privacyModeEnabled);
+          const amountText = describeAmountForProvider(merged.amountMinor, txn.currency, privacyModeEnabled);
           const label = txn.merchant ?? txn.item_name ?? txn.id;
           return proposeCommand(ctx, "mcp", "updateTransaction", {
             transactionId: input.transactionId,
@@ -322,7 +322,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
               { label: "Account", value: account },
               ...merged.items.map((item, index) => ({
                 label: `${index + 1}. ${item.name}${item.brand ? ` · ${item.brand}` : ""}`,
-                value: `${describeAmountForProvider(item.amountMinor, "INR", privacyModeEnabled)} · ${categoryNames.get(item.categoryId) ?? "Category"}`,
+                value: `${describeAmountForProvider(item.amountMinor, txn.currency, privacyModeEnabled)} · ${categoryNames.get(item.categoryId) ?? "Category"}`,
               })),
               { label: "Total", value: amountText },
               { label: "Date & time", value: merged.occurredAt },
