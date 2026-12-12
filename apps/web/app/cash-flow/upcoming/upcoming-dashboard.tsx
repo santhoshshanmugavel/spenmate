@@ -1076,11 +1076,15 @@ export function UpcomingDashboard({
 
       <CommitmentSheet
         open={!!editingCommitment}
+        key={editingCommitment?.id ?? "closed-edit-commitment"}
         onOpenChange={(v) => { if (!v) setEditingCommitment(null); }}
         onSaved={() => { setEditingCommitment(null); refresh(); }}
         accounts={accounts}
         categories={categories}
         existing={editingCommitment ?? undefined}
+        initialMerchant={editingCommitment?.merchant_identity_id
+          ? merchantById[editingCommitment.merchant_identity_id]
+          : undefined}
       />
 
       {ccPayAccount && (

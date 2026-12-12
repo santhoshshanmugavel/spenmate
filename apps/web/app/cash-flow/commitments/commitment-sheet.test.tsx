@@ -4,18 +4,19 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PlannedCommitmentRow } from "@spencare/domain-application";
 import { CommitmentSheet } from "./commitment-sheet";
 import { CommitmentSheet as UpcomingCommitmentSheet } from "../upcoming/commitment-sheet";
-import { getMerchantForTransactionAction } from "@/app/cash-flow/transactions/actions";
+import { getCommitmentMerchantAction } from "./actions";
 
 vi.mock("./actions", () => ({
   createCommitmentAction: vi.fn(),
   updateCommitmentAction: vi.fn(),
-}));
-vi.mock("@/app/cash-flow/transactions/actions", () => ({
-  createPrivateMerchantAction: vi.fn(),
-  getMerchantForTransactionAction: vi.fn().mockResolvedValue({
+  getCommitmentMerchantAction: vi.fn().mockResolvedValue({
+    merchantId: "merchant-1",
     canonical_name: "Star Health",
     logo_url: null,
   }),
+}));
+vi.mock("@/app/cash-flow/transactions/actions", () => ({
+  createPrivateMerchantAction: vi.fn(),
 }));
 vi.mock("@/components/spencare/merchant-identity-field", () => ({
   MerchantIdentityField: ({ id, value, onChange }: {
@@ -69,6 +70,20 @@ describe("commitment merchant field across both routes", () => {
     rerender(<UpcomingCommitmentSheet {...props} open={false} existing={existing} />);
     rerender(<UpcomingCommitmentSheet {...props} existing={existing} />);
     await waitFor(() => expect(screen.getByLabelText("Merchant")).toHaveValue("Star Health"));
-    expect(getMerchantForTransactionAction).toHaveBeenCalledWith("merchant-1");
+    expect(getCommitmentMerchantAction).toHaveBeenCalledWith("commitment-1");
+  });
+
+  it("prefills MoneyView immediately from the same display data as its card", () => {
+    const existing = {
+      id: "moneyview-commitment",
+      name: "Money View Loan EMI",
+      merchant_identity_id: "merchant-moneyview",
+      amount_minor: 1074600,
+      payment_frequency: "monthly",
+    } as PlannedCommitmentRow;
+    render(<UpcomingCommitmentSheet {...props} existing={existing}
+      initialMerchant={{ canonical_name: "MoneyView", logo_url: null }} />);
+    expect(screen.getByLabelText("Merchant")).toHaveValue("MoneyView");
+    expect(screen.getByLabelText("What are you planning for?")).toHaveValue("Money View Loan EMI");
   });
 });

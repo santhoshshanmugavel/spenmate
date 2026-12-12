@@ -709,6 +709,7 @@ export function UpcomingDashboard({
   }
 
   function renderManageCommitmentCard(c: PlannedCommitmentRow) {
+    const commitmentMerchant = merchantById[c.merchant_identity_id ?? c.id];
     const paymentAccount = c.payment_account_id ? accountById.get(c.payment_account_id) : null;
     const reserveAccount = c.reserve_account_id ? accountById.get(c.reserve_account_id) : null;
     const nextPayment = nextPaymentReservedByCommitmentId.get(c.id);
@@ -736,6 +737,11 @@ export function UpcomingDashboard({
       >
         {/* Row 1: name · amount · edit */}
         <div className="flex items-center gap-2">
+          <MerchantIdentity
+            canonicalName={commitmentMerchant?.canonical_name ?? c.name}
+            logoUrl={commitmentMerchant?.logo_url ?? null}
+            size="sm"
+          />
           <span className="flex-1 min-w-0 text-sm font-medium text-foreground truncate">{c.name}</span>
           <Money
             value={DomainMoney.fromMinorUnits(BigInt(c.amount_minor), CURRENCY)}
@@ -1038,11 +1044,15 @@ export function UpcomingDashboard({
 
       <CommitmentSheet
         open={!!editingCommitment}
+        key={editingCommitment?.id ?? "closed-edit-commitment"}
         onOpenChange={(v) => { if (!v) setEditingCommitment(null); }}
         onSaved={() => { setEditingCommitment(null); refresh(); }}
         accounts={accounts}
         categories={categories}
         existing={editingCommitment ?? undefined}
+        initialMerchant={editingCommitment?.merchant_identity_id
+          ? merchantById[editingCommitment.merchant_identity_id]
+          : undefined}
       />
 
       {ccPayAccount && (

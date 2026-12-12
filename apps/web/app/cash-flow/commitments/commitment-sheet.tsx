@@ -30,9 +30,10 @@ import { toastConfirmed, toastError } from "@/lib/toast";
 import { parseMoneyInput, minorUnitsToDisplay } from "@/lib/money-input";
 import { CreditCard } from "lucide-react";
 import { getCategoryIcon } from "@/lib/category-icons";
-import { createCommitmentAction, updateCommitmentAction } from "./actions";
+import { createCommitmentAction, updateCommitmentAction, getCommitmentMerchantAction } from "./actions";
 import { MerchantIdentityField } from "@/components/spencare/merchant-identity-field";
-import { createPrivateMerchantAction, getMerchantForTransactionAction } from "@/app/cash-flow/transactions/actions";
+import { createPrivateMerchantAction } from "@/app/cash-flow/transactions/actions";
+import type { MerchantDisplay } from "@/lib/merchant-display";
 import type { PlannedCommitmentRow } from "@spencare/domain-application";
 
 const CURRENCY = "INR";
@@ -158,22 +159,23 @@ interface CommitmentSheetProps {
   accounts: AccountRow[];
   categories: CategoryRow[];
   existing?: PlannedCommitmentRow;
+  initialMerchant?: MerchantDisplay;
 }
 
-export function CommitmentSheet({ open, onOpenChange, onSaved, accounts, categories, existing }: CommitmentSheetProps) {
+export function CommitmentSheet({ open, onOpenChange, onSaved, accounts, categories, existing, initialMerchant }: CommitmentSheetProps) {
   const isEdit = !!existing;
   const amountField = useMoneyField(existing?.amount_minor);
-  const [merchantIdentity, setMerchantIdentity] = useState({ merchantId: existing?.merchant_identity_id ?? null as string | null, rawText: "" });
-  const [initialLogoUrl, setInitialLogoUrl] = useState<string | null>(null);
+  const [merchantIdentity, setMerchantIdentity] = useState({ merchantId: existing?.merchant_identity_id ?? null as string | null, rawText: initialMerchant?.canonical_name ?? "" });
+  const [initialLogoUrl, setInitialLogoUrl] = useState<string | null>(initialMerchant?.logo_url ?? null);
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
     const id = existing?.merchant_identity_id;
-    setInitialLogoUrl(null);
-    if (!id) return;
-    getMerchantForTransactionAction(id).then(d => {
-      if (cancelled) return;
-      setInitialLogoUrl(d?.logo_url ?? null);
+    setInitialLogoUrl(initialMerchant?.logo_url ?? null);
+    if (!id || !existing?.id) return;
+    getCommitmentMerchantAction(existing.id).then(d => {
+      if (cancelled || !d || d.merchantId !== id) return;
+      setInitialLogoUrl(d.logo_url);
       setMerchantIdentity(prev => prev.merchantId === id
         ? { ...prev, rawText: d?.canonical_name ?? "" }
         : prev);
@@ -181,7 +183,7 @@ export function CommitmentSheet({ open, onOpenChange, onSaved, accounts, categor
       // Keep the persisted identity if its display details cannot be loaded.
     });
     return () => { cancelled = true; };
-  }, [open, existing?.id, existing?.merchant_identity_id]);
+  }, [open, existing?.id, existing?.merchant_identity_id, initialMerchant?.logo_url]);
   // Contribution count: how many saving installments have already been set aside (for initial reservation on create).
   const [contributionCount, setContributionCount] = useState(0);
 
@@ -296,7 +298,7 @@ export function CommitmentSheet({ open, onOpenChange, onSaved, accounts, categor
       autoPayEnabled: e?.auto_pay_enabled ?? false,
       autoProtectEnabled: e?.auto_protect_enabled ?? false,
     });
-    setMerchantIdentity({ merchantId: e?.merchant_identity_id ?? null, rawText: "" });
+    setMerchantIdentity({ merchantId: e?.merchant_identity_id ?? null, rawText: initialMerchant?.canonical_name ?? "" });
     setPreparationEnabled(!!(e?.saving_cadence || e?.reserve_account_id));
     setSavingDayRule(e?.saving_day_rule ?? null);
     setContributionCount(0);

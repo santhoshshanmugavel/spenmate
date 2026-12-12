@@ -145,6 +145,26 @@ describe("UpcomingDashboard -- empty state", () => {
   });
 });
 
+describe("UpcomingDashboard -- Manage merchant logos", () => {
+  it("uses the persisted merchant identity rather than the commitment label", async () => {
+    const user = userEvent.setup();
+    const commitment = makeCommitment({
+      name: "Family insurance",
+      merchant_identity_id: "merchant-star-health",
+    });
+    render(<UpcomingDashboard {...emptyProps} commitments={[commitment]}
+      merchantById={{
+        "merchant-star-health": {
+          canonical_name: "Star Health",
+          logo_url: "https://example.com/star-health.png",
+        },
+      }} />);
+    await user.click(screen.getByRole("tab", { name: /manage/i }));
+    expect(screen.getByAltText("Star Health")).toHaveAttribute("src", "https://example.com/star-health.png");
+    expect(screen.getByText("Family insurance")).toBeInTheDocument();
+  });
+});
+
 describe("UpcomingDashboard -- projected items", () => {
   it("renders projected item title", async () => {
     const user = userEvent.setup();

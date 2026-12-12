@@ -31,7 +31,8 @@ import {
   type UpdateCommitmentInput,
 } from "@spencare/validation";
 import { projectOccurrenceDates, normalizeMerchantName, type PaymentFrequency } from "@spencare/domain-core";
-import { getMerchantsByNormalizedNames, getMerchantsByAliases } from "@spencare/domain-infra";
+import { getMerchantsByNormalizedNames, getMerchantsByAliases, getPlannedCommitment } from "@spencare/domain-infra";
+import { buildMerchantDisplayMap } from "@/lib/merchant-display";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 
@@ -57,6 +58,17 @@ function revalidateAll() {
 }
 
 // ── Commitments ──────────────────────────────────────────────────────────────
+
+/** Read the authenticated customer's commitment before fetching its merchant. */
+export async function getCommitmentMerchantAction(commitmentId: string) {
+  const ctx = await requireAuthContext();
+  const commitment = await getPlannedCommitment(ctx.supabase, ctx.userId, commitmentId);
+  if (!commitment?.merchant_identity_id || commitment.deleted_at) return null;
+  const merchantId = commitment.merchant_identity_id;
+  const displays = await buildMerchantDisplayMap(ctx.supabase, ctx.serviceRoleSupabase, ctx.userId, [merchantId]);
+  const display = displays[merchantId];
+  return display ? { merchantId, ...display } : null;
+}
 
 export async function createCommitmentAction(input: CreateCommitmentInput) {
   const parse = createCommitmentSchema.safeParse(input);
