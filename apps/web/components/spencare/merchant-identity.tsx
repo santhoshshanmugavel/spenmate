@@ -4,7 +4,6 @@ import { createElement, useState } from "react";
 import { Store } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getCategoryIcon } from "@/lib/category-icons";
-import { normalizeMerchantName } from "@spencare/domain-core";
 
 interface MerchantIdentityProps {
   canonicalName?: string | null;
@@ -94,7 +93,6 @@ export function MerchantIdentity({ canonicalName, logoUrl, categoryIconName, siz
   const dim = size === "sm" ? "h-8 w-8 text-[11px]" : "h-10 w-10 text-xs";
   const iconDim = size === "sm" ? "h-4 w-4" : "h-5 w-5";
   const categoryColor = CATEGORY_ICON_COLORS[categoryIconName ?? ""] ?? stableColor(categoryIconName ?? "");
-  const fallbackColor = stableColor(normalizeMerchantName(canonicalName ?? "") ?? "");
 
   if (logoUrl && logoUrl !== failedLogoUrl) {
     return (
@@ -111,8 +109,8 @@ export function MerchantIdentity({ canonicalName, logoUrl, categoryIconName, siz
     );
   }
 
-  // A merchant's fallback must not change when its category/account changes.
-  // Category icons are reserved for rows that have no merchant information.
+  // Category icons (colored) are shown ONLY when there is no merchant name at all —
+  // the row has no payee identity, only a category classification.
   if (CategoryIcon && !canonicalName?.trim()) {
     return (
       <span
@@ -129,12 +127,15 @@ export function MerchantIdentity({ canonicalName, logoUrl, categoryIconName, siz
     );
   }
 
+  // Unresolved merchant fallback: one neutral muted Store icon.
+  // Never hash-colored — a different color per commitment would create false
+  // visual distinction between records that simply haven't been matched yet.
   return (
     <span
       className={cn(
         "inline-flex flex-shrink-0 items-center justify-center rounded-full",
         dim,
-        fallbackColor,
+        "bg-muted text-muted-foreground",
         className,
       )}
       aria-hidden="true"
