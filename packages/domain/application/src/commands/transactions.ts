@@ -22,11 +22,13 @@ import {
   logSmartSaveCaptureFailure,
   checkSmartSaveExclusion,
   getTransaction as getTransactionRow,
+  linkTransactionMerchant,
   type TransactionRow,
   type TransferResult,
 } from "@spencare/domain-infra";
 import { err, ok, type AuthContext, type Command, type Result } from "../types.js";
 import { captureExpenseSmartSave, recaptureExpenseSmartSave } from "./smartSave.js";
+import { resolveMerchant } from "../services/merchantResolver.js";
 import { countActiveRefundMoneyEventsForTransaction } from "../services/refundService.js";
 
 /**
