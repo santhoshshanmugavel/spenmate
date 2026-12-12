@@ -4,6 +4,8 @@ import {
   cancelConfirmation,
   getPendingConfirmation,
   proposeConfirmation,
+  getPlannedCommitment,
+  getMerchant,
   type ConfirmationSource,
 } from "@spencare/domain-infra";
 import type { ConfirmationCommandType } from "@spencare/validation";
@@ -13,6 +15,7 @@ import type { BudgetRecommendation } from "../queries/budgetRecommendations.js";
 import { currentBudgetPeriodStart, getBudgetRecommendations } from "../queries/budgetRecommendations.js";
 import { listBudgets } from "../queries/budgets.js";
 import type { AuthContext } from "../types.js";
+import { resolveCommitmentMerchant } from "../queries/commitmentMerchant.js";
 
 /**
  * The canonical propose/confirm confirmation cascade (api-architecture.md
@@ -76,6 +79,27 @@ export async function proposeCommand(
     throw new Error(
       "Budget edits and deletions cannot be proposed through this generic path. Use the authenticated Budgets interface.",
     );
+  }
+  if (commandType === "createCommitment" || commandType === "updateCommitment") {
+    let current: Awaited<ReturnType<typeof getPlannedCommitment>> = null;
+    if (commandType === "updateCommitment") {
+      current = await getPlannedCommitment(ctx.supabase, ctx.userId, String(payload.commitmentId));
+      if (!current) throw new Error("Commitment not found.");
+    }
+    const supplied = payload.merchantIdentityId !== undefined;
+    const merchantId = !supplied && current?.merchant_identity_id
+      ? current.merchant_identity_id
+      : await resolveCommitmentMerchant(ctx, String(payload.name ?? current?.name ?? ""),
+        supplied ? payload.merchantIdentityId as string | null : undefined);
+    // An omitted merchant field on a linked update stays omitted (PATCH semantics).
+    const resolvedPayload = supplied || (merchantId !== null && !current?.merchant_identity_id)
+      ? { ...payload, merchantIdentityId: merchantId }
+      : payload;
+    const merchant = merchantId ? await getMerchant(ctx.supabase, ctx.userId, merchantId) : null;
+    const fields = merchant
+      ? [...preview.fields, { label: "Merchant", value: merchant.canonical_name }]
+      : preview.fields;
+    return persistProposal(ctx, source, commandType, resolvedPayload, { ...preview, fields });
   }
   return persistProposal(ctx, source, commandType, payload, preview);
 }

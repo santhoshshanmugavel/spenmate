@@ -26,6 +26,10 @@ vi.mock("@spencare/domain-infra", () => ({
   callConfirmApprovedMcpTransfer: vi.fn(),
   cancelConfirmation: vi.fn(),
   getPendingConfirmation: vi.fn(),
+  getPlannedCommitment: vi.fn(),
+  getMerchant: vi.fn(),
+  getMerchantsByNormalizedNames: vi.fn().mockResolvedValue([]),
+  getMerchantsByAliases: vi.fn().mockResolvedValue([]),
 }));
 
 vi.mock("../queries/budgetRecommendations.js", () => ({
@@ -47,6 +51,35 @@ beforeEach(() => {
 });
 
 describe("proposeCommand — canonical confirmation cascade (Phase 18: relocated from packages/ai, one implementation shared by Spensa and MCP)", () => {
+  it("includes an exact merchant match in an MCP commitment proposal", async () => {
+    const infra = await import("@spencare/domain-infra");
+    const merchant = { id: "fibe", user_id: null, canonical_name: "Fibe", normalized_name: "fibe",
+      aliases: ["fibe loan emi"], verification_status: "curated", website_domain: "fibe.in" };
+    vi.mocked(infra.getMerchantsByAliases).mockResolvedValue([merchant as never]);
+    vi.mocked(infra.getMerchant).mockResolvedValue(merchant as never);
+    vi.mocked(infra.proposeConfirmation).mockResolvedValue({ id: "proposal", expires_at: "" } as never);
+    const { proposeCommand } = await import("./confirmation.js");
+    await proposeCommand(ctx, "mcp", "createCommitment", { name: "Fibe Loan EMI", amountMinor: 10000 },
+      { summary: "Create", fields: [] });
+    expect(infra.proposeConfirmation).toHaveBeenCalledWith(ctx.supabase, "u1", expect.objectContaining({
+      payload: expect.objectContaining({ merchantIdentityId: "fibe", amountMinor: 10000 }),
+      preview: expect.objectContaining({ fields: expect.arrayContaining([{ label: "Merchant", value: "Fibe" }]) }),
+    }));
+  });
+
+  it("preserves omitted merchant fields on a linked MCP update", async () => {
+    const infra = await import("@spencare/domain-infra");
+    vi.mocked(infra.getPlannedCommitment).mockResolvedValue({ id: "commitment", name: "Family insurance",
+      merchant_identity_id: "star-health" } as never);
+    vi.mocked(infra.getMerchant).mockResolvedValue({ id: "star-health", canonical_name: "Star Health" } as never);
+    vi.mocked(infra.proposeConfirmation).mockResolvedValue({ id: "proposal", expires_at: "" } as never);
+    const { proposeCommand } = await import("./confirmation.js");
+    await proposeCommand(ctx, "mcp", "updateCommitment", { commitmentId: "commitment", notes: "Only notes" },
+      { summary: "Update", fields: [] });
+    const written = vi.mocked(infra.proposeConfirmation).mock.calls[0]![2];
+    expect(written.payload).toEqual({ commitmentId: "commitment", notes: "Only notes" });
+  });
+
   it("inserts a pending_confirmations row via the caller's own RLS-scoped client, never a service-role bypass", async () => {
     const { proposeConfirmation } = await import("@spencare/domain-infra");
     vi.mocked(proposeConfirmation).mockResolvedValue({
