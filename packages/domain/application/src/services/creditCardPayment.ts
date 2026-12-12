@@ -461,9 +461,9 @@ export async function getCreditCardBillingStatus(
     ctx, account.id, openCycleStart, subtractOneDay(openCycleEnd),
   );
 
-  const statementBalanceMinor = await computeStatementBalanceForPeriod(
+  const statementBalanceMinor = Math.max(0, await computeStatementBalanceForPeriod(
     ctx, account.id, closedCycleStart, periodEndInclusive,
-  );
+  ));
 
   let obligation = await upsertCreditCardObligation(ctx, {
     accountId: account.id,

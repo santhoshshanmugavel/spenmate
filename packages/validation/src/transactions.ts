@@ -21,6 +21,22 @@ const amountMinorSchema = z
 const merchantSchema = z.string().trim().max(120).optional();
 const itemNameSchema = z.string().trim().max(200).optional();
 const descriptionSchema = z.string().trim().max(500).optional();
+const itemizedNameSchema = z.string().trim().min(1, "Enter an item name.").max(200);
+const itemizedBrandSchema = z.string().trim().max(120).optional();
+export const transactionItemSchema = z.object({
+  id: z.string().uuid().optional(),
+  name: itemizedNameSchema,
+  brand: itemizedBrandSchema,
+  amountMinor: amountMinorSchema,
+  categoryId: z.string().uuid("Choose a category for every item."),
+});
+const itemizedItemsSchema = z.array(transactionItemSchema)
+  .min(1, "Add at least one item.")
+  .max(50, "A transaction can contain up to 50 items.")
+  .refine((items) => {
+    const ids = items.flatMap((item) => item.id ? [item.id] : []);
+    return new Set(ids).size === ids.length;
+  }, { message: "An item can only appear once." });
 const occurredAtSchema = z
   .string()
   .transform((v) => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? v + "T00:00:00+05:30" : v))
@@ -82,6 +98,31 @@ export const createTransactionSchema = z.discriminatedUnion("kind", [
 export type CreateTransactionInput = z.infer<typeof createTransactionSchema>;
 
 /**
+ * Optional expense-only itemization. The parent amount is still the only
+ * account movement; item amounts only allocate category spend.
+ */
+export const createItemizedExpenseSchema = z.object({
+  kind: z.literal("expense"),
+  accountId: z.string().uuid(),
+  amountMinor: amountMinorSchema,
+  itemName: itemNameSchema,
+  merchant: merchantSchema,
+  description: descriptionSchema,
+  occurredAt: occurredAtSchema,
+  items: itemizedItemsSchema,
+}).superRefine((value, ctx) => {
+  const total = value.items.reduce((sum, item) => sum + item.amountMinor, 0);
+  if (!Number.isSafeInteger(total) || total !== value.amountMinor) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["amountMinor"],
+      message: "The transaction total must equal the sum of its items.",
+    });
+  }
+});
+export type CreateItemizedExpenseInput = z.infer<typeof createItemizedExpenseSchema>;
+
+/**
  * Update is scoped to income/expense only (api-architecture.md §5.1's
  * "amount/account change" update surface) -- transfers are deleted and
  * recreated rather than edited in place, since editing one leg of a linked
@@ -100,3 +141,33 @@ export const updateTransactionSchema = z.object({
   occurredAt: occurredAtSchema,
 });
 export type UpdateTransactionInput = z.infer<typeof updateTransactionSchema>;
+
+export const updateItemizedTransactionSchema = z.object({
+  accountId: z.string().uuid(),
+  amountMinor: amountMinorSchema,
+  itemName: itemNameSchema,
+  merchant: merchantSchema,
+  description: descriptionSchema,
+  occurredAt: occurredAtSchema,
+  items: itemizedItemsSchema,
+}).superRefine((value, ctx) => {
+  const total = value.items.reduce((sum, item) => sum + item.amountMinor, 0);
+  if (!Number.isSafeInteger(total) || total !== value.amountMinor) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["amountMinor"],
+      message: "The transaction total must equal the sum of its items.",
+    });
+  }
+});
+export type UpdateItemizedTransactionInput = z.infer<typeof updateItemizedTransactionSchema>;
+
+export const recordItemRefundSchema = z.object({
+  transactionId: z.string().uuid(),
+  itemId: z.string().uuid(),
+  accountId: z.string().uuid(),
+  amountMinor: amountMinorSchema,
+  occurredAt: occurredAtSchema,
+  description: descriptionSchema,
+});
+export type RecordItemRefundInput = z.infer<typeof recordItemRefundSchema>;

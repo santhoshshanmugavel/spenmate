@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Controller, useForm } from "react-hook-form";
+import { Controller, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   createExpenseSchema,
@@ -11,8 +11,9 @@ import {
   type CreateTransactionInput,
 } from "@spencare/validation";
 import type { AccountRow, CategoryRow } from "@spencare/domain-application";
+import type { ReceiptExtraction } from "@spencare/ai";
 import { ACCOUNT_TYPE_LABELS, filterByCapability } from "@spencare/domain-core";
-import { Plus } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -25,13 +26,15 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { FormField, errorId } from "@/components/spencare/form-field";
 import { toastConfirmed, toastError } from "@/lib/toast";
 import { CreateCategorySheet } from "@/components/spencare/create-category-sheet";
-import { parseMoneyInput } from "@/lib/money-input";
-import { createTransactionAction, transferAction, confirmMerchantForTransactionAction, createPrivateMerchantAction } from "./actions";
+import { minorUnitsToDisplay, parseMoneyInput } from "@/lib/money-input";
+import { formatMinorUnits } from "@/lib/currency-format";
+import { createTransactionAction, createItemizedTransactionAction, transferAction, confirmMerchantForTransactionAction, createPrivateMerchantAction } from "./actions";
 import { MerchantIdentityField } from "@/components/spencare/merchant-identity-field";
+import { createItemizedExpenseSchema } from "@spencare/validation";
 
 /**
  * No source screen exists for Add Transaction -- both SP-081 and SP-089
@@ -59,7 +62,7 @@ function useMoneyField(initial = "", currency = "INR") {
     const { minor } = parseMoneyInput(normalized, currency);
     set(minor);
   }
-  return { display, onChange };
+  return { display, onChange, setDisplay };
 }
 
 function AccountSelect({
@@ -118,11 +121,13 @@ function NoEligibleAccounts({ message }: { message: string }) {
 const CREATE_NEW_SENTINEL = "__create_new__";
 
 function CategorySelect({
+  id = "txn-category",
   categories,
   value,
   onChange,
   onRequestCreate,
 }: {
+  id?: string;
   categories: CategoryRow[];
   value: string;
   onChange: (v: string) => void;
@@ -137,9 +142,9 @@ function CategorySelect({
   }
 
   return (
-    <FormField id="txn-category" label="Category">
+    <FormField id={id} label="Category">
       <Select value={value} onValueChange={handleChange}>
-        <SelectTrigger id="txn-category">
+        <SelectTrigger id={id}>
           <SelectValue placeholder="Choose a category" />
         </SelectTrigger>
         <SelectContent>
@@ -166,15 +171,39 @@ function ExpenseIncomeForm({
   categories,
   onCategoriesChange,
   onDone,
+  initialReceipt,
 }: {
   kind: "expense" | "income";
   accounts: AccountRow[];
   categories: CategoryRow[];
   onCategoriesChange: (updated: CategoryRow[]) => void;
   onDone: () => void;
+  initialReceipt?: ReceiptExtraction;
 }) {
   const [createCatOpen, setCreateCatOpen] = useState(false);
-  const [merchantIdentity, setMerchantIdentity] = useState({ merchantId: null as string | null, rawText: "" });
+  const [createCategoryForItem, setCreateCategoryForItem] = useState<string | null>(null);
+  const [merchantIdentity, setMerchantIdentity] = useState({ merchantId: null as string | null, rawText: initialReceipt?.merchantName ?? "" });
+  const [itemized, setItemized] = useState(Boolean(initialReceipt?.items.length));
+  const [singleAmountBeforeItems, setSingleAmountBeforeItems] = useState(
+    initialReceipt?.amountMinor && initialReceipt.currency ? minorUnitsToDisplay(initialReceipt.amountMinor, initialReceipt.currency) : "",
+  );
+  const [items, setItems] = useState<Array<{
+    key: string;
+    name: string;
+    brand: string;
+    amountText: string;
+    amountMinor: number;
+    categoryId: string;
+  }>>(() => (initialReceipt?.items ?? []).map((item, index) => ({
+    key: `receipt-${index}`,
+    name: item.name ?? "",
+    brand: item.brand ?? "",
+    amountText: item.amountMinor === null || !initialReceipt?.currency ? "" : minorUnitsToDisplay(item.amountMinor, initialReceipt.currency),
+    amountMinor: initialReceipt?.currency ? item.amountMinor ?? 0 : 0,
+    categoryId: categories.find((category) =>
+      category.name.toLowerCase() === item.categorySuggestion?.trim().toLowerCase()
+    )?.id ?? "",
+  })));
   // Phase 28: Credit Card is a valid EXPENSE source but never an income
   // target (a credit card is borrowed credit, not something that receives
   // income) -- filtered here via the shared capability model rather than
@@ -182,7 +211,9 @@ function ExpenseIncomeForm({
   // Investment is excluded from both by the same model (not a
   // normal-transaction account).
   const eligibleAccounts = filterByCapability(accounts, kind === "expense" ? "expenseSource" : "incomeTarget");
-  const money = useMoneyField();
+  const receiptCurrency = initialReceipt?.currency;
+  const money = useMoneyField(initialReceipt?.amountMinor && receiptCurrency
+    ? minorUnitsToDisplay(initialReceipt.amountMinor, receiptCurrency) : "", receiptCurrency ?? "INR");
   const noEligibleAccountsMessage =
     kind === "expense"
       ? "You need a bank, cash, or credit card account to record an expense."
@@ -192,7 +223,6 @@ function ExpenseIncomeForm({
     register,
     control,
     handleSubmit,
-    watch,
     setValue,
     formState: { errors, isSubmitting },
   } = useForm({
@@ -201,24 +231,61 @@ function ExpenseIncomeForm({
       kind,
       accountId: "",
       categoryId: "",
-      amountMinor: 0,
-      itemName: "",
-      merchant: "",
+      amountMinor: receiptCurrency ? initialReceipt?.amountMinor ?? 0 : 0,
+      itemName: initialReceipt?.itemName ?? "",
+      merchant: initialReceipt?.merchantName ?? "",
       description: "",
-      occurredAt: nowLocalIso(),
+      occurredAt: initialReceipt?.occurredAt && /^\d{4}-\d{2}-\d{2}$/.test(initialReceipt.occurredAt)
+        ? `${initialReceipt.occurredAt}T00:00` : nowLocalIso(),
     },
   });
-  const selectedAccountId = watch("accountId");
+  const selectedAccountId = useWatch({ control, name: "accountId" });
   const selectedAccount = eligibleAccounts.find((a) => a.id === selectedAccountId);
-  const selectedCategoryId = watch("categoryId");
+  const selectedCategoryId = useWatch({ control, name: "categoryId" });
   const categoryIcon = categories.find((c) => c.id === selectedCategoryId)?.icon ?? null;
+  const itemTotalMinor = items.reduce((sum, item) => sum + item.amountMinor, 0);
+  useEffect(() => {
+    if (itemized && kind === "expense") {
+      setValue("amountMinor", itemTotalMinor);
+      setValue("categoryId", items[0]?.categoryId ?? "");
+    }
+  }, [itemized, kind, itemTotalMinor, items, setValue]);
 
   async function onSubmit(data: Extract<CreateTransactionInput, { kind: "expense" | "income" }>) {
-    const result = await createTransactionAction({
-      ...data,
-      merchant: merchantIdentity.rawText,
-      occurredAt: new Date(data.occurredAt).toISOString(),
-    });
+    if (initialReceipt?.currency && selectedAccount?.currency !== initialReceipt.currency) {
+      toastError(`Choose an account in ${initialReceipt.currency} to review these extracted amounts.`);
+      return;
+    }
+    const occurredAt = new Date(data.occurredAt).toISOString();
+    const result = itemized && kind === "expense"
+      ? await (async () => {
+          const parsed = createItemizedExpenseSchema.safeParse({
+            kind: "expense",
+            accountId: data.accountId,
+            amountMinor: data.amountMinor,
+            itemName: data.itemName || undefined,
+            merchant: merchantIdentity.rawText || undefined,
+            description: data.description || undefined,
+            occurredAt,
+            items: items.map(({ name, brand, amountMinor, categoryId }) => ({
+              name,
+              brand: brand || undefined,
+              amountMinor,
+              categoryId,
+            })),
+          });
+          if (!parsed.success) {
+            toastError(parsed.error.issues[0]?.message ?? "Check the item details.");
+            return null;
+          }
+          return createItemizedTransactionAction(parsed.data);
+        })()
+      : await createTransactionAction({
+          ...data,
+          merchant: merchantIdentity.rawText,
+          occurredAt,
+        });
+    if (!result) return;
     if (!result.ok) {
       toastError(result.error.message);
       return;
@@ -262,36 +329,184 @@ function ExpenseIncomeForm({
       {kind === "expense" && selectedAccount?.type === "credit_card" ? (
         <p className="text-xs text-muted-foreground">This adds to what you owe on {selectedAccount.name} -- it doesn&apos;t reduce cash in any other account.</p>
       ) : null}
-      <Controller
-        control={control}
-        name="categoryId"
-        render={({ field }) => (
-          <CategorySelect
-            categories={categories}
-            value={field.value}
-            onChange={field.onChange}
-            onRequestCreate={() => setCreateCatOpen(true)}
-          />
-        )}
-      />
-      <FormField id="txn-amount" label="Amount (INR ₹)" error={errors.amountMinor?.message}>
-        <Controller
-          control={control}
-          name="amountMinor"
-          render={({ field }) => (
-            <Input
-              id="txn-amount"
-              inputMode="decimal"
-              placeholder="500"
-              value={money.display}
-              onChange={(e) => money.onChange(e.target.value, field.onChange)}
+      {kind === "expense" ? (
+        <Button
+          type="button"
+          variant={itemized ? "secondary" : "outline"}
+          size="sm"
+          aria-pressed={itemized}
+          onClick={() => {
+            if (!itemized) {
+              setSingleAmountBeforeItems(money.display);
+            } else {
+              money.setDisplay(singleAmountBeforeItems);
+              setValue(
+                "amountMinor",
+                singleAmountBeforeItems ? parseMoneyInput(singleAmountBeforeItems, selectedAccount?.currency ?? "INR").minor : 0,
+              );
+            }
+            setItemized((value) => !value);
+          }}
+        >
+          {itemized ? "Use single category" : "Add multiple items"}
+        </Button>
+      ) : null}
+      {initialReceipt ? (
+        <p className="text-sm text-muted-foreground">
+          Review every extracted value before saving. {initialReceipt.amountMinor !== null && initialReceipt.currency
+            ? `Receipt total: ${initialReceipt.currency} ${minorUnitsToDisplay(initialReceipt.amountMinor, initialReceipt.currency)}.`
+            : "The receipt total or currency could not be verified; enter the correct amounts."}
+          {itemized && initialReceipt.currency && initialReceipt.amountMinor !== null && itemTotalMinor !== initialReceipt.amountMinor
+            ? " The items do not match that total; check for missing charges or discounts." : ""}
+        </p>
+      ) : null}
+      {itemized && kind === "expense" ? (
+        <>
+          <input type="hidden" {...register("categoryId")} />
+          <FormField id="txn-itemized-total" label={`Purchase total (${selectedAccount?.currency ?? "INR"})`} error={errors.amountMinor?.message}>
+            <Controller
+              control={control}
+              name="amountMinor"
+              render={() => {
+                const formatted = formatMinorUnits(BigInt(itemTotalMinor), selectedAccount?.currency ?? "INR");
+                return <Input id="txn-itemized-total" value={`${formatted.symbol}${formatted.integerPart}.${formatted.decimalPart}`} readOnly aria-label="Purchase total" />;
+              }}
             />
-          )}
-        />
-      </FormField>
-      <FormField id="txn-item-name" label="Item name (optional)">
-        <Input id="txn-item-name" placeholder="Eg: MacBook Pro, Netflix subscription" {...register("itemName")} />
-      </FormField>
+          </FormField>
+          <div className="space-y-3 rounded-xl border border-border/70 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-sm font-medium">Items</p>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setItems((current) => [...current, {
+                  key: crypto.randomUUID(),
+                  name: "",
+                  brand: "",
+                  amountText: "",
+                  amountMinor: 0,
+                  categoryId: "",
+                }])}
+              >
+                <Plus className="mr-1 size-4" aria-hidden="true" /> Add item
+              </Button>
+            </div>
+            {items.length === 0 ? <p className="text-xs text-muted-foreground">Add at least one item to split this purchase by category.</p> : null}
+            {errors.categoryId ? <p role="alert" className="text-xs text-destructive">Choose a category for the first item.</p> : null}
+            {items.map((item, index) => (
+              <div key={item.key} className="grid grid-cols-1 gap-2 rounded-lg bg-muted/40 p-2 sm:grid-cols-2">
+                <FormField id={`txn-item-${item.key}-name`} label={`Item ${index + 1}`}>
+                  <Input
+                    id={`txn-item-${item.key}-name`}
+                    value={item.name}
+                    maxLength={200}
+                    placeholder="e.g. Milk"
+                    onChange={(event) => setItems((current) => current.map((row) =>
+                      row.key === item.key ? { ...row, name: event.target.value } : row,
+                    ))}
+                  />
+                </FormField>
+                <FormField id={`txn-item-${item.key}-brand`} label="Brand (optional)">
+                  <Input
+                    id={`txn-item-${item.key}-brand`}
+                    value={item.brand}
+                    maxLength={120}
+                    placeholder="e.g. Amul"
+                    onChange={(event) => setItems((current) => current.map((row) =>
+                      row.key === item.key ? { ...row, brand: event.target.value } : row,
+                    ))}
+                  />
+                </FormField>
+                <FormField id={`txn-item-${item.key}-amount`} label={`Amount (${selectedAccount?.currency ?? "INR"})`}>
+                  <Input
+                    id={`txn-item-${item.key}-amount`}
+                    inputMode="decimal"
+                    value={item.amountText}
+                    placeholder="0.00"
+                    onChange={(event) => {
+                      const raw = event.target.value.replace(/[^0-9.]/g, "");
+                      const parts = raw.split(".");
+                      const normalized = parts.length > 2 ? parts[0] + "." + parts.slice(1).join("") : raw;
+                      const amountMinor = normalized === "" || normalized === "."
+                        ? 0
+                        : parseMoneyInput(normalized, selectedAccount?.currency ?? "INR").minor;
+                      setItems((current) => current.map((row) =>
+                        row.key === item.key ? { ...row, amountText: normalized, amountMinor } : row,
+                      ));
+                    }}
+                  />
+                </FormField>
+                <div className="flex items-end gap-2">
+                  <div className="min-w-0 flex-1">
+                    <CategorySelect
+                      id={`txn-item-${item.key}-category`}
+                      categories={categories}
+                      value={item.categoryId}
+                      onChange={(categoryId) => {
+                        setItems((current) => current.map((row) =>
+                          row.key === item.key ? { ...row, categoryId } : row,
+                        ));
+                        if (index === 0) setValue("categoryId", categoryId);
+                      }}
+                      onRequestCreate={() => {
+                        setCreateCategoryForItem(item.key);
+                        setCreateCatOpen(true);
+                      }}
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="h-12 w-12 shrink-0"
+                    aria-label={`Remove item ${item.name || index + 1}`}
+                    onClick={() => setItems((current) => current.filter((row) => row.key !== item.key))}
+                  >
+                    <Trash2 className="size-4 text-destructive" aria-hidden="true" />
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </>
+      ) : (
+        <>
+          <Controller
+            control={control}
+            name="categoryId"
+            render={({ field }) => (
+              <CategorySelect
+                categories={categories}
+                value={field.value}
+                onChange={field.onChange}
+                onRequestCreate={() => {
+                  setCreateCategoryForItem(null);
+                  setCreateCatOpen(true);
+                }}
+              />
+            )}
+          />
+          <FormField id="txn-amount" label="Amount (INR ₹)" error={errors.amountMinor?.message}>
+            <Controller
+              control={control}
+              name="amountMinor"
+              render={({ field }) => (
+                <Input
+                  id="txn-amount"
+                  inputMode="decimal"
+                  placeholder="500"
+                  value={money.display}
+                  onChange={(e) => money.onChange(e.target.value, field.onChange)}
+                />
+              )}
+            />
+          </FormField>
+          <FormField id="txn-item-name" label="Item name (optional)">
+            <Input id="txn-item-name" placeholder="Eg: MacBook Pro, Netflix subscription" {...register("itemName")} />
+          </FormField>
+        </>
+      )}
       <FormField id="txn-merchant" label={kind === "expense" ? "Merchant / Store name (optional)" : "Source (optional)"}>
         <MerchantIdentityField
           id="txn-merchant"
@@ -316,7 +531,15 @@ function ExpenseIncomeForm({
         onOpenChange={setCreateCatOpen}
         onCreated={(newCat) => {
           onCategoriesChange([...categories, newCat].sort((a, b) => a.name.localeCompare(b.name)));
-          setValue("categoryId", newCat.id);
+          if (createCategoryForItem) {
+            setItems((current) => current.map((item) =>
+              item.key === createCategoryForItem ? { ...item, categoryId: newCat.id } : item,
+            ));
+            if (items.findIndex((item) => item.key === createCategoryForItem) === 0) setValue("categoryId", newCat.id);
+          } else {
+            setValue("categoryId", newCat.id);
+          }
+          setCreateCategoryForItem(null);
           setCreateCatOpen(false);
         }}
       />
@@ -423,12 +646,14 @@ export function AddTransactionSheet({
   onCreated,
   accounts,
   categories: initialCategories,
+  initialReceipt,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onCreated: () => void;
   accounts: AccountRow[];
   categories: CategoryRow[];
+  initialReceipt?: ReceiptExtraction;
 }) {
   const [kind, setKind] = useState<"expense" | "income" | "transfer">("expense");
   const [categories, setCategories] = useState<CategoryRow[]>(initialCategories);
@@ -440,21 +665,23 @@ export function AddTransactionSheet({
           <SheetTitle>Add transaction</SheetTitle>
           <SheetDescription>Record an expense, income, or transfer between accounts.</SheetDescription>
         </SheetHeader>
-        <div className="space-y-4 px-4">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4">
           <Tabs value={kind} onValueChange={(v) => setKind(v as typeof kind)}>
             <TabsList className="w-full">
               <TabsTrigger value="expense">Expense</TabsTrigger>
               <TabsTrigger value="income">Income</TabsTrigger>
               <TabsTrigger value="transfer">Transfer</TabsTrigger>
             </TabsList>
+            <TabsContent value="expense">
+              <ExpenseIncomeForm kind="expense" accounts={accounts} categories={categories} onCategoriesChange={setCategories} onDone={onCreated} initialReceipt={initialReceipt} />
+            </TabsContent>
+            <TabsContent value="income">
+              <ExpenseIncomeForm kind="income" accounts={accounts} categories={categories} onCategoriesChange={setCategories} onDone={onCreated} />
+            </TabsContent>
+            <TabsContent value="transfer">
+              <TransferForm accounts={accounts} onDone={onCreated} />
+            </TabsContent>
           </Tabs>
-          {kind === "expense" ? (
-            <ExpenseIncomeForm key="expense" kind="expense" accounts={accounts} categories={categories} onCategoriesChange={setCategories} onDone={onCreated} />
-          ) : null}
-          {kind === "income" ? (
-            <ExpenseIncomeForm key="income" kind="income" accounts={accounts} categories={categories} onCategoriesChange={setCategories} onDone={onCreated} />
-          ) : null}
-          {kind === "transfer" ? <TransferForm key="transfer" accounts={accounts} onDone={onCreated} /> : null}
         </div>
         <SheetFooter />
       </SheetContent>

@@ -4,12 +4,17 @@ import { revalidatePath } from "next/cache";
 import {
   createCategory,
   createTransaction,
+  createItemizedTransaction,
   deleteTransaction,
   listCategories,
+  getTransactionItems,
+  listTransactionItemSummaries,
   listTransactions,
   searchTransactions,
   transfer,
   updateTransaction,
+  updateItemizedTransaction,
+  recordItemRefund,
   listCaptureCandidatesQuery,
   editCaptureCandidate,
   dismissCaptureCandidate,
@@ -22,7 +27,12 @@ import {
   type SearchTransactionsResult,
   type EditCaptureCandidateInput,
 } from "@spencare/domain-application";
-import type { CreateCategoryInput, CreateTransactionInput, UpdateTransactionInput } from "@spencare/validation";
+import type {
+  CreateCategoryInput,
+  CreateTransactionInput,
+  CreateItemizedExpenseInput,
+  UpdateTransactionInput,
+} from "@spencare/validation";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 import { getMerchantLogoSignedUrl, getAsset } from "@spencare/domain-infra";
@@ -61,13 +71,18 @@ export async function listTransactionsAction() {
  */
 export async function searchTransactionsAction(
   input: SearchTransactionsOptions = {},
-): Promise<SearchTransactionsResult & { smartSaveBySrcTxId: Record<string, "confirmed" | "pending_cc">; merchantById: Record<string, MerchantDisplay> }> {
+): Promise<SearchTransactionsResult & {
+  smartSaveBySrcTxId: Record<string, "confirmed" | "pending_cc">;
+  merchantById: Record<string, MerchantDisplay>;
+  itemSummaryById: Record<string, { itemCount: number; categoryIds: string[] }>;
+}> {
   const ctx = await requireAuthContext();
   const result = await searchTransactions(ctx, input);
   const expenseIds = result.transactions.filter((t) => t.type === "expense").map((t) => t.id);
-  const [ssAllocations, merchantById] = await Promise.all([
+  const [ssAllocations, merchantById, itemSummaries] = await Promise.all([
     listSmartSaveAllocationsByTransactionIds(ctx.supabase, ctx.userId, expenseIds).catch(() => []),
     buildMerchantById(ctx.supabase, ctx.serviceRoleSupabase, ctx.userId, result.transactions).catch(() => ({})),
+    listTransactionItemSummaries(ctx, result.transactions.map((t) => t.id)).catch(() => []),
   ]);
   const smartSaveBySrcTxId: Record<string, "confirmed" | "pending_cc"> = {};
   for (const a of ssAllocations) {
@@ -75,7 +90,15 @@ export async function searchTransactionsAction(
       smartSaveBySrcTxId[a.source_transaction_id] = a.status;
     }
   }
-  return { ...result, smartSaveBySrcTxId, merchantById };
+  return {
+    ...result,
+    smartSaveBySrcTxId,
+    merchantById,
+    itemSummaryById: Object.fromEntries(itemSummaries.map((s) => [
+      s.transaction_id,
+      { itemCount: s.item_count, categoryIds: s.category_ids },
+    ])),
+  };
 }
 
 export async function listCategoriesAction() {
@@ -89,6 +112,17 @@ export async function createTransactionAction(input: CreateTransactionInput) {
   if (result.ok) {
     revalidatePath("/cash-flow/transactions");
     revalidatePath("/cash-flow");
+  }
+  return result;
+}
+
+export async function createItemizedTransactionAction(input: CreateItemizedExpenseInput) {
+  const ctx = await requireAuthContext();
+  const result = await createItemizedTransaction.execute(ctx, input);
+  if (result.ok) {
+    revalidatePath("/cash-flow/transactions");
+    revalidatePath("/cash-flow");
+    revalidatePath("/home");
   }
   return result;
 }
@@ -115,6 +149,43 @@ export async function updateTransactionAction(transactionId: string, input: Upda
   if (result.ok) {
     revalidatePath("/cash-flow/transactions");
     revalidatePath("/cash-flow");
+  }
+  return result;
+}
+
+export async function updateItemizedTransactionAction(
+  transactionId: string,
+  input: Omit<CreateItemizedExpenseInput, "kind">,
+) {
+  const ctx = await requireAuthContext();
+  const result = await updateItemizedTransaction.execute(ctx, { transactionId, ...input });
+  if (result.ok) {
+    revalidatePath("/cash-flow/transactions");
+    revalidatePath("/cash-flow");
+    revalidatePath("/home");
+  }
+  return result;
+}
+
+export async function getTransactionItemsAction(transactionId: string) {
+  const ctx = await requireAuthContext();
+  return getTransactionItems(ctx, transactionId);
+}
+
+export async function recordItemRefundAction(input: {
+  transactionId: string;
+  itemId: string;
+  accountId: string;
+  amountMinor: number;
+  occurredAt: string;
+  description?: string;
+}) {
+  const ctx = await requireAuthContext();
+  const result = await recordItemRefund.execute(ctx, input);
+  if (result.ok) {
+    revalidatePath("/cash-flow/transactions");
+    revalidatePath("/cash-flow");
+    revalidatePath("/home");
   }
   return result;
 }

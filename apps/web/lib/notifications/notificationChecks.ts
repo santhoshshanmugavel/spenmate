@@ -13,7 +13,7 @@ import {
 } from "./eventRules";
 import { resolveRecurringDay } from "@spencare/domain-core";
 import { savingDatesForOccurrence } from "@spencare/domain-core";
-import { getCreditCardBillingStatus, listPlansWithSummaries } from "@spencare/domain-application";
+import { calculateBudgetSpent, getCreditCardBillingStatus, listPlansWithSummaries } from "@spencare/domain-application";
 import type { NotificationRunStats } from "./engine";
 
 interface CheckOutcome {
@@ -100,7 +100,7 @@ async function runChecksForUser(
   // the correct local calendar date rather than always using UTC.
   const { data: profile } = await serviceRoleSupabase
     .from("profiles")
-    .select("timezone")
+    .select("timezone, preferred_currency")
     .eq("user_id", userId)
     .maybeSingle();
   const userTimezone = profile?.timezone ?? "UTC";
@@ -136,19 +136,10 @@ async function runChecksForUser(
 
       const budgetName = category?.name ?? "Budget";
 
-      // Sum expenses in this category during the budget period
-      const { data: txns } = await serviceRoleSupabase
-        .from("transactions")
-        .select("amount_minor, currency")
-        .eq("user_id", userId)
-        .eq("category_id", budget.category_id)
-        .eq("type", "expense")
-        .gte("occurred_at", budget.period_start)
-        .lte("occurred_at", budget.period_end + "T23:59:59Z")
-        .is("deleted_at", null);
-
-      const spentMinor = (txns ?? []).reduce((sum, t) => sum + Math.abs(t.amount_minor ?? 0), 0);
-      const currency = txns?.[0]?.currency ?? "INR";
+      // Reuse the same commitment- and refund-aware figure as the budget UI.
+      const spentMinor = await calculateBudgetSpent(svcCtx, budget.id);
+      if (spentMinor === null) continue;
+      const currency = profile?.preferred_currency ?? "INR";
 
       const periodEnd = new Date(budget.period_end);
       const daysLeft = Math.max(0, Math.ceil((periodEnd.getTime() - today.getTime()) / (1000 * 60 * 60 * 24)));

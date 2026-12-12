@@ -7,6 +7,7 @@ import { AddTransactionSheet } from "./add-transaction-sheet";
 
 vi.mock("./actions", () => ({
   createTransactionAction: vi.fn(async () => ({ ok: true, value: {} })),
+  createItemizedTransactionAction: vi.fn(async () => ({ ok: true, value: {} })),
   transferAction: vi.fn(async () => ({ ok: true, value: {} })),
   createCategoryAction: vi.fn(async () => ({
     ok: true,
@@ -22,9 +23,11 @@ vi.mock("@/lib/toast", () => ({
 }));
 
 beforeEach(async () => {
-  const { createTransactionAction, transferAction, createCategoryAction } = await import("./actions");
+  const { createTransactionAction, createItemizedTransactionAction, transferAction, createCategoryAction } = await import("./actions");
   vi.mocked(createTransactionAction).mockReset();
   vi.mocked(createTransactionAction).mockResolvedValue({ ok: true, value: {} as never });
+  vi.mocked(createItemizedTransactionAction).mockReset();
+  vi.mocked(createItemizedTransactionAction).mockResolvedValue({ ok: true, value: {} as never });
   vi.mocked(transferAction).mockReset();
   vi.mocked(transferAction).mockResolvedValue({ ok: true, value: {} as never });
   vi.mocked(createCategoryAction).mockReset();
@@ -123,6 +126,16 @@ describe("<AddTransactionSheet> — accessibility", () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 
+  it("has no axe violations when an itemized expense is being entered", async () => {
+    const user = userEvent.setup();
+    const { container } = render(
+      <AddTransactionSheet open onOpenChange={() => {}} onCreated={() => {}} accounts={accounts} categories={categories} />,
+    );
+    await user.click(screen.getByRole("button", { name: "Add multiple items" }));
+    await user.click(screen.getByRole("button", { name: "Add item" }));
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
   it("submit button is touch-sized (44px minimum target)", () => {
     render(<AddTransactionSheet open onOpenChange={() => {}} onCreated={() => {}} accounts={accounts} categories={categories} />);
     expect(screen.getByRole("button", { name: "Add expense" })).toHaveAttribute("data-size", "touch");
@@ -130,6 +143,56 @@ describe("<AddTransactionSheet> — accessibility", () => {
 });
 
 describe("<AddTransactionSheet> — expense tab (default)", () => {
+  it("opens extracted items for correction and saves one categorized purchase", async () => {
+    const { createItemizedTransactionAction } = await import("./actions");
+    const user = userEvent.setup();
+    render(<AddTransactionSheet open onOpenChange={() => {}} onCreated={() => {}} accounts={accounts}
+      categories={categories} initialReceipt={{
+        merchantName: "Instamart", itemName: null, currency: "INR", amountMinor: 6000,
+        occurredAt: "2026-12-01", categorySuggestion: null, confidence: "medium", rawText: null,
+        items: [{ name: "Mlik", brand: null, amountMinor: 5000, categorySuggestion: "Dining" }],
+      }} />);
+    expect(screen.getByText(/items do not match that total/)).toBeInTheDocument();
+    expect(await axe(screen.getByRole("dialog", { name: "Add transaction" }))).toHaveNoViolations();
+    await user.click(screen.getByRole("combobox", { name: "Paid from" }));
+    await user.click(screen.getByRole("option", { name: "HDFC Bank · Bank" }));
+    await user.clear(screen.getByLabelText("Item 1"));
+    await user.type(screen.getByLabelText("Item 1"), "Milk");
+    await user.clear(screen.getByLabelText("Amount (INR)"));
+    await user.type(screen.getByLabelText("Amount (INR)"), "60");
+    await user.click(screen.getByRole("button", { name: "Add expense" }));
+    expect(createItemizedTransactionAction).toHaveBeenCalledOnce();
+    expect(createItemizedTransactionAction).toHaveBeenCalledWith(expect.objectContaining({
+      merchant: "Instamart", amountMinor: 6000,
+      items: [expect.objectContaining({ name: "Milk", amountMinor: 6000 })],
+    }));
+  });
+
+  it("keeps single-entry mode default and submits remaining items after removing the first", async () => {
+    const { createItemizedTransactionAction, createTransactionAction } = await import("./actions");
+    const user = userEvent.setup();
+    render(<AddTransactionSheet open onOpenChange={() => {}} onCreated={() => {}} accounts={accounts} categories={categories} />);
+    expect(screen.queryByText("Items")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("combobox", { name: "Paid from" }));
+    await user.click(screen.getByRole("option", { name: "HDFC Bank · Bank" }));
+    await user.click(screen.getByRole("button", { name: "Add multiple items" }));
+    await user.click(screen.getByRole("button", { name: "Add item" }));
+    await user.click(screen.getByRole("button", { name: "Add item" }));
+    await user.type(screen.getByLabelText("Item 2"), "Milk");
+    const amounts = screen.getAllByLabelText("Amount (INR)");
+    await user.type(amounts[1]!, "60");
+    const selectors = screen.getAllByRole("combobox", { name: "Category" });
+    await user.click(selectors[1]!);
+    await user.click(screen.getByRole("option", { name: "Dining" }));
+    await user.click(screen.getByRole("button", { name: "Remove item 1" }));
+    await user.click(screen.getByRole("button", { name: "Add expense" }));
+    expect(createItemizedTransactionAction).toHaveBeenCalledWith(expect.objectContaining({
+      amountMinor: 6000,
+      items: [expect.objectContaining({ name: "Milk", amountMinor: 6000, categoryId: categories[0]!.id })],
+    }));
+    expect(createTransactionAction).not.toHaveBeenCalled();
+  });
+
   it("requires an account and category before submitting", async () => {
     const { createTransactionAction } = await import("./actions");
     const user = userEvent.setup();

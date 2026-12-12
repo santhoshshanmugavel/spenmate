@@ -13,6 +13,7 @@ import {
 import {
   listBillPredictions as listBillPredictionsRow,
   listTransactions as listTransactionsRow,
+  listCashFlowCategoryTransactions,
   type BillPredictionWithDefinition,
   type TransactionRow,
 } from "@spencare/domain-infra";
@@ -63,13 +64,18 @@ async function listPeriodTransactions(ctx: AuthContext, period: CashFlowPeriod):
 
 /** `TransactionRow` (infra, snake_case) -> `CashFlowTransactionInput` (domain-core, camelCase) -- the one, explicit mapping boundary between the two layers, so a missed field is a compile error here, not a silent `NaN` inside the pure aggregator. */
 function toCashFlowInput(row: TransactionRow): CashFlowTransactionInput {
-  return { type: row.type, amountMinor: row.amount_minor, categoryId: row.category_id };
+  return {
+    type: row.type,
+    amountMinor: row.amount_minor,
+    categoryId: row.category_id,
+    refundOfItemId: row.refund_of_item_id,
+  };
 }
 
 /** income/expense/net for a period -- the Overview section's headline numbers. */
 export async function getCashFlowOverview(ctx: AuthContext, period: CashFlowPeriod): Promise<CashFlowTotals> {
   const transactions = await listPeriodTransactions(ctx, period);
-  return calculateCashFlowTotals(transactions.map(toCashFlowInput));
+  return calculateCashFlowTotals(transactions.filter((row) => !row.transfer_pair_id).map(toCashFlowInput));
 }
 
 /** Category breakdown for the donut -- `mode` selects Spending or Income, per component-inventory.md §10's two observed variants. */
@@ -78,8 +84,17 @@ export async function getCashFlowByCategory(
   period: CashFlowPeriod,
   mode: CashFlowBreakdownMode,
 ): Promise<CategorySlice[]> {
-  const transactions = await listPeriodTransactions(ctx, period);
-  return calculateCategoryBreakdown(transactions.map(toCashFlowInput), mode);
+  const rows = await listCashFlowCategoryTransactions(ctx.supabase, ctx.userId, {
+    periodStart: period.periodStart,
+    periodEnd: period.periodEnd,
+    accountId: period.accountId,
+    mode,
+  });
+  return calculateCategoryBreakdown(rows.map((row) => ({
+    type: mode,
+    amountMinor: row.amount_minor,
+    categoryId: row.category_id,
+  })), mode);
 }
 
 export interface CashFlowPeriodComparison {

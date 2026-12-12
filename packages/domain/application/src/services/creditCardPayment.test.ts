@@ -634,6 +634,11 @@ function makeBillingStatusCtx(input: {
                         is: () => ({ gte: () => ({ lte: () => Promise.resolve({ data: rows, error: null }) }) }),
                       };
                     }
+                    if (typeValue === "income") {
+                      return {
+                        not: () => ({ gte: () => ({ lte: () => ({ is: () => Promise.resolve({ data: [], error: null }) }) }) }),
+                      };
+                    }
                     // expense / other — statement balance path
                     return {
                       gte: () => ({ lte: () => ({ is: () => Promise.resolve({ data: input.transactions, error: null }) }) }),

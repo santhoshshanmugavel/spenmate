@@ -51,19 +51,25 @@ export function DeleteTransactionDialog({
   const contentRef = useRef<HTMLDivElement>(null);
 
   const isTransfer = transaction.type === "transfer";
+  const isSpecialFinancialRow = isTransfer || Boolean(transaction.is_itemized) || Boolean(transaction.refund_of_item_id);
+  const canUndo = !isSpecialFinancialRow;
   const amountField = formatMinorUnits(BigInt(transaction.amount_minor), transaction.currency);
   const label = transaction.merchant || transaction.description || (isTransfer ? "Transfer" : "Transaction");
 
   const preview: ActionPreview = {
     commandType: "deleteTransaction",
-    summary: `Delete this ${isTransfer ? "transfer" : transaction.type}? "${label}" will be removed and your account balance will be updated.`,
+    summary: transaction.is_itemized
+      ? `Delete "${label}" and its ${transaction.amount_minor > 0 ? "itemized purchase" : "purchase"}? Linked refund entries will also be removed and all affected account balances reversed.`
+      : transaction.refund_of_item_id
+        ? `Delete this refund? The credited account balance will be reversed and the item's net spending restored.`
+        : `Delete this ${isTransfer ? "transfer" : transaction.type}? "${label}" will be removed and your account balance will be updated.`,
     fields: [
       { label: "Amount", value: `${amountField.symbol}${amountField.integerPart}.${amountField.decimalPart}`, emphasis: true },
       ...(category ? [{ label: "Category", value: category.name }] : []),
       ...(account ? [{ label: "Account", value: account.name }] : []),
       { label: "Date", value: new Date(transaction.occurred_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) },
     ],
-    undoable: !isTransfer,
+    undoable: canUndo,
   };
 
   async function handleConfirm() {
@@ -77,8 +83,8 @@ export function DeleteTransactionDialog({
     }
     setState("confirmed");
     toastConfirmed(`${label} deleted.`, {
-      undoable: !isTransfer,
-      onUndo: isTransfer ? undefined : handleUndo,
+      undoable: canUndo,
+      onUndo: canUndo ? handleUndo : undefined,
     });
     setTimeout(() => {
       onDeleted();
@@ -86,7 +92,7 @@ export function DeleteTransactionDialog({
   }
 
   async function handleUndo() {
-    if (isTransfer || !transaction.category_id) return;
+    if (!canUndo || !transaction.category_id) return;
     await createTransactionAction({
       kind: transaction.type as "income" | "expense",
       accountId: transaction.account_id,
@@ -149,7 +155,7 @@ export function DeleteTransactionDialog({
           onConfirm={handleConfirm}
           onCancel={handleCancel}
           onRetry={handleRetry}
-          onUndo={isTransfer ? undefined : handleUndo}
+          onUndo={canUndo ? handleUndo : undefined}
         />
       </DialogContent>
     </Dialog>

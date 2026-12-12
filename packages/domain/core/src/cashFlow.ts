@@ -24,6 +24,8 @@ export interface CashFlowTransactionInput {
   type: CashFlowTransactionType;
   amountMinor: number;
   categoryId: string | null;
+  /** A linked income row represents returned purchase money, not new income. */
+  refundOfItemId?: string | null;
 }
 
 export interface CashFlowTotals {
@@ -43,7 +45,8 @@ export function calculateCashFlowTotals(transactions: readonly CashFlowTransacti
   let incomeMinor = 0;
   let expenseMinor = 0;
   for (const t of transactions) {
-    if (t.type === "income") incomeMinor += t.amountMinor;
+    if (t.type === "income" && t.refundOfItemId) expenseMinor -= t.amountMinor;
+    else if (t.type === "income") incomeMinor += t.amountMinor;
     else if (t.type === "expense") expenseMinor += t.amountMinor;
     // transfer / goal_contribution / goal_withdrawal: deliberately untouched.
   }
@@ -79,9 +82,11 @@ export function calculateCategoryBreakdown(
   const totals = new Map<string | null, number>();
   let grandTotal = 0;
   for (const t of transactions) {
-    if (t.type !== mode) continue;
-    totals.set(t.categoryId, (totals.get(t.categoryId) ?? 0) + t.amountMinor);
-    grandTotal += t.amountMinor;
+    const isRefund = t.type === "income" && Boolean(t.refundOfItemId);
+    if (mode === "income" ? t.type !== "income" || isRefund : (t.type !== "expense" && !isRefund)) continue;
+    const amountMinor = isRefund ? -t.amountMinor : t.amountMinor;
+    totals.set(t.categoryId, (totals.get(t.categoryId) ?? 0) + amountMinor);
+    grandTotal += amountMinor;
   }
   return [...totals.entries()]
     .map(([categoryId, amountMinor]) => ({

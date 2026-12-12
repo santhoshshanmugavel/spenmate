@@ -3,10 +3,13 @@ import { GET } from "./route";
 
 // ── Hoisted spies ─────────────────────────────────────────────────────────────
 
-const { getUserSpy, listTransactionsSpy, listCategoriesSpy } = vi.hoisted(() => ({
+const { getUserSpy, listTransactionsSpy, listCategoriesSpy, getProfileSpy, getTransactionSpy, getItemsSpy } = vi.hoisted(() => ({
   getUserSpy: vi.fn(),
   listTransactionsSpy: vi.fn(),
   listCategoriesSpy: vi.fn(),
+  getProfileSpy: vi.fn(),
+  getTransactionSpy: vi.fn(),
+  getItemsSpy: vi.fn(),
 }));
 
 // ── Mocks ─────────────────────────────────────────────────────────────────────
@@ -17,7 +20,7 @@ vi.mock("@supabase/supabase-js", () => ({
     from: vi.fn(() => ({
       select: vi.fn().mockReturnThis(),
       eq: vi.fn().mockReturnThis(),
-      maybeSingle: vi.fn().mockResolvedValue({ data: { privacy_mode: false }, error: null }),
+      maybeSingle: getProfileSpy,
     })),
   })),
 }));
@@ -25,6 +28,9 @@ vi.mock("@supabase/supabase-js", () => ({
 vi.mock("@spencare/domain-application", () => ({
   listTransactions: listTransactionsSpy,
   listCategories: listCategoriesSpy,
+  getTransaction: getTransactionSpy,
+  getTransactionItems: getItemsSpy,
+  listTransactionItemSummaries: vi.fn().mockResolvedValue([]),
   createTransaction: { execute: vi.fn() },
   updateTransaction: { execute: vi.fn() },
   deleteTransaction: { execute: vi.fn() },
@@ -72,6 +78,9 @@ beforeEach(() => {
   getUserSpy.mockResolvedValue({ data: { user: MOCK_USER }, error: null });
   listTransactionsSpy.mockResolvedValue([MOCK_TRANSACTION]);
   listCategoriesSpy.mockResolvedValue([MOCK_CATEGORY]);
+  getProfileSpy.mockResolvedValue({ data: { privacy_mode_enabled: false }, error: null });
+  getTransactionSpy.mockResolvedValue(MOCK_TRANSACTION);
+  getItemsSpy.mockResolvedValue([]);
 });
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
@@ -247,6 +256,29 @@ describe("GET /api/mobile/transactions — limit clamping", () => {
 });
 
 describe("GET /api/mobile/transactions — response shape", () => {
+  it("masks itemized purchase and refund amounts in privacy mode", async () => {
+    getProfileSpy.mockResolvedValue({ data: { privacy_mode_enabled: true }, error: null });
+    getTransactionSpy.mockResolvedValue({ ...MOCK_TRANSACTION, is_itemized: true });
+    getItemsSpy.mockResolvedValue([{
+      id: "item-1", item_name: "Coffee", brand: null, amount_minor: 5000,
+      refunded_minor: 1000, category_id: "cat-1",
+      refunds: [{ id: "refund-1", amount_minor: 1000, occurred_at: "2026-01-16" }],
+    }]);
+    const res = await GET(buildRequest({ transaction_id: "289f5e56-21a8-4ee0-865f-c02c11f4d874" }));
+    expect(res.status).toBe(200);
+    const { transaction } = await res.json();
+    expect(transaction.amount_minor).toBe(0);
+    expect(transaction.items[0].amount_minor).toBe(0);
+    expect(transaction.items[0].refunded_minor).toBe(0);
+    expect(transaction.items[0].refunds[0].amount_minor).toBe(0);
+  });
+
+  it("fails closed when the privacy preference cannot be read", async () => {
+    getProfileSpy.mockResolvedValue({ data: null, error: { message: "unavailable" } });
+    const res = await GET(buildRequest());
+    expect((await res.json()).transactions[0].amount_minor).toBe(0);
+  });
+
   it("returns category_name resolved from category list", async () => {
     const res = await GET(buildRequest());
     expect(res.status).toBe(200);

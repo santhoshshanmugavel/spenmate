@@ -54,11 +54,16 @@ export {
 
 export {
   createTransaction,
+  createItemizedTransaction,
   transfer,
   updateTransaction,
+  updateItemizedTransaction,
+  recordItemRefund,
   deleteTransaction,
   type TransferCommandInput,
   type UpdateTransactionCommandInput,
+  type UpdateItemizedTransactionCommandInput,
+  type RecordItemRefundCommandInput,
   type DeleteTransactionInput,
 } from "./commands/transactions.js";
 
@@ -181,6 +186,10 @@ export {
 export {
   listTransactions,
   getTransaction,
+  getTransactionItems,
+  listTransactionItemSummaries,
+  type TransactionItemDetail,
+  type TransactionItemSummary,
   listCategories,
   searchTransactions,
   searchTransactionsForPlanAttachment,

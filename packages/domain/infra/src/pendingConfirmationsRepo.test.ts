@@ -10,9 +10,17 @@ import { callConfirmCommand } from "./pendingConfirmationsRepo.js";
  * into a thrown error so every other caller keeps a single, uniform
  * "confirm rejected" contract.
  */
-function fakeRpcClient(rpcResult: { data: unknown; error: unknown }) {
+function fakeRpcClient(rpcResult: { data: unknown; error: unknown }, commandType = "createTransaction") {
+  const query = {
+    select() { return this; },
+    eq() { return this; },
+    async maybeSingle() {
+      return { data: { id: "conf-1", command_type: commandType }, error: null };
+    },
+  };
   return {
     rpc: async () => rpcResult,
+    from: () => query,
   } as never;
 }
 
@@ -31,5 +39,24 @@ describe("callConfirmCommand — normalizes the RPC's non-throwing error shape",
   it("still throws the real Postgres error for a genuine RPC-level failure (e.g. not_authorized)", async () => {
     const client = fakeRpcClient({ data: null, error: { message: "not_authorized", code: "P0001" } });
     await expect(callConfirmCommand(client, "user-1", "conf-1")).rejects.toMatchObject({ message: "not_authorized" });
+  });
+
+  it("routes itemized proposals through the atomic itemized confirmation RPC", async () => {
+    const calls: string[] = [];
+    const client = {
+      from: () => ({
+        select() { return this; },
+        eq() { return this; },
+        async maybeSingle() {
+          return { data: { id: "conf-1", command_type: "createItemizedTransaction" }, error: null };
+        },
+      }),
+      rpc: async (name: string) => {
+        calls.push(name);
+        return { data: { id: "txn-1" }, error: null };
+      },
+    } as never;
+    await callConfirmCommand(client, "user-1", "conf-1", "mcp");
+    expect(calls).toEqual(["confirm_itemized_transaction"]);
   });
 });

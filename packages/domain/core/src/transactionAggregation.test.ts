@@ -156,6 +156,18 @@ describe("sumByCategory", () => {
 });
 
 describe("sumByMerchant", () => {
+  it("attributes multiple linked refunds to the original merchant without counting them as income", () => {
+    const purchase = txn({ merchant: "Instamart", amount_minor: 45000 });
+    const partial = txn({ merchant: "Instamart", description: "Refund · Milk", type: "income", amount_minor: 2500, refund_of_item_id: "milk" });
+    const another = txn({ merchant: "Instamart", description: "Refund · Biscuits", type: "income", amount_minor: 8000, refund_of_item_id: "biscuits" });
+    const transactions = [purchase, partial, another, txn({ transfer_pair_id: "payment", amount_minor: 45000 })];
+    expect(sumByMerchant(transactions, "expense")).toEqual([{ merchant: "Instamart", totalMinor: 34500 }]);
+    expect(sumByPeriod(transactions, "expense")).toBe(34500);
+    expect(sumByPeriod(transactions, "income")).toBe(0);
+    expect(countTransactions([purchase])).toBe(1);
+    expect(countTransactions(transactions)).toBe(3);
+  });
+
   it("groups by first word of description", () => {
     const txns = [
       txn({ type: "expense", description: "Swiggy food order", amount_minor: 500 }),

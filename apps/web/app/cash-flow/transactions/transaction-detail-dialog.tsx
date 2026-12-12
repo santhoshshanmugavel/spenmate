@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { PiggyBank } from "lucide-react";
 import { Money as DomainMoney, getTransactionDisplay } from "@spencare/domain-core";
 import type { AccountRow, CategoryRow, TransactionRow } from "@spencare/domain-application";
+import type { TransactionItemDetail } from "@spencare/domain-application";
 import {
   Sheet,
   SheetContent,
@@ -13,12 +14,18 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { FormField } from "@/components/spencare/form-field";
 import { Money } from "@/components/spencare/money";
 import { accountTag, transactionHint } from "@/lib/transaction-presentation";
 import { EditTransactionSheet } from "./edit-transaction-sheet";
 import { DeleteTransactionDialog } from "./delete-transaction-dialog";
-import { getSmartSaveAllocationAction, excludeFromSmartSaveAction, removeFromSmartSaveExclusionAction, getMerchantForTransactionAction, type SmartSaveTransactionData } from "./actions";
+import { getSmartSaveAllocationAction, excludeFromSmartSaveAction, removeFromSmartSaveExclusionAction, getMerchantForTransactionAction, getTransactionItemsAction, recordItemRefundAction, type SmartSaveTransactionData } from "./actions";
 import { MerchantIdentity } from "@/components/spencare/merchant-identity";
+import { parseMoneyInput } from "@/lib/money-input";
+import { minorUnitsToDisplay } from "@/lib/money-input";
+import { toastError } from "@/lib/toast";
 
 /**
  * The "Transaction Spensa Sidekick" (Phase 30B reference-fidelity
@@ -81,6 +88,13 @@ export function TransactionDetailDialog({
   const [ssExcluding, setSsExcluding] = useState(false);
   const [ssReincluding, setSsReincluding] = useState(false);
   const [merchantData, setMerchantData] = useState<{ canonical_name: string; logo_url: string | null } | null>(null);
+  const [items, setItems] = useState<TransactionItemDetail[]>([]);
+  const [itemLoad, setItemLoad] = useState<{ id: string; failed: boolean } | null>(null);
+  const [refundTarget, setRefundTarget] = useState<string | null>(null);
+  const [refundAmount, setRefundAmount] = useState("");
+  const [refundAccountId, setRefundAccountId] = useState(transaction.account_id);
+  const [refundDate, setRefundDate] = useState(toDatetimeLocal(new Date().toISOString()));
+  const [refundSaving, setRefundSaving] = useState(false);
 
   // Lazy-fetch merchant identity (canonical name + logo) when sheet opens
   useEffect(() => {
@@ -97,6 +111,23 @@ export function TransactionDetailDialog({
     getSmartSaveAllocationAction(transaction.id).then(setSsData).catch(() => setSsData({ allocation: null, excluded: false }));
   }, [open, transaction.id, transaction.type]);
 
+  useEffect(() => {
+    if (!open || !transaction.is_itemized) return;
+    let active = true;
+    getTransactionItemsAction(transaction.id)
+      .then((loaded) => {
+        if (!active) return;
+        setItems(loaded);
+        setItemLoad({ id: transaction.id, failed: false });
+      })
+      .catch(() => {
+        if (!active) return;
+        setItems([]);
+        setItemLoad({ id: transaction.id, failed: true });
+      });
+    return () => { active = false; };
+  }, [open, transaction.id, transaction.is_itemized]);
+
   async function handleExclude() {
     setSsExcluding(true);
     try {
@@ -111,13 +142,48 @@ export function TransactionDetailDialog({
     }
   }
   const value = DomainMoney.fromMinorUnits(BigInt(transaction.amount_minor), transaction.currency as never);
-  const canEdit = transaction.type === "income" || transaction.type === "expense";
+  const canEdit = !transaction.refund_of_item_id && (transaction.type === "income" || transaction.type === "expense");
   const { displayTitle, effectiveItemName, displayMerchant: rawDisplayMerchant } = getTransactionDisplay(transaction);
   // When a merchant identity is linked, prefer its canonical name + logo over raw bank text
   const displayMerchant = merchantData?.canonical_name ?? rawDisplayMerchant;
   const merchantLogoUrl = merchantData?.logo_url ?? null;
   const title = displayTitle;
   const hint = transactionHint(transaction, category);
+  const itemizedCategoryTotals = new Map<string, number>();
+  const currentItems = itemLoad?.id === transaction.id ? items : [];
+  for (const item of currentItems) {
+    itemizedCategoryTotals.set(
+      item.category_id,
+      (itemizedCategoryTotals.get(item.category_id) ?? 0) + item.amount_minor - item.refunded_minor,
+    );
+  }
+
+  async function submitRefund() {
+    if (!refundTarget || refundSaving) return;
+    const amountMinor = parseMoneyInput(refundAmount, transaction.currency).minor;
+    if (amountMinor <= 0) return;
+    setRefundSaving(true);
+    try {
+      const result = await recordItemRefundAction({
+        transactionId: transaction.id,
+        itemId: refundTarget,
+        accountId: refundAccountId,
+        amountMinor,
+        occurredAt: new Date(refundDate).toISOString(),
+        description: "Item refund",
+      });
+      if (!result.ok) {
+        toastError(result.error.message);
+        return;
+      }
+      setRefundTarget(null);
+      setRefundAmount("");
+      setItems(await getTransactionItemsAction(transaction.id));
+      onMutated();
+    } finally {
+      setRefundSaving(false);
+    }
+  }
 
   return (
     <>
@@ -156,7 +222,7 @@ export function TransactionDetailDialog({
             </SheetDescription>
           </SheetHeader>
 
-          <div className="space-y-5 px-4">
+          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-4">
             {hint ? (
               <div className="rounded-xl bg-muted/60 px-3 py-2.5">
                 <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1">Summary</p>
@@ -208,6 +274,114 @@ export function TransactionDetailDialog({
                 ) : null}
               </dl>
             </div>
+
+            {transaction.is_itemized ? (
+              <section aria-label="Purchase items" className="space-y-3">
+                <div>
+                  <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Category summary</p>
+                  <dl className="space-y-1.5">
+                    {[...itemizedCategoryTotals].map(([categoryId, amountMinor]) => (
+                      <div key={categoryId} className="flex items-center justify-between gap-3 text-sm">
+                        <dt className="text-muted-foreground">{categories.find((c) => c.id === categoryId)?.name ?? "Category"}</dt>
+                        <dd>
+                          <Money value={DomainMoney.fromMinorUnits(BigInt(amountMinor), transaction.currency as never)} masked={masked} size="numeric" tone="negative" />
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+                <div>
+                  <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Items</p>
+                  {itemLoad?.id !== transaction.id ? <p className="text-sm text-muted-foreground" role="status">Loading items…</p> : null}
+                  {itemLoad?.id === transaction.id && itemLoad.failed ? <p className="text-sm text-destructive" role="alert">Could not load purchase items.</p> : null}
+                  <ul className="divide-y divide-border/60">
+                    {currentItems.map((item) => {
+                      const remainingMinor = item.amount_minor - item.refunded_minor;
+                      const itemCategory = categories.find((c) => c.id === item.category_id);
+                      return (
+                        <li key={item.id} className="space-y-2 py-3">
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <p className="text-sm font-medium">{item.item_name}</p>
+                              <p className="text-xs text-muted-foreground">
+                                {[item.brand, itemCategory?.name].filter(Boolean).join(" · ")}
+                              </p>
+                            </div>
+                            <div className="text-right">
+                              <Money value={DomainMoney.fromMinorUnits(BigInt(item.amount_minor), transaction.currency as never)} masked={masked} size="numeric" tone="negative" />
+                              {item.refunded_minor > 0 ? (
+                                <p className="text-xs text-muted-foreground">
+                                  Refunded <Money value={DomainMoney.fromMinorUnits(BigInt(item.refunded_minor), transaction.currency as never)} masked={masked} size="body" tone="positive" />
+                                </p>
+                              ) : null}
+                            </div>
+                          </div>
+                          {item.refunds.map((refund) => (
+                            <p key={refund.id} className="pl-2 text-xs text-muted-foreground">
+                              Refund recorded · <Money value={DomainMoney.fromMinorUnits(BigInt(refund.amount_minor), transaction.currency as never)} masked={masked} size="body" tone="positive" />
+                            </p>
+                          ))}
+                          {remainingMinor > 0 ? (
+                            refundTarget === item.id ? (
+                              <div className="space-y-2 rounded-lg bg-muted/50 p-3">
+                                <FormField id={`refund-amount-${item.id}`} label="Refund amount">
+                                  <Input
+                                    id={`refund-amount-${item.id}`}
+                                    inputMode="decimal"
+                                    placeholder="0.00"
+                                    value={refundAmount}
+                                    onChange={(event) => setRefundAmount(event.target.value)}
+                                  />
+                                </FormField>
+                                <FormField id={`refund-account-${item.id}`} label="Refund received into">
+                                  <Select value={refundAccountId} onValueChange={setRefundAccountId}>
+                                    <SelectTrigger id={`refund-account-${item.id}`}><SelectValue /></SelectTrigger>
+                                    <SelectContent>
+                                      {accounts.filter((a) => a.currency === transaction.currency && ["bank", "cash", "credit_card"].includes(a.type)).map((a) => (
+                                        <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>
+                                      ))}
+                                    </SelectContent>
+                                  </Select>
+                                </FormField>
+                                <FormField id={`refund-date-${item.id}`} label="Refund date">
+                                  <Input id={`refund-date-${item.id}`} type="datetime-local" value={refundDate} onChange={(event) => setRefundDate(event.target.value)} />
+                                </FormField>
+                                <div className="flex gap-2">
+                                  <Button type="button" size="sm" disabled={refundSaving} onClick={() => void submitRefund()}>
+                                    {refundSaving ? "Saving…" : "Record refund"}
+                                  </Button>
+                                  <Button type="button" size="sm" variant="outline" onClick={() => setRefundTarget(null)}>Cancel</Button>
+                                </div>
+                                <p className="text-xs text-muted-foreground">Up to {masked ? "••••" : minorUnitsToDisplay(remainingMinor, transaction.currency)} remains refundable.</p>
+                              </div>
+                            ) : (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => {
+                                  setRefundTarget(item.id);
+                                  setRefundAccountId(transaction.account_id);
+                                  setRefundAmount("");
+                                }}
+                              >
+                                Record return / refund
+                              </Button>
+                            )
+                          ) : (
+                            <p className="text-xs text-muted-foreground">Fully refunded. The purchase remains in history.</p>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  <div className="flex items-center justify-between border-t border-border pt-3 text-sm font-semibold">
+                    <span>Purchase total</span>
+                    <Money value={value} masked={masked} size="numeric" tone="negative" />
+                  </div>
+                </div>
+              </section>
+            ) : null}
           </div>
 
           {/* Smart Save section — expense-only, lazy-loaded */}
@@ -332,4 +506,9 @@ export function TransactionDetailDialog({
       ) : null}
     </>
   );
+}
+
+function toDatetimeLocal(iso: string): string {
+  const date = new Date(iso);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }

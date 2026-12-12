@@ -23,6 +23,8 @@ export interface TransactionRow {
   occurred_at: string;
   status: "posted" | "pending";
   transfer_pair_id: string | null;
+  is_itemized?: boolean;
+  refund_of_item_id?: string | null;
   goal_id: string | null;
   bill_prediction_id: string | null;
   /** Plans domain (Gate 1-3) — optional Plan/Plan Item context. Never financial truth; see setTransactionPlanAssociation below. */
@@ -42,7 +44,158 @@ export interface CategoryRow {
 }
 
 const TRANSACTION_COLUMNS =
-  "id, user_id, account_id, type, amount_minor, currency, category_id, item_name, merchant, description, occurred_at, status, transfer_pair_id, goal_id, bill_prediction_id, plan_id, plan_item_id, merchant_identity_id, created_at, updated_at";
+  "id, user_id, account_id, type, amount_minor, currency, category_id, item_name, merchant, description, occurred_at, status, transfer_pair_id, goal_id, bill_prediction_id, plan_id, plan_item_id, merchant_identity_id, is_itemized, refund_of_item_id, created_at, updated_at";
+
+async function findItemParentTransactionIds(
+  client: TypedSupabaseClient,
+  userId: string,
+  filter: { categoryId?: string; search?: string },
+): Promise<string[]> {
+  if (!filter.categoryId && !filter.search) return [];
+  const ids = new Set<string>();
+  let from = 0;
+  const pageSize = 1000;
+  for (;;) {
+    let query = client
+      .from("transaction_items")
+      .select("transaction_id")
+      .eq("user_id", userId)
+      .is("deleted_at", null);
+    if (filter.categoryId) query = query.eq("category_id", filter.categoryId);
+    if (filter.search) {
+      const sanitized = filter.search
+        .trim()
+        .replace(/[\\%_]/g, (c) => "\\" + c)
+        .replace(/[(),]/g, " ");
+      const pattern = `*${sanitized}*`;
+      query = query.or(`item_name.ilike.${pattern},brand.ilike.${pattern}`);
+    }
+    const { data, error } = await query.range(from, from + pageSize - 1);
+    if (error) throw error;
+    for (const row of data ?? []) ids.add(row.transaction_id);
+    if ((data ?? []).length < pageSize) break;
+    from += pageSize;
+  }
+  return [...ids];
+}
+
+function itemCategoryOrFilter(categoryId: string, transactionIds: string[]): string {
+  return transactionIds.length
+    ? `category_id.eq.${categoryId},id.in.(${transactionIds.join(",")})`
+    : `category_id.eq.${categoryId}`;
+}
+
+function transactionTextOrFilter(search: string, transactionIds: string[]): string {
+  const sanitized = search
+    .trim()
+    .replace(/[\\%_]/g, (c) => "\\" + c)
+    .replace(/[(),]/g, " ");
+  const pattern = `*${sanitized}*`;
+  const parentFilter = `merchant.ilike.${pattern},item_name.ilike.${pattern},description.ilike.${pattern}`;
+  return transactionIds.length ? `${parentFilter},id.in.(${transactionIds.join(",")})` : parentFilter;
+}
+
+export interface TransactionItemRow {
+  id: string;
+  transaction_id: string;
+  user_id: string;
+  item_name: string;
+  brand: string | null;
+  amount_minor: number;
+  category_id: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TransactionItemRefundRow {
+  id: string;
+  amount_minor: number;
+  occurred_at: string;
+  account_id: string;
+}
+
+export interface TransactionItemDetail extends TransactionItemRow {
+  refunded_minor: number;
+  refunds: TransactionItemRefundRow[];
+}
+
+export interface TransactionItemSummary {
+  transaction_id: string;
+  item_count: number;
+  category_ids: string[];
+}
+
+/** List-row projection only: count + category ids, never product metadata or amounts. */
+export async function listTransactionItemSummaries(
+  client: TypedSupabaseClient,
+  userId: string,
+  transactionIds: string[],
+): Promise<TransactionItemSummary[]> {
+  if (transactionIds.length === 0) return [];
+  const { data, error } = await client
+    .from("transaction_items")
+    .select("transaction_id, category_id")
+    .eq("user_id", userId)
+    .is("deleted_at", null)
+    .in("transaction_id", transactionIds);
+  if (error) throw error;
+  const grouped = new Map<string, { count: number; categoryIds: Set<string> }>();
+  for (const row of data ?? []) {
+    const summary = grouped.get(row.transaction_id) ?? { count: 0, categoryIds: new Set<string>() };
+    summary.count += 1;
+    summary.categoryIds.add(row.category_id);
+    grouped.set(row.transaction_id, summary);
+  }
+  return [...grouped].map(([transaction_id, summary]) => ({
+    transaction_id,
+    item_count: summary.count,
+    category_ids: [...summary.categoryIds],
+  }));
+}
+
+export async function getTransactionItems(
+  client: TypedSupabaseClient,
+  userId: string,
+  transactionId: string,
+): Promise<TransactionItemDetail[]> {
+  const { data, error } = await client
+    .from("transaction_items")
+    .select("id, transaction_id, user_id, item_name, brand, amount_minor, category_id, created_at, updated_at")
+    .eq("user_id", userId)
+    .eq("transaction_id", transactionId)
+    .is("deleted_at", null)
+    .order("created_at", { ascending: true });
+  if (error) throw error;
+  const items = (data ?? []) as TransactionItemRow[];
+  if (items.length === 0) return [];
+  const { data: refundRows, error: refundError } = await client
+    .from("transactions")
+    .select("id, refund_of_item_id, amount_minor, occurred_at, account_id")
+    .eq("user_id", userId)
+    .is("deleted_at", null)
+    .in("refund_of_item_id", items.map((item) => item.id));
+  if (refundError) throw refundError;
+  const refundsByItem = new Map<string, TransactionItemRefundRow[]>();
+  for (const refund of refundRows ?? []) {
+    if (!refund.refund_of_item_id) continue;
+    const refunds = refundsByItem.get(refund.refund_of_item_id) ?? [];
+    refunds.push({
+      id: refund.id,
+      amount_minor: refund.amount_minor,
+      occurred_at: refund.occurred_at,
+      account_id: refund.account_id,
+    });
+    refundsByItem.set(refund.refund_of_item_id, refunds);
+  }
+  return items.map((item) => {
+    const refunds = refundsByItem.get(item.id) ?? [];
+    return {
+      ...item,
+      refunded_minor: refunds.reduce((sum, refund) => sum + refund.amount_minor, 0),
+      refunds,
+    };
+  });
+}
 
 export interface ListTransactionsOptions {
   accountId?: string;
@@ -68,13 +221,16 @@ export async function listTransactions(
   userId: string,
   options: ListTransactionsOptions = {},
 ): Promise<TransactionRow[]> {
+  const itemParentIds = options.categoryId
+    ? await findItemParentTransactionIds(client, userId, { categoryId: options.categoryId })
+    : [];
   let query = client
     .from("transactions")
     .select(TRANSACTION_COLUMNS)
     .eq("user_id", userId)
     .is("deleted_at", null);
   if (options.accountId) query = query.eq("account_id", options.accountId);
-  if (options.categoryId) query = query.eq("category_id", options.categoryId);
+  if (options.categoryId) query = query.or(itemCategoryOrFilter(options.categoryId, itemParentIds));
   if (options.type) query = query.eq("type", options.type);
   if (options.goalId) query = query.eq("goal_id", options.goalId);
   if (options.occurredFrom) {
@@ -176,7 +332,17 @@ export async function searchTransactions(
     .is("deleted_at", null);
 
   if (options.accountId) query = query.eq("account_id", options.accountId);
-  if (options.categoryId) query = query.eq("category_id", options.categoryId);
+  const [itemCategoryParentIds, itemTextParentIds] = await Promise.all([
+    options.categoryId
+      ? findItemParentTransactionIds(client, userId, { categoryId: options.categoryId })
+      : Promise.resolve([]),
+    options.search?.trim()
+      ? findItemParentTransactionIds(client, userId, { search: options.search })
+      : Promise.resolve([]),
+  ]);
+  if (options.categoryId) {
+    query = query.or(itemCategoryOrFilter(options.categoryId, itemCategoryParentIds));
+  }
   if (options.type) query = query.eq("type", options.type);
 
   if (options.occurredFrom) {
@@ -207,14 +373,7 @@ export async function searchTransactions(
     // from the search token before being embedded. ILIKE pattern
     // metacharacters (%, _, \) are escaped so a query of "100%" stays
     // literal rather than becoming "match anything after 100".
-    const sanitized = options.search
-      .trim()
-      .replace(/[\\%_]/g, (c) => "\\" + c)
-      .replace(/[(),]/g, " ");
-    const pattern = `*${sanitized}*`;
-    query = query.or(
-      `merchant.ilike.${pattern},item_name.ilike.${pattern},description.ilike.${pattern}`,
-    );
+    query = query.or(transactionTextOrFilter(options.search, itemTextParentIds));
   }
 
   if (options.cursor) {
@@ -391,6 +550,106 @@ export interface CreateExpenseOrIncomePatch {
   occurredAt: string;
 }
 
+export interface TransactionItemPatch {
+  id?: string;
+  name: string;
+  brand?: string;
+  amountMinor: number;
+  categoryId: string;
+}
+
+export interface CreateItemizedExpensePatch {
+  accountId: string;
+  amountMinor: number;
+  itemName?: string;
+  merchant?: string;
+  description?: string;
+  occurredAt: string;
+  items: TransactionItemPatch[];
+}
+
+export async function callCreateItemizedTransaction(
+  client: TypedSupabaseClient,
+  userId: string,
+  patch: CreateItemizedExpensePatch,
+): Promise<TransactionRow> {
+  const { data, error } = await client.rpc("create_itemized_transaction", {
+    p_user_id: userId,
+    p_account_id: patch.accountId,
+    p_amount_minor: patch.amountMinor,
+    p_item_name: patch.itemName ?? null,
+    p_merchant: patch.merchant ?? null,
+    p_description: patch.description ?? null,
+    p_occurred_at: patch.occurredAt,
+    p_items: patch.items.map((item) => ({
+      name: item.name,
+      brand: item.brand ?? null,
+      amountMinor: item.amountMinor,
+      categoryId: item.categoryId,
+    })),
+    p_actor: "web",
+  });
+  if (error) throw error;
+  return data as TransactionRow;
+}
+
+export interface UpdateItemizedExpensePatch extends CreateItemizedExpensePatch {
+  transactionId: string;
+}
+
+export async function callUpdateItemizedTransaction(
+  client: TypedSupabaseClient,
+  userId: string,
+  patch: UpdateItemizedExpensePatch,
+): Promise<TransactionRow> {
+  const { data, error } = await client.rpc("update_itemized_transaction", {
+    p_user_id: userId,
+    p_transaction_id: patch.transactionId,
+    p_account_id: patch.accountId,
+    p_amount_minor: patch.amountMinor,
+    p_item_name: patch.itemName ?? null,
+    p_merchant: patch.merchant ?? null,
+    p_description: patch.description ?? null,
+    p_occurred_at: patch.occurredAt,
+    p_items: patch.items.map((item) => ({
+      ...(item.id ? { id: item.id } : {}),
+      name: item.name,
+      brand: item.brand ?? null,
+      amountMinor: item.amountMinor,
+      categoryId: item.categoryId,
+    })),
+    p_actor: "web",
+  });
+  if (error) throw error;
+  return data as TransactionRow;
+}
+
+export async function callRecordItemRefund(
+  client: TypedSupabaseClient,
+  userId: string,
+  input: {
+    transactionId: string;
+    itemId: string;
+    accountId: string;
+    amountMinor: number;
+    occurredAt: string;
+    description?: string;
+  },
+): Promise<TransactionRow> {
+  const { data, error } = await client.rpc("record_item_refund", {
+    p_user_id: userId,
+    p_transaction_id: input.transactionId,
+    p_item_id: input.itemId,
+    p_account_id: input.accountId,
+    p_amount_minor: input.amountMinor,
+    p_occurred_at: input.occurredAt,
+    p_description: input.description ?? null,
+    p_actor: "web",
+  });
+  if (error) throw error;
+  return data as TransactionRow;
+}
+
 export async function callCreateTransaction(
   client: TypedSupabaseClient,
   userId: string,
@@ -480,7 +739,26 @@ export async function callDeleteTransaction(
   client: TypedSupabaseClient,
   userId: string,
   transactionId: string,
+  mode: { isItemized?: boolean; refundOfItemId?: string | null } = {},
 ): Promise<void> {
+  if (mode.isItemized) {
+    const { error } = await client.rpc("delete_itemized_transaction", {
+      p_user_id: userId,
+      p_transaction_id: transactionId,
+      p_actor: "web",
+    });
+    if (error) throw error;
+    return;
+  }
+  if (mode.refundOfItemId) {
+    const { error } = await client.rpc("delete_item_refund", {
+      p_user_id: userId,
+      p_transaction_id: transactionId,
+      p_actor: "web",
+    });
+    if (error) throw error;
+    return;
+  }
   const { error } = await client.rpc("delete_transaction", {
     p_user_id: userId,
     p_transaction_id: transactionId,

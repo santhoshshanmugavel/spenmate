@@ -1,4 +1,4 @@
-import type { TypedSupabaseClient } from "@spencare/domain-infra";
+import { listCashFlowCategoryTransactions, type TypedSupabaseClient } from "@spencare/domain-infra";
 import { deliverNotification } from "./engine";
 
 // ─── Timezone helpers (exported for unit testing) ─────────────────────────────
@@ -122,7 +122,7 @@ export function formatLocalDate(localDate: string): string {
  *   `type` is `expense`/`income` due to data inconsistencies.
  * - `amount_minor` is always treated as positive for expenses (abs value).
  */
-async function buildDailySummaryContext(
+export async function buildDailySummaryContext(
   supabase: TypedSupabaseClient,
   userId: string,
   utcBounds: UtcBounds,
@@ -131,15 +131,16 @@ async function buildDailySummaryContext(
 ): Promise<DailySummaryContext> {
   const formattedDate = formatLocalDate(localDate);
 
-  const { data: txRows } = await supabase
+  const { data: txRows, error: transactionError } = await supabase
     .from("transactions")
-    .select("amount_minor, currency, category_id, type, description")
+    .select("amount_minor, currency, category_id, type, description, refund_of_item_id")
     .eq("user_id", userId)
     .in("type", ["expense", "income"])
     .is("deleted_at", null)
     .is("transfer_pair_id", null)
     .gte("occurred_at", utcBounds.start)
     .lte("occurred_at", utcBounds.end);
+  if (transactionError) throw transactionError;
 
   if (!txRows || txRows.length === 0) {
     return {
@@ -167,19 +168,28 @@ async function buildDailySummaryContext(
 
   const expenseRows: Array<{ description: string; amountMinor: number; category_id: string | null }> = [];
   const incomeRows: Array<{ description: string; amountMinor: number }> = [];
+  const categoryRows = await listCashFlowCategoryTransactions(supabase, userId, {
+    periodStart: utcBounds.start,
+    periodEnd: utcBounds.end,
+    mode: "expense",
+  });
+  for (const row of categoryRows) {
+    if (row.category_id) {
+      categorySpend[row.category_id] = (categorySpend[row.category_id] ?? 0) + row.amount_minor;
+    }
+  }
 
   for (const tx of txRows) {
     const abs = Math.abs(tx.amount_minor);
     if (tx.type === "expense") {
       spentMinor += abs;
-      if (tx.category_id) {
-        categorySpend[tx.category_id] = (categorySpend[tx.category_id] ?? 0) + abs;
-      }
       expenseRows.push({
         description: (tx as unknown as { description?: string | null }).description ?? "",
         amountMinor: abs,
         category_id: tx.category_id ?? null,
       });
+    } else if (tx.type === "income" && tx.refund_of_item_id) {
+      spentMinor -= abs;
     } else if (tx.type === "income") {
       incomeMinor += abs;
       incomeRows.push({

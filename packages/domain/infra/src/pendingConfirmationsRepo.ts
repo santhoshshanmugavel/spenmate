@@ -93,11 +93,34 @@ export async function cancelConfirmation(client: TypedSupabaseClient, userId: st
  * treating every rejection reason identically.
  */
 export async function callConfirmCommand(client: TypedSupabaseClient, userId: string, confirmationId: string, actor: ConfirmationSource = "spensa"): Promise<Record<string, unknown>> {
-  const { data, error } = await client.rpc("confirm_command", {
-    p_user_id: userId,
-    p_confirmation_id: confirmationId,
-    p_actor: actor,
-  });
+  const pending = await getPendingConfirmation(client, userId, confirmationId);
+  if (!pending) throw new Error("confirmation_not_found");
+  let useItemizedExecutor = pending.command_type === "createItemizedTransaction";
+  if (pending.command_type === "deleteTransaction" ||
+      (pending.command_type === "updateTransaction" && Array.isArray(pending.payload.items))) {
+    const transactionId = pending.payload.transactionId;
+    if (typeof transactionId === "string") {
+      const { data: transaction, error: lookupError } = await client
+        .from("transactions")
+        .select("is_itemized, refund_of_item_id")
+        .eq("id", transactionId)
+        .eq("user_id", userId)
+        .maybeSingle();
+      if (lookupError) throw lookupError;
+      useItemizedExecutor = Boolean(transaction?.is_itemized || transaction?.refund_of_item_id);
+    }
+  }
+  const { data, error } = useItemizedExecutor
+    ? await client.rpc("confirm_itemized_transaction", {
+        p_user_id: userId,
+        p_confirmation_id: confirmationId,
+        p_actor: actor,
+      })
+    : await client.rpc("confirm_command", {
+        p_user_id: userId,
+        p_confirmation_id: confirmationId,
+        p_actor: actor,
+      });
   if (error) throw error;
   const result = data as Record<string, unknown>;
   if (result && typeof result === "object" && typeof result.error === "string") {

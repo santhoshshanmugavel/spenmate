@@ -27,8 +27,10 @@ export interface TransactionForAggregation {
   occurred_at: string;
   type: TransactionTypeForAggregation;
   category_id: string | null;
+  refund_of_item_id?: string | null;
   account_id: string;
   description: string | null;
+  merchant?: string | null;
   transfer_pair_id: string | null;
 }
 
@@ -47,13 +49,12 @@ export const EXCLUDED_TRANSACTION_TYPES: ReadonlySet<TransactionTypeForAggregati
 /**
  * Returns only the transactions that represent external income or expense.
  * Removes transfers (both legs), goal contributions, and goal withdrawals.
- * Does NOT apply a transfer_pair_id check — that is the infra layer's
- * concern; type-based exclusion is sufficient and matches cashFlow.ts.
+ * Also excludes any paired ledger row so it cannot appear as external activity.
  */
 export function filterToExternalTransactions(
   txns: TransactionForAggregation[],
 ): TransactionForAggregation[] {
-  return txns.filter((t) => !EXCLUDED_TRANSACTION_TYPES.has(t.type));
+  return txns.filter((t) => t.transfer_pair_id === null && !EXCLUDED_TRANSACTION_TYPES.has(t.type));
 }
 
 /**
@@ -66,7 +67,11 @@ export function sumByPeriod(
 ): number {
   let total = 0;
   for (const t of filterToExternalTransactions(txns)) {
-    if (t.type === direction) total += t.amount_minor;
+    if (direction === "expense" && t.type === "income" && t.refund_of_item_id) {
+      total -= t.amount_minor;
+    } else if (t.type === direction && !(direction === "income" && t.refund_of_item_id)) {
+      total += t.amount_minor;
+    }
   }
   return total;
 }
@@ -81,19 +86,18 @@ export function sumByCategory(
 ): Map<string | null, number> {
   const result = new Map<string | null, number>();
   for (const t of filterToExternalTransactions(txns)) {
-    if (t.type !== direction) continue;
-    result.set(t.category_id, (result.get(t.category_id) ?? 0) + t.amount_minor);
+    const isRefund = t.type === "income" && Boolean(t.refund_of_item_id);
+    if (direction === "income" ? t.type !== "income" || isRefund : (t.type !== "expense" && !isRefund)) continue;
+    result.set(t.category_id, (result.get(t.category_id) ?? 0) + (isRefund ? -t.amount_minor : t.amount_minor));
   }
   return result;
 }
 
 /**
- * Groups external transactions by the first word (merchant heuristic) of
- * their description field, returning them sorted by totalMinor descending.
+ * Groups by the saved merchant, falling back to the first word of the
+ * description on legacy rows that do not have a merchant.
  * topN trims the result; undefined returns all groups.
  *
- * Merchant grouping uses the description field as a best-effort heuristic —
- * the codebase has no dedicated merchant normalisation layer yet.
  */
 export function sumByMerchant(
   txns: TransactionForAggregation[],
@@ -102,9 +106,10 @@ export function sumByMerchant(
 ): Array<{ merchant: string; totalMinor: number }> {
   const totals = new Map<string, number>();
   for (const t of filterToExternalTransactions(txns)) {
-    if (t.type !== direction) continue;
-    const merchant = (t.description ?? "Unknown").trim().split(/\s+/)[0] ?? "Unknown";
-    totals.set(merchant, (totals.get(merchant) ?? 0) + t.amount_minor);
+    const isRefund = t.type === "income" && Boolean(t.refund_of_item_id);
+    if (direction === "income" ? t.type !== "income" || isRefund : (t.type !== "expense" && !isRefund)) continue;
+    const merchant = t.merchant?.trim() || t.description?.trim().split(/\s+/)[0] || "Unknown";
+    totals.set(merchant, (totals.get(merchant) ?? 0) + (isRefund ? -t.amount_minor : t.amount_minor));
   }
   const sorted = [...totals.entries()]
     .map(([merchant, totalMinor]) => ({ merchant, totalMinor }))

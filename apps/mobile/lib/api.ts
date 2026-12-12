@@ -187,6 +187,30 @@ export interface TransactionJSON {
   status: "posted" | "pending";
   transfer_pair_id: string | null;
   goal_id: string | null;
+  is_itemized?: boolean;
+  refund_of_item_id?: string | null;
+  item_count?: number;
+  item_category_ids?: string[];
+  item_category_names?: string[];
+}
+
+export interface TransactionItemJSON {
+  id: string;
+  item_name: string;
+  brand: string | null;
+  amount_minor: number;
+  refunded_minor: number;
+  category_id: string;
+  category_name: string | null;
+  refunds: Array<{ id: string; amount_minor: number; occurred_at: string }>;
+}
+
+export interface TransactionDetailsJSON extends TransactionJSON {
+  items: TransactionItemJSON[];
+}
+
+export interface TransactionDetailsResponse {
+  transaction: TransactionDetailsJSON;
 }
 
 export interface TransactionsResponse {
@@ -215,23 +239,36 @@ export interface CategoriesResponse {
 export interface CreateTransactionBody {
   kind: "expense" | "income";
   account_id: string;
-  category_id: string;
+  category_id?: string;
   amount_minor: number;
   merchant?: string;
   item_name?: string;
   description?: string;
   occurred_at: string;
+  items?: Array<{
+    name: string;
+    brand?: string;
+    amount_minor: number;
+    category_id: string;
+  }>;
 }
 
 export interface UpdateTransactionBody {
   transaction_id: string;
   account_id: string;
-  category_id: string;
+  category_id?: string;
   amount_minor: number;
   merchant?: string;
   item_name?: string;
   description?: string;
   occurred_at: string;
+  items?: Array<{
+    id?: string;
+    name: string;
+    brand?: string;
+    amount_minor: number;
+    category_id: string;
+  }>;
 }
 
 export interface CreateTransactionResponse {
@@ -853,11 +890,26 @@ export const api = {
     return get<TransactionsResponse>(`/api/mobile/transactions${query}`, accessToken);
   },
 
+  getTransactionDetails: (accessToken: string, transactionId: string) =>
+    get<TransactionDetailsResponse>(
+      `/api/mobile/transactions?transaction_id=${encodeURIComponent(transactionId)}`,
+      accessToken,
+    ),
+
   createTransaction: (body: CreateTransactionBody, accessToken: string) =>
     post<CreateTransactionResponse>("/api/mobile/transactions", body, accessToken),
 
   updateTransaction: (body: UpdateTransactionBody, accessToken: string) =>
     patch<UpdateTransactionResponse>("/api/mobile/transactions", body, accessToken),
+
+  recordItemRefund: (
+    input: { transaction_id: string; item_id: string; account_id: string; amount_minor: number; occurred_at: string },
+    accessToken: string,
+  ) => post<{ transaction: { id: string; amount_minor: number } }>(
+    "/api/mobile/transactions",
+    { kind: "refund", ...input },
+    accessToken,
+  ),
 
   deleteTransaction: (transactionId: string, accessToken: string) =>
     del<void>("/api/mobile/transactions", { transaction_id: transactionId }, accessToken),

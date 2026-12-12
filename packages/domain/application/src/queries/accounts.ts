@@ -52,7 +52,7 @@ export interface CreditCardStatementSummary {
 }
 
 /**
- * Sums expense transactions on a credit card account within an arbitrary,
+ * Sums expenses minus linked refunds credited to the card within an arbitrary,
  * caller-supplied date range (inclusive both ends, matching the period
  * convention documented on getCurrentStatementPeriod). Used both for "the
  * currently open cycle's balance so far" (getCreditCardStatementSummary)
@@ -66,7 +66,7 @@ export async function computeStatementBalanceForPeriod(
   periodStart: string,
   periodEnd: string,
 ): Promise<number> {
-  const { data: txns } = await ctx.supabase
+  const { data: txns, error: expenseError } = await ctx.supabase
     .from("transactions")
     .select("amount_minor")
     .eq("user_id", ctx.userId)
@@ -75,8 +75,20 @@ export async function computeStatementBalanceForPeriod(
     .gte("occurred_at", periodStart + "T00:00:00+05:30")
     .lte("occurred_at", periodEnd + "T23:59:59+05:30")
     .is("deleted_at", null);
-
-  return (txns ?? []).reduce((sum, t) => sum + Math.abs(t.amount_minor ?? 0), 0);
+  if (expenseError) throw expenseError;
+  const { data: refunds, error: refundError } = await ctx.supabase
+    .from("transactions")
+    .select("amount_minor")
+    .eq("user_id", ctx.userId)
+    .eq("account_id", accountId)
+    .eq("type", "income")
+    .not("refund_of_item_id", "is", null)
+    .gte("occurred_at", periodStart + "T00:00:00+05:30")
+    .lte("occurred_at", periodEnd + "T23:59:59+05:30")
+    .is("deleted_at", null);
+  if (refundError) throw refundError;
+  return (txns ?? []).reduce((sum, t) => sum + Math.abs(t.amount_minor ?? 0), 0)
+    - (refunds ?? []).reduce((sum, t) => sum + Math.abs(t.amount_minor ?? 0), 0);
 }
 
 /**

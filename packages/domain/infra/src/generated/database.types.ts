@@ -1398,16 +1398,42 @@ isOneToOne: false
                   Relationships: [
                     
                   ]
-                },"transactions": {
+                },"transaction_items": {
                   Row: {
-                    "account_id": string,"amount_minor": number,"bill_prediction_id": string | null,"category_id": string | null,"created_at": string,"currency": string,"deleted_at": string | null,"description": string | null,"epfo_ledger_entry_id": string | null,"goal_id": string | null,"id": string,"import_batch_id": string | null,"item_name": string | null,"merchant": string | null,"merchant_identity_id": string | null,"occurred_at": string,"plan_id": string | null,"plan_item_id": string | null,"status": Database["public"]['Enums']["transaction_status"],"transfer_pair_id": string | null,"type": Database["public"]['Enums']["transaction_type"],"updated_at": string,"user_id": string,"vehicle_expense_id": string | null,"vehicle_fuel_entry_id": string | null
+                    "amount_minor": number,"brand": string | null,"category_id": string,"created_at": string,"deleted_at": string | null,"id": string,"item_name": string,"transaction_id": string,"updated_at": string,"user_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "account_id": string,"amount_minor": number,"bill_prediction_id"?: string | null,"category_id"?: string | null,"created_at"?: string,"currency": string,"deleted_at"?: string | null,"description"?: string | null,"epfo_ledger_entry_id"?: string | null,"goal_id"?: string | null,"id"?: string,"import_batch_id"?: string | null,"item_name"?: string | null,"merchant"?: string | null,"merchant_identity_id"?: string | null,"occurred_at": string,"plan_id"?: string | null,"plan_item_id"?: string | null,"status"?: Database["public"]['Enums']["transaction_status"],"transfer_pair_id"?: string | null,"type": Database["public"]['Enums']["transaction_type"],"updated_at"?: string,"user_id": string,"vehicle_expense_id"?: string | null,"vehicle_fuel_entry_id"?: string | null
+                    "amount_minor": number,"brand"?: string | null,"category_id": string,"created_at"?: string,"deleted_at"?: string | null,"id"?: string,"item_name": string,"transaction_id": string,"updated_at"?: string,"user_id": string
                   }
                   Update: {
-                    "account_id"?: string,"amount_minor"?: number,"bill_prediction_id"?: string | null,"category_id"?: string | null,"created_at"?: string,"currency"?: string,"deleted_at"?: string | null,"description"?: string | null,"epfo_ledger_entry_id"?: string | null,"goal_id"?: string | null,"id"?: string,"import_batch_id"?: string | null,"item_name"?: string | null,"merchant"?: string | null,"merchant_identity_id"?: string | null,"occurred_at"?: string,"plan_id"?: string | null,"plan_item_id"?: string | null,"status"?: Database["public"]['Enums']["transaction_status"],"transfer_pair_id"?: string | null,"type"?: Database["public"]['Enums']["transaction_type"],"updated_at"?: string,"user_id"?: string,"vehicle_expense_id"?: string | null,"vehicle_fuel_entry_id"?: string | null
+                    "amount_minor"?: number,"brand"?: string | null,"category_id"?: string,"created_at"?: string,"deleted_at"?: string | null,"id"?: string,"item_name"?: string,"transaction_id"?: string,"updated_at"?: string,"user_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "transaction_items_category_id_fkey"
+      columns: ["category_id"]
+isOneToOne: false
+      referencedRelation: "categories"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "transaction_items_parent_owner_fk"
+      columns: ["transaction_id", "user_id"]
+isOneToOne: false
+      referencedRelation: "transactions"
+      referencedColumns: ["id", "user_id"]
+    }
+                  ]
+                },"transactions": {
+                  Row: {
+                    "account_id": string,"amount_minor": number,"bill_prediction_id": string | null,"category_id": string | null,"created_at": string,"currency": string,"deleted_at": string | null,"description": string | null,"epfo_ledger_entry_id": string | null,"goal_id": string | null,"id": string,"import_batch_id": string | null,"is_itemized": boolean,"item_name": string | null,"merchant": string | null,"merchant_identity_id": string | null,"occurred_at": string,"plan_id": string | null,"plan_item_id": string | null,"refund_of_item_id": string | null,"status": Database["public"]['Enums']["transaction_status"],"transfer_pair_id": string | null,"type": Database["public"]['Enums']["transaction_type"],"updated_at": string,"user_id": string,"vehicle_expense_id": string | null,"vehicle_fuel_entry_id": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "account_id": string,"amount_minor": number,"bill_prediction_id"?: string | null,"category_id"?: string | null,"created_at"?: string,"currency": string,"deleted_at"?: string | null,"description"?: string | null,"epfo_ledger_entry_id"?: string | null,"goal_id"?: string | null,"id"?: string,"import_batch_id"?: string | null,"is_itemized"?: boolean,"item_name"?: string | null,"merchant"?: string | null,"merchant_identity_id"?: string | null,"occurred_at": string,"plan_id"?: string | null,"plan_item_id"?: string | null,"refund_of_item_id"?: string | null,"status"?: Database["public"]['Enums']["transaction_status"],"transfer_pair_id"?: string | null,"type": Database["public"]['Enums']["transaction_type"],"updated_at"?: string,"user_id": string,"vehicle_expense_id"?: string | null,"vehicle_fuel_entry_id"?: string | null
+                  }
+                  Update: {
+                    "account_id"?: string,"amount_minor"?: number,"bill_prediction_id"?: string | null,"category_id"?: string | null,"created_at"?: string,"currency"?: string,"deleted_at"?: string | null,"description"?: string | null,"epfo_ledger_entry_id"?: string | null,"goal_id"?: string | null,"id"?: string,"import_batch_id"?: string | null,"is_itemized"?: boolean,"item_name"?: string | null,"merchant"?: string | null,"merchant_identity_id"?: string | null,"occurred_at"?: string,"plan_id"?: string | null,"plan_item_id"?: string | null,"refund_of_item_id"?: string | null,"status"?: Database["public"]['Enums']["transaction_status"],"transfer_pair_id"?: string | null,"type"?: Database["public"]['Enums']["transaction_type"],"updated_at"?: string,"user_id"?: string,"vehicle_expense_id"?: string | null,"vehicle_fuel_entry_id"?: string | null
                   }
                   Relationships: [
                     {
@@ -1843,7 +1869,13 @@ isOneToOne: false
         isOneToOne: true
         isSetofReturn: false
       } },
-"create_transaction":
+            "confirm_itemized_transaction":
+{ Args: { "p_actor"?: Database["public"]['Enums']["audit_actor"],"p_confirmation_id": string,"p_user_id": string }; Returns: Json
+                           },
+            "create_itemized_transaction":
+{ Args: { "p_account_id": string,"p_actor"?: Database["public"]['Enums']["audit_actor"],"p_amount_minor": number,"p_description": string | null,"p_item_name": string | null,"p_items": Json,"p_merchant": string | null,"p_occurred_at": string,"p_user_id": string }; Returns: Database["public"]["Tables"]["transactions"]["Row"]
+                           },
+            "create_transaction":
 { Args: { "p_account_id": string,"p_actor"?: Database["public"]['Enums']["audit_actor"],"p_amount_minor": number,"p_category_id": string,"p_description"?: string,"p_item_name"?: string,"p_merchant"?: string,"p_occurred_at": string,"p_type": Database["public"]['Enums']["transaction_type"],"p_user_id": string }; Returns: {
               "account_id": string,
 "amount_minor": number,
@@ -1880,7 +1912,13 @@ isOneToOne: false
 "delete_own_account":
 { Args: { "p_user_id": string }; Returns: undefined
                            },
-"delete_transaction":
+            "delete_item_refund":
+{ Args: { "p_actor"?: Database["public"]['Enums']["audit_actor"],"p_transaction_id": string,"p_user_id": string }; Returns: undefined
+                           },
+            "delete_itemized_transaction":
+{ Args: { "p_actor"?: Database["public"]['Enums']["audit_actor"],"p_transaction_id": string,"p_user_id": string }; Returns: undefined
+                           },
+            "delete_transaction":
 { Args: { "p_actor"?: Database["public"]['Enums']["audit_actor"],"p_transaction_id": string,"p_user_id": string }; Returns: undefined
                            },
 "drain_advance_pool_to_obligation":
@@ -1992,7 +2030,10 @@ isOneToOne: false
 "recapture_smart_save":
 { Args: { "p_config_snapshot": Json,"p_contribution_minor": number,"p_currency": string,"p_idempotency_key": string,"p_transaction_id": string,"p_user_id": string }; Returns: Json
                            },
-"record_epfo_contribution":
+            "record_item_refund":
+{ Args: { "p_account_id": string,"p_actor"?: Database["public"]['Enums']["audit_actor"],"p_amount_minor": number,"p_description": string | null,"p_item_id": string,"p_occurred_at": string,"p_transaction_id": string,"p_user_id": string }; Returns: Database["public"]["Tables"]["transactions"]["Row"]
+                           },
+            "record_epfo_contribution":
 { Args: { "p_account_id": string,"p_actor"?: Database["public"]['Enums']["audit_actor"],"p_amount_minor": number,"p_description": string,"p_employment_id": string,"p_external_reference": string,"p_kind": Database["public"]['Enums']["epfo_contribution_kind"],"p_occurred_at": string,"p_user_id": string }; Returns: {
               "account_id": string,
 "amount_minor": number,
@@ -2059,7 +2100,10 @@ isOneToOne: false
               "from_leg": Database["public"]['Tables']["transactions"]['Row'],"to_leg": Database["public"]['Tables']["transactions"]['Row']
             }[]
                            },
-"update_transaction":
+            "update_itemized_transaction":
+{ Args: { "p_account_id": string,"p_actor"?: Database["public"]['Enums']["audit_actor"],"p_amount_minor": number,"p_description": string | null,"p_item_name": string | null,"p_items": Json,"p_merchant": string | null,"p_occurred_at": string,"p_transaction_id": string,"p_user_id": string }; Returns: Database["public"]["Tables"]["transactions"]["Row"]
+                           },
+            "update_transaction":
 { Args: { "p_account_id": string,"p_actor"?: Database["public"]['Enums']["audit_actor"],"p_amount_minor": number,"p_category_id": string,"p_description"?: string,"p_item_name"?: string,"p_merchant"?: string,"p_occurred_at": string,"p_transaction_id": string,"p_user_id": string }; Returns: {
               "account_id": string,
 "amount_minor": number,
