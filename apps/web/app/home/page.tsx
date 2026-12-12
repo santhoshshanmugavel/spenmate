@@ -20,6 +20,7 @@ import { PrivacyModeToggle } from "@/components/spencare/privacy-mode-toggle";
 import { NotificationBell } from "@/components/spencare/notification-bell";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
+import { buildMerchantDisplayMap, buildMerchantDisplayMapByRawNames, type MerchantDisplay } from "@/lib/merchant-display";
 import { HomeContent, type SafeToSpendPlain, type NetWorthPlain } from "./home-content";
 import { UpcomingWidget, type UpcomingWidgetItem } from "./upcoming-widget";
 import {
@@ -47,11 +48,12 @@ export default async function HomePage({
   } = await supabase.auth.getUser();
   if (!user) return null;
 
+  const serviceRoleSupabase = createServiceRoleSupabaseClient();
   const ctx: AuthContext = {
     userId: user.id,
     email: user.email ?? "",
     supabase,
-    serviceRoleSupabase: createServiceRoleSupabaseClient(),
+    serviceRoleSupabase,
   };
 
   // Parse URL filter params
@@ -266,15 +268,32 @@ export default async function HomePage({
   const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0);
   const monthEndIso = monthEnd.toISOString().slice(0, 10);
 
-  const upcomingWidgetItems: UpcomingWidgetItem[] = upcomingOccurrences.slice(0, 8).map((occ) => ({
-    id: `c-${occ.id}`,
-    kind: "commitment" as const,
-    name: occ.planned_commitments.name,
-    amountMinor: occ.amount_minor,
-    currency: "INR",
-    dueDate: occ.due_date,
-    shortfallMinor: Math.max(0, occ.amount_minor - occ.reserved_minor),
-  })).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  // Build merchant display map for the upcoming widget
+  const widgetOccs = upcomingOccurrences.slice(0, 8);
+  const widgetMerchantIds = [...new Set(widgetOccs.flatMap(o => o.planned_commitments.merchant_identity_id ? [o.planned_commitments.merchant_identity_id] : []))];
+  const widgetUnlinkedNames = [...new Set(widgetOccs.filter(o => !o.planned_commitments.merchant_identity_id && o.planned_commitments.name).map(o => o.planned_commitments.name))];
+  const emptyWidgetMap: Record<string, MerchantDisplay> = {};
+  const [widgetIdMap, widgetNameMap] = await Promise.all([
+    widgetMerchantIds.length ? buildMerchantDisplayMap(supabase, serviceRoleSupabase, user.id, widgetMerchantIds).catch(() => emptyWidgetMap) : Promise.resolve(emptyWidgetMap),
+    widgetUnlinkedNames.length ? buildMerchantDisplayMapByRawNames(supabase, serviceRoleSupabase, user.id, widgetUnlinkedNames).catch(() => emptyWidgetMap) : Promise.resolve(emptyWidgetMap),
+  ]);
+
+  const upcomingWidgetItems: UpcomingWidgetItem[] = widgetOccs.map((occ) => {
+    const mid = occ.planned_commitments.merchant_identity_id;
+    const logoUrl = mid
+      ? (widgetIdMap[mid]?.logo_url ?? null)
+      : (widgetNameMap[occ.planned_commitments.name.toLowerCase().trim()]?.logo_url ?? null);
+    return {
+      id: `c-${occ.id}`,
+      kind: "commitment" as const,
+      name: occ.planned_commitments.name,
+      amountMinor: occ.amount_minor,
+      currency: "INR",
+      dueDate: occ.due_date,
+      shortfallMinor: Math.max(0, occ.amount_minor - occ.reserved_minor),
+      logoUrl,
+    };
+  }).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
 
   const totalThisMonthMinor = upcomingWidgetItems
     .filter((i) => i.dueDate <= monthEndIso)

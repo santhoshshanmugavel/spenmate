@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { CalendarClock, CreditCard, ArrowRight } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { Money as DomainMoney } from "@spencare/domain-core";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Money } from "@/components/spencare/money";
+import { MerchantIdentity } from "@/components/spencare/merchant-identity";
 
 const CURRENCY = "INR";
 
@@ -37,6 +38,7 @@ export interface UpcomingWidgetItem {
   currency: string;
   dueDate: string;
   shortfallMinor: number;
+  logoUrl: string | null;
 }
 
 interface UpcomingWidgetProps {
@@ -81,7 +83,7 @@ export function UpcomingWidget({ items, masked, totalThisMonthMinor }: UpcomingW
             className="flex items-center justify-between px-4 py-3 border-t border-border/50 first:border-t-0"
           >
             <div className="flex items-center gap-2.5 min-w-0">
-              <CreditCard className="size-4 shrink-0 text-muted-foreground" />
+              <MerchantIdentity canonicalName={item.name} logoUrl={item.logoUrl} size="sm" />
               <div className="min-w-0">
                 <p className="text-sm font-medium truncate">{item.name}</p>
                 <DateChip isoDate={item.dueDate} />
