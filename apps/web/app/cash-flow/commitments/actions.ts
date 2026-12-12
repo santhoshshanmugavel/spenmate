@@ -31,7 +31,7 @@ import {
   type UpdateCommitmentInput,
 } from "@spencare/validation";
 import { projectOccurrenceDates, normalizeMerchantName, type PaymentFrequency } from "@spencare/domain-core";
-import { getMerchantsByNormalizedNames } from "@spencare/domain-infra";
+import { getMerchantsByNormalizedNames, getMerchantsByAliases } from "@spencare/domain-infra";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 
@@ -74,8 +74,12 @@ export async function createCommitmentAction(input: CreateCommitmentInput) {
     if (!resolvedMerchantId && data.name) {
       const norm = normalizeMerchantName(data.name);
       if (norm) {
-        const byName = await getMerchantsByNormalizedNames(ctx.supabase, ctx.userId, [norm]).catch(() => []);
-        const curated = byName.filter(m => m.user_id === null && m.verification_status === "curated");
+        const [byName, byAlias] = await Promise.all([
+          getMerchantsByNormalizedNames(ctx.supabase, ctx.userId, [norm]).catch(() => []),
+          getMerchantsByAliases(ctx.supabase, ctx.userId, [norm]).catch(() => []),
+        ]);
+        const curated = [...new Map([...byName, ...byAlias].map(m => [m.id, m])).values()]
+          .filter(m => m.user_id === null && m.verification_status === "curated");
         if (curated.length === 1) resolvedMerchantId = curated[0]!.id;
       }
     }

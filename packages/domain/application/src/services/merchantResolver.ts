@@ -20,6 +20,8 @@ import {
   upsertMerchantByNormalizedName,
   findConfirmedMerchantByNormalizedName,
   findConfirmedMerchantByAlias,
+  getMerchantsByNormalizedNames,
+  findVerifiedMerchant,
   appendMerchantAlias,
   findMerchantByDomain,
   getMerchant as dbGetMerchant,
@@ -27,6 +29,7 @@ import {
   createMerchant as dbCreateMerchant,
   linkTransactionMerchant,
   getAsset,
+  officialMerchantAssetUrl,
   upsertAsset,
   uploadMerchantLogo,
   getMerchantLogoSignedUrl,
@@ -87,6 +90,10 @@ export async function resolveMerchant(
   // All remaining tiers require a normalizable name.
   const normalizedInput = normalizeMerchantName(input.rawName);
   if (!normalizedInput) return null;
+  const inputDomain = extractDomainHint(input.rawName);
+  const domainCompatible = (merchant: MerchantRow) => !inputDomain
+    || merchant.website_domain === inputDomain
+    || merchant.aliases.includes(input.rawName.toLowerCase().trim());
 
   // ── Tier 2 ──────────────────────────────────────────────────────────────────
   // User-confirmed private merchant with identical normalized name.
@@ -98,15 +105,22 @@ export async function resolveMerchant(
     userId,
     normalizedInput,
   );
-  if (confirmedPrivate) {
+  if (confirmedPrivate && domainCompatible(confirmedPrivate)) {
     return { merchant: confirmedPrivate, confidence: "high", tier: 2 };
   }
 
   // User-confirmed private merchant where normalizedInput matches a stored alias
   // (e.g. "swiggy order" → Swiggy after a past correction stored "swiggy order" as alias).
   const confirmedByAlias = await findConfirmedMerchantByAlias(client, userId, normalizedInput);
-  if (confirmedByAlias) {
+  if (confirmedByAlias && domainCompatible(confirmedByAlias)) {
     return { merchant: confirmedByAlias, confidence: "high", tier: 2 };
+  }
+
+  // Exact curated names AND verified aliases are high confidence too.
+  // Reuse the database matcher so every creation path and backfill agree.
+  const verified = await findVerifiedMerchant(client, userId, input.rawName);
+  if (verified) {
+    return { merchant: verified, confidence: "high", tier: 2 };
   }
 
   // ── Tier 3 ──────────────────────────────────────────────────────────────────
@@ -134,8 +148,8 @@ export async function resolveMerchant(
   if (input.receiptConfidence === "high" && input.receiptMerchantName) {
     const normalizedReceipt = normalizeMerchantName(input.receiptMerchantName);
     if (normalizedReceipt) {
-      const hits = await searchMerchantsIndexed(client, userId, normalizedReceipt, 1);
-      if (hits.length > 0 && hits[0]!.normalized_name === normalizedReceipt) {
+      const hits = await getMerchantsByNormalizedNames(client, userId, [normalizedReceipt]);
+      if (hits.length === 1 && hits[0]!.normalized_name === normalizedReceipt) {
         return { merchant: hits[0]!, confidence: "medium", tier: 5 };
       }
     }
@@ -189,7 +203,7 @@ export async function resolveMerchant(
  * Returns a Map from that id to the resolution result (null = unresolved).
  *
  * The caller is responsible for pagination, error handling, and idempotency —
- * this function performs no deduplication or state tracking.
+ * Identical normalized inputs and hints reuse one lookup (invoice split lines).
  */
 export async function resolveMerchantBatch(
   client: TypedSupabaseClient,
@@ -197,8 +211,28 @@ export async function resolveMerchantBatch(
   items: Array<{ id: string } & ResolveMerchantInput>,
 ): Promise<Map<string, MerchantResolution | null>> {
   const results = new Map<string, MerchantResolution | null>();
+  const resolvedInputs = new Map<string, MerchantResolution | null>();
+  const verifiedNames = new Map<string, MerchantResolution>();
   for (const { id, ...input } of items) {
-    results.set(id, await resolveMerchant(client, userId, input));
+    const nameKey = JSON.stringify([normalizeMerchantName(input.rawName), extractDomainHint(input.rawName)]);
+    const verified = !input.existingMerchantId ? verifiedNames.get(nameKey) : undefined;
+    if (verified) {
+      results.set(id, verified);
+      continue;
+    }
+    const key = JSON.stringify([
+      nameKey, input.existingMerchantId,
+      input.billMerchantId, input.importMerchantId, input.receiptMerchantName,
+      input.receiptConfidence, input.rawDescription,
+    ]);
+    if (!resolvedInputs.has(key)) {
+      resolvedInputs.set(key, await resolveMerchant(client, userId, input));
+    }
+    const resolution = resolvedInputs.get(key) ?? null;
+    if (!input.existingMerchantId && resolution?.confidence === "high" && resolution.tier === 2) {
+      verifiedNames.set(nameKey, resolution);
+    }
+    results.set(id, resolution);
   }
   return results;
 }
@@ -290,12 +324,15 @@ export async function getMerchantLogoUrl(
   userId: string,
   merchantId: string,
 ): Promise<string | null> {
-  const existing = await getAsset(anonClient, merchantId);
+  const merchant = await dbGetMerchant(anonClient, userId, merchantId);
+  if (!merchant) return null;
+  const existing = await getAsset(anonClient, merchantId, merchant.logo_asset_id ?? undefined);
   if (existing?.storage_path) {
     return getMerchantLogoSignedUrl(serviceClient, existing.storage_path);
   }
+  const officialUrl = officialMerchantAssetUrl(existing ?? undefined);
+  if (officialUrl) return officialUrl;
 
-  const merchant = await dbGetMerchant(anonClient, userId, merchantId);
   if (!merchant?.website_domain) return null;
 
   const logoResult = await fetchLogoViaApi(merchant.website_domain);

@@ -585,12 +585,12 @@ export function CashFlowOverview({
                               }
 
                               if (e.kind === "commitment_preparation") {
-                                const commitment = commitmentById.get(e.sourceId);
-                                const category = commitment?.category_id ? categoryById.get(commitment.category_id) : null;
+                                const prepCommitment = commitmentById.get(e.sourceId);
+                                const prepCategory = e.categoryId ? categoryById.get(e.categoryId) : null;
                                 return (
                                   <ListRow
                                     key={e.id}
-                                    icon={<MerchantIdentity canonicalName={e.title} logoUrl={merchantById[commitment?.merchant_identity_id ?? (commitment?.id ?? "")]?.logo_url ?? null} size="sm" categoryIconName={category?.icon} />}
+                                    icon={<MerchantIdentity canonicalName={e.title} logoUrl={merchantById[prepCommitment?.merchant_identity_id ?? (prepCommitment?.id ?? "")]?.logo_url ?? null} size="sm" categoryIconName={prepCategory?.icon} />}
                                     title={e.title}
                                     subtitle={e.subtitle ?? undefined}
                                     trailing={<Money value={DomainMoney.fromMinorUnits(BigInt(e.amountMinor), e.currency as never)} masked={masked} size="numeric" tone="positive" />}

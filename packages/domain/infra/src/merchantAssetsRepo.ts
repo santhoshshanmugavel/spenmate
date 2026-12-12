@@ -26,16 +26,45 @@ const ASSET_COLUMNS =
 export async function getAsset(
   client: TypedSupabaseClient,
   merchantId: string,
+  assetId?: string,
 ): Promise<MerchantAssetRow | null> {
   const { data, error } = await (client as never as {
     from: (t: string) => { select: (c: string) => { eq: (k: string, v: string) => { eq: (k: string, v: string) => { maybeSingle: () => Promise<{ data: MerchantAssetRow | null; error: unknown }> } } } }
   }).from("merchant_assets")
     .select(ASSET_COLUMNS)
     .eq("merchant_id", merchantId)
-    .eq("provider", "logo_dev")
+    .eq(assetId ? "id" : "provider", assetId ?? "logo_dev")
     .maybeSingle();
   if (error) throw error;
   return data;
+}
+
+/** Reads the catalogue's selected assets, without guessing provider filenames. */
+export async function getMerchantAssetsByIds(
+  client: TypedSupabaseClient,
+  ids: string[],
+): Promise<MerchantAssetRow[]> {
+  if (!ids.length) return [];
+  const { data, error } = await (client as unknown as {
+    from: (table: string) => {
+      select: (columns: string) => {
+        in: (column: string, values: string[]) => Promise<{ data: MerchantAssetRow[] | null; error: unknown }>;
+      };
+    };
+  }).from("merchant_assets").select(ASSET_COLUMNS).in("id", ids);
+  if (error) throw error;
+  return data ?? [];
+}
+
+/** Only explicitly approved catalogue assets may bypass the domain logo provider. */
+export function officialMerchantAssetUrl(asset: MerchantAssetRow | undefined): string | null {
+  if (asset?.provider !== "official") return null;
+  try {
+    const url = new URL(asset.provider_ref);
+    return url.protocol === "https:" && !url.username && !url.password ? url.href : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function upsertAsset(

@@ -21,7 +21,6 @@ import {
   acceptCaptureCandidate,
   confirmMerchantForTransaction,
   createMerchant,
-  getMerchant,
   type AuthContext,
   type SearchTransactionsOptions,
   type SearchTransactionsResult,
@@ -35,8 +34,7 @@ import type {
 } from "@spencare/validation";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
-import { getMerchantLogoSignedUrl, getAsset } from "@spencare/domain-infra";
-import { buildMerchantById, type MerchantDisplay } from "@/lib/merchant-display";
+import { buildMerchantById, displaysFromRows, type MerchantDisplay } from "@/lib/merchant-display";
 
 /** Every transaction action resolves AuthContext from the verified session -- never a client-supplied user id (system model §22, api-architecture.md §1). */
 async function requireAuthContext(): Promise<AuthContext> {
@@ -333,28 +331,18 @@ export async function confirmMerchantForTransactionAction(
 }
 
 /**
- * Returns canonical merchant name and logo URL for a linked merchant.
- * Called client-side when the transaction detail panel opens for a transaction
- * that has merchant_identity_id set. Returns null when no identity is linked.
+ * Resolves the authenticated user's transaction using the same display pipeline
+ * as lists/search/dashboard, including historical transactions without an ID.
+ * Never accept client-supplied merchant text or another user's transaction data.
  */
 export async function getMerchantForTransactionAction(
-  merchantIdentityId: string,
+  transactionId: string,
 ): Promise<{ canonical_name: string; logo_url: string | null } | null> {
   const ctx = await requireAuthContext();
-  const merchant = await getMerchant(ctx.supabase, ctx.userId, merchantIdentityId);
-  if (!merchant) return null;
-  let logo_url: string | null = null;
-  if (merchant.logo_asset_id) {
-    const serviceClient = createServiceRoleSupabaseClient();
-    const asset = await getAsset(serviceClient, merchant.id).catch(() => null);
-    if (asset?.storage_path) {
-      logo_url = await getMerchantLogoSignedUrl(serviceClient, asset.storage_path).catch(() => null);
-    }
-  }
-  if (!logo_url && merchant.website_domain && process.env.LOGO_DEV_PUBLISHABLE_KEY) {
-    logo_url = `https://img.logo.dev/${encodeURIComponent(merchant.website_domain)}?token=${process.env.LOGO_DEV_PUBLISHABLE_KEY}&format=png&size=128&fallback=404`;
-  }
-  return { canonical_name: merchant.canonical_name, logo_url };
+  const transaction = await getTransactionRow(ctx.supabase, ctx.userId, transactionId);
+  if (!transaction) return null;
+  const displays = await buildMerchantById(ctx.supabase, ctx.serviceRoleSupabase, ctx.userId, [transaction]);
+  return displays[transactionId] ?? null;
 }
 
 /** Creates a private merchant for the authenticated user. Used by the autocomplete "Create" and Logo.dev candidate flows. */
@@ -373,11 +361,8 @@ export async function createPrivateMerchantAction(
     verificationStatus: "user_confirmed",
     websiteDomain: websiteDomain ?? null,
   });
-  let logo_url: string | null = null;
-  if (row.website_domain && process.env.LOGO_DEV_PUBLISHABLE_KEY) {
-    logo_url = `https://img.logo.dev/${encodeURIComponent(row.website_domain)}?token=${process.env.LOGO_DEV_PUBLISHABLE_KEY}&format=png&size=128&fallback=404`;
-  }
-  return { id: row.id, canonical_name: row.canonical_name, logo_url };
+  const displays = await displaysFromRows(ctx.serviceRoleSupabase, [row]);
+  return { id: row.id, canonical_name: row.canonical_name, logo_url: displays.get(row.id)?.logo_url ?? null };
 }
 
 export async function excludeFromSmartSaveAction(

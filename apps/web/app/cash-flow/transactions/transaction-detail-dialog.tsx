@@ -83,7 +83,7 @@ export function TransactionDetailDialog({
   onOpenChange: (open: boolean) => void;
   onMutated: () => void;
   masked?: boolean;
-  /** Resolved row display from the list, including historical unlinked merchants. */
+  /** The exact display already resolved for the row, including historical unlinked merchants. */
   merchantDisplay?: MerchantDisplay;
 }) {
   const [editing, setEditing] = useState(false);
@@ -102,8 +102,8 @@ export function TransactionDetailDialog({
   const merchantRequestKey = JSON.stringify([transaction.id, transaction.merchant_identity_id, transaction.merchant]);
   const [fetchedMerchant, setFetchedMerchant] = useState<{ key: string; display: MerchantDisplay | null } | null>(null);
 
-  // Reuse the row's resolved merchant display. Fall back to a user-scoped
-  // lookup only when the detail was opened from a source without that display.
+  // Reuse the row's display. Other entry points use the same user-scoped resolver,
+  // not a second logo pipeline that requires a linked identity.
   useEffect(() => {
     if (!open || merchantDisplay) return;
     let active = true;
@@ -116,7 +116,7 @@ export function TransactionDetailDialog({
   // Lazy-fetch Smart Save data when the sheet opens for an eligible expense
   useEffect(() => {
     if (!open || transaction.type !== "expense") return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- Reset loading state before fetching for a new expense.
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Existing Smart Save loading state is reset when a different expense opens.
     setSsData(null);
     getSmartSaveAllocationAction(transaction.id).then(setSsData).catch(() => setSsData({ allocation: null, excluded: false }));
   }, [open, transaction.id, transaction.type]);
@@ -156,9 +156,9 @@ export function TransactionDetailDialog({
     && (transaction.type === "income" || transaction.type === "expense");
   const { displayTitle, effectiveItemName, displayMerchant: rawDisplayMerchant } = getTransactionDisplay(transaction);
   // When a merchant identity is linked, prefer its canonical name + logo over raw bank text
-  const resolvedMerchant = merchantDisplay ?? (fetchedMerchant?.key === merchantRequestKey ? fetchedMerchant.display : null);
-  const displayMerchant = resolvedMerchant?.canonical_name ?? rawDisplayMerchant;
-  const merchantLogoUrl = resolvedMerchant?.logo_url ?? null;
+  const merchantData = merchantDisplay ?? (fetchedMerchant?.key === merchantRequestKey ? fetchedMerchant.display : null);
+  const displayMerchant = merchantData?.canonical_name ?? rawDisplayMerchant;
+  const merchantLogoUrl = merchantData?.logo_url ?? null;
   const title = displayTitle;
   const hint = transactionHint(transaction, category);
   const itemizedCategoryTotals = new Map<string, number>();

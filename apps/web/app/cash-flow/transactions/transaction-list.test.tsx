@@ -131,6 +131,19 @@ describe("<TransactionList> — populated", () => {
     expect(within(dialog).getByText("₹450.00")).toBeInTheDocument();
   });
 
+  it.each(["expense", "income"] as const)("preserves a historical %s logo from list to detail and reopen", async (type) => {
+    const transaction = expense({ type, merchant: "District", item_name: "Mr. Bhaaarath | PVR Aerohub", occurred_at: "2024-03-15" });
+    const logo = "https://example.com/district.png";
+    render(<TransactionList initialTransactions={[transaction]} initialNextCursor={null} initialMerchantById={{ [transaction.id]: { canonical_name: "District", logo_url: logo } }} accounts={[account]} allAccounts={[account]} categories={[category]} masked={false} />);
+    expect(screen.getByRole("img", { name: "District" })).toHaveAttribute("src", logo);
+    const row = screen.getByRole("button", { name: /Mr. Bhaaarath/ });
+    await userEvent.click(row);
+    expect(within(screen.getByRole("dialog")).getByRole("img", { name: "District" })).toHaveAttribute("src", logo);
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(row);
+    expect(within(screen.getByRole("dialog")).getByRole("img", { name: "District" })).toHaveAttribute("src", logo);
+  });
+
   it("opens the Add transaction sheet from the header button", async () => {
     const user = userEvent.setup();
     render(<TransactionList initialTransactions={[]} initialNextCursor={null} accounts={[account]} allAccounts={[account]} categories={[category]} masked={false} />);
@@ -146,6 +159,22 @@ describe("<TransactionList> — populated", () => {
 });
 
 describe("<TransactionList> — server-side search + filters", () => {
+  it("keeps server search results and their detail logo identical", async () => {
+    const { searchTransactionsAction } = await import("./actions");
+    const transaction = expense({ id: "historical-search", merchant: "District", item_name: "Movie ticket", occurred_at: "2024-01-01" });
+    const logo = "https://example.com/district.png";
+    vi.mocked(searchTransactionsAction).mockResolvedValueOnce({
+      transactions: [transaction], nextCursor: null, smartSaveBySrcTxId: {},
+      merchantById: { [transaction.id]: { canonical_name: "District", logo_url: logo } },
+    });
+    render(<TransactionList initialTransactions={[]} initialNextCursor={null} accounts={[account]} allAccounts={[account]} categories={[category]} masked={false} />);
+    await userEvent.type(screen.getByLabelText("Search transactions"), "District");
+    const row = await screen.findByRole("button", { name: /Movie ticket/ });
+    expect(within(row).getByRole("img", { name: "District" })).toHaveAttribute("src", logo);
+    await userEvent.click(row);
+    expect(within(screen.getByRole("dialog")).getByRole("img", { name: "District" })).toHaveAttribute("src", logo);
+  });
+
   it("renders the Search field and the Category / Account filter dropdowns", () => {
     render(<TransactionList initialTransactions={[]} initialNextCursor={null} accounts={[account]} allAccounts={[account]} categories={[category]} masked={false} />);
     expect(screen.getByLabelText("Search transactions")).toBeInTheDocument();
@@ -282,7 +311,7 @@ describe("<TransactionList> — server-side search + filters", () => {
     await user.click(screen.getByLabelText("Filter by type"));
     await user.click(await screen.findByRole("option", { name: "Expenses" }));
     fireEvent.change(screen.getByLabelText("From date"), { target: { value: "2024-01-01" } });
-    const clearBtn = await screen.findByRole("button", { name: "Clear filters" });
+    const [clearBtn] = await screen.findAllByRole("button", { name: "Clear filters" });
     await user.click(clearBtn);
     expect(screen.getByLabelText("From date")).toHaveValue("");
   });

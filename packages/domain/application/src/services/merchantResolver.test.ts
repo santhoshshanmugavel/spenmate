@@ -35,6 +35,8 @@ vi.mock("@spencare/domain-infra", async (importOriginal) => {
   return {
     ...actual,
     searchMerchantsIndexed: vi.fn(),
+    getMerchantsByNormalizedNames: vi.fn(),
+    findVerifiedMerchant: vi.fn(),
     getMerchant: vi.fn(),
     updateMerchant: vi.fn(),
     linkTransactionMerchant: vi.fn(),
@@ -67,6 +69,47 @@ function mockNothingFound() {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(infraMod.getMerchantsByNormalizedNames).mockResolvedValue([]);
+  vi.mocked(infraMod.findVerifiedMerchant).mockResolvedValue(null);
+});
+
+describe("verified catalogue matching", () => {
+  it.each(["Instamart", "SWIGGY INSTAMART", "instamart", "Swiggy Instamart Online", "Instamart order #261211IMALR00409"])(
+    "accepts the shared verified match for %s at high confidence",
+    async (rawName) => {
+      const canonical = merchant({ id: "instamart", canonical_name: "Instamart", normalized_name: "instamart", user_id: null, verification_status: "curated" });
+      vi.mocked(infraMod.findVerifiedMerchant).mockResolvedValue(canonical);
+      const result = await resolveMerchant(mockClient, USER_ID, { rawName });
+      expect(result).toEqual({ merchant: canonical, confidence: "high", tier: 2 });
+      expect(infraMod.findVerifiedMerchant).toHaveBeenCalledWith(mockClient, USER_ID, rawName);
+    },
+  );
+
+  it("resolves one invoice merchant once and reuses it across all eight splits", async () => {
+    vi.mocked(infraMod.findVerifiedMerchant).mockResolvedValue(merchant({ id: "instamart", user_id: null, verification_status: "curated" }));
+    const results = await resolveMerchantBatch(mockClient, USER_ID, Array.from({ length: 8 }, (_, i) => ({ id: `line-${i}`, rawName: i % 2 ? "INSTAMART" : "Instamart", rawDescription: `Invoice item ${i}` })));
+    expect(results.size).toBe(8);
+    expect(new Set([...results.values()].map(r => r?.merchant.id))).toEqual(new Set(["instamart"]));
+    expect(infraMod.findVerifiedMerchant).toHaveBeenCalledTimes(1);
+  });
+
+  it("never reuses a verified name for an unrelated domain with the same normalized name", async () => {
+    mockNothingFound();
+    vi.mocked(infraMod.findVerifiedMerchant).mockImplementation(async (_client, _user, rawName) =>
+      rawName === "Instamart" ? merchant({ id: "instamart", user_id: null, verification_status: "curated" }) : null,
+    );
+    const results = await resolveMerchantBatch(mockClient, USER_ID, [
+      { id: "verified", rawName: "Instamart" },
+      { id: "unknown-domain", rawName: "instamart.biz" },
+    ]);
+    expect(results.get("verified")?.merchant.id).toBe("instamart");
+    expect(results.get("unknown-domain")).toBeNull();
+  });
+
+  it("propagates catalogue lookup errors for the caller to log rather than silently returning no match", async () => {
+    vi.mocked(infraMod.findVerifiedMerchant).mockRejectedValue(new Error("catalogue unavailable"));
+    await expect(resolveMerchant(mockClient, USER_ID, { rawName: "Instamart" })).rejects.toThrow("catalogue unavailable");
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -255,7 +298,7 @@ describe("Tier 5 — receipt extraction high confidence", () => {
   it("returns medium confidence when receipt is high and merchant exists", async () => {
     vi.mocked(infraMod.findConfirmedMerchantByNormalizedName).mockResolvedValue(null);
     const receiptMerchant = merchant({ canonical_name: "Swiggy", normalized_name: "swiggy" });
-    vi.mocked(infraMod.searchMerchantsIndexed).mockResolvedValueOnce([receiptMerchant]);
+    vi.mocked(infraMod.getMerchantsByNormalizedNames).mockResolvedValueOnce([receiptMerchant]);
 
     const result = await resolveMerchant(mockClient, USER_ID, {
       rawName: "SWG/UPI/123",
@@ -303,7 +346,7 @@ describe("Tier 5 — receipt extraction high confidence", () => {
     vi.mocked(infraMod.findConfirmedMerchantByNormalizedName).mockResolvedValue(null);
     // Returns "swiggy foods" which does NOT exactly equal "swiggy"
     const different = merchant({ normalized_name: "swiggy foods" });
-    vi.mocked(infraMod.searchMerchantsIndexed).mockResolvedValueOnce([different]);
+    vi.mocked(infraMod.getMerchantsByNormalizedNames).mockResolvedValueOnce([different]);
     // Tier 6 fallback: no fuzzy candidates
     vi.mocked(infraMod.searchMerchantsIndexed).mockResolvedValueOnce([]);
     vi.mocked(infraMod.findMerchantByDomain).mockResolvedValue(null);
@@ -825,7 +868,7 @@ describe("Tier 5 — receipt name normalization strips noise tokens", () => {
     vi.mocked(infraMod.findConfirmedMerchantByNormalizedName).mockResolvedValue(null);
     // "Amazon Ltd" normalizes to "amazon"; registry entry has normalized_name "amazon"
     const amazonM = merchant({ canonical_name: "Amazon", normalized_name: "amazon" });
-    vi.mocked(infraMod.searchMerchantsIndexed).mockResolvedValueOnce([amazonM]);
+    vi.mocked(infraMod.getMerchantsByNormalizedNames).mockResolvedValueOnce([amazonM]);
 
     const result = await resolveMerchant(mockClient, USER_ID, {
       rawName: "AMZ/UPI/987654",

@@ -9,8 +9,8 @@ vi.mock("@/lib/supabase/service", () => ({
 vi.mock("@spencare/domain-application", () => ({
   searchMerchants: vi.fn(),
 }));
-vi.mock("@spencare/domain-infra", () => ({
-  getMerchantLogoSignedUrl: vi.fn(),
+vi.mock("@/lib/merchant-display", () => ({
+  displaysFromRows: vi.fn(),
 }));
 
 async function importRoute() {
@@ -53,12 +53,12 @@ describe("GET /api/merchants/search — logo_url", () => {
   it("returns cached signed URL when merchant has logo_asset_id", async () => {
     await setupAuth();
     const { searchMerchants } = await import("@spencare/domain-application");
-    const { getMerchantLogoSignedUrl } = await import("@spencare/domain-infra");
+    const { displaysFromRows } = await import("@/lib/merchant-display");
 
     vi.mocked(searchMerchants).mockResolvedValue([
       { id: "m1", canonical_name: "Netflix", entity_type: "business", verification_status: "curated", logo_asset_id: "asset-1" } as never,
     ]);
-    vi.mocked(getMerchantLogoSignedUrl).mockResolvedValue("https://signed.url/m1/logo_dev.png");
+    vi.mocked(displaysFromRows).mockResolvedValue(new Map([["m1", { canonical_name: "Netflix", logo_url: "https://signed.url/m1/logo_dev.png" }]]));
 
     const GET = await importRoute();
     const res = await GET(makeRequest("netflix"));
@@ -66,13 +66,14 @@ describe("GET /api/merchants/search — logo_url", () => {
 
     const body = await res.json() as { merchants: Array<{ logo_url: string | null }> };
     expect(body.merchants[0]!.logo_url).toBe("https://signed.url/m1/logo_dev.png");
-    expect(getMerchantLogoSignedUrl).toHaveBeenCalledWith(expect.anything(), "m1/logo_dev.png");
+    expect(displaysFromRows).toHaveBeenCalledWith(expect.anything(), expect.arrayContaining([expect.objectContaining({ id: "m1" })]));
   });
 
   it("returns null logo_url when merchant has no logo_asset_id", async () => {
     await setupAuth();
     const { searchMerchants } = await import("@spencare/domain-application");
-    const { getMerchantLogoSignedUrl } = await import("@spencare/domain-infra");
+    const { displaysFromRows } = await import("@/lib/merchant-display");
+    vi.mocked(displaysFromRows).mockResolvedValue(new Map());
 
     vi.mocked(searchMerchants).mockResolvedValue([
       { id: "m2", canonical_name: "Unknown Co", entity_type: "business", verification_status: "curated", logo_asset_id: null } as never,
@@ -84,8 +85,6 @@ describe("GET /api/merchants/search — logo_url", () => {
 
     const body = await res.json() as { merchants: Array<{ logo_url: string | null }> };
     expect(body.merchants[0]!.logo_url).toBeNull();
-    // Must NOT call getMerchantLogoSignedUrl — cache-first, no Logo.dev calls
-    expect(getMerchantLogoSignedUrl).not.toHaveBeenCalled();
   });
 
   it("returns null for empty query without calling searchMerchants", async () => {

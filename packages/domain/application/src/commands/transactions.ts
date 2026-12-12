@@ -22,13 +22,11 @@ import {
   logSmartSaveCaptureFailure,
   checkSmartSaveExclusion,
   getTransaction as getTransactionRow,
-  linkTransactionMerchant,
   type TransactionRow,
   type TransferResult,
 } from "@spencare/domain-infra";
 import { err, ok, type AuthContext, type Command, type Result } from "../types.js";
 import { captureExpenseSmartSave, recaptureExpenseSmartSave } from "./smartSave.js";
-import { resolveMerchant } from "../services/merchantResolver.js";
 import { countActiveRefundMoneyEventsForTransaction } from "../services/refundService.js";
 
 /**
@@ -85,29 +83,9 @@ export const createTransaction: Command<CreateTransactionInput, TransactionRow> 
             ).catch(() => {});
           });
       }
-      // Auto-resolve merchant for high-confidence matches (never blocks the transaction).
-      // Only fires when no explicit merchant is linked; the form's confirmMerchantForTransaction
-      // call will override this if the user selected a merchant from the autocomplete.
-      if (row.merchant && !row.merchant_identity_id) {
-        resolveMerchant(ctx.supabase, ctx.userId, { rawName: row.merchant })
-          .then((resolution) => {
-            if (resolution?.confidence === "high") {
-              linkTransactionMerchant(ctx.supabase, ctx.userId, row.id, resolution.merchant.id)
-                .catch((e: unknown) => {
-                  console.error("[merchant-resolver] link failed", {
-                    transactionId: row.id,
-                    error: e instanceof Error ? e.message : String(e),
-                  });
-                });
-            }
-          })
-          .catch((e: unknown) => {
-            console.error("[merchant-resolver] resolution failed", {
-              transactionId: row.id,
-              error: e instanceof Error ? e.message : String(e),
-            });
-          });
-      }
+      // The common database write trigger resolves verified merchant identities
+      // atomically, including callers outside this command. Return its linked row;
+      // no unawaited work that can disappear when a serverless request ends.
       return ok(row);
     } catch (e) {
       return err({ code: "create_failed", message: mapTransactionError(e, "Couldn't save this transaction. Try again.") });

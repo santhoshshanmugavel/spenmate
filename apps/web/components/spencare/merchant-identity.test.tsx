@@ -1,9 +1,22 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { describe, expect, it } from "vitest";
 import { MerchantIdentity } from "./merchant-identity";
 
 describe("MerchantIdentity", () => {
+  it("renders the correct Instamart logo with preserved proportions", () => {
+    render(<MerchantIdentity canonicalName="Instamart" logoUrl="https://official.example/instamart.png" />);
+    expect(screen.getByRole("img", { name: "Instamart" })).toHaveClass("object-contain");
+    expect(screen.getByRole("img")).toHaveAttribute("src", "https://official.example/instamart.png");
+  });
+
+  it("falls back on an image failure but retries a refreshed URL", () => {
+    const { rerender } = render(<MerchantIdentity canonicalName="Instamart" logoUrl="https://official.example/expired.png" />);
+    fireEvent.error(screen.getByRole("img"));
+    expect(screen.queryByRole("img")).toBeNull();
+    rerender(<MerchantIdentity canonicalName="Instamart" logoUrl="https://official.example/refreshed.png" />);
+    expect(screen.getByRole("img")).toHaveAttribute("src", "https://official.example/refreshed.png");
+  });
   it("renders a Store icon fallback for a canonical name without logo or category icon", () => {
     const { container } = render(<MerchantIdentity canonicalName="Swiggy" />);
     expect(container.querySelector("svg")).toBeInTheDocument();
@@ -39,10 +52,11 @@ describe("MerchantIdentity", () => {
     expect(container.querySelector("span")?.className).toBe(firstClass);
   });
 
-  it("renders category icon when categoryIconName is provided and no logoUrl", () => {
+  it("uses the merchant fallback rather than a category-dependent icon when no logo exists", () => {
     const { container } = render(<MerchantIdentity canonicalName="Swiggy" categoryIconName="Utensils" />);
     // No initials text — icon replaces them
     expect(container.querySelector("svg")).toBeInTheDocument();
+    expect(container.querySelector("svg")?.getAttribute("class")).toContain("lucide-store");
     expect(container.querySelector("span")).not.toHaveTextContent("S");
   });
 
@@ -57,15 +71,15 @@ describe("MerchantIdentity", () => {
   });
 
   it("category icon color is stable across the same category regardless of merchant name", () => {
-    const { container: a } = render(<MerchantIdentity canonicalName="Swiggy" categoryIconName="Utensils" />);
-    const { container: b } = render(<MerchantIdentity canonicalName="Zomato" categoryIconName="Utensils" />);
+    const { container: a } = render(<MerchantIdentity categoryIconName="Utensils" />);
+    const { container: b } = render(<MerchantIdentity categoryIconName="Utensils" />);
     // Both have the same categoryIconName → same background color class
     expect(a.querySelector("span")?.className).toBe(b.querySelector("span")?.className);
   });
 
   it("category icon color differs for different categories", () => {
-    const { container: a } = render(<MerchantIdentity canonicalName="Swiggy" categoryIconName="Utensils" />);
-    const { container: b } = render(<MerchantIdentity canonicalName="Swiggy" categoryIconName="Car" />);
+    const { container: a } = render(<MerchantIdentity categoryIconName="Utensils" />);
+    const { container: b } = render(<MerchantIdentity categoryIconName="Car" />);
     // Different categoryIconName → potentially different color (hash-dependent, but Utensils ≠ Car)
     expect(a.querySelector("span")?.className).not.toBe(b.querySelector("span")?.className);
   });
@@ -76,15 +90,13 @@ describe("MerchantIdentity", () => {
     expect(a.querySelector("span")?.className).toBe(b.querySelector("span")?.className);
   });
 
-  it("Store fallback color differs from category icon color when names hash differently", () => {
-    // canonicalName and categoryIconName are different strings → colors may differ
+  it("merchant fallback stays identical across categories and capitalization", () => {
     const { container: withCategory } = render(
       <MerchantIdentity canonicalName="SomeMerchant" categoryIconName="Utensils" />,
     );
-    const { container: withoutCategory } = render(<MerchantIdentity canonicalName="SomeMerchant" />);
-    // withCategory uses stableColor("Utensils"), withoutCategory uses stableColor("SomeMerchant")
-    // "Utensils" and "SomeMerchant" hash to different buckets, so classes differ
-    expect(withCategory.querySelector("span")?.className).not.toBe(withoutCategory.querySelector("span")?.className);
+    const { container: withoutCategory } = render(<MerchantIdentity canonicalName="  SOMEMERCHANT  " categoryIconName="Car" />);
+    expect(withCategory.querySelector("span")?.className).toBe(withoutCategory.querySelector("span")?.className);
+    expect(withCategory.querySelector("svg")?.getAttribute("class")).toContain("lucide-store");
   });
 
   it("passes accessibility check", async () => {

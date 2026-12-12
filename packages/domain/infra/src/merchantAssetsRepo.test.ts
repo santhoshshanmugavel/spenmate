@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { getAsset, upsertAsset, pruneExpiredAssets, type MerchantAssetRow } from "./merchantAssetsRepo.js";
+import { getAsset, upsertAsset, pruneExpiredAssets, officialMerchantAssetUrl, type MerchantAssetRow } from "./merchantAssetsRepo.js";
 
 const MERCHANT_ID = "merchant-123";
+
+describe("officialMerchantAssetUrl", () => {
+  it("uses only explicitly approved HTTPS catalogue assets", () => {
+    expect(officialMerchantAssetUrl(assetRow({ provider: "official", provider_ref: "https://official.example/instamart.png" }))).toBe("https://official.example/instamart.png");
+    expect(officialMerchantAssetUrl(assetRow({ provider_ref: "https://unapproved.example/logo.png" }))).toBeNull();
+  });
+  it.each(["javascript:alert(1)", "http://insecure.example/logo.png", "https://user:password@example.com/logo.png", "invalid"])("rejects unsafe URL %s", (provider_ref) => {
+    expect(officialMerchantAssetUrl(assetRow({ provider: "official", provider_ref }))).toBeNull();
+  });
+});
 
 function assetRow(overrides: Partial<MerchantAssetRow> = {}): MerchantAssetRow {
   return {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { createElement, useState } from "react";
 import { Store } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getCategoryIcon } from "@/lib/category-icons";
@@ -85,7 +85,7 @@ function stableColor(name: string): string {
  * Used as the visual identity chip in autocomplete rows and detail views.
  */
 export function MerchantIdentity({ canonicalName, logoUrl, categoryIconName, size = "md", className }: MerchantIdentityProps) {
-  const [logoError, setLogoError] = useState(false);
+  const [failedLogoUrl, setFailedLogoUrl] = useState<string | null>(null);
   const CategoryIcon = getCategoryIcon(categoryIconName ?? null);
   // Return null only when there is truly nothing to show
   if (!logoUrl && !CategoryIcon && canonicalName == null) return null;
@@ -93,9 +93,8 @@ export function MerchantIdentity({ canonicalName, logoUrl, categoryIconName, siz
   const dim = size === "sm" ? "h-8 w-8 text-[11px]" : "h-10 w-10 text-xs";
   const iconDim = size === "sm" ? "h-4 w-4" : "h-5 w-5";
   const categoryColor = CATEGORY_ICON_COLORS[categoryIconName ?? ""] ?? stableColor(categoryIconName ?? "");
-  const fallbackColor = stableColor(canonicalName ?? "");
 
-  if (logoUrl && !logoError) {
+  if (logoUrl && logoUrl !== failedLogoUrl) {
     return (
       <span className={cn("inline-flex flex-shrink-0 items-center justify-center rounded-lg overflow-hidden bg-muted", dim, className)}>
         <img
@@ -104,13 +103,15 @@ export function MerchantIdentity({ canonicalName, logoUrl, categoryIconName, siz
           loading="lazy"
           decoding="async"
           className={cn("rounded-lg object-contain", dim)}
-          onError={() => setLogoError(true)}
+          onError={() => setFailedLogoUrl(logoUrl)}
         />
       </span>
     );
   }
 
-  if (CategoryIcon) {
+  // Category icons (colored) are shown ONLY when there is no merchant name at all —
+  // the row has no payee identity, only a category classification.
+  if (CategoryIcon && !canonicalName?.trim()) {
     return (
       <span
         className={cn(
@@ -121,17 +122,20 @@ export function MerchantIdentity({ canonicalName, logoUrl, categoryIconName, siz
         )}
         aria-hidden="true"
       >
-        <CategoryIcon className={iconDim} />
+        {createElement(CategoryIcon, { className: iconDim })}
       </span>
     );
   }
 
+  // Unresolved merchant fallback: one neutral muted Store icon.
+  // Never hash-colored — a different color per commitment would create false
+  // visual distinction between records that simply haven't been matched yet.
   return (
     <span
       className={cn(
         "inline-flex flex-shrink-0 items-center justify-center rounded-full",
         dim,
-        fallbackColor,
+        "bg-muted text-muted-foreground",
         className,
       )}
       aria-hidden="true"

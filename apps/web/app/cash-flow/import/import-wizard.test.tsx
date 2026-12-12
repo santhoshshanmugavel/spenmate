@@ -291,8 +291,9 @@ describe("<ImportWizard> — confirm + complete", () => {
     await user.upload(screen.getByLabelText("Statement file"), makeFile());
     await user.click(screen.getByRole("button", { name: "Upload and process" }));
     await waitFor(() => screen.getByText(/review 1 transaction/i));
+    await waitFor(() => expect(screen.getByRole("button", { name: /continue/i })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: /continue/i }));
-    await user.click(screen.getByRole("button", { name: "Confirm" }));
+    await user.click(await screen.findByRole("button", { name: "Confirm" }));
 
     const matches = await screen.findAllByText(/every accepted row needs a category/i);
     expect(matches.length).toBeGreaterThan(0);

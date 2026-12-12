@@ -45,6 +45,20 @@ export interface UpdateMerchantPatch {
 const MERCHANT_COLUMNS =
   "id, user_id, canonical_name, normalized_name, entity_type, aliases, website_domain, verification_status, identity_source, logo_asset_id, created_at, updated_at";
 
+/** Same exact, verified matcher used by the transaction write trigger. */
+export async function findVerifiedMerchant(
+  client: TypedSupabaseClient,
+  userId: string,
+  rawName: string,
+): Promise<MerchantRow | null> {
+  // Kept here until generated database types are regenerated after deployment.
+  const { data, error } = await (client as unknown as {
+    rpc: (name: string, args: object) => Promise<{ data: string | null; error: unknown }>;
+  }).rpc("resolve_merchant_identity", { p_user_id: userId, p_raw_name: rawName });
+  if (error) throw error;
+  return data ? getMerchant(client, userId, data) : null;
+}
+
 export async function createMerchant(
   client: TypedSupabaseClient,
   input: CreateMerchantInput,

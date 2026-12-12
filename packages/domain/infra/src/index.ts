@@ -119,6 +119,7 @@ export {
 } from "./captureCandidatesRepo.js";
 
 export * from "./merchantsRepo.js";
+export * from "./merchantDisplayRepo.js";
 export * from "./merchantAssetsRepo.js";
 export * from "./transactionRefundsRepo.js";
 export * from "./creditCardAccountingRepo.js";

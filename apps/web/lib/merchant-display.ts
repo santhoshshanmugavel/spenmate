@@ -1,6 +1,6 @@
-import { normalizeMerchantName } from "@spencare/domain-core";
+import { normalizeMerchantName, extractDomainHint } from "@spencare/domain-core";
 import type { TransactionRow } from "@spencare/domain-application";
-import { getMerchantsByIds, getMerchantsByNormalizedNames, batchGetMerchantLogoSignedUrls, type TypedSupabaseClient } from "@spencare/domain-infra";
+import { getMerchantsByIds, getMerchantsByNormalizedNames, getMerchantsByAliases, getMerchantAssetsByIds, officialMerchantAssetUrl, batchGetMerchantLogoSignedUrls, type TypedSupabaseClient } from "@spencare/domain-infra";
 
 export type MerchantDisplay = { canonical_name: string; logo_url: string | null };
 
@@ -10,21 +10,26 @@ function cdnUrl(domain: string): string | null {
   return `https://img.logo.dev/${encodeURIComponent(domain)}?token=${key}&format=png&size=128&fallback=404`;
 }
 
-async function displaysFromRows(
+export async function displaysFromRows(
   serviceClient: TypedSupabaseClient,
   merchants: Array<{ id: string; canonical_name: string; logo_asset_id: string | null; website_domain: string | null }>,
 ): Promise<Map<string, MerchantDisplay>> {
   const withLogo = merchants.filter(m => m.logo_asset_id);
-  const paths = withLogo.map(m => `${m.id}/logo_dev.png`);
+  const assets = (await getMerchantAssetsByIds(serviceClient, withLogo.map(m => m.logo_asset_id!)))
+    .filter(a => withLogo.some(m => m.id === a.merchant_id && m.logo_asset_id === a.id));
+  const byAssetId = new Map(assets.map(a => [a.id, a]));
+  const paths = [...new Set(assets.flatMap(a => a.storage_path ? [a.storage_path] : []))];
   const signedUrls = paths.length
     ? await batchGetMerchantLogoSignedUrls(serviceClient, paths).catch(() => new Map<string, string>())
     : new Map<string, string>();
 
   const out = new Map<string, MerchantDisplay>();
   for (const m of merchants) {
-    const path = m.logo_asset_id ? `${m.id}/logo_dev.png` : null;
+    const selected = m.logo_asset_id ? byAssetId.get(m.logo_asset_id) : undefined;
+    const asset = selected?.merchant_id === m.id ? selected : undefined;
+    const path = asset?.storage_path ?? null;
     const storageUrl = path ? (signedUrls.get(path) ?? null) : null;
-    const url = storageUrl ?? (m.website_domain ? cdnUrl(m.website_domain) : null);
+    const url = storageUrl ?? officialMerchantAssetUrl(asset) ?? (m.website_domain ? cdnUrl(m.website_domain) : null);
     out.set(m.id, { canonical_name: m.canonical_name, logo_url: url });
   }
   return out;
@@ -65,19 +70,35 @@ export async function buildMerchantDisplayMapByRawNames(
   const normalizedNames = [...new Set(rawToNorm.values())];
   if (!normalizedNames.length) return {};
 
-  const merchants = await getMerchantsByNormalizedNames(supabase, userId, normalizedNames);
+  const [named, aliased] = await Promise.all([
+    getMerchantsByNormalizedNames(supabase, userId, normalizedNames),
+    getMerchantsByAliases(supabase, userId, normalizedNames),
+  ]);
+  const merchants = [...new Map([...named, ...aliased].map(m => [m.id, m])).values()]
+    .filter(m => m.user_id === userId ? m.verification_status === "user_confirmed" : m.user_id === null && m.verification_status === "curated");
   const displays = await displaysFromRows(serviceClient, merchants);
 
   // normalized_name → display
   const normToDisplay = new Map<string, MerchantDisplay>();
-  for (const [id, display] of displays) {
-    const m = merchants.find(r => r.id === id);
-    if (m) normToDisplay.set(m.normalized_name, display);
+  const normToDomain = new Map<string, string | null>();
+  for (const norm of normalizedNames) {
+    const matches = merchants.filter(m => m.normalized_name === norm || m.aliases?.includes(norm));
+    const privateMatches = matches.filter(m => m.user_id === userId);
+    const preferred = privateMatches.length ? privateMatches : matches;
+    if (preferred.length === 1) {
+      const display = displays.get(preferred[0]!.id);
+      if (display) {
+        normToDisplay.set(norm, display);
+        normToDomain.set(norm, preferred[0]!.website_domain);
+      }
+    }
   }
 
   // Output keyed by raw lower
   const result: Record<string, MerchantDisplay> = {};
   for (const [raw, norm] of rawToNorm) {
+    const domain = extractDomainHint(raw);
+    if (domain && normToDomain.get(norm) !== domain) continue;
     const d = normToDisplay.get(norm);
     if (d) result[raw] = d;
   }

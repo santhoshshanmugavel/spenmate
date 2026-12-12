@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   createMerchant,
   getMerchant,
@@ -7,11 +7,30 @@ import {
   upsertMerchantByNormalizedName,
   appendMerchantAlias,
   findConfirmedMerchantByAlias,
+  findVerifiedMerchant,
   type MerchantRow,
 } from "./merchantsRepo.js";
 
 const USER_ID = "user-abc";
 const MERCHANT_ID = "merchant-123";
+
+describe("findVerifiedMerchant", () => {
+  it("uses the common confidence-gated database matcher and scoped merchant read", async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: MERCHANT_ID, error: null });
+    const client = Object.assign(selectSingleClient(row()) as object, { rpc }) as never;
+    const result = await findVerifiedMerchant(client, USER_ID, "SWIGGY INSTAMART");
+    expect(result?.id).toBe(MERCHANT_ID);
+    expect(rpc).toHaveBeenCalledWith("resolve_merchant_identity", { p_user_id: USER_ID, p_raw_name: "SWIGGY INSTAMART" });
+  });
+  it("returns null for unknown or ambiguous names without fetching another identity", async () => {
+    const from = vi.fn();
+    expect(await findVerifiedMerchant({ rpc: async () => ({ data: null, error: null }), from } as never, USER_ID, "Unknown")).toBeNull();
+    expect(from).not.toHaveBeenCalled();
+  });
+  it("propagates lookup errors so recovery jobs can report them", async () => {
+    await expect(findVerifiedMerchant({ rpc: async () => ({ data: null, error: new Error("lookup failed") }) } as never, USER_ID, "Instamart")).rejects.toThrow("lookup failed");
+  });
+});
 
 function row(overrides: Partial<MerchantRow> = {}): MerchantRow {
   return {
