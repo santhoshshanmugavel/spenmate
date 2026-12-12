@@ -1091,6 +1091,7 @@ export function UpcomingDashboard({
           creditCardAccount={ccPayAccount}
           accounts={accounts}
           outstandingMinor={ccPayOutstandingMinor}
+          masked={masked}
           onPaid={refresh}
         />
       )}

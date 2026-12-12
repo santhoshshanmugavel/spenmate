@@ -26,6 +26,7 @@ import { resolveRecurringDay } from "./commitments.js";
 export interface CreditCardBillingConfig {
   statementCloseDay: number;
   paymentDueDay: number | null;
+  dueDateRelationship?: "same_month" | "following_month" | null;
 }
 
 export interface CreditCardBillingCycle {
@@ -40,9 +41,27 @@ export interface CreditCardBillingCycle {
  * If the same-month occurrence falls on or before the close date, it shifts to
  * the next month.
  */
-export function resolvePaymentDueDate(statementCloseDate: string, paymentDueDay: number): string {
+export function resolvePaymentDueDate(
+  statementCloseDate: string,
+  paymentDueDay: number,
+  relationship?: "same_month" | "following_month" | null,
+): string {
   const [y, m] = statementCloseDate.split("-").map(Number) as [number, number];
   const sameMoDue = resolveRecurringDay({ year: y, month: m, paymentDayRule: paymentDueDay });
+  if (relationship === "same_month") {
+    if (sameMoDue <= statementCloseDate) {
+      throw new RangeError("same_month_due_date_must_follow_statement_close");
+    }
+    return sameMoDue;
+  }
+  if (relationship === "following_month") {
+    const nextTotal = y * 12 + m;
+    return resolveRecurringDay({
+      year: Math.floor(nextTotal / 12),
+      month: (nextTotal % 12) + 1,
+      paymentDayRule: paymentDueDay,
+    });
+  }
   if (sameMoDue <= statementCloseDate) {
     const nextTotal = y * 12 + m;
     const ny = Math.floor(nextTotal / 12);
@@ -50,6 +69,32 @@ export function resolvePaymentDueDate(statementCloseDate: string, paymentDueDay:
     return resolveRecurringDay({ year: ny, month: nm, paymentDayRule: paymentDueDay });
   }
   return sameMoDue;
+}
+
+function resolveDayForMonth(day: number, year: number, month: number): number {
+  const monthEnd = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return day === 32 ? monthEnd : Math.min(day, monthEnd);
+}
+
+/**
+ * Checks a recurring same-month configuration against the full Gregorian
+ * cycle. A pair is invalid if day resolution ever makes due date equal to or
+ * earlier than the statement close (for example, 29th after 28th in a
+ * non-leap February).
+ */
+export function isSameMonthCreditCardBillingConfigValid(
+  statementCloseDay: number,
+  paymentDueDay: number,
+): boolean {
+  for (let year = 2000; year < 2400; year++) {
+    for (let month = 1; month <= 12; month++) {
+      if (
+        resolveDayForMonth(paymentDueDay, year, month) <=
+        resolveDayForMonth(statementCloseDay, year, month)
+      ) return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -71,7 +116,7 @@ export function getCreditCardBillingCycleForMonth(
   });
   const paymentDueDate =
     config.paymentDueDay != null
-      ? resolvePaymentDueDate(statementCloseDate, config.paymentDueDay)
+      ? resolvePaymentDueDate(statementCloseDate, config.paymentDueDay, config.dueDateRelationship)
       : null;
   return { statementCloseDate, paymentDueDate };
 }
@@ -193,11 +238,15 @@ export function calculateCreditCardBillingCycle(
 ): CreditCardBillingSnapshot {
   const open = getCurrentStatementPeriod(todayIso, config.statementCloseDay);
   const openDue =
-    config.paymentDueDay != null ? resolvePaymentDueDate(open.statementDate, config.paymentDueDay) : null;
+    config.paymentDueDay != null
+      ? resolvePaymentDueDate(open.statementDate, config.paymentDueDay, config.dueDateRelationship)
+      : null;
 
   const closed = getMostRecentlyClosedStatementPeriod(todayIso, config.statementCloseDay);
   const closedDue =
-    config.paymentDueDay != null ? resolvePaymentDueDate(closed.statementDate, config.paymentDueDay) : null;
+    config.paymentDueDay != null
+      ? resolvePaymentDueDate(closed.statementDate, config.paymentDueDay, config.dueDateRelationship)
+      : null;
 
   const nextParts = addOneCalendarMonth(open.statementDate);
   const next = getCreditCardBillingCycleForMonth(nextParts.year, nextParts.month, config);
@@ -406,6 +455,8 @@ export interface CreditCardBillConfig {
    * day of the month" regardless of length.
    */
   billDueDay: number;
+  /** Explicit month relationship for the two-date model; absent preserves legacy strict-after behavior. */
+  dueDateRelationship?: "same_month" | "following_month";
   /**
    * When set, the two-date billing model is active: the cycle closes on
    * this day each month and the payment is due on `billDueDay`. When
@@ -531,6 +582,7 @@ export function calculateCreditCardBillCycle(
       calculateCreditCardBillingCycle(todayIso, {
         statementCloseDay: config.statementCloseDay,
         paymentDueDay: config.billDueDay,
+        dueDateRelationship: config.dueDateRelationship,
       }),
     );
   }
@@ -590,11 +642,18 @@ export function billingConfigFromAccount(
   account: {
     payment_due_day: number | null | undefined;
     statement_close_day?: number | null | undefined;
+    due_date_relationship?: "same_month" | "following_month" | null;
   },
 ): CreditCardBillConfig | null {
   const day = account.payment_due_day;
   if (day == null) return null;
-  return { billDueDay: day };
+  return {
+    billDueDay: day,
+    ...(account.statement_close_day != null ? { statementCloseDay: account.statement_close_day } : {}),
+    ...(account.statement_close_day != null && account.due_date_relationship
+      ? { dueDateRelationship: account.due_date_relationship }
+      : {}),
+  };
 }
 
 /**

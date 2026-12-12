@@ -27,6 +27,8 @@ export interface AccountRow {
   statement_close_day: number | null;
   /** Day of month the credit card payment is due (1-32, 32=last day). Null = not configured. */
   payment_due_day: number | null;
+  /** Relationship between statement close and payment due month. Null for legacy single-date accounts. */
+  due_date_relationship?: "same_month" | "following_month" | null;
   /** Shared credit-card accounting projection, populated by application queries. */
   card_debt_minor?: number;
   issuer_credit_balance_minor?: number;
@@ -36,7 +38,7 @@ export interface AccountRow {
 }
 
 const ACCOUNT_COLUMNS =
-  "id, user_id, type, name, currency, balance_minor, credit_limit_minor, credit_used_minor, market_value_minor, is_archived, created_at, updated_at, statement_close_day, payment_due_day";
+  "id, user_id, type, name, currency, balance_minor, credit_limit_minor, credit_used_minor, market_value_minor, is_archived, created_at, updated_at, statement_close_day, payment_due_day, due_date_relationship";
 
 export interface CreateAccountPatch {
   type: "bank" | "cash" | "credit_card" | "investment" | "epfo";
@@ -48,6 +50,7 @@ export interface CreateAccountPatch {
   marketValueMinor?: number;
   statementCloseDay?: number | null;
   paymentDueDay?: number | null;
+  dueDateRelationship?: "same_month" | "following_month" | null;
 }
 
 export async function createAccount(
@@ -68,6 +71,7 @@ export async function createAccount(
       market_value_minor: patch.marketValueMinor ?? null,
       statement_close_day: patch.statementCloseDay ?? null,
       payment_due_day: patch.paymentDueDay ?? null,
+      due_date_relationship: patch.dueDateRelationship ?? null,
     })
     .select(ACCOUNT_COLUMNS)
     .single();
@@ -83,6 +87,7 @@ export interface UpdateAccountPatch {
   marketValueMinor?: number;
   statementCloseDay?: number | null;
   paymentDueDay?: number | null;
+  dueDateRelationship?: "same_month" | "following_month" | null;
 }
 
 export async function updateAccount(
@@ -101,6 +106,7 @@ export async function updateAccount(
       ...(patch.marketValueMinor !== undefined ? { market_value_minor: patch.marketValueMinor } : {}),
       ...(patch.statementCloseDay !== undefined ? { statement_close_day: patch.statementCloseDay } : {}),
       ...(patch.paymentDueDay !== undefined ? { payment_due_day: patch.paymentDueDay } : {}),
+      ...(patch.dueDateRelationship !== undefined ? { due_date_relationship: patch.dueDateRelationship } : {}),
     })
     .eq("id", accountId)
     .eq("user_id", userId)

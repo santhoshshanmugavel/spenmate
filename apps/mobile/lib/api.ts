@@ -46,7 +46,11 @@ export interface AccountJSON {
   balance_minor: number;
   market_value_minor: number | null;
   credit_limit_minor: number | null;
-  credit_used_minor: number | null;
+  card_debt_minor?: number;
+  issuer_credit_balance_minor?: number;
+  cash_advance_pool_minor?: number;
+  available_credit_minor?: number;
+  utilization_percent?: number;
   is_archived: boolean;
 }
 
@@ -122,6 +126,11 @@ export interface DashboardResponse {
   topCategories: CategorySpendSlice[];
   privacyMode: boolean;
   preferredCurrency: string;
+  creditMetrics?: {
+    totalLimitMinor: number;
+    totalOutstandingMinor: number;
+    utilizationPercent: number;
+  };
 }
 
 export interface SignInNoMfaResponse {
@@ -297,6 +306,7 @@ export interface AddContributionBody {
 // ── Budget types ──────────────────────────────────────────────────────────────
 
 export type BudgetStatus = "under" | "near_limit" | "exceeded";
+export type BudgetPrivacyState = "enabled" | "disabled" | "unknown";
 
 export interface BudgetWithUsageJSON {
   id: string;
@@ -315,6 +325,9 @@ export interface BudgetWithUsageJSON {
 
 export interface BudgetsResponse {
   budgets: BudgetWithUsageJSON[];
+  /** Unknown/enabled privacy is always masked. */
+  privacyState: BudgetPrivacyState;
+  amountsMasked: boolean;
 }
 
 export interface BudgetRowResponse {
@@ -329,6 +342,8 @@ export interface BudgetRowResponse {
     created_at: string;
     updated_at: string;
   };
+  privacyState: BudgetPrivacyState;
+  amountsMasked: boolean;
 }
 
 export interface CreateBudgetBody {

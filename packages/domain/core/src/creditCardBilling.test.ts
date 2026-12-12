@@ -13,6 +13,7 @@ import {
   billingConfigFromAccount,
   deriveCreditCardCardStatus,
   twoDateSnapshotToBillSnapshot,
+  isSameMonthCreditCardBillingConfigValid,
 } from "./creditCardBilling.js";
 
 describe("resolvePaymentDueDate", () => {
@@ -58,6 +59,28 @@ describe("resolvePaymentDueDate", () => {
     expect(resolvePaymentDueDate("2026-03-25", 32)).toBe("2026-03-31");
     // Close date Apr 30 itself; last day of April is not strictly after it, so it shifts to May.
     expect(resolvePaymentDueDate("2026-04-30", 32)).toBe("2026-05-31");
+  });
+
+  it("honors an explicit same-month or following-month relationship", () => {
+    expect(resolvePaymentDueDate("2026-09-20", 25, "same_month")).toBe("2026-09-25");
+    expect(resolvePaymentDueDate("2026-09-20", 5, "following_month")).toBe("2026-10-05");
+  });
+
+  it("resolves absent following-month days to month-end, including leap years", () => {
+    expect(resolvePaymentDueDate("2026-01-20", 31, "following_month")).toBe("2026-02-28");
+    expect(resolvePaymentDueDate("2024-01-20", 31, "following_month")).toBe("2024-02-29");
+  });
+
+  it("rejects an impossible explicit same-month due date instead of moving it", () => {
+    expect(() => resolvePaymentDueDate("2026-02-28", 29, "same_month")).toThrow(
+      "same_month_due_date_must_follow_statement_close",
+    );
+  });
+
+  it("validates recurring same-month settings across leap and short months", () => {
+    expect(isSameMonthCreditCardBillingConfigValid(20, 25)).toBe(true);
+    expect(isSameMonthCreditCardBillingConfigValid(28, 29)).toBe(false);
+    expect(isSameMonthCreditCardBillingConfigValid(28, 32)).toBe(false);
   });
 });
 
@@ -557,8 +580,16 @@ describe("billingConfigFromAccount", () => {
     expect(billingConfigFromAccount({ payment_due_day: 32 })).toEqual({ billDueDay: 32 });
   });
 
-  it("ignores statement_close_day — single-date model only", () => {
-    expect(billingConfigFromAccount({ payment_due_day: 6, statement_close_day: 20 })).toEqual({ billDueDay: 6 });
+  it("passes through the independent statement close day and due relationship", () => {
+    expect(billingConfigFromAccount({
+      payment_due_day: 6,
+      statement_close_day: 20,
+      due_date_relationship: "following_month",
+    })).toEqual({
+      billDueDay: 6,
+      statementCloseDay: 20,
+      dueDateRelationship: "following_month",
+    });
   });
 
   it("single-date mode: omits statementCloseDay when statement_close_day is null", () => {

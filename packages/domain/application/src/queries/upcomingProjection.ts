@@ -40,6 +40,7 @@ import {
   computeReserveStatus,
   generateExpectedContributions,
   remainingStatementPayableMinor,
+  getCreditCardBillingCycleForMonth,
   type ReserveStatusResult,
   type PaymentFrequency,
   type GoalContributionFrequency,
@@ -48,17 +49,6 @@ import {
   type CurrencyCode,
 } from "@spencare/domain-core";
 
-/**
- * Local shorthand: use the SAME month-end clamping convention as every
- * other paymentDayRule call (29/30/31 clamp to the last valid day of a
- * shorter month; 32 = last calendar day). resolveRecurringDay is already
- * imported above for commitments and goals -- this just wraps it in the
- * single-date billing model's own name so the credit-card loop below
- * reads with the product's actual terminology.
- */
-function resolveBillDueDateFor(year: number, month: number, billDueDay: number): string {
-  return resolveRecurringDay({ year, month, paymentDayRule: billDueDay });
-}
 import { listCommitments, listUpcoming } from "./plannedCommitments.js";
 import { listGoalContributionPlans } from "./goalContributionPlans.js";
 import { listGoals } from "./goals.js";
@@ -651,12 +641,8 @@ export async function getUpcomingProjection(
 
   // ── Credit card bill events ───────────────────────────────────────────────
   //
-  // Single-date billing model (Slice B): for each active credit card with
-  // a bill_due_day (payment_due_day), project ONE "credit card bill" event
-  // per month on the bill's due date. There is no separate statement-close
-  // event in this model -- the cycle closes on the same date the bill is
-  // due. Uses the canonical new calculator so Upcoming matches account
-  // details, Spensa, notifications, and MCP exactly.
+  // Project each statement's payment date with the canonical cycle calculator,
+  // including per-card close days and due-month relationships.
 
   const creditCardPaymentDueMinor_acc: number[] = [];
 
@@ -729,10 +715,13 @@ export async function getUpcomingProjection(
       const year = Math.floor(monthOffset / 12);
       const month = (monthOffset % 12) + 1;
 
-      // In the single-date model, the bill due date IS the cycle end
-      // (resolved with the same month-end clamping rule used everywhere
-      // else: 29/30/31 clamp to the last valid day; 32 = last of month).
-      const billDueDate = resolveBillDueDateFor(year, month, account.payment_due_day!);
+      const statementCloseDay = account.statement_close_day ?? account.payment_due_day!;
+      const cycle = getCreditCardBillingCycleForMonth(year, month, {
+        statementCloseDay,
+        paymentDueDay: account.statement_close_day != null ? account.payment_due_day : null,
+        dueDateRelationship: account.due_date_relationship,
+      });
+      const billDueDate = cycle.paymentDueDate ?? cycle.statementCloseDate;
 
       if (billDueDate < startDate || billDueDate > endDate) continue;
 

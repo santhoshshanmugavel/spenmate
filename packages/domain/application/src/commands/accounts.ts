@@ -4,6 +4,7 @@ import {
   type CreateAccountInput,
   type UpdateAccountInput,
 } from "@spencare/validation";
+import { isSameMonthCreditCardBillingConfigValid } from "@spencare/domain-core";
 import {
   callArchiveAccount,
   createAccount as createAccountRow,
@@ -43,7 +44,12 @@ export const createAccount: Command<CreateAccountInput, AccountRow> = {
           ? {
               creditLimitMinor: data.creditLimitMinor,
               creditUsedMinor: data.creditUsedMinor,
+              statementCloseDay: data.statementCloseDay ?? null,
               paymentDueDay: data.paymentDueDay ?? null,
+              dueDateRelationship:
+                data.statementCloseDay != null && data.paymentDueDay != null
+                  ? data.dueDateRelationship ?? "following_month"
+                  : null,
             }
           : {}),
         ...(data.type === "investment" ? { marketValueMinor: data.marketValueMinor } : {}),
@@ -78,7 +84,11 @@ export const updateAccount: Command<UpdateAccountCommandInput, AccountRow> = {
     // (non-discriminated) updateAccountSchema can't express that at the
     // type level, so it's enforced here, server-side, never trusting the
     // client to only send this field for the right account type.
-    if (parsed.data.paymentDueDay !== undefined) {
+    if (
+      parsed.data.paymentDueDay !== undefined ||
+      parsed.data.statementCloseDay !== undefined ||
+      parsed.data.dueDateRelationship !== undefined
+    ) {
       const existing = await getAccountRow(ctx.supabase, ctx.userId, accountId);
       if (!existing) {
         return err({ code: "not_found", message: "That account no longer exists." });
@@ -86,8 +96,31 @@ export const updateAccount: Command<UpdateAccountCommandInput, AccountRow> = {
       if (existing.type !== "credit_card") {
         return err({
           code: "validation_error",
-          message: "Bill due day can only be set on credit card accounts.",
+          message: "Billing settings can only be set on credit card accounts.",
         });
+      }
+      const closeDay = parsed.data.statementCloseDay !== undefined
+        ? parsed.data.statementCloseDay
+        : existing.statement_close_day;
+      const dueDay = parsed.data.paymentDueDay !== undefined
+        ? parsed.data.paymentDueDay
+        : existing.payment_due_day;
+      const relationship = parsed.data.dueDateRelationship !== undefined
+        ? parsed.data.dueDateRelationship
+        : existing.due_date_relationship;
+      if (
+        closeDay != null &&
+        dueDay != null &&
+        relationship === "same_month" &&
+        !isSameMonthCreditCardBillingConfigValid(closeDay, dueDay)
+      ) {
+        return err({
+          code: "validation_error",
+          message: "These days cannot produce a payment date after statement close in every month. Choose following month.",
+        });
+      }
+      if ((closeDay == null || dueDay == null) && parsed.data.dueDateRelationship != null) {
+        parsed.data.dueDateRelationship = null;
       }
     }
     try {

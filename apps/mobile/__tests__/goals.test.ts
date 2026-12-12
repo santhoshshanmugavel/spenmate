@@ -55,7 +55,11 @@ function makeAccount(overrides: Partial<AccountJSON>): AccountJSON {
     balance_minor: 100000,
     market_value_minor: null,
     credit_limit_minor: null,
-    credit_used_minor: null,
+    card_debt_minor: 0,
+    issuer_credit_balance_minor: 0,
+    cash_advance_pool_minor: 0,
+    available_credit_minor: 0,
+    utilization_percent: 0,
     is_archived: false,
     ...overrides,
   };

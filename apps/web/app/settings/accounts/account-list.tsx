@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Landmark, Wallet, CreditCard, TrendingUp } from "lucide-react";
-import type { AccountRow, CreditCardPaymentSourceRow, CreditCardObligation, StatementTransaction } from "@spencare/domain-application";
+import type { AccountRow, CreditCardPaymentSourceRow, CreditCardObligation, CreditCardStatementDraft, StatementTransaction, UnbilledCardActivity } from "@spencare/domain-application";
 import type { CardReserveDetail } from "@spencare/domain-infra";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -57,7 +57,9 @@ export function AccountList({
   billingStatusByCardId = {},
   reserveBreakdownByAccount = {},
   statementHistoryByCardId,
+  statementDraftsByCardId = {},
   onLoadStatementLines,
+  onLoadUnbilledActivity,
 }: {
   initialAccounts: AccountRow[];
   masked: boolean;
@@ -77,8 +79,10 @@ export function AccountList({
   reserveBreakdownByAccount?: Record<string, AccountReserveBreakdown>;
   /** Past obligation rows per credit card, newest first. Loaded server-side. */
   statementHistoryByCardId?: Record<string, CreditCardObligation[]>;
+  statementDraftsByCardId?: Record<string, CreditCardStatementDraft[]>;
   /** Lazily loads line items for a statement when the user expands it. */
   onLoadStatementLines?: (obligationId: string) => Promise<StatementTransaction[]>;
+  onLoadUnbilledActivity?: (accountId: string) => Promise<UnbilledCardActivity | null>;
 }) {
   const router = useRouter();
   // Deliberately no local copy of initialAccounts in state: this list
@@ -210,7 +214,9 @@ export function AccountList({
         onBillPaid={() => { setViewingDetails(null); handleMutated(); }}
         reserveBreakdown={viewingDetails ? reserveBreakdownByAccount[viewingDetails.id] : undefined}
         statementHistory={viewingDetails ? (statementHistoryByCardId?.[viewingDetails.id] ?? []) : undefined}
+        statementDrafts={viewingDetails ? (statementDraftsByCardId[viewingDetails.id] ?? []) : undefined}
         onLoadStatementLines={onLoadStatementLines}
+        onLoadUnbilledActivity={onLoadUnbilledActivity}
       />
     </div>
   );

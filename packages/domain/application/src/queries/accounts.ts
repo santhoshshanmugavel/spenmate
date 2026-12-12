@@ -156,7 +156,8 @@ export async function computeStatementBalanceForPeriod(
 
 /**
  * Computes the current (open, not-yet-closed) billing cycle for a credit
- * card account using its bill_due_day (stored in payment_due_day), then
+ * card account using its configured statement close day (falling back to
+ * payment_due_day for legacy single-date accounts), then
  * sums expenses that have landed in that cycle so far. Returns null when
  * the card has no bill_due_day configured.
  *
@@ -168,9 +169,9 @@ export async function computeStatementBalanceForPeriod(
  * The returned shape retains the historical `statementDate` /
  * `periodStart` / `periodEnd` / `statementBalanceMinor` names for
  * backward-compat with callers that haven't been renamed yet; the
- * semantics now map onto the single-date model: statementDate IS the
- * next bill due date, period bounds are the open cycle's bounds
- * [cycleStart, cycleEnd), and paymentDueDate equals statementDate.
+ * semantics map onto the configured billing model: statementDate IS the
+ * next statement close date, period bounds are the open cycle's bounds
+ * [cycleStart, cycleEnd), and paymentDueDate is the configured due date.
  */
 export async function getCreditCardStatementSummary(
   ctx: AuthContext,

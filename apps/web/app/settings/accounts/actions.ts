@@ -20,7 +20,7 @@ import {
   getEpfoAccountOverview,
   listCardStatements,
   getStatementTransactions,
-  getAccount,
+  getUnbilledCardActivity,
   type AuthContext,
   type StatementTransaction,
 } from "@spencare/domain-application";
@@ -231,4 +231,30 @@ export async function listCardStatementsAction(accountId: string) {
 export async function getStatementTransactionsAction(obligationId: string): Promise<StatementTransaction[]> {
   const ctx = await requireAuthContext();
   return getStatementTransactions(ctx, obligationId);
+}
+
+export async function getUnbilledCardActivityAction(accountId: string) {
+  const ctx = await requireAuthContext();
+  const account = (await listAccounts(ctx)).find((row) => row.id === accountId && row.type === "credit_card");
+  if (!account) throw new Error("Credit card account not found.");
+  const todayIso = new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  return getUnbilledCardActivity(ctx, account, todayIso);
+}
+
+export async function updateStatementReviewAction(
+  draftId: string,
+  selections: Array<{ itemId: string; isBilled: boolean }>,
+) {
+  const ctx = await requireAuthContext();
+  const { saveCreditCardStatementReview } = await import("@spencare/domain-application");
+  await saveCreditCardStatementReview(ctx, draftId, selections);
+  revalidatePath("/settings/accounts");
+}
+
+export async function finalizeStatementAction(draftId: string) {
+  const ctx = await requireAuthContext();
+  const { finalizeCreditCardStatement } = await import("@spencare/domain-application");
+  const result = await finalizeCreditCardStatement(ctx, draftId);
+  revalidatePath("/settings/accounts");
+  return result;
 }

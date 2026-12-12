@@ -21,6 +21,7 @@ export type Database = {
           is_archived: boolean
           market_value_minor: number | null
           name: string
+          due_date_relationship: string | null
           payment_due_day: number | null
           statement_close_day: number | null
           type: Database["public"]["Enums"]["account_type"]
@@ -38,6 +39,7 @@ export type Database = {
           is_archived?: boolean
           market_value_minor?: number | null
           name: string
+          due_date_relationship?: string | null
           payment_due_day?: number | null
           statement_close_day?: number | null
           type: Database["public"]["Enums"]["account_type"]
@@ -55,6 +57,7 @@ export type Database = {
           is_archived?: boolean
           market_value_minor?: number | null
           name?: string
+          due_date_relationship?: string | null
           payment_due_day?: number | null
           statement_close_day?: number | null
           type?: Database["public"]["Enums"]["account_type"]
@@ -890,6 +893,72 @@ export type Database = {
           id?: string
           status?: Database["public"]["Enums"]["channel_connection_status"]
           updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      credit_card_statement_line_items: {
+        Row: {
+          amount_minor: number
+          category_id: string | null
+          created_at: string
+          id: string
+          item_name: string | null
+          merchant: string | null
+          occurred_at: string
+          snapshot_id: string
+          transaction_id: string
+          user_id: string
+        }
+        Insert: {
+          amount_minor: number
+          category_id?: string | null
+          created_at?: string
+          id?: string
+          item_name?: string | null
+          merchant?: string | null
+          occurred_at: string
+          snapshot_id: string
+          transaction_id: string
+          user_id: string
+        }
+        Update: {
+          amount_minor?: number
+          category_id?: string | null
+          created_at?: string
+          id?: string
+          item_name?: string | null
+          merchant?: string | null
+          occurred_at?: string
+          snapshot_id?: string
+          transaction_id?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      credit_card_statement_snapshots: {
+        Row: {
+          account_id: string
+          generated_at: string
+          id: string
+          obligation_id: string
+          transaction_count: number
+          user_id: string
+        }
+        Insert: {
+          account_id: string
+          generated_at?: string
+          id?: string
+          obligation_id: string
+          transaction_count?: number
+          user_id: string
+        }
+        Update: {
+          account_id?: string
+          generated_at?: string
+          id?: string
+          obligation_id?: string
+          transaction_count?: number
           user_id?: string
         }
         Relationships: []
@@ -4276,6 +4345,7 @@ export type Database = {
           is_archived: boolean
           market_value_minor: number | null
           name: string
+          due_date_relationship: string | null
           payment_due_day: number | null
           statement_close_day: number | null
           type: Database["public"]["Enums"]["account_type"]
@@ -4506,6 +4576,7 @@ export type Database = {
           is_archived: boolean
           market_value_minor: number | null
           name: string
+          due_date_relationship: string | null
           payment_due_day: number | null
           statement_close_day: number | null
           type: Database["public"]["Enums"]["account_type"]
@@ -5045,6 +5116,10 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      snapshot_credit_card_statement: {
+        Args: { p_obligation_id: string; p_user_id: string }
+        Returns: Json
       }
       upsert_cc_obligation: {
         Args: {

@@ -241,24 +241,18 @@ function AccountsCard({
 }
 
 function CreditUtilizationCard({
-  accounts,
+  creditMetrics,
   privacyMode,
   t,
 }: {
-  accounts: DashboardResponse["accounts"];
+  creditMetrics: DashboardResponse["creditMetrics"];
   privacyMode: boolean;
   t: Theme;
 }): React.JSX.Element | null {
   const styles = useMemo(() => makeCreditStyles(t), [t]);
-  const cards = accounts.filter(
-    (a) => !a.is_archived && a.type === "credit_card" && (a.credit_limit_minor ?? 0) > 0,
-  );
-  if (cards.length === 0) return null;
-
-  const totalLimit = cards.reduce((s, a) => s + (a.credit_limit_minor ?? 0), 0);
-  const totalUsed = cards.reduce((s, a) => s + (a.credit_used_minor ?? 0), 0);
-  const pct = Math.round((totalUsed / totalLimit) * 100);
-  const currency = cards[0]?.currency ?? "INR";
+  if (!creditMetrics || creditMetrics.totalLimitMinor <= 0) return null;
+  const { totalLimitMinor: totalLimit, totalOutstandingMinor: totalUsed, utilizationPercent: pct } = creditMetrics;
+  const currency = "INR";
   const barColor = pct >= 80 ? t.destructive : pct >= 50 ? t.warning : t.income;
 
   return (
@@ -832,7 +826,7 @@ export default function HomeScreen(): React.JSX.Element {
       {/* Accounts */}
       <SectionLabel label="Accounts" t={t} />
       <AccountsCard accounts={data.accounts} privacyMode={privacyMode} t={t} />
-      <CreditUtilizationCard accounts={data.accounts} privacyMode={privacyMode} t={t} />
+      <CreditUtilizationCard creditMetrics={data.creditMetrics} privacyMode={privacyMode} t={t} />
 
       {/* Goals */}
       {data.goals.some((g) => g.status === "active") && (

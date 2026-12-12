@@ -312,12 +312,9 @@ const getCreditCardBillingTool: ReadToolHandler = {
     if (!account || account.type !== "credit_card") return null;
 
     const acctRow = account as unknown as {
-      // statement_close_day is deprecated in the single-date billing
-      // model (Slice B). The AI tool no longer surfaces it; retained in
-      // the row shape only because the column still exists on the DB
-      // table pending Slice C's drop.
       statement_close_day?: number | null;
       payment_due_day?: number | null;
+      due_date_relationship?: "same_month" | "following_month" | null;
       credit_limit_minor?: number | null;
     };
 
@@ -329,13 +326,14 @@ const getCreditCardBillingTool: ReadToolHandler = {
     const availableCreditMinor = accounting.availableCreditMinor;
     const utilizationPercent = Math.round(accounting.utilizationPercent);
 
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const todayIso = new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
     const billing = await getCreditCardBillingStatus(
       ctx,
       {
         id: accountId,
         statement_close_day: acctRow.statement_close_day ?? null,
         payment_due_day: acctRow.payment_due_day ?? null,
+        due_date_relationship: acctRow.due_date_relationship ?? null,
       },
       todayIso,
     );
@@ -367,7 +365,7 @@ const getCreditCardBillingTool: ReadToolHandler = {
       currentCycleStart: billing.snapshot.mostRecentClosedCycle.cycleStart,
       currentCycleEnd: billing.snapshot.mostRecentClosedCycle.cycleEnd,
       currentBillDueDate: billing.snapshot.mostRecentClosedCycle.dueDate,
-      nextBillDueDate: billing.snapshot.openCycle.cycleEnd,
+       nextBillDueDate: billing.snapshot.openCycle.dueDate,
       // Amounts: the bill now owed (frozen) vs the live outstanding
       // (which may already include spending in the next, open cycle).
       currentBillAmountMinor: privacyModeEnabled ? null : billing.statementBalanceMinor,

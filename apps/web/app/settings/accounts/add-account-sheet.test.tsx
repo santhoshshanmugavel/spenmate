@@ -110,30 +110,52 @@ describe("<AddAccountSheet> — credit card tab", () => {
     );
   });
 
-  it("uses a day-of-month selector for the Payment due input and shows a live preview once chosen", async () => {
+  it("collects payment due day and previews the configured billing cycle", async () => {
     const { createAccountAction } = await import("./actions");
     const user = userEvent.setup();
     render(<AddAccountSheet open onOpenChange={() => {}} onCreated={() => {}} />);
     await user.click(screen.getByRole("tab", { name: "Credit card" }));
     await user.type(screen.getByLabelText("Card provider"), "HDFC");
 
-    // Only "Payment due" is shown; "Statement closes" has been removed.
-    expect(screen.queryByLabelText("Statement closes")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Statement generation day")).toBeInTheDocument();
     // The preview starts hidden; appears once a due day is picked.
-    expect(screen.queryByText("Next bill due")).not.toBeInTheDocument();
+    expect(screen.queryByText("Next statement closes")).not.toBeInTheDocument();
 
-    await user.click(screen.getByLabelText("Payment due"));
+    await user.click(screen.getByLabelText("Payment due day"));
     await user.click(await screen.findByRole("option", { name: "5th" }));
-    expect(await screen.findByText("Next bill due")).toBeInTheDocument();
-    expect(screen.getByText("Following bill due")).toBeInTheDocument();
+    expect(await screen.findByText("Next statement closes")).toBeInTheDocument();
+    expect(screen.getByText("Payment due", { selector: "span" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Add card" }));
     expect(createAccountAction).toHaveBeenCalledWith(
       expect.objectContaining({ paymentDueDay: 5 }),
     );
-    // statementCloseDay is optional; null when not chosen by the user.
     expect(createAccountAction).toHaveBeenCalledWith(
-      expect.not.objectContaining({ statementCloseDay: expect.anything() }),
+      expect.objectContaining({ statementCloseDay: null }),
+    );
+  });
+
+  it("submits an explicit statement-close and due-month relationship", async () => {
+    const { createAccountAction } = await import("./actions");
+    const user = userEvent.setup();
+    render(<AddAccountSheet open onOpenChange={() => {}} onCreated={() => {}} />);
+    await user.click(screen.getByRole("tab", { name: "Credit card" }));
+    await user.type(screen.getByLabelText("Card provider"), "HDFC");
+
+    await user.click(screen.getByLabelText("Statement generation day"));
+    await user.click(await screen.findByRole("option", { name: "20th" }));
+    await user.click(screen.getByLabelText("Payment due day"));
+    await user.click(await screen.findByRole("option", { name: "5th" }));
+    await user.click(screen.getByLabelText("Payment due relationship"));
+    await user.click(await screen.findByRole("option", { name: "Following calendar month" }));
+    await user.click(screen.getByRole("button", { name: "Add card" }));
+
+    expect(createAccountAction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        statementCloseDay: 20,
+        paymentDueDay: 5,
+        dueDateRelationship: "following_month",
+      }),
     );
   });
 });

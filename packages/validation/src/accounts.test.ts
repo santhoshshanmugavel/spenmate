@@ -73,6 +73,18 @@ describe("createAccountSchema — credit_card", () => {
     ).toBe(true);
   });
 
+  it("accepts independent statement, due-day, and following-month settings", () => {
+    expect(createAccountSchema.safeParse({
+      ...base,
+      type: "credit_card",
+      creditLimitMinor: 10_00000,
+      creditUsedMinor: 0,
+      statementCloseDay: 20,
+      paymentDueDay: 5,
+      dueDateRelationship: "following_month",
+    }).success).toBe(true);
+  });
+
   it("requires both limit and used (the DB check constraint requires both together)", () => {
     expect(
       createAccountSchema.safeParse({ ...base, type: "credit_card", creditLimitMinor: 10_00000 }).success,

@@ -45,10 +45,8 @@ export const createCashAccountSchema = z.object({
   currency: currencySchema,
   balanceMinor: nonNegativeMinorUnitsSchema,
 });
-// Billing day fields use the payment_day_rule sentinel: 1-28 = literal day,
-// 29 = 29th, 30 = 30th, 31 = 31st (clamped to last valid day of a shorter
-// month), 32 = last day of month. Only `paymentDueDay` is used: cycle closes
-// and payment falls on the same day each month.
+// Billing day fields use the payment_day_rule convention: 1-31 = day of
+// month (resolved to month-end when that date does not exist), 32 = last day.
 const billingDaySchema = z
   .number()
   .int()
@@ -56,6 +54,8 @@ const billingDaySchema = z
   .max(32, "Must be between 1 and 32.")
   .nullable()
   .optional();
+export const creditCardDueDateRelationshipSchema = z.enum(["same_month", "following_month"]);
+const dueDateRelationshipSchema = creditCardDueDateRelationshipSchema.nullable().optional();
 
 export const createCreditCardAccountSchema = z.object({
   type: z.literal("credit_card"),
@@ -63,7 +63,9 @@ export const createCreditCardAccountSchema = z.object({
   currency: currencySchema,
   creditLimitMinor: nonNegativeMinorUnitsSchema,
   creditUsedMinor: nonNegativeMinorUnitsSchema,
+  statementCloseDay: billingDaySchema,
   paymentDueDay: billingDaySchema,
+  dueDateRelationship: dueDateRelationshipSchema,
 });
 export const createInvestmentAccountSchema = z.object({
   type: z.literal("investment"),
@@ -102,6 +104,8 @@ export const updateAccountSchema = z.object({
   creditLimitMinor: nonNegativeMinorUnitsSchema.optional(),
   creditUsedMinor: nonNegativeMinorUnitsSchema.optional(),
   marketValueMinor: nonNegativeMinorUnitsSchema.optional(),
+  statementCloseDay: billingDaySchema,
   paymentDueDay: billingDaySchema,
+  dueDateRelationship: dueDateRelationshipSchema,
 });
 export type UpdateAccountInput = z.infer<typeof updateAccountSchema>;

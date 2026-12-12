@@ -47,8 +47,10 @@ function formatBalance(minor: number, currency: string): string {
   }).format(major);
 }
 
-function accountBalance(account: AccountJSON): number {
-  if (account.type === "credit_card") return -(account.credit_used_minor ?? 0);
+export function accountBalance(account: AccountJSON): number | null {
+  if (account.type === "credit_card") {
+    return account.card_debt_minor === undefined ? null : -account.card_debt_minor;
+  }
   if (account.type === "investment") return account.market_value_minor ?? 0;
   return account.balance_minor;
 }
@@ -387,6 +389,10 @@ export default function AccountsScreen(): React.JSX.Element {
           <View style={styles.accountsList}>
             {accounts.map((account) => (
               <View key={account.id} style={styles.accountCard}>
+                {(() => {
+                  const balance = accountBalance(account);
+                  return (
+                    <>
                 <View style={styles.accountCardLeft}>
                   <Text style={styles.accountIcon}>
                     {ACCOUNT_TYPE_ICONS[account.type as AccountType] ?? "🏦"}
@@ -396,16 +402,26 @@ export default function AccountsScreen(): React.JSX.Element {
                     <Text style={styles.accountType}>
                       {ACCOUNT_TYPE_LABELS[account.type as AccountType]}
                     </Text>
+                    {account.type === "credit_card" && (account.issuer_credit_balance_minor ?? 0) > 0 ? (
+                            <Text style={styles.accountCreditDetail}>
+                              Issuer credit: {formatBalance(account.issuer_credit_balance_minor ?? 0, account.currency)}
+                            </Text>
+                    ) : null}
+                    {account.type === "credit_card" && (account.cash_advance_pool_minor ?? 0) > 0 ? (
+                            <Text style={styles.accountCreditDetail}>
+                              Cash advance: {formatBalance(account.cash_advance_pool_minor ?? 0, account.currency)}
+                            </Text>
+                    ) : null}
                   </View>
                 </View>
                 <View style={styles.accountCardRight}>
                   <Text
                     style={[
                       styles.accountBalance,
-                      accountBalance(account) < 0 && styles.accountBalanceNegative,
+                       balance !== null && balance < 0 && styles.accountBalanceNegative,
                     ]}
                   >
-                    {formatBalance(accountBalance(account), account.currency)}
+                    {balance === null ? "Credit details unavailable" : formatBalance(balance, account.currency)}
                   </Text>
                   <TouchableOpacity
                     onPress={() => confirmArchive(account)}
@@ -416,6 +432,9 @@ export default function AccountsScreen(): React.JSX.Element {
                     <Text style={styles.archiveButtonText}>Archive</Text>
                   </TouchableOpacity>
                 </View>
+                    </>
+                  );
+                })()}
               </View>
             ))}
           </View>
@@ -543,6 +562,12 @@ function makeStyles(t: Theme) {
     accountIcon: { fontSize: 24 },
     accountName: { fontSize: typography.size.base, fontWeight: typography.weight.semibold, color: t.foreground },
     accountType: { fontSize: typography.size.sm, color: t.foregroundMuted, marginTop: 2 },
+    accountCreditDetail: {
+      fontSize: typography.size.base,
+      fontWeight: typography.weight.medium,
+      color: t.foregroundMuted,
+      marginTop: 2,
+    },
     accountCardRight: { alignItems: "flex-end", gap: 4 },
     accountBalance: { fontSize: typography.size.base, fontWeight: typography.weight.semibold, color: t.foreground },
     accountBalanceNegative: { color: t.destructive },

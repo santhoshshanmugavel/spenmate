@@ -7,6 +7,7 @@ import {
   batchListCardStatements,
   getCreditCardObligation,
   markObligationPaidExternally,
+  materializeCreditCardStatements,
 } from "./creditCardPayment.js";
 
 // Minimal AuthContext builder for unit tests
@@ -760,11 +761,7 @@ function makeBillingStatusCtx(input: {
   } as Parameters<typeof getCreditCardBillingStatus>[0];
 }
 
-describe("getCreditCardBillingStatus -- mandatory acceptance scenario (Slice B single-date model)", () => {
-  // Spec example: card with billDueDay=5. Four transactions fall into the
-  // Oct 5 bill cycle [09-05, 10-05); a 5th on 06 Oct belongs to the NEXT
-  // cycle (never to the Oct bill). statement_close_day is deprecated: the
-  // service reads only payment_due_day as the single bill due day.
+describe("getCreditCardBillingStatus -- statement and payment dates", () => {
 
   it("returns null when the card has no bill due day (payment_due_day) configured", async () => {
     const ctx = makeBillingStatusCtx({ transactions: [] });
@@ -776,10 +773,7 @@ describe("getCreditCardBillingStatus -- mandatory acceptance scenario (Slice B s
     expect(result).toBeNull();
   });
 
-  it("statement_close_day is ignored — single-date model: payment_due_day=5, today Oct 10 → closed cycle ends Oct 5, open ends Nov 5", async () => {
-    // statement_close_day is ignored; only billDueDay=5 applies. On Oct 10 the
-    // Oct 5 cycle has already closed, so the most-recent closed cycle ends Oct 5
-    // and the open cycle runs to Nov 5.
+  it("uses statement_close_day as the cutoff when configured", async () => {
     const ctx = makeBillingStatusCtx({ transactions: [] });
     const result = await getCreditCardBillingStatus(
       ctx,
@@ -787,9 +781,9 @@ describe("getCreditCardBillingStatus -- mandatory acceptance scenario (Slice B s
       "2026-10-10",
     );
     expect(result).not.toBeNull();
-    expect(result!.snapshot.mostRecentClosedCycle.cycleEnd).toBe("2026-10-05");
+    expect(result!.snapshot.mostRecentClosedCycle.cycleEnd).toBe("2026-09-20");
     expect(result!.snapshot.mostRecentClosedCycle.dueDate).toBe("2026-10-05");
-    expect(result!.snapshot.openCycle.cycleEnd).toBe("2026-11-05");
+    expect(result!.snapshot.openCycle.cycleEnd).toBe("2026-10-20");
   });
 
   it("freezes the just-closed bill from its own cycle's transactions (acceptance example: four in-cycle txns = ₹60k)", async () => {
@@ -828,8 +822,15 @@ describe("getCreditCardBillingStatus -- mandatory acceptance scenario (Slice B s
       ],
       existingObligation: {
         id: "obl-1",
+        account_id: "acct-1",
+        statement_date: "2026-10-05",
+        period_start: "2026-09-05",
+        period_end: "2026-10-04",
+        statement_balance_minor: 2000000,
         paid_minor: 2000000,
         status: "paid",
+        due_date: "2026-10-05",
+        created_at: "2026-10-05T00:00:00Z",
       },
     });
     const result = await getCreditCardBillingStatus(
@@ -1344,5 +1345,39 @@ describe("P0 regression: matchCreditCardPayment prevents double-allocation acros
 
     const result = await matchCreditCardPayment(ctx, "obl-e6a50cf1");
     expect(result.outcome).toBe("unmatched");
+  });
+});
+
+describe("materializeCreditCardStatements", () => {
+  it("prepares closed cycles idempotently without creating obligations or snapshots", async () => {
+    const preparedDates: string[] = [];
+    const ctx = {
+      userId: "user-1",
+      email: "test@example.com",
+      supabase: {
+        rpc: vi.fn(async (name: string, args: Record<string, unknown>) => {
+          if (name === "prepare_credit_card_statement") {
+            preparedDates.push(String(args.p_statement_date));
+            return { data: { status: "review", created: true }, error: null };
+          }
+          throw new Error(`unexpected RPC ${name}`);
+        }),
+      },
+    } as unknown as Parameters<typeof materializeCreditCardStatements>[0];
+
+    const card = {
+      id: "acct-cc",
+      created_at: "2026-09-01T00:00:00Z",
+      statement_close_day: 20,
+      payment_due_day: 5,
+      due_date_relationship: "following_month" as const,
+    };
+
+    expect(await materializeCreditCardStatements(ctx, card, "2026-12-12")).toBe(3);
+    expect(preparedDates).toEqual(["2026-09-20", "2026-10-20", "2026-11-20"]);
+    expect(ctx.supabase.rpc).toHaveBeenCalledTimes(3);
+    for (const [, args] of vi.mocked(ctx.supabase.rpc).mock.calls) {
+      expect((args as { p_due_review_dates?: unknown } | undefined)?.p_due_review_dates).toEqual([]);
+    }
   });
 });

@@ -187,6 +187,7 @@ export {
   // for existing tests and historical obligation reconstruction; new
   // callers must use the single-date API below.
   resolvePaymentDueDate,
+  isSameMonthCreditCardBillingConfigValid,
   getCreditCardBillingCycleForMonth,
   getCurrentStatementPeriod,
   getMostRecentlyClosedStatementPeriod,
