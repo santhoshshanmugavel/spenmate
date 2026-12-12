@@ -594,7 +594,6 @@ export function TransactionList({
           category={detail.category_id ? categoryById.get(detail.category_id) : undefined}
           accounts={accounts}
           categories={categories}
-          merchantDisplay={merchantById[detail.id]}
           open={!!detail}
           onOpenChange={(o) => {
             if (!o) setDetail(null);

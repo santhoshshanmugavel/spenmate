@@ -166,6 +166,7 @@ describe("<TransactionList> — server-side search + filters", () => {
     vi.mocked(searchTransactionsAction).mockResolvedValueOnce({
       transactions: [transaction], nextCursor: null, smartSaveBySrcTxId: {},
       merchantById: { [transaction.id]: { canonical_name: "District", logo_url: logo } },
+      itemSummaryById: {},
     });
     render(<TransactionList initialTransactions={[]} initialNextCursor={null} accounts={[account]} allAccounts={[account]} categories={[category]} masked={false} />);
     await userEvent.type(screen.getByLabelText("Search transactions"), "District");

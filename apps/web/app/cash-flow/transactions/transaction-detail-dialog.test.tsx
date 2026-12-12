@@ -14,7 +14,6 @@ vi.mock("./actions", () => ({
   getMerchantForTransactionAction: vi.fn(async () => null),
   confirmMerchantForTransactionAction: vi.fn(async () => ({ ok: true })),
   createPrivateMerchantAction: vi.fn(async () => ({ id: "m1", canonical_name: "Test" })),
-  getMerchantForTransactionAction: vi.fn(async () => null),
 }));
 
 const account: AccountRow = {
