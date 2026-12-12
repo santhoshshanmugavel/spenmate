@@ -163,12 +163,15 @@ interface CommitmentSheetProps {
 export function CommitmentSheet({ open, onOpenChange, onSaved, accounts, categories, existing }: CommitmentSheetProps) {
   const isEdit = !!existing;
   const amountField = useMoneyField(existing?.amount_minor);
-  const [merchantIdentity, setMerchantIdentity] = useState({ merchantId: existing?.merchant_identity_id ?? null as string | null, rawText: existing?.name ?? "" });
+  const [merchantIdentity, setMerchantIdentity] = useState({ merchantId: existing?.merchant_identity_id ?? null as string | null, rawText: "" });
   const [initialLogoUrl, setInitialLogoUrl] = useState<string | null>(null);
   useEffect(() => {
     const id = existing?.merchant_identity_id;
     if (!id) { setInitialLogoUrl(null); return; }
-    getMerchantForTransactionAction(id).then(d => setInitialLogoUrl(d?.logo_url ?? null));
+    getMerchantForTransactionAction(id).then(d => {
+      setInitialLogoUrl(d?.logo_url ?? null);
+      setMerchantIdentity(prev => ({ ...prev, rawText: d?.canonical_name ?? "" }));
+    });
   }, [existing?.merchant_identity_id]);
   // Contribution count: how many saving installments have already been set aside (for initial reservation on create).
   const [contributionCount, setContributionCount] = useState(0);
@@ -284,7 +287,7 @@ export function CommitmentSheet({ open, onOpenChange, onSaved, accounts, categor
       autoPayEnabled: e?.auto_pay_enabled ?? false,
       autoProtectEnabled: e?.auto_protect_enabled ?? false,
     });
-    setMerchantIdentity({ merchantId: e?.merchant_identity_id ?? null, rawText: e?.name ?? "" });
+    setMerchantIdentity({ merchantId: e?.merchant_identity_id ?? null, rawText: "" });
     setPreparationEnabled(!!(e?.saving_cadence || e?.reserve_account_id));
     setSavingDayRule(e?.saving_day_rule ?? null);
     setContributionCount(0);
@@ -408,13 +411,23 @@ export function CommitmentSheet({ open, onOpenChange, onSaved, accounts, categor
         <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4 px-4 pb-6">
           {/* Name */}
           <FormField id="c-name" label="What are you planning for?" error={msg(errors.name)}>
-            <MerchantIdentityField
+            <Input
               id="c-name"
+              placeholder="e.g. Family Star Health Insurance, Jio Recharge"
+              aria-invalid={!!errors.name}
+              aria-describedby={errors.name ? errorId("c-name") : undefined}
+              {...register("name")}
+            />
+          </FormField>
+
+          {/* Merchant */}
+          <FormField id="c-merchant" label="Merchant">
+            <MerchantIdentityField
+              id="c-merchant"
               value={merchantIdentity}
-              onChange={(v) => { setMerchantIdentity(v); setValue("name", v.rawText); }}
+              onChange={setMerchantIdentity}
               onCreateMerchant={createPrivateMerchantAction}
-              placeholder="e.g. Star Health Insurance, Netflix"
-              error={msg(errors.name)}
+              placeholder="Search for a merchant…"
               categoryIconName={categoryIcon}
               initialLogoUrl={initialLogoUrl}
             />
