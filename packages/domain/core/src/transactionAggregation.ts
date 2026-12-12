@@ -17,6 +17,7 @@
 export type TransactionTypeForAggregation =
   | "income"
   | "expense"
+  | "refund"
   | "transfer"
   | "goal_contribution"
   | "goal_withdrawal";
@@ -66,7 +67,9 @@ export function sumByPeriod(
 ): number {
   let total = 0;
   for (const t of filterToExternalTransactions(txns)) {
-    if (t.type === direction) total += t.amount_minor;
+    if (direction === "income" && t.type === "income") total += t.amount_minor;
+    else if (direction === "expense" && t.type === "expense") total += t.amount_minor;
+    else if (direction === "expense" && t.type === "refund") total -= t.amount_minor;
   }
   return total;
 }
@@ -81,8 +84,12 @@ export function sumByCategory(
 ): Map<string | null, number> {
   const result = new Map<string | null, number>();
   for (const t of filterToExternalTransactions(txns)) {
-    if (t.type !== direction) continue;
-    result.set(t.category_id, (result.get(t.category_id) ?? 0) + t.amount_minor);
+    if (direction === "income" && t.type === "income") {
+      result.set(t.category_id, (result.get(t.category_id) ?? 0) + t.amount_minor);
+    } else if (direction === "expense" && (t.type === "expense" || t.type === "refund")) {
+      const amount = t.type === "refund" ? -t.amount_minor : t.amount_minor;
+      result.set(t.category_id, (result.get(t.category_id) ?? 0) + amount);
+    }
   }
   return result;
 }
@@ -102,9 +109,10 @@ export function sumByMerchant(
 ): Array<{ merchant: string; totalMinor: number }> {
   const totals = new Map<string, number>();
   for (const t of filterToExternalTransactions(txns)) {
-    if (t.type !== direction) continue;
+    if (direction === "income" && t.type !== "income") continue;
+    if (direction === "expense" && t.type !== "expense" && t.type !== "refund") continue;
     const merchant = (t.description ?? "Unknown").trim().split(/\s+/)[0] ?? "Unknown";
-    totals.set(merchant, (totals.get(merchant) ?? 0) + t.amount_minor);
+    totals.set(merchant, (totals.get(merchant) ?? 0) + (t.type === "refund" ? -t.amount_minor : t.amount_minor));
   }
   const sorted = [...totals.entries()]
     .map(([merchant, totalMinor]) => ({ merchant, totalMinor }))

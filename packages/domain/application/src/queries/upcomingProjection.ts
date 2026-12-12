@@ -39,6 +39,7 @@ import {
   resolveRecurringDay,
   computeReserveStatus,
   generateExpectedContributions,
+  remainingStatementPayableMinor,
   type ReserveStatusResult,
   type PaymentFrequency,
   type GoalContributionFrequency,
@@ -62,7 +63,8 @@ import { listCommitments, listUpcoming } from "./plannedCommitments.js";
 import { listGoalContributionPlans } from "./goalContributionPlans.js";
 import { listGoals } from "./goals.js";
 import { listAccounts } from "./accounts.js";
-import { getCreditCardBillingStatus } from "../services/creditCardPayment.js";
+import { getCreditCardBillingStatus, fetchAdjustmentsMinorBatch } from "../services/creditCardPayment.js";
+import { requireCreditCardAccounting } from "./accounts.js";
 import {
   listEpfoLedgerEntries,
   listEpfoEmployments,
@@ -142,7 +144,7 @@ export interface UpcomingProjection {
   preparationMinor: number;
   /** Goal contribution amounts in the window (not spending). */
   goalContributionMinor: number;
-  /** Sum of credit_used_minor for cards with payment due events in the window. */
+  /** Sum of projected card debt for cards with payment due events in the window. */
   creditCardPaymentDueMinor: number;
   /** Sum of expected EPFO contributions in the window (projections, not spending). */
   epfoContributionMinor: number;
@@ -665,8 +667,8 @@ export async function getUpcomingProjection(
   // One real billing-status lookup per card (not per projected month): this
   // is what freezes the nearest unpaid bill's actual balance (summed from
   // its own transactions / obligation remaining, correctly reflecting
-  // partial payments) rather than reusing the account's ever-growing
-  // credit_used_minor for every future month in the window -- which would
+  // partial payments) rather than reusing an account-wide debt projection
+  // for every future month in the window -- which would
   // both mislabel a not-yet-closed cycle's amount as fact and inflate the
   // aggregate below by counting the same debt more than once.
   const billingStatusByAccountId = new Map(
@@ -678,28 +680,34 @@ export async function getUpcomingProjection(
   // After upserts above, load every unpaid/partial obligation for CC accounts
   // in one shot. This ensures obligations from a prior billing-cycle config
   // ("orphaned" when the due-day boundary moves) still show their real
-  // remaining balance instead of falling back to credit_used_minor.
+  // remaining balance instead of falling back to a card-wide debt position.
   const ccAccountIds = activeCreditCardAccounts.map((a) => a.id);
   const { data: knownOblRows } = ccAccountIds.length > 0
     ? await ctx.supabase
         .from("credit_card_payment_obligations" as never)
-        .select("account_id, due_date, statement_balance_minor, paid_minor, status")
+        .select("id, account_id, due_date, statement_balance_minor, paid_minor, status")
         .in("account_id" as never, ccAccountIds)
         .in("status" as never, ["unpaid", "partial"])
     : { data: [] as never[] };
 
   type OblSummary = { remainingMinor: number; status: string };
   const obligationsByAccount = new Map<string, Map<string, OblSummary>>();
-  for (const r of (knownOblRows as Array<{ account_id: string; due_date: string; statement_balance_minor: number; paid_minor: number; status: string }> | null) ?? []) {
+  const rows = (knownOblRows as Array<{ id: string; account_id: string; due_date: string; statement_balance_minor: number; paid_minor: number; status: string }> | null) ?? [];
+  const adjustments = rows.length ? await fetchAdjustmentsMinorBatch(ctx, rows.map(row => row.id)) : new Map<string, number>();
+  for (const r of rows) {
     let byDate = obligationsByAccount.get(r.account_id);
     if (!byDate) { byDate = new Map(); obligationsByAccount.set(r.account_id, byDate); }
-    const remaining = r.statement_balance_minor - r.paid_minor;
+    const remaining = remainingStatementPayableMinor({
+      statementBalanceMinor: r.statement_balance_minor,
+      appliedCreditsMinor: adjustments.get(r.id) ?? 0,
+      cashPaidMinor: r.paid_minor,
+    });
     const prev = byDate.get(r.due_date);
     if (!prev || remaining > prev.remainingMinor) byDate.set(r.due_date, { remainingMinor: remaining, status: r.status });
   }
 
   for (const account of activeCreditCardAccounts) {
-    const outstanding = account.credit_used_minor ?? 0;
+    const outstanding = requireCreditCardAccounting(account).cardDebtMinor;
     const billingStatus = billingStatusByAccountId.get(account.id) ?? null;
     const nearestDueDate = billingStatus?.snapshot.mostRecentClosedCycle.dueDate ?? null;
     const knownObligations = obligationsByAccount.get(account.id) ?? new Map<string, OblSummary>();

@@ -6,6 +6,7 @@ import {
   getMostRecentlyClosedStatementPeriod,
   calculateCreditCardBillingCycle,
   deriveCreditCardPaymentStatus,
+  remainingStatementPayableMinor,
   calculateCreditCardBillCycle,
   getCurrentBillCycle,
   isTransactionInBillCycle,
@@ -282,6 +283,22 @@ describe("deriveCreditCardPaymentStatus", () => {
 
   it("treats a partial payment as not-yet-paid (still overdue/due-soon/etc as applicable)", () => {
     expect(deriveCreditCardPaymentStatus({ ...base, obligationStatus: "partial", todayIso: "2026-10-06" })).toBe("overdue");
+  });
+});
+
+describe("remainingStatementPayableMinor", () => {
+  it.each([
+    [150_000, 0, 0, 150_000],
+    [150_000, 80_000, 0, 70_000],
+    [150_000, 80_000, 40_000, 30_000],
+    [150_000, 0, 150_000, 0],
+    [150_000, 200_000, 0, 0],
+  ])("gross=%i applied-credit=%i cash=%i -> remaining=%i", (gross, credits, cash, remaining) => {
+    expect(remainingStatementPayableMinor({
+      statementBalanceMinor: gross,
+      appliedCreditsMinor: credits,
+      cashPaidMinor: cash,
+    })).toBe(remaining);
   });
 });
 

@@ -53,15 +53,25 @@ export function calculateCreditUtilization(usedMinor: number, limitMinor: number
  * Discriminated by `type` so each account variant only carries the fields
  * that are actually authoritative for it (database-architecture.md §3:
  * `balanceMinor` is authoritative for bank/cash ONLY; `credit_card` rows
- * use `creditLimitMinor`/`creditUsedMinor` instead -- never `balanceMinor`,
+ * use `creditLimitMinor` plus the shared card-debt/credit projection instead
+ * -- never `balanceMinor`,
  * which Spensa's tool layer was incorrectly reading for credit cards
- * before this correction pass). `spendable` is a literal, structural flag
+ * before this correction pass). Credit-card summaries carry the complete
+ * shared accounting projection. `spendable` is a literal, structural flag
  * (not a comment) so nothing downstream can accidentally treat a credit or
  * investment figure as spendable cash by forgetting to check `type`.
  */
 export type AiAccountSummaryInput =
   | { id: string; name: string; type: "bank" | "cash"; currency: string; spendable: true; balanceMinor: number }
-  | { id: string; name: string; type: "credit_card"; currency: string; spendable: false; creditLimitMinor: number; creditUsedMinor: number }
+  | {
+      id: string; name: string; type: "credit_card"; currency: string; spendable: false;
+      creditLimitMinor: number;
+      cardDebtMinor: number;
+      issuerCreditBalanceMinor: number;
+      cashAdvancePoolMinor: number;
+      availableCreditMinor: number;
+      utilizationPercent: number;
+    }
   | { id: string; name: string; type: "investment"; currency: string; spendable: false; marketValueMinor: number }
   // EPFO is NOT spendable cash. The totalMinor + components breakdown is
   // derived from the EPFO ledger (see domain-core/epfo/getEpfoBalance),
@@ -94,8 +104,10 @@ export type AiAccountSummaryRedacted =
       type: "credit_card";
       currency: string;
       spendable: false;
-      creditLimit: MaybePrivateAmount;
-      creditUsed: MaybePrivateAmount;
+       creditLimit: MaybePrivateAmount;
+       creditUsed: MaybePrivateAmount;
+       issuerCreditBalance: MaybePrivateAmount;
+       cashAdvancePool: MaybePrivateAmount;
       availableCredit: MaybePrivateAmount;
       creditUtilization: MaybePrivateRatio | null;
     }
@@ -117,7 +129,6 @@ export type AiAccountSummaryRedacted =
 
 function redactAccountSummary(a: AiAccountSummaryInput, masked: boolean): AiAccountSummaryRedacted {
   if (a.type === "credit_card") {
-    const availableMinor = a.creditLimitMinor - a.creditUsedMinor;
     return {
       id: a.id,
       name: a.name,
@@ -125,9 +136,11 @@ function redactAccountSummary(a: AiAccountSummaryInput, masked: boolean): AiAcco
       currency: a.currency,
       spendable: false,
       creditLimit: redactAmount({ amountMinor: a.creditLimitMinor, currency: a.currency }, masked),
-      creditUsed: redactAmount({ amountMinor: a.creditUsedMinor, currency: a.currency }, masked),
-      availableCredit: redactAmount({ amountMinor: availableMinor, currency: a.currency }, masked),
-      creditUtilization: redactRatio(calculateCreditUtilization(a.creditUsedMinor, a.creditLimitMinor), masked),
+       creditUsed: redactAmount({ amountMinor: a.cardDebtMinor, currency: a.currency }, masked),
+       issuerCreditBalance: redactAmount({ amountMinor: a.issuerCreditBalanceMinor, currency: a.currency }, masked),
+       cashAdvancePool: redactAmount({ amountMinor: a.cashAdvancePoolMinor, currency: a.currency }, masked),
+       availableCredit: redactAmount({ amountMinor: a.availableCreditMinor, currency: a.currency }, masked),
+       creditUtilization: redactRatio(a.utilizationPercent / 100, masked),
     };
   }
   if (a.type === "investment") {

@@ -11,6 +11,7 @@ import {
   getCategorySpending,
   listBudgets as listBudgetsRow,
   listCategoryExpenseTransactions,
+  listCategoryRefundTransactions,
   listCommitmentsMatchedToTransactions,
   listPlannedCommitments,
   type BudgetRow,
@@ -48,7 +49,10 @@ async function derivedCommitmentAwareSpending(
   options: { categoryIds: string[]; periodStart: string; periodEnd: string },
 ): Promise<Record<string, number>> {
   if (options.categoryIds.length === 0) return {};
-  const transactions = await listCategoryExpenseTransactions(ctx.supabase, ctx.userId, options);
+  const [transactions, refunds] = await Promise.all([
+    listCategoryExpenseTransactions(ctx.supabase, ctx.userId, options),
+    listCategoryRefundTransactions(ctx.supabase, ctx.userId, options),
+  ]);
   const matched = await listCommitmentsMatchedToTransactions(
     ctx.supabase,
     ctx.userId,
@@ -86,7 +90,10 @@ async function derivedCommitmentAwareSpending(
       periodStart: options.periodStart,
       periodEnd: options.periodEnd,
     });
-    out[categoryId] = result.spendMinor;
+    const refundMinor = refunds
+      .filter((refund) => refund.category_id === categoryId)
+      .reduce((sum, refund) => sum + refund.amount_minor, 0);
+    out[categoryId] = Math.max(0, result.spendMinor - refundMinor);
   }
   return out;
 }
@@ -162,11 +169,15 @@ export async function listBudgetsWithUsage(ctx: AuthContext, periodStart: string
 
   const periodEnd = budgets[0]!.period_end;
   const categoryIds = budgets.map((b) => b.category_id);
-  const transactions = await listCategoryExpenseTransactions(ctx.supabase, ctx.userId, {
+  const spendingOptions = {
     categoryIds,
     periodStart,
     periodEnd,
-  });
+  };
+  const [transactions, refunds] = await Promise.all([
+    listCategoryExpenseTransactions(ctx.supabase, ctx.userId, spendingOptions),
+    listCategoryRefundTransactions(ctx.supabase, ctx.userId, spendingOptions),
+  ]);
   const matched = await listCommitmentsMatchedToTransactions(
     ctx.supabase,
     ctx.userId,
@@ -195,6 +206,13 @@ export async function listBudgetsWithUsage(ctx: AuthContext, periodStart: string
     activeByCategory.set(c.category_id, bucket);
   }
   const txnsByCategory = new Map<string, Array<{ id: string; amount_minor: number }>>();
+  const refundsByCategory = new Map<string, number>();
+  for (const refund of refunds) {
+    refundsByCategory.set(
+      refund.category_id,
+      (refundsByCategory.get(refund.category_id) ?? 0) + refund.amount_minor,
+    );
+  }
   for (const t of transactions) {
     const bucket = txnsByCategory.get(t.category_id) ?? [];
     bucket.push({ id: t.id, amount_minor: t.amount_minor });
@@ -214,14 +232,16 @@ export async function listBudgetsWithUsage(ctx: AuthContext, periodStart: string
       periodStart,
       periodEnd,
     });
+    const refundMinor = refundsByCategory.get(b.category_id) ?? 0;
+    const netSpendMinor = Math.max(0, result.spendMinor - refundMinor);
     return {
       id: b.id,
       categoryId: b.category_id,
       periodStart: b.period_start,
       periodEnd: b.period_end,
       isRecurring: b.is_recurring,
-      actualSpendMinor: result.actualSpendMinor,
-      ...calculateBudgetUsage(b.amount_minor, result.spendMinor),
+      actualSpendMinor: Math.max(0, result.actualSpendMinor - refundMinor),
+      ...calculateBudgetUsage(b.amount_minor, netSpendMinor),
     };
   });
 }

@@ -27,6 +27,12 @@ export interface AccountRow {
   statement_close_day: number | null;
   /** Day of month the credit card payment is due (1-32, 32=last day). Null = not configured. */
   payment_due_day: number | null;
+  /** Shared credit-card accounting projection, populated by application queries. */
+  card_debt_minor?: number;
+  issuer_credit_balance_minor?: number;
+  cash_advance_pool_minor?: number;
+  available_credit_minor?: number;
+  utilization_percent?: number;
 }
 
 const ACCOUNT_COLUMNS =

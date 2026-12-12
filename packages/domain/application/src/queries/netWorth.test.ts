@@ -27,6 +27,11 @@ const creditCardAccount: AccountRow = {
   balance_minor: 0,
   credit_limit_minor: 10_000_000,
   credit_used_minor: 2_000_000,
+  card_debt_minor: 2_000_000,
+  issuer_credit_balance_minor: 0,
+  cash_advance_pool_minor: 0,
+  available_credit_minor: 8_000_000,
+  utilization_percent: 20,
 };
 const investmentAccount: AccountRow = {
   ...bankAccount,
@@ -56,21 +61,46 @@ function makeCtx(): AuthContext {
 }
 
 describe("getNetWorth", () => {
-  it("assets (bank+cash+investment) minus liabilities (credit_used), per the override's worked composition", async () => {
+  it("assets (bank+cash+investment) minus projected card debt", async () => {
     accountsFixture = [bankAccount, cashAccount, creditCardAccount, investmentAccount];
     const result = await getNetWorth(makeCtx());
     // assets: 5,000,000 + 500,000 + 30,000,000 = 35,500,000
-    // liabilities: 2,000,000 (credit_used, never the limit or available credit)
+    // liabilities: 2,000,000 projected card debt.
     expect(result.totalAssets.amountMinorUnits).toBe(35500000n);
     expect(result.totalLiabilities.amountMinorUnits).toBe(2000000n);
     expect(result.netWorth.amountMinorUnits).toBe(33500000n);
   });
 
-  it("a credit card's AVAILABLE credit never appears here -- only credit_used (the liability)", async () => {
-    accountsFixture = [bankAccount, { ...creditCardAccount, credit_limit_minor: 100_000_000, credit_used_minor: 0 }];
+  it("available credit never appears here; only projected debt is a liability", async () => {
+    accountsFixture = [bankAccount, {
+      ...creditCardAccount,
+      credit_limit_minor: 100_000_000,
+      credit_used_minor: 0,
+      card_debt_minor: 0,
+      issuer_credit_balance_minor: 0,
+      cash_advance_pool_minor: 0,
+      available_credit_minor: 100_000_000,
+      utilization_percent: 0,
+    }];
     const result = await getNetWorth(makeCtx());
     expect(result.totalLiabilities.amountMinorUnits).toBe(0n);
     expect(result.netWorth.amountMinorUnits).toBe(5000000n);
+  });
+
+  it("counts issuer credit and cash prepayment once as receivable assets, with debt remaining a separate liability", async () => {
+    accountsFixture = [bankAccount, {
+      ...creditCardAccount,
+      credit_used_minor: -500_000,
+      card_debt_minor: 0,
+      issuer_credit_balance_minor: 300_000,
+      cash_advance_pool_minor: 200_000,
+      available_credit_minor: 10_000_000,
+      utilization_percent: 0,
+    }];
+    const result = await getNetWorth(makeCtx());
+    expect(result.totalAssets.amountMinorUnits).toBe(5_500_000n);
+    expect(result.totalLiabilities.amountMinorUnits).toBe(0n);
+    expect(result.netWorth.amountMinorUnits).toBe(5_500_000n);
   });
 
   it("zero accounts produces a correct zero, not a crash", async () => {

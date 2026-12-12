@@ -29,12 +29,16 @@ export {
 export { sniffImageMimeType, type SniffedImageType } from "./fileSniff.js";
 
 export {
+  calculateBudgetRecommendation,
   calculateBudgetUsage,
   lastDayOfMonth,
   addMonthsToPeriodStart,
   BUDGET_STATUS_THRESHOLDS,
   type BudgetStatus,
   type BudgetUsage,
+  type BudgetRecommendationCalculation,
+  type BudgetRecommendationMonth,
+  type BudgetRecommendationMonthInput,
 } from "./budgets.js";
 
 export {
@@ -132,6 +136,7 @@ export { findTransferPairs, type TransferMatchCandidate, type TransferPairMatch 
 export { matchGmailAccount, type AccountMatchCandidate, type GmailAccountMatchInput, type GmailAccountMatchResult } from "./gmailAccountMatching.js";
 
 export {
+  reportingTransactionType,
   calculateCashFlowTotals,
   calculateCategoryBreakdown,
   comparePeriods,
@@ -177,7 +182,6 @@ export {
 } from "./preparationStatus.js";
 
 export { getTransactionDisplay, type TransactionDisplayFields } from "./transactionDisplay.js";
-
 export {
   // Legacy two-input (statementCloseDay + paymentDueDay) model. Retained
   // for existing tests and historical obligation reconstruction; new
@@ -188,6 +192,7 @@ export {
   getMostRecentlyClosedStatementPeriod,
   calculateCreditCardBillingCycle,
   deriveCreditCardPaymentStatus,
+  remainingStatementPayableMinor,
   type CreditCardBillingConfig,
   type CreditCardBillingCycle,
   type CreditCardBillingSnapshot,
@@ -391,6 +396,20 @@ export {
   type ParsedPassbookResult,
   parseEpfoPassbook,
 } from "./epfo/index.js";
+
+export {
+  deriveTransactionRefundStatus,
+  computeRefundSummary,
+  validateNewRefund,
+  type RefundEvent,
+  type RefundEventInput,
+  type RefundEventType,
+  type RefundEventStatus,
+  type RefundDestinationType,
+  type RefundSummary,
+  type RefundValidationResult,
+  type TransactionRefundStatus,
+} from "./refunds.js";
 
 // ATC Phase 2
 export {

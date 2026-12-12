@@ -187,7 +187,7 @@ export interface PlanItem {
  * calculations never need merchant, description, or account details, only
  * enough to decide whether a transaction counts as Plan spending.
  */
-export type PlanTransactionType = "income" | "expense" | "transfer" | "goal_contribution" | "goal_withdrawal";
+export type PlanTransactionType = "income" | "expense" | "refund" | "transfer" | "goal_contribution" | "goal_withdrawal";
 
 export interface PlanTransactionInput {
   id: string;
@@ -208,7 +208,7 @@ export interface PlanTransactionInput {
  * never "spending" even if a user were to attach an income transaction to
  * a Plan for record-keeping — it simply doesn't participate in the sum.
  */
-const PLAN_SPEND_ELIGIBLE_TYPES: ReadonlySet<PlanTransactionType> = new Set(["expense"]);
+const PLAN_SPEND_ELIGIBLE_TYPES: ReadonlySet<PlanTransactionType> = new Set(["expense", "refund"]);
 
 // ── Currency exclusion (single-currency v1 contract) ────────────────────────
 
@@ -281,7 +281,7 @@ export function calculatePlanActualSpend(
       });
       continue;
     }
-    actualSpend = actualSpend.add(t.amount);
+    actualSpend = t.type === "refund" ? actualSpend.subtract(t.amount) : actualSpend.add(t.amount);
     includedTransactionIds.push(t.id);
   }
 

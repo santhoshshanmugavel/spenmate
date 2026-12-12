@@ -81,6 +81,7 @@ export function transactionHint(t: TransactionRow, category: CategoryRow | undef
   if (t.type === "goal_contribution") return "Contribution toward your goal.";
   if (t.type === "goal_withdrawal") return "Withdrawn from your goal.";
   if (t.type === "transfer") return "Transferred between your accounts.";
+  if (t.refund_event_id) return t.type === "income" ? "Refund received." : "Refund reversed.";
   if (t.type === "income") return category ? `${category.name} income.` : "Income received.";
   // expense
   if (!category) return undefined;

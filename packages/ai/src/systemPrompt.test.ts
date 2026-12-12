@@ -64,6 +64,14 @@ describe("SPENSA_SYSTEM_PROMPT — required content", () => {
     expect(SPENSA_SYSTEM_PROMPT.toLowerCase()).toContain('"confirmed,"');
   });
 
+  it("keeps budget suggestions history-based and routes custom amounts to the user-entered form", () => {
+    expect(SPENSA_SYSTEM_PROMPT).toMatch(/proposeRecommendedBudget/);
+    expect(SPENSA_SYSTEM_PROMPT).toMatch(/server recomputes it/i);
+    expect(SPENSA_SYSTEM_PROMPT).toMatch(/custom user-entered limit/i);
+    expect(SPENSA_SYSTEM_PROMPT).toMatch(/Budgets form/i);
+    expect(SPENSA_SYSTEM_PROMPT).not.toMatch(/Use proposeCreateBudget/);
+  });
+
   it("states the tools rule: use tools for facts, never recompute a financial value independently", () => {
     expect(SPENSA_SYSTEM_PROMPT).toMatch(/never independently recompute/i);
   });

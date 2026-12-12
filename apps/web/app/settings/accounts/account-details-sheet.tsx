@@ -295,13 +295,18 @@ export function AccountDetailsSheet({
         })()}
 
         {isCC && (() => {
-          const outstanding = account.credit_used_minor ?? 0;
+          const outstanding = account.card_debt_minor;
           const limit = account.credit_limit_minor ?? 0;
-          const available = Math.max(0, limit - outstanding);
-          // Use obligation row's authoritative paid/remaining; credit_used_minor includes
+          const available = account.available_credit_minor;
+          // Use obligation row's authoritative paid/remaining; card debt includes
           // open-cycle spending and gives wrong answers once the user starts the next cycle.
+          if (outstanding === undefined || available === undefined) {
+            return <p className="text-sm text-muted-foreground">Credit details unavailable.</p>;
+          }
           const paidMinor = billingStatus?.paidMinor ?? 0;
           const remainingMinor = billingStatus?.remainingMinor ?? outstanding;
+          const issuerCreditMinor = account.issuer_credit_balance_minor ?? 0;
+          const cashAdvanceMinor = account.cash_advance_pool_minor ?? 0;
           const bankSources = allAccounts.filter((a) => a.type === "bank" || a.type === "cash");
           const canPayBill = bankSources.length > 0 && remainingMinor > 0;
           return (
@@ -325,6 +330,16 @@ export function AccountDetailsSheet({
                     <span className="text-muted-foreground">Set credit limit to see this</span>
                   )}
                 </Row>
+                {issuerCreditMinor > 0 && (
+                  <Row label="Issuer credit">
+                    <Money value={money(issuerCreditMinor, account.currency)} masked={masked} size="numeric" className="text-success" />
+                  </Row>
+                )}
+                {cashAdvanceMinor > 0 && (
+                  <Row label="Cash advance available">
+                    <Money value={money(cashAdvanceMinor, account.currency)} masked={masked} size="numeric" className="text-success" />
+                  </Row>
+                )}
               </div>
 
               {billingStatus && (

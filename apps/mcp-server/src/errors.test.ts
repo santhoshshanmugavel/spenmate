@@ -18,6 +18,15 @@ describe("toSafeToolError", () => {
     expect(toSafeToolError(new McpScopeError("write")).code).toBe("INSUFFICIENT_SCOPE");
   });
 
+  it("returns a safe, actionable billing refresh error without exposing the cause", () => {
+    const error = new Error("private database details");
+    error.name = "CreditCardBillingRefreshRequiredError";
+    const result = toSafeToolError(error);
+    expect(result.code).toBe("BILLING_REFRESH_REQUIRED");
+    expect(result.message).toMatch(/refresh/i);
+    expect(result.message).not.toContain("private database details");
+  });
+
   it("maps a Zod-shaped error to VALIDATION_FAILED without echoing the raw error", () => {
     const zodLike = { issues: [{ path: ["amountMinor"], message: "Expected number" }] };
     const result = toSafeToolError(zodLike);

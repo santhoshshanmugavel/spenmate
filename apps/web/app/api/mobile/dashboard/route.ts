@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import {
   getDashboardSummary,
+  requireCreditCardAccounting,
   getCashFlowTrend,
   getCashFlowByCategory,
   listCategories,
@@ -91,17 +92,43 @@ export async function GET(request: Request): Promise<Response> {
 
     return Response.json({
       safeToSpend: privacyMode ? maskPrivacyAmounts(summary.safeToSpend) : summary.safeToSpend,
-      accounts: summary.accounts.map((a) => ({
-        id: a.id,
-        name: a.name,
-        type: a.type,
-        currency: a.currency,
-        balance_minor: privacyMode ? 0 : a.balance_minor,
-        market_value_minor: privacyMode ? 0 : (a.market_value_minor ?? null),
-        credit_limit_minor: a.credit_limit_minor ?? null,
-        credit_used_minor: privacyMode ? 0 : (a.credit_used_minor ?? null),
-        is_archived: a.is_archived,
-      })),
+      accounts: summary.accounts.map((a) => {
+        const accounting = a.type === "credit_card"
+          ? requireCreditCardAccounting(a)
+          : {
+              cardDebtMinor: 0,
+              issuerCreditBalanceMinor: 0,
+              cashAdvancePoolMinor: 0,
+              availableCreditMinor: 0,
+              utilizationPercent: 0,
+            };
+        return {
+          id: a.id,
+          name: a.name,
+          type: a.type,
+          currency: a.currency,
+          balance_minor: privacyMode ? 0 : a.balance_minor,
+          market_value_minor: privacyMode ? 0 : (a.market_value_minor ?? null),
+          credit_limit_minor: privacyMode ? 0 : (a.credit_limit_minor ?? null),
+          card_debt_minor: privacyMode ? 0 : accounting.cardDebtMinor,
+          issuer_credit_balance_minor: privacyMode ? 0 : accounting.issuerCreditBalanceMinor,
+          cash_advance_pool_minor: privacyMode ? 0 : accounting.cashAdvancePoolMinor,
+          available_credit_minor: privacyMode ? 0 : accounting.availableCreditMinor,
+          utilization_percent: privacyMode ? 0 : accounting.utilizationPercent,
+          is_archived: a.is_archived,
+        };
+      }),
+      creditMetrics: privacyMode
+        ? {
+            totalLimitMinor: 0,
+            totalOutstandingMinor: 0,
+            utilizationPercent: 0,
+          }
+        : {
+            totalLimitMinor: summary.creditMetrics.totalLimitMinor,
+            totalOutstandingMinor: summary.creditMetrics.totalOutstandingMinor,
+            utilizationPercent: summary.creditMetrics.utilizationPercent,
+          },
       goals: privacyMode
         ? summary.goals.map((g) => ({ ...g, savedAmountMinor: 0, targetAmountMinor: 0 }))
         : summary.goals,

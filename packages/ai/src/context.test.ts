@@ -18,6 +18,7 @@ vi.mock("@spencare/domain-application", async (importOriginal) => {
     getCashFlowOverview: vi.fn(),
     getProfile: vi.fn(),
     getCreditCardBillingStatus: vi.fn().mockResolvedValue(null),
+    requireCreditCardAccounting: actual.requireCreditCardAccounting,
     toAiAccountSummaryInput: actual.toAiAccountSummaryInput,
     toAiAccountSummariesForContext: actual.toAiAccountSummariesForContext,
   };
@@ -46,7 +47,13 @@ async function setupMocks(privacyModeEnabled: boolean) {
   } as never);
   vi.mocked(mod.listAccounts).mockResolvedValue([
     { id: "a1", user_id: "u1", type: "bank", name: "HDFC Bank", currency: "INR", balance_minor: 1000000, credit_limit_minor: null, credit_used_minor: null, market_value_minor: null, is_archived: false, created_at: "", updated_at: "" },
-    { id: "cc1", user_id: "u1", type: "credit_card", name: "HDFC Credit Card", currency: "INR", balance_minor: 0, credit_limit_minor: 10000000, credit_used_minor: 3000000, market_value_minor: null, is_archived: false, created_at: "", updated_at: "" },
+    {
+      id: "cc1", user_id: "u1", type: "credit_card", name: "HDFC Credit Card", currency: "INR",
+      balance_minor: 0, credit_limit_minor: 10000000, credit_used_minor: 3000000,
+      card_debt_minor: 3000000, issuer_credit_balance_minor: 0, cash_advance_pool_minor: 0,
+      available_credit_minor: 7000000, utilization_percent: 30,
+      market_value_minor: null, is_archived: false, created_at: "", updated_at: "",
+    },
   ] as never);
   vi.mocked(mod.listBudgetsWithUsage).mockResolvedValue([
     { id: "b1", categoryId: "c1", periodStart: "2026-08-01", periodEnd: "2026-08-31", limitMinor: 600000, spentMinor: 470000, remainingMinor: 130000, percentUsed: 78.3, status: "near_limit" },

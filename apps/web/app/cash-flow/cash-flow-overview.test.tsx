@@ -38,8 +38,8 @@ const diningCategory: CategoryRow = { id: "dining", user_id: null, name: "Dining
 
 function comparison(overrides: Partial<CashFlowPeriodComparison> = {}): CashFlowPeriodComparison {
   return {
-    current: { incomeMinor: 20000, expenseMinor: 5000, netMinor: 15000 },
-    previous: { incomeMinor: 0, expenseMinor: 4000, netMinor: -4000 },
+    current: { incomeMinor: 20000, expenseMinor: 5000, refundMinor: 0, netMinor: 15000 },
+    previous: { incomeMinor: 0, expenseMinor: 4000, refundMinor: 0, netMinor: -4000 },
     income: { currentMinor: 20000, previousMinor: 0, deltaMinor: 20000, deltaPercent: null },
     expense: { currentMinor: 5000, previousMinor: 4000, deltaMinor: 1000, deltaPercent: 25 },
     net: { currentMinor: 15000, previousMinor: -4000, deltaMinor: 19000, deltaPercent: null },

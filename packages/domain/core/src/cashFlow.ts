@@ -18,7 +18,11 @@
  * `categoryId` (or `null` for uncategorized), never a category name.
  */
 
-export type CashFlowTransactionType = "income" | "expense" | "transfer" | "goal_contribution" | "goal_withdrawal";
+export type CashFlowTransactionType = "income" | "expense" | "refund" | "transfer" | "goal_contribution" | "goal_withdrawal";
+
+export function reportingTransactionType<T extends string>(row: { type: T; refund_event_id?: string | null }) {
+  return row.type === "income" && row.refund_event_id ? "refund" : row.type;
+}
 
 export interface CashFlowTransactionInput {
   type: CashFlowTransactionType;
@@ -27,9 +31,13 @@ export interface CashFlowTransactionInput {
 }
 
 export interface CashFlowTotals {
+  /** Earned/ordinary income only. Refund recoveries are never included. */
   incomeMinor: number;
+  /** Net expenses = purchases less received refunds. */
   expenseMinor: number;
-  /** income - expense. Never includes transfer/goal_contribution/goal_withdrawal on either side. */
+  /** Refund recoveries, reported separately from earned income. */
+  refundMinor: number;
+  /** income - net expense. Never includes transfers or goal movements. */
   netMinor: number;
 }
 
@@ -42,15 +50,20 @@ export interface CashFlowTotals {
 export function calculateCashFlowTotals(transactions: readonly CashFlowTransactionInput[]): CashFlowTotals {
   let incomeMinor = 0;
   let expenseMinor = 0;
+  let refundMinor = 0;
   for (const t of transactions) {
     if (t.type === "income") incomeMinor += t.amountMinor;
     else if (t.type === "expense") expenseMinor += t.amountMinor;
+    else if (t.type === "refund") {
+      refundMinor += t.amountMinor;
+      expenseMinor -= t.amountMinor;
+    }
     // transfer / goal_contribution / goal_withdrawal: deliberately untouched.
   }
-  return { incomeMinor, expenseMinor, netMinor: incomeMinor - expenseMinor };
+  return { incomeMinor, expenseMinor, refundMinor, netMinor: incomeMinor - expenseMinor };
 }
 
-export type CashFlowBreakdownMode = "expense" | "income";
+export type CashFlowBreakdownMode = "expense" | "income" | "refund";
 
 export interface CategorySlice {
   /** `null` = uncategorized -- a real, honest bucket, never silently dropped or merged into another category. */
@@ -79,16 +92,27 @@ export function calculateCategoryBreakdown(
   const totals = new Map<string | null, number>();
   let grandTotal = 0;
   for (const t of transactions) {
-    if (t.type !== mode) continue;
-    totals.set(t.categoryId, (totals.get(t.categoryId) ?? 0) + t.amountMinor);
-    grandTotal += t.amountMinor;
+    if (mode === "income" && t.type === "income") {
+      totals.set(t.categoryId, (totals.get(t.categoryId) ?? 0) + t.amountMinor);
+      grandTotal += t.amountMinor;
+    } else if (mode === "refund" && t.type === "refund") {
+      totals.set(t.categoryId, (totals.get(t.categoryId) ?? 0) + t.amountMinor);
+      grandTotal += t.amountMinor;
+    } else if (mode === "expense" && t.type === "expense") {
+      totals.set(t.categoryId, (totals.get(t.categoryId) ?? 0) + t.amountMinor);
+      grandTotal += t.amountMinor;
+    } else if (mode === "expense" && t.type === "refund") {
+      totals.set(t.categoryId, (totals.get(t.categoryId) ?? 0) - t.amountMinor);
+      grandTotal -= t.amountMinor;
+    }
   }
   return [...totals.entries()]
     .map(([categoryId, amountMinor]) => ({
       categoryId,
       amountMinor,
-      percent: grandTotal > 0 ? (amountMinor / grandTotal) * 100 : 0,
+      percent: grandTotal > 0 && amountMinor > 0 ? (amountMinor / grandTotal) * 100 : 0,
     }))
+    .filter((slice) => slice.amountMinor > 0)
     .sort((a, b) => b.amountMinor - a.amountMinor);
 }
 

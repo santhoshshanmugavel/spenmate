@@ -1,3 +1,5 @@
+import { Money } from "./Money.js";
+
 /**
  * Pure budget-status calculation (api-architecture.md §11's
  * `calculateBudgetStatus`) -- zero I/O, no Supabase, no React, matching
@@ -32,6 +34,109 @@ export interface BudgetUsage {
   remainingMinor: number;
   percentUsed: number;
   status: BudgetStatus;
+}
+export interface BudgetRecommendationMonthInput {
+  periodStart: string;
+  expenseMinor: number | bigint;
+  refundMinor: number | bigint;
+  activityCount: number;
+}
+
+export interface BudgetRecommendationMonth {
+  periodStart: string;
+  expenseMinor: number | string;
+  refundMinor: number | string;
+  spendMinor: number | string;
+  activityCount: number;
+}
+
+export type BudgetRecommendationCalculation =
+  | {
+      eligible: true;
+      averageSpendMinor: number;
+      suggestedLimitMinor: number;
+      months: BudgetRecommendationMonth[];
+    }
+  | {
+      eligible: false;
+      reason: "insufficient_history" | "amount_out_of_range";
+      observedMonths: number;
+      months: BudgetRecommendationMonth[];
+    };
+
+/**
+ * Calculates a conservative, auditable monthly budget suggestion from
+ * exactly three completed months of recorded category activity. Each
+ * month's spend is eligible expenses less linked refunds, floored at zero;
+ * transfers and ordinary income are excluded by the repository query.
+ *
+ * No discretionary buffer is added: the suggested limit is the ceiling of
+ * the three-month average in minor units. A month with no recorded activity
+ * is treated as missing data, not as zero spending, so the function refuses
+ * to manufacture a recommendation from incomplete history.
+ */
+export function calculateBudgetRecommendation(
+  inputMonths: BudgetRecommendationMonthInput[],
+): BudgetRecommendationCalculation {
+  const months = inputMonths.map((month) => {
+    const expenses =
+      typeof month.expenseMinor === "bigint"
+        ? Money.fromMinorUnits(month.expenseMinor, "INR")
+        : Money.fromNumber(month.expenseMinor, "INR");
+    const refunds =
+      typeof month.refundMinor === "bigint"
+        ? Money.fromMinorUnits(month.refundMinor, "INR")
+        : Money.fromNumber(month.refundMinor, "INR");
+    const net = expenses.subtract(refunds);
+    const spend = net.compareTo(Money.zero("INR")) > 0 ? net : Money.zero("INR");
+    return {
+      periodStart: month.periodStart,
+      expenseMinor: expenses.amountMinorUnits,
+      refundMinor: refunds.amountMinorUnits,
+      spendMinor: spend.amountMinorUnits,
+      activityCount: month.activityCount,
+    };
+  });
+  const observedMonths = months.filter((month) => month.activityCount > 0).length;
+
+  if (months.length !== 3 || observedMonths !== 3) {
+    return { eligible: false, reason: "insufficient_history", observedMonths, months: serializeRecommendationMonths(months) };
+  }
+
+  const totalSpendMinor = months.reduce((sum, month) => sum + month.spendMinor, 0n);
+  const averageSpendMinor = (totalSpendMinor + 2n) / 3n;
+  if (averageSpendMinor > 1_000_000_000_000n) {
+    return { eligible: false, reason: "amount_out_of_range", observedMonths, months: serializeRecommendationMonths(months) };
+  }
+
+  const averageAsNumber = Number(averageSpendMinor);
+  return {
+    eligible: true,
+    averageSpendMinor: averageAsNumber,
+    suggestedLimitMinor: averageAsNumber,
+    months: serializeRecommendationMonths(months),
+  };
+}
+
+function serializeRecommendationMonths(
+  months: Array<Omit<BudgetRecommendationMonth, "expenseMinor" | "refundMinor" | "spendMinor"> & {
+    expenseMinor: bigint;
+    refundMinor: bigint;
+    spendMinor: bigint;
+  }>,
+): BudgetRecommendationMonth[] {
+  return months.map((month) => ({
+    periodStart: month.periodStart,
+    expenseMinor: serializeMinorUnits(month.expenseMinor),
+    refundMinor: serializeMinorUnits(month.refundMinor),
+    spendMinor: serializeMinorUnits(month.spendMinor),
+    activityCount: month.activityCount,
+  }));
+}
+
+function serializeMinorUnits(minor: bigint): number | string {
+  const asNumber = Number(minor);
+  return Number.isSafeInteger(asNumber) ? asNumber : minor.toString();
 }
 
 /**

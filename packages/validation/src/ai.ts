@@ -247,6 +247,12 @@ export const CONFIRMATION_COMMAND_TYPES = [
   "associatePlanAccount",
   "dissociatePlanAccount",
   "setTransactionPlan",
+  // Refund lifecycle (Stage 2)
+  "recordRefund",
+  "updateRefund",
+  "deleteRefund",
+  "transitionRefund",
+  "reverseRefund",
 ] as const;
 export type ConfirmationCommandType = (typeof CONFIRMATION_COMMAND_TYPES)[number];
 

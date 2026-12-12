@@ -10,6 +10,9 @@ const {
   createBudgetSpy,
   updateBudgetSpy,
   deleteBudgetSpy,
+  profileResult,
+  profileSelectSpy,
+  profileEqSpy,
 } = vi.hoisted(() => ({
   getUserSpy: vi.fn(),
   listBudgetsWithUsageSpy: vi.fn(),
@@ -17,6 +20,9 @@ const {
   createBudgetSpy: vi.fn(),
   updateBudgetSpy: vi.fn(),
   deleteBudgetSpy: vi.fn(),
+  profileResult: { data: { privacy_mode_enabled: false } as { privacy_mode_enabled: boolean } | null, error: null as unknown },
+  profileSelectSpy: vi.fn(),
+  profileEqSpy: vi.fn(),
 }));
 
 // ── Mocks ─────────────────────────────────────────────────────────────────────
@@ -25,9 +31,17 @@ vi.mock("@supabase/supabase-js", () => ({
   createClient: vi.fn(() => ({
     auth: { getUser: getUserSpy },
     from: vi.fn(() => ({
-      select: vi.fn().mockReturnThis(),
-      eq: vi.fn().mockReturnThis(),
-      maybeSingle: vi.fn().mockResolvedValue({ data: { privacy_mode: false }, error: null }),
+      select: vi.fn((columns: string) => {
+        profileSelectSpy(columns);
+        return {
+          eq: vi.fn((column: string, value: string) => {
+            profileEqSpy(column, value);
+            return {
+              maybeSingle: vi.fn().mockImplementation(async () => profileResult),
+            };
+          }),
+        };
+      }),
     })),
   })),
 }));
@@ -101,6 +115,10 @@ function buildRequest(
 beforeEach(() => {
   vi.clearAllMocks();
   getUserSpy.mockResolvedValue({ data: { user: MOCK_USER }, error: null });
+  profileResult.data = { privacy_mode_enabled: false };
+  profileResult.error = null;
+  profileSelectSpy.mockClear();
+  profileEqSpy.mockClear();
   listBudgetsWithUsageSpy.mockResolvedValue([MOCK_BUDGET_WITH_USAGE]);
   listCategoriesSpy.mockResolvedValue([{ id: CATEGORY_ID, name: "Food" }]);
   createBudgetSpy.mockResolvedValue({ ok: true, value: MOCK_BUDGET_ROW });
@@ -180,6 +198,69 @@ describe("GET /api/mobile/budgets — response shape", () => {
     expect(b.remainingMinor).toBe(300000);
     expect(b.status).toBe("under");
     expect(typeof b.percentUsed).toBe("number");
+    expect(body.privacyState).toBe("disabled");
+    expect(body.amountsMasked).toBe(false);
+    expect(profileSelectSpy).toHaveBeenCalledWith("privacy_mode_enabled");
+    expect(profileEqSpy).toHaveBeenCalledWith("user_id", MOCK_USER.id);
+  });
+});
+
+describe("GET /api/mobile/budgets — fail-closed Privacy Mode", () => {
+  it("masks every financial figure when Privacy Mode is enabled", async () => {
+    profileResult.data = { privacy_mode_enabled: true };
+    const res = await GET(buildRequest("http://localhost:3000/api/mobile/budgets", "GET"));
+    const body = await res.json();
+
+    expect(body.privacyState).toBe("enabled");
+    expect(body.amountsMasked).toBe(true);
+    expect(body.budgets[0]).toMatchObject({
+      limitMinor: 0,
+      spentMinor: 0,
+      remainingMinor: 0,
+      percentUsed: 0,
+      actualSpendMinor: 0,
+      status: "under",
+    });
+  });
+
+  it("masks every financial figure when the profile row is missing", async () => {
+    profileResult.data = null;
+    const res = await GET(buildRequest("http://localhost:3000/api/mobile/budgets", "GET"));
+    const body = await res.json();
+
+    expect(body.privacyState).toBe("unknown");
+    expect(body.amountsMasked).toBe(true);
+    expect(body.budgets[0].limitMinor).toBe(0);
+    expect(body.budgets[0].spentMinor).toBe(0);
+    expect(body.budgets[0].remainingMinor).toBe(0);
+    expect(body.budgets[0].actualSpendMinor).toBe(0);
+  });
+
+  it("masks every financial figure when the profile privacy field is unknown", async () => {
+    profileResult.data = { privacy_mode_enabled: undefined as unknown as boolean };
+    const res = await GET(buildRequest("http://localhost:3000/api/mobile/budgets", "GET"));
+    const body = await res.json();
+
+    expect(body.privacyState).toBe("unknown");
+    expect(body.amountsMasked).toBe(true);
+    expect(body.budgets[0].limitMinor).toBe(0);
+    expect(body.budgets[0].spentMinor).toBe(0);
+    expect(body.budgets[0].remainingMinor).toBe(0);
+    expect(body.budgets[0].actualSpendMinor).toBe(0);
+  });
+
+  it("masks every financial figure when the profile query fails", async () => {
+    profileResult.data = null;
+    profileResult.error = { message: "profile query failed" };
+    const res = await GET(buildRequest("http://localhost:3000/api/mobile/budgets", "GET"));
+    const body = await res.json();
+
+    expect(body.privacyState).toBe("unknown");
+    expect(body.amountsMasked).toBe(true);
+    expect(body.budgets[0].limitMinor).toBe(0);
+    expect(body.budgets[0].spentMinor).toBe(0);
+    expect(body.budgets[0].remainingMinor).toBe(0);
+    expect(body.budgets[0].actualSpendMinor).toBe(0);
   });
 });
 
@@ -272,6 +353,25 @@ describe("POST /api/mobile/budgets — success", () => {
     expect(res.status).toBe(201);
     const body = await res.json();
     expect(body.budget.id).toBe(BUDGET_ID);
+    expect(body.budget.amount_minor).toBe(MOCK_BUDGET_ROW.amount_minor);
+    expect(body.privacyState).toBe("disabled");
+    expect(body.amountsMasked).toBe(false);
+  });
+
+  it("does not echo a created amount when Privacy Mode is enabled", async () => {
+    profileResult.data = { privacy_mode_enabled: true };
+    const req = buildRequest("http://localhost:3000/api/mobile/budgets", "POST", {
+      category_id: CATEGORY_ID,
+      amount_minor: 500000,
+      period_start: "2026-10-01",
+    });
+    const res = await POST(req);
+    const body = await res.json();
+
+    expect(res.status).toBe(201);
+    expect(body.budget.amount_minor).toBe(0);
+    expect(body.privacyState).toBe("enabled");
+    expect(body.amountsMasked).toBe(true);
   });
 
   it("accepts zero amount (valid per schema — category with no allowance yet)", async () => {
@@ -379,6 +479,24 @@ describe("PATCH /api/mobile/budgets — success", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.budget).toBeTruthy();
+    expect(body.privacyState).toBe("disabled");
+    expect(body.amountsMasked).toBe(false);
+  });
+
+  it("does not echo an updated amount when profile privacy state is unknown", async () => {
+    profileResult.data = null;
+    profileResult.error = { message: "profile query failed" };
+    const req = buildRequest("http://localhost:3000/api/mobile/budgets", "PATCH", {
+      budget_id: BUDGET_ID,
+      amount_minor: 600000,
+    });
+    const res = await PATCH(req);
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body.budget.amount_minor).toBe(0);
+    expect(body.privacyState).toBe("unknown");
+    expect(body.amountsMasked).toBe(true);
   });
 
   it("returns 404 when domain says not_found", async () => {

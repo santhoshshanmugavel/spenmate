@@ -64,7 +64,7 @@ export interface SafeToSpendContext {
   /** Sum of `saved_amount_minor` across active goals. Zero (not omitted) when `hasActiveGoals` is false. */
   goalReservedTotal: Money;
   /**
-   * Sum of `credit_used_minor` across credit cards that have a configured
+   * Sum of projected card debt across credit cards that have a configured
    * payment account (payment source relationship). Zero when no payment
    * sources are configured (opt-in, backward-compatible). When omitted,
    * defaults to zero.

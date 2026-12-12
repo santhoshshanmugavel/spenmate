@@ -97,7 +97,7 @@ function CreditCardBillingFields({
  */
 function valueFieldFor(account: AccountRow): { key: keyof UpdateAccountInput; label: string; initial: number } {
   if (account.type === "credit_card") {
-    return { key: "creditUsedMinor", label: "Current outstanding balance", initial: account.credit_used_minor ?? 0 };
+    return { key: "creditUsedMinor", label: "Current outstanding balance", initial: account.card_debt_minor ?? 0 };
   }
   if (account.type === "investment") {
     return { key: "marketValueMinor", label: "Current value", initial: account.market_value_minor ?? 0 };

@@ -3,7 +3,7 @@ import { deriveCardPaymentReserveState, type AccountLike, type CreditCardPayment
 
 const makeAccount = (overrides: Partial<AccountLike> & Pick<AccountLike, "id" | "type">): AccountLike => ({
   name: "Account",
-  credit_used_minor: null,
+  card_debt_minor: 0,
   ...overrides,
 });
 
@@ -32,8 +32,8 @@ const makeSource = (creditCardAccountId: string, paymentAccountId: string): Cred
 describe("deriveCardPaymentReserveState — canonical regression fixture", () => {
   const hdfc = makeAccount({ id: "hdfc", type: "bank", name: "HDFC Bank" });
   const idfc = makeAccount({ id: "idfc", type: "bank", name: "IDFC Bank" });
-  const icici = makeAccount({ id: "icici", type: "credit_card", name: "ICICI Credit Card", credit_used_minor: 2_000_000 });
-  const slice = makeAccount({ id: "slice", type: "credit_card", name: "Slice", credit_used_minor: 1_000_000 });
+  const icici = makeAccount({ id: "icici", type: "credit_card", name: "ICICI Credit Card", card_debt_minor: 2_000_000 });
+  const slice = makeAccount({ id: "slice", type: "credit_card", name: "Slice", card_debt_minor: 1_000_000 });
   const accounts = [hdfc, idfc, icici, slice];
   const sources = [makeSource("icici", "hdfc"), makeSource("slice", "idfc")];
 
@@ -85,8 +85,8 @@ describe("deriveCardPaymentReserveState — canonical regression fixture", () =>
 describe("deriveCardPaymentReserveState — after ₹5,000 ICICI purchase", () => {
   const hdfc = makeAccount({ id: "hdfc", type: "bank", name: "HDFC Bank" });
   const idfc = makeAccount({ id: "idfc", type: "bank", name: "IDFC Bank" });
-  const icici = makeAccount({ id: "icici", type: "credit_card", name: "ICICI Credit Card", credit_used_minor: 2_500_000 });
-  const slice = makeAccount({ id: "slice", type: "credit_card", name: "Slice", credit_used_minor: 1_000_000 });
+  const icici = makeAccount({ id: "icici", type: "credit_card", name: "ICICI Credit Card", card_debt_minor: 2_500_000 });
+  const slice = makeAccount({ id: "slice", type: "credit_card", name: "Slice", card_debt_minor: 1_000_000 });
   const accounts = [hdfc, idfc, icici, slice];
   const sources = [makeSource("icici", "hdfc"), makeSource("slice", "idfc")];
 
@@ -116,8 +116,8 @@ describe("deriveCardPaymentReserveState — after ₹5,000 ICICI purchase", () =
 describe("deriveCardPaymentReserveState — after ₹10,000 HDFC -> ICICI transfer (payment)", () => {
   const hdfc = makeAccount({ id: "hdfc", type: "bank", name: "HDFC Bank" });
   const idfc = makeAccount({ id: "idfc", type: "bank", name: "IDFC Bank" });
-  const icici = makeAccount({ id: "icici", type: "credit_card", name: "ICICI Credit Card", credit_used_minor: 1_500_000 });
-  const slice = makeAccount({ id: "slice", type: "credit_card", name: "Slice", credit_used_minor: 1_000_000 });
+  const icici = makeAccount({ id: "icici", type: "credit_card", name: "ICICI Credit Card", card_debt_minor: 1_500_000 });
+  const slice = makeAccount({ id: "slice", type: "credit_card", name: "Slice", card_debt_minor: 1_000_000 });
   const accounts = [hdfc, idfc, icici, slice];
   const sources = [makeSource("icici", "hdfc"), makeSource("slice", "idfc")];
 
@@ -141,7 +141,7 @@ describe("deriveCardPaymentReserveState — after ₹10,000 HDFC -> ICICI transf
 // ---------------------------------------------------------------------------
 describe("deriveCardPaymentReserveState — Phase 10: no payment account configured", () => {
   const hdfc = makeAccount({ id: "hdfc", type: "bank", name: "HDFC Bank" });
-  const icici = makeAccount({ id: "icici", type: "credit_card", name: "ICICI", credit_used_minor: 2_000_000 });
+  const icici = makeAccount({ id: "icici", type: "credit_card", name: "ICICI", card_debt_minor: 2_000_000 });
   const accounts = [hdfc, icici];
 
   it("zero reserve when no payment source is configured", () => {
@@ -158,7 +158,7 @@ describe("deriveCardPaymentReserveState — Phase 10: no payment account configu
 describe("deriveCardPaymentReserveState — Phase 9: payment source change", () => {
   const hdfc = makeAccount({ id: "hdfc", type: "bank", name: "HDFC Bank" });
   const idfc = makeAccount({ id: "idfc", type: "bank", name: "IDFC Bank" });
-  const icici = makeAccount({ id: "icici", type: "credit_card", name: "ICICI", credit_used_minor: 2_000_000 });
+  const icici = makeAccount({ id: "icici", type: "credit_card", name: "ICICI", card_debt_minor: 2_000_000 });
   const accounts = [hdfc, idfc, icici];
 
   it("HDFC reserve when ICICI payment account is HDFC", () => {
@@ -187,7 +187,7 @@ describe("deriveCardPaymentReserveState — Phase 9: payment source change", () 
 // ---------------------------------------------------------------------------
 describe("deriveCardPaymentReserveState — Phase 11: reserve exceeds bank cash", () => {
   const hdfc = makeAccount({ id: "hdfc", type: "bank", name: "HDFC Bank" });
-  const icici = makeAccount({ id: "icici", type: "credit_card", name: "ICICI", credit_used_minor: 1_500_000 });
+  const icici = makeAccount({ id: "icici", type: "credit_card", name: "ICICI", card_debt_minor: 1_500_000 });
   const accounts = [hdfc, icici];
   const sources = [makeSource("icici", "hdfc")];
 
@@ -204,9 +204,9 @@ describe("deriveCardPaymentReserveState — Phase 11: reserve exceeds bank cash"
 // ---------------------------------------------------------------------------
 describe("deriveCardPaymentReserveState — multiple cards from one bank", () => {
   const hdfc = makeAccount({ id: "hdfc", type: "bank", name: "HDFC Bank" });
-  const icici = makeAccount({ id: "icici", type: "credit_card", name: "ICICI", credit_used_minor: 2_000_000 });
-  const slice = makeAccount({ id: "slice", type: "credit_card", name: "Slice", credit_used_minor: 1_000_000 });
-  const amazon = makeAccount({ id: "amazon", type: "credit_card", name: "Amazon Pay", credit_used_minor: 500_000 });
+  const icici = makeAccount({ id: "icici", type: "credit_card", name: "ICICI", card_debt_minor: 2_000_000 });
+  const slice = makeAccount({ id: "slice", type: "credit_card", name: "Slice", card_debt_minor: 1_000_000 });
+  const amazon = makeAccount({ id: "amazon", type: "credit_card", name: "Amazon Pay", card_debt_minor: 500_000 });
   const accounts = [hdfc, icici, slice, amazon];
   const sources = [makeSource("icici", "hdfc"), makeSource("slice", "hdfc"), makeSource("amazon", "hdfc")];
 
@@ -230,7 +230,7 @@ describe("deriveCardPaymentReserveState — multiple cards from one bank", () =>
 // ---------------------------------------------------------------------------
 describe("deriveCardPaymentReserveState — zero outstanding balance", () => {
   const hdfc = makeAccount({ id: "hdfc", type: "bank", name: "HDFC Bank" });
-  const icici = makeAccount({ id: "icici", type: "credit_card", name: "ICICI", credit_used_minor: 0 });
+  const icici = makeAccount({ id: "icici", type: "credit_card", name: "ICICI", card_debt_minor: 0 });
   const accounts = [hdfc, icici];
   const sources = [makeSource("icici", "hdfc")];
 
@@ -247,7 +247,7 @@ describe("deriveCardPaymentReserveState — zero outstanding balance", () => {
 describe("deriveCardPaymentReserveState — missing payment account (archived)", () => {
   // When a bank account is archived, it won't be in the accounts list.
   // The payment source should be silently skipped -- no reserve for that card.
-  const icici = makeAccount({ id: "icici", type: "credit_card", name: "ICICI", credit_used_minor: 2_000_000 });
+  const icici = makeAccount({ id: "icici", type: "credit_card", name: "ICICI", card_debt_minor: 2_000_000 });
   const accounts = [icici]; // HDFC not included (archived)
   const sources = [makeSource("icici", "hdfc")];
 

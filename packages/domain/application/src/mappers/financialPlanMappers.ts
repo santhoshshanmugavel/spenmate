@@ -1,3 +1,4 @@
+import { reportingTransactionType } from "@spencare/domain-core";
 /**
  * Row -> domain-type mappers for the Plans domain (Gate 3). Exists so
  * Gate 1's pure calculation/validation functions (which operate on the
@@ -55,7 +56,7 @@ export function toPlanItem(row: PlanItemRow): PlanItem {
 export function toPlanTransactionInput(row: TransactionRow): PlanTransactionInput {
   return {
     id: row.id,
-    type: row.type,
+    type: reportingTransactionType(row),
     amount: Money.fromNumber(row.amount_minor, row.currency as CurrencyCode),
     occurredAt: row.occurred_at,
     deletedAt: null, // already filtered out by every repo query's .is("deleted_at", null)

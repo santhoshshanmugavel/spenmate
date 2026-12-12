@@ -65,12 +65,12 @@ function makeCtx(userId: string, db: Record<string, unknown[]>) {
     email: "test@example.com",
     supabase: {
       from: vi.fn().mockImplementation((name: string) => {
-        if (name === "cc_reconciliation_adjustments") {
+        if (name === "cc_reconciliation_adjustments" || name === "cc_statement_credit_applications") {
           // fetchAdjustmentsMinor / fetchAdjustmentsMinorBatch: list query, no terminal.
           // Make it a thenable that resolves to the full table data (filtering is implicit
           // since tests keep data for a single obligation).
-          const p = Promise.resolve({ data: (tableStore["cc_reconciliation_adjustments"] ?? []) as unknown, error: null });
-          const chain: Record<string, unknown> = { select: () => chain, eq: () => chain, in: () => chain };
+          const p = Promise.resolve({ data: (tableStore[name] ?? []) as unknown, error: null });
+          const chain: Record<string, unknown> = { select: () => chain, eq: () => chain, is: () => chain, in: () => chain };
           chain.then = p.then.bind(p);
           chain.catch = p.catch.bind(p);
           chain.finally = p.finally.bind(p);
@@ -79,6 +79,34 @@ function makeCtx(userId: string, db: Record<string, unknown[]>) {
         return makeTable(name);
       }),
       rpc: vi.fn().mockImplementation((fn: string, args: Record<string, unknown>) => {
+        if (fn === "upsert_cc_obligation") {
+          const rows = (db["credit_card_payment_obligations"] ?? []) as Record<string, unknown>[];
+          const found = rows.find(r => r.account_id === args.p_account_id && r.statement_date === args.p_statement_date);
+          const frozen = found && (found.original_statement_balance_minor != null || found.status === "paid");
+          const gross = frozen ? Number(found.statement_balance_minor ?? found.paid_minor) : Number(args.p_statement_balance_minor);
+          const paid = Number(found?.paid_minor ?? 0);
+          const applied = [
+            ...((db["cc_reconciliation_adjustments"] ?? []) as Record<string, unknown>[]).filter(r => r.obligation_id === found?.id && r.source_evidence === "user_confirmed").map(r => Number(r.amount_minor)),
+            ...((db["cc_statement_credit_applications"] ?? []) as Record<string, unknown>[]).filter(r => r.obligation_id === found?.id && !r.reversed_at).map(r => Number(r.amount_applied_minor)),
+          ].reduce((sum, n) => sum + n, 0);
+          const remaining = Math.max(0, gross - paid - applied);
+          const status = remaining === 0 ? "paid" : paid + applied > 0 ? "partial" : "unpaid";
+          const row = found ?? { id: `generated-${rows.length + 1}`, user_id: args.p_user_id };
+          Object.assign(row, {
+            account_id: args.p_account_id, statement_date: args.p_statement_date,
+            period_start: args.p_period_start, period_end: args.p_period_end,
+            statement_balance_minor: gross, paid_minor: paid, status,
+            due_date: frozen ? (found?.due_date ?? null) : args.p_due_date,
+          });
+          if (!found) rows.push(row);
+          db["credit_card_payment_obligations"] = rows;
+          return Promise.resolve({ data: {
+            id: row.id, account_id: row.account_id, statement_date: row.statement_date,
+            period_start: row.period_start, period_end: row.period_end,
+            statement_balance_minor: gross, paid_minor: paid, remaining_minor: remaining,
+            status, due_date: row.due_date, is_new: !found,
+          }, error: null });
+        }
         if (fn === "apply_payment_to_obligation") {
           const obl = (db["credit_card_payment_obligations"] ?? []).find(
             (r) => (r as Record<string, unknown>).id === args.p_obligation_id && (r as Record<string, unknown>).user_id === args.p_user_id,
@@ -616,6 +644,25 @@ function makeBillingStatusCtx(input: {
     userId,
     email: "t@example.com",
     supabase: {
+      rpc: vi.fn().mockImplementation((fn: string, args: Record<string, unknown>) => {
+        if (fn !== "upsert_cc_obligation") throw new Error(`makeBillingStatusCtx: unexpected RPC "${fn}"`);
+        const row = obligation ?? { id: `obl-generated-${nextId++}`, paid_minor: 0, status: "unpaid" };
+        const gross = Number(row.statement_balance_minor ?? args.p_statement_balance_minor);
+        const paid = Number(row.paid_minor ?? 0);
+        const remaining = Math.max(0, gross - paid);
+        const status = remaining === 0 ? "paid" : paid > 0 ? "partial" : "unpaid";
+        obligation = {
+          ...row, account_id: args.p_account_id, statement_date: args.p_statement_date,
+          period_start: args.p_period_start, period_end: args.p_period_end,
+          statement_balance_minor: gross, paid_minor: paid, status, due_date: row.due_date ?? args.p_due_date,
+        };
+        return Promise.resolve({ data: {
+          id: obligation.id, account_id: args.p_account_id, statement_date: args.p_statement_date,
+          period_start: args.p_period_start, period_end: args.p_period_end,
+          statement_balance_minor: gross, paid_minor: paid, remaining_minor: remaining,
+          status, due_date: obligation.due_date, is_new: true,
+        }, error: null });
+      }),
       from: vi.fn().mockImplementation((table: string) => {
         if (table === "transactions") {
           // The 3rd eq call carries the `type` value. Two callers use different
@@ -636,7 +683,9 @@ function makeBillingStatusCtx(input: {
                     }
                     // expense / other — statement balance path
                     return {
-                      gte: () => ({ lte: () => ({ is: () => Promise.resolve({ data: input.transactions, error: null }) }) }),
+                      is: () => ({
+                        gte: () => ({ lte: () => ({ is: () => Promise.resolve({ data: input.transactions, error: null }) }) }),
+                      }),
                     };
                   },
                 }),
@@ -699,9 +748,9 @@ function makeBillingStatusCtx(input: {
           };
           return chain;
         }
-        if (table === "cc_reconciliation_adjustments") {
+        if (table === "cc_reconciliation_adjustments" || table === "cc_statement_credit_applications") {
           const p = Promise.resolve({ data: [], error: null });
-          const chain: Record<string, unknown> = { select: () => chain, eq: () => chain, in: () => chain, then: p.then.bind(p), catch: p.catch.bind(p), finally: p.finally.bind(p) };
+          const chain: Record<string, unknown> = { select: () => chain, eq: () => chain, is: () => chain, in: () => chain, then: p.then.bind(p), catch: p.catch.bind(p), finally: p.finally.bind(p) };
           return chain;
         }
         throw new Error(`makeBillingStatusCtx: unexpected table "${table}"`);
@@ -841,6 +890,7 @@ function makeBatchCtx(userId: string, rows: ObligationRow[]) {
   const chain = {
     select: vi.fn().mockReturnThis(),
     eq: vi.fn().mockReturnThis(),
+    is: vi.fn().mockReturnThis(),
     in: vi.fn().mockImplementation((_field: string, ids: string[]) => {
       capturedAccountIds = ids;
       return chain;
@@ -991,6 +1041,7 @@ describe("batchListCardStatements", () => {
     const chain = {
       select: vi.fn().mockReturnThis(),
       eq: vi.fn().mockReturnThis(),
+      is: vi.fn().mockReturnThis(),
       in: vi.fn().mockReturnThis(),
       order: vi.fn().mockResolvedValue({ data: rows, error: null }),
     };

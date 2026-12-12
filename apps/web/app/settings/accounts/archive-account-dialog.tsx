@@ -46,7 +46,7 @@ function accountTypeLabel(type: AccountRow["type"]): string {
 
 function valueField(account: AccountRow): { label: string; value: string } {
   if (account.type === "credit_card") {
-    const f = formatMinorUnits(BigInt(account.credit_used_minor ?? 0), account.currency);
+    const f = formatMinorUnits(BigInt(account.card_debt_minor ?? 0), account.currency);
     return { label: "Outstanding balance", value: `${f.symbol}${f.integerPart}.${f.decimalPart}` };
   }
   if (account.type === "investment") {

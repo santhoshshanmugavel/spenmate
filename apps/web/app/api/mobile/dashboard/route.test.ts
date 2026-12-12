@@ -9,6 +9,13 @@ vi.mock("@spencare/domain-application", () => ({
   getCashFlowTrend: vi.fn(),
   getCashFlowByCategory: vi.fn(),
   listCategories: vi.fn(),
+  requireCreditCardAccounting: vi.fn((account) => ({
+    cardDebtMinor: account.card_debt_minor,
+    issuerCreditBalanceMinor: account.issuer_credit_balance_minor,
+    cashAdvancePoolMinor: account.cash_advance_pool_minor,
+    availableCreditMinor: account.available_credit_minor,
+    utilizationPercent: account.utilization_percent,
+  })),
   checkRateLimit: vi.fn().mockResolvedValue(true),
   RATE_LIMITS: { MOBILE_DATA: { maxAttempts: 300, windowSeconds: 60 } },
 }));
@@ -47,6 +54,7 @@ const mockSummaryBase = {
     creditAvailableTotal: makeMoneyJSON(0),
   },
   accounts: [],
+  creditMetrics: { totalLimitMinor: 0, totalOutstandingMinor: 0, utilizationPercent: 0 },
   goals: [],
   cashFlow: { incomeMinor: 200000, expenseMinor: 100000, netMinor: 100000 },
   netWorth: {
@@ -331,6 +339,11 @@ describe("GET /api/mobile/dashboard — account contract", () => {
     market_value_minor?: number | null;
     credit_limit_minor?: number | null;
     credit_used_minor?: number | null;
+    card_debt_minor?: number;
+    issuer_credit_balance_minor?: number;
+    cash_advance_pool_minor?: number;
+    available_credit_minor?: number;
+    utilization_percent?: number;
     is_archived?: boolean;
   } = {}) {
     return {
@@ -342,6 +355,11 @@ describe("GET /api/mobile/dashboard — account contract", () => {
       market_value_minor: overrides.market_value_minor !== undefined ? overrides.market_value_minor : null,
       credit_limit_minor: overrides.credit_limit_minor !== undefined ? overrides.credit_limit_minor : null,
       credit_used_minor: overrides.credit_used_minor !== undefined ? overrides.credit_used_minor : null,
+      card_debt_minor: overrides.card_debt_minor ?? 0,
+      issuer_credit_balance_minor: overrides.issuer_credit_balance_minor ?? 0,
+      cash_advance_pool_minor: overrides.cash_advance_pool_minor ?? 0,
+      available_credit_minor: overrides.available_credit_minor ?? 0,
+      utilization_percent: overrides.utilization_percent ?? 0,
       is_archived: overrides.is_archived ?? false,
     };
   }
@@ -411,7 +429,10 @@ describe("GET /api/mobile/dashboard — account contract", () => {
     vi.mocked(getDashboardSummary).mockResolvedValue({
       ...mockSummaryBase,
       upcomingBills: [],
-      accounts: [makeAccount({ type: "credit_card", credit_limit_minor: 500000, credit_used_minor: 100000 })],
+      accounts: [makeAccount({
+        type: "credit_card", credit_limit_minor: 500000, credit_used_minor: -999999,
+        card_debt_minor: 100000, available_credit_minor: 400000, utilization_percent: 20,
+      })],
     } as never);
     vi.mocked(getProfile).mockResolvedValue({
       privacy_mode_enabled: false,
@@ -427,7 +448,10 @@ describe("GET /api/mobile/dashboard — account contract", () => {
     expect(typeof acc.balance_minor).toBe("number");
     expect(acc.market_value_minor === null || typeof acc.market_value_minor === "number").toBe(true);
     expect(acc.credit_limit_minor).toBe(500000);
-    expect(acc.credit_used_minor).toBe(100000);
+    expect(acc.card_debt_minor).toBe(100000);
+    expect(acc.available_credit_minor).toBe(400000);
+    expect(acc.utilization_percent).toBe(20);
+    expect(acc).not.toHaveProperty("credit_used_minor");
     expect(typeof acc.is_archived).toBe("boolean");
   });
 });

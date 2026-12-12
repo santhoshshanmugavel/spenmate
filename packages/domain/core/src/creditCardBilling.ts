@@ -234,13 +234,30 @@ export type CreditCardPaymentStatus =
 
 const DUE_SOON_THRESHOLD_DAYS = 3;
 
+/**
+ * Authoritative integer-minor-unit payable projection. The statement balance
+ * is gross/frozen; only credits applied to this obligation reduce payable.
+ * Unapplied credits remain separate, and cash payments are tracked separately.
+ */
+export function remainingStatementPayableMinor(input: {
+  statementBalanceMinor: number;
+  appliedCreditsMinor: number;
+  cashPaidMinor: number;
+}): number {
+  const gross = Math.max(0, Math.trunc(input.statementBalanceMinor));
+  const credits = Math.max(0, Math.trunc(input.appliedCreditsMinor));
+  const cash = Math.max(0, Math.trunc(input.cashPaidMinor));
+  return Math.max(0, gross - credits - cash);
+}
+
 export function deriveCreditCardPaymentStatus(input: {
   todayIso: string;
   dueDate: string | null;
   obligationStatus: "unpaid" | "partial" | "paid";
   statementBalanceMinor: number;
+  remainingMinor?: number;
 }): CreditCardPaymentStatus {
-  if (input.statementBalanceMinor === 0 || input.obligationStatus === "paid") return "paid";
+  if ((input.remainingMinor ?? input.statementBalanceMinor) === 0 || input.obligationStatus === "paid") return "paid";
   if (input.dueDate == null) return "statement_closed";
   if (input.todayIso > input.dueDate) return "overdue";
   if (input.todayIso === input.dueDate) return "due_today";

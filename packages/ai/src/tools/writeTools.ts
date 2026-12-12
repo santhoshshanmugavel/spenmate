@@ -4,12 +4,21 @@ import {
   proposeAddIncomeSchema,
   proposeGoalContributionSchema,
   proposeMarkBillPaidSchema,
-  proposeCreateBudgetSchema,
+  proposeRecommendedBudgetSchema,
   proposeCreateGoalSchema,
   proposeUpdateGoalSchema,
   createGoalContributionPlanSchema,
 } from "@spencare/validation";
-import { listAccounts, listCategories, listGoals, listBillPredictions, getGoalContributionPlanById, calculateNextOccurrence, FREQUENCY_LABELS } from "@spencare/domain-application";
+import {
+  calculateNextOccurrence,
+  FREQUENCY_LABELS,
+  getGoalContributionPlanById,
+  listAccounts,
+  listCategories,
+  listGoals,
+  listBillPredictions,
+  proposeRecommendedBudgetCommand,
+} from "@spencare/domain-application";
 import type { ToolDefinition } from "../provider.js";
 import { proposeCommand, describeAmountForProvider, type ProposalResult, type ProposalPreviewField } from "../confirmation.js";
 import type { ToolHandlerContext } from "./readTools.js";
@@ -133,23 +142,28 @@ const proposeMarkBillPaidTool: WriteToolHandler = {
   },
 };
 
-const proposeCreateBudgetTool: WriteToolHandler = {
+const proposeRecommendedBudgetTool: WriteToolHandler = {
   definition: {
-    name: "proposeCreateBudget",
-    description: "Propose creating a new monthly budget for a category. This does NOT create the budget -- it only creates a proposal the user must explicitly confirm.",
-    inputSchema: { type: "object", properties: { categoryId: { type: "string" }, amountMinor: { type: "number" }, periodStart: { type: "string" } }, required: ["categoryId", "amountMinor", "periodStart"] },
+    name: "proposeRecommendedBudget",
+    description:
+      "Propose a category budget using Spencare's deterministic recommendation from the three completed months before the target period. You provide no amount: the server/application recomputes and validates the amount from recorded expenses and linked refunds, excludes transfers, and refuses incomplete history. For a custom limit, direct the user to the Budgets form; no model-supplied custom amount is accepted. This creates only a pending proposal that requires explicit UI confirmation.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        categoryId: { type: "string", description: "UUID of the expense category." },
+        periodStart: { type: "string", description: "Target month YYYY-MM-01; defaults to the current month." },
+      },
+      required: ["categoryId"],
+    },
   },
   execute: async ({ ctx, privacyModeEnabled }, rawInput) => {
-    const input = proposeCreateBudgetSchema.parse(rawInput);
-    const catName = await categoryName(ctx, input.categoryId);
-    const amountText = describeAmountForProvider(input.amountMinor, "INR", privacyModeEnabled);
-    return proposeCommand(ctx, "spensa", "createBudget", input, {
-      summary: `Create a ${amountText} monthly budget for ${catName}.`,
-      fields: [
-        { label: "Category", value: catName },
-        { label: "Monthly limit", value: amountText },
-      ],
-    });
+    const input = proposeRecommendedBudgetSchema.parse(rawInput);
+    return proposeRecommendedBudgetCommand(
+      ctx,
+      "spensa",
+      input,
+      privacyModeEnabled,
+    );
   },
 };
 
@@ -346,7 +360,7 @@ export const WRITE_TOOLS: WriteToolHandler[] = [
   proposeAddIncomeTool,
   proposeGoalContributionTool,
   proposeMarkBillPaidTool,
-  proposeCreateBudgetTool,
+  proposeRecommendedBudgetTool,
   proposeCreateGoalTool,
   proposeUpdateGoalTool,
   proposeCreateGoalContributionPlanTool,

@@ -48,6 +48,7 @@ vi.mock("@spencare/domain-infra", () => ({
     async (_client: unknown, _userId: string, options: { categoryIds: string[] }) =>
       diningTxns.filter((t) => options.categoryIds.includes(t.category_id)),
   ),
+  listCategoryRefundTransactions: vi.fn(async () => []),
   listCommitmentsMatchedToTransactions: vi.fn(async () => []),
   listPlannedCommitments: vi.fn(async () => []),
 }));

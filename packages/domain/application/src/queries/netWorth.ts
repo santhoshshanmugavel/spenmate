@@ -7,7 +7,7 @@ import {
   type AccountType,
 } from "@spencare/domain-core";
 import type { AuthContext } from "../types.js";
-import { listAccounts } from "./accounts.js";
+import { ensureCreditCardAccounting, listAccounts, requireCreditCardAccounting } from "./accounts.js";
 import { listEpfoLedgerEntries, type AccountRow } from "@spencare/domain-infra";
 
 /**
@@ -16,7 +16,7 @@ import { listEpfoLedgerEntries, type AccountRow } from "@spencare/domain-infra";
  * remaining is HOW to read each type's asset/liability minor value:
  *   bank, cash  -> balance_minor
  *   investment  -> market_value_minor
- *   credit_card -> credit_used_minor (as liability)
+ *   credit_card -> shared accounting projection (debt liability plus separate credit/prepayment asset)
  *   epfo        -> derived from the EPFO ledger (Phase 2 new, see
  *                  getEpfoBalance)
  * `ACCOUNT_CAPABILITIES[t].netWorthAsset` / `netWorthLiability` decide
@@ -41,8 +41,8 @@ function readSyncAssetMinor(a: {
       return BigInt(a.market_value_minor ?? 0);
     case "credit_card":
     case "epfo":
-      // Not resolved synchronously here. credit_card's contribution is a
-      // LIABILITY read via credit_used_minor (below). EPFO is read via
+      // Not resolved synchronously here. credit_card's contribution is read
+      // from the shared accounting projection below. EPFO is read via
       // the async ledger reader. This branch returns 0 for safety; the
       // caller never routes those types through this function.
       return 0n;
@@ -50,7 +50,7 @@ function readSyncAssetMinor(a: {
 }
 
 export async function getNetWorth(ctx: AuthContext, preloadedAccounts?: AccountRow[]): Promise<NetWorthResult> {
-  const accounts = preloadedAccounts ?? await listAccounts(ctx);
+  const accounts = await ensureCreditCardAccounting(ctx, preloadedAccounts ?? await listAccounts(ctx));
   if (accounts.length === 0) {
     const zero = Money.zero("INR");
     return { netWorth: zero, totalAssets: zero, totalLiabilities: zero };
@@ -73,12 +73,18 @@ export async function getNetWorth(ctx: AuthContext, preloadedAccounts?: AccountR
     epfoAccounts.map((a) => readEpfoAssetMinor(ctx, a.id)),
   );
 
-  const assetBalances = [...syncAssetMinor, ...epfoAssetMinor].map((m) =>
+  const cardCreditAssets = accounts
+    .filter((a) => a.type === "credit_card")
+    .map((a) => {
+      const accounting = requireCreditCardAccounting(a);
+      return BigInt(accounting.issuerCreditBalanceMinor + accounting.cashAdvancePoolMinor);
+    });
+  const assetBalances = [...syncAssetMinor, ...epfoAssetMinor, ...cardCreditAssets].map((m) =>
     Money.fromMinorUnits(m, currency),
   );
 
   const liabilityBalances = liabilityAccounts.map((a) =>
-    Money.fromMinorUnits(BigInt(a.credit_used_minor ?? 0), currency),
+    Money.fromMinorUnits(BigInt(requireCreditCardAccounting(a).cardDebtMinor), currency),
   );
 
   return calculateNetWorth({ assetBalances, liabilityBalances });

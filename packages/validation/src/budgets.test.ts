@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { createBudgetSchema, updateBudgetSchema } from "./budgets.js";
+import {
+  createBudgetSchema,
+  getBudgetRecommendationsSchema,
+  proposeRecommendedBudgetSchema,
+  updateBudgetSchema,
+} from "./budgets.js";
 
 const categoryId = "289f5e56-21a8-4ee0-865f-c02c11f4d874";
 
@@ -96,5 +101,26 @@ describe("updateBudgetSchema", () => {
 
   it("rejects a negative amount same as create", () => {
     expect(updateBudgetSchema.safeParse({ amountMinor: -1 }).success).toBe(false);
+  });
+});
+
+describe("history-based budget recommendation schemas", () => {
+  it("allows reading recommendations for the current month without a client-supplied period", () => {
+    expect(getBudgetRecommendationsSchema.safeParse({}).success).toBe(true);
+  });
+
+  it("requires a category but never accepts a model-provided amount for a recommendation proposal", () => {
+    const parsed = proposeRecommendedBudgetSchema.safeParse({
+      categoryId,
+      amountMinor: 1,
+    });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) expect(parsed.data).not.toHaveProperty("amountMinor");
+  });
+
+  it("rejects impossible month numbers", () => {
+    expect(
+      getBudgetRecommendationsSchema.safeParse({ periodStart: "2026-13-01" }).success,
+    ).toBe(false);
   });
 });

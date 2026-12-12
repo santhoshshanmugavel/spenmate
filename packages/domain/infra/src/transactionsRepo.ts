@@ -1,4 +1,5 @@
 import type { TypedSupabaseClient } from "./supabaseClients.js";
+import { istDateExclusiveUpperBound } from "./istDateRange.js";
 
 /**
  * Every mutation goes through a SECURITY DEFINER RPC (create_transaction/
@@ -29,6 +30,10 @@ export interface TransactionRow {
   plan_id: string | null;
   plan_item_id: string | null;
   merchant_identity_id: string | null;
+  /** Set only on the balance-changing ledger entry for a bank refund. */
+  refund_event_id?: string | null;
+  refund_status?: string | null;
+  refundable_minor?: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -42,12 +47,12 @@ export interface CategoryRow {
 }
 
 const TRANSACTION_COLUMNS =
-  "id, user_id, account_id, type, amount_minor, currency, category_id, item_name, merchant, description, occurred_at, status, transfer_pair_id, goal_id, bill_prediction_id, plan_id, plan_item_id, merchant_identity_id, created_at, updated_at";
+  "id, user_id, account_id, type, amount_minor, currency, category_id, item_name, merchant, description, occurred_at, status, transfer_pair_id, goal_id, bill_prediction_id, plan_id, plan_item_id, merchant_identity_id, refund_event_id, refund_status, refundable_minor, created_at, updated_at";
 
 export interface ListTransactionsOptions {
   accountId?: string;
   categoryId?: string;
-  type?: TransactionRow["type"];
+  type?: TransactionRow["type"] | "refund";
   goalId?: string;
   limit?: number;
   /**
@@ -75,7 +80,19 @@ export async function listTransactions(
     .is("deleted_at", null);
   if (options.accountId) query = query.eq("account_id", options.accountId);
   if (options.categoryId) query = query.eq("category_id", options.categoryId);
-  if (options.type) query = query.eq("type", options.type);
+  if (options.type === "refund") {
+    // Refunds are contra-expense income ledger rows. A refund reversal is
+    // an expense row and is returned by the expense filter instead.
+    query = query
+      .eq("type", "income")
+      .not("refund_event_id", "is", null)
+      .is("transfer_pair_id", null);
+  } else if (options.type === "income") {
+    query = query.eq("type", "income").is("refund_event_id", null);
+  } else if (options.type) {
+    query = query.eq("type", options.type);
+    if (options.type === "expense") query = query.is("transfer_pair_id", null);
+  }
   if (options.goalId) query = query.eq("goal_id", options.goalId);
   if (options.occurredFrom) {
     // Date-only strings are IST calendar dates; anchor to IST midnight so timestamps
@@ -86,11 +103,9 @@ export async function listTransactions(
     query = query.gte("occurred_at", from);
   }
   if (options.occurredTo) {
-    // Date-only strings: include the full IST day through 23:59:59.999 IST.
-    const to = /^\d{4}-\d{2}-\d{2}$/.test(options.occurredTo)
-      ? options.occurredTo + "T23:59:59.999+05:30"
-      : options.occurredTo;
-    query = query.lte("occurred_at", to);
+    const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(options.occurredTo);
+    const to = dateOnly ? istDateExclusiveUpperBound(options.occurredTo) : options.occurredTo;
+    query = dateOnly ? query.lt("occurred_at", to) : query.lte("occurred_at", to);
   }
   query = query.order("occurred_at", { ascending: false }).order("created_at", { ascending: false });
   if (options.limit) query = query.limit(options.limit);
@@ -131,8 +146,8 @@ export interface SearchTransactionsOptions {
   categoryId?: string;
   /** Restricts to transactions on this account. */
   accountId?: string;
-  /** Restricts to transactions of this type (income / expense / transfer). */
-  type?: "income" | "expense" | "transfer";
+  /** Refunds are a domain classification over income ledger rows linked by refund_event_id. */
+  type?: "income" | "expense" | "transfer" | "refund";
   /** Inclusive IST calendar-date lower bound on occurred_at. */
   occurredFrom?: string;
   /** Inclusive IST calendar-date upper bound on occurred_at. */
@@ -177,7 +192,17 @@ export async function searchTransactions(
 
   if (options.accountId) query = query.eq("account_id", options.accountId);
   if (options.categoryId) query = query.eq("category_id", options.categoryId);
-  if (options.type) query = query.eq("type", options.type);
+  if (options.type === "refund") {
+    query = query
+      .eq("type", "income")
+      .not("refund_event_id", "is", null)
+      .is("transfer_pair_id", null);
+  } else if (options.type === "income") {
+    query = query.eq("type", "income").is("refund_event_id", null);
+  } else if (options.type) {
+    query = query.eq("type", options.type);
+    if (options.type === "expense") query = query.is("transfer_pair_id", null);
+  }
 
   if (options.occurredFrom) {
     const from = /^\d{4}-\d{2}-\d{2}$/.test(options.occurredFrom)
@@ -186,10 +211,9 @@ export async function searchTransactions(
     query = query.gte("occurred_at", from);
   }
   if (options.occurredTo) {
-    const to = /^\d{4}-\d{2}-\d{2}$/.test(options.occurredTo)
-      ? options.occurredTo + "T23:59:59.999+05:30"
-      : options.occurredTo;
-    query = query.lte("occurred_at", to);
+    const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(options.occurredTo);
+    const to = dateOnly ? istDateExclusiveUpperBound(options.occurredTo) : options.occurredTo;
+    query = dateOnly ? query.lt("occurred_at", to) : query.lte("occurred_at", to);
   }
 
   if (options.excludePlanId) {

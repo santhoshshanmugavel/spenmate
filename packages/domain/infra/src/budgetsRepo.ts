@@ -1,5 +1,6 @@
 import { addMonthsToPeriodStart, lastDayOfMonth, type RecurrenceInterval } from "@spencare/domain-core";
 import type { TypedSupabaseClient } from "./supabaseClients.js";
+import { istDateExclusiveUpperBound } from "./istDateRange.js";
 
 /**
  * Budgets use plain RLS-scoped CRUD throughout -- no SECURITY DEFINER RPC.
@@ -287,18 +288,19 @@ export async function getCategorySpending(
   if (options.categoryIds.length === 0) return {};
   const { data, error } = await client
     .from("transactions")
-    .select("category_id, amount_minor")
+    .select("category_id, amount_minor, type")
     .eq("user_id", userId)
-    .eq("type", "expense")
+    .or("type.eq.expense,and(type.eq.income,refund_event_id.not.is.null)")
     .in("category_id", options.categoryIds)
-    .gte("occurred_at", options.periodStart)
-    .lte("occurred_at", options.periodEnd)
+    .is("transfer_pair_id", null)
+    .gte("occurred_at", options.periodStart + "T00:00:00+05:30")
+    .lt("occurred_at", istDateExclusiveUpperBound(options.periodEnd))
     .is("deleted_at", null);
   if (error) throw error;
   const totals: Record<string, number> = {};
   for (const row of data ?? []) {
     const categoryId = row.category_id as string;
-    totals[categoryId] = (totals[categoryId] ?? 0) + (row.amount_minor as number);
+    totals[categoryId] = (totals[categoryId] ?? 0) + (row.type === "income" ? -row.amount_minor : row.amount_minor);
   }
   return totals;
 }
@@ -333,8 +335,35 @@ export async function listCategoryExpenseTransactions(
     .eq("user_id", userId)
     .eq("type", "expense")
     .in("category_id", options.categoryIds)
-    .gte("occurred_at", options.periodStart)
-    .lte("occurred_at", options.periodEnd)
+    .is("transfer_pair_id", null)
+    .gte("occurred_at", options.periodStart + "T00:00:00+05:30")
+    .lt("occurred_at", istDateExclusiveUpperBound(options.periodEnd))
+    .is("deleted_at", null);
+  if (error) throw error;
+  return (data ?? []) as CategoryExpenseTransactionRow[];
+}
+
+/**
+ * Linked refund ledger entries in budget categories/periods. These are
+ * persisted as income for account balance mechanics, but are contra-expense
+ * entries for spend reporting and never ordinary income.
+ */
+export async function listCategoryRefundTransactions(
+  client: TypedSupabaseClient,
+  userId: string,
+  options: { categoryIds: string[]; periodStart: string; periodEnd: string },
+): Promise<CategoryExpenseTransactionRow[]> {
+  if (options.categoryIds.length === 0) return [];
+  const { data, error } = await client
+    .from("transactions")
+    .select("id, category_id, amount_minor")
+    .eq("user_id", userId)
+    .eq("type", "income")
+    .not("refund_event_id", "is", null)
+    .in("category_id", options.categoryIds)
+    .is("transfer_pair_id", null)
+    .gte("occurred_at", options.periodStart + "T00:00:00+05:30")
+    .lt("occurred_at", istDateExclusiveUpperBound(options.periodEnd))
     .is("deleted_at", null);
   if (error) throw error;
   return (data ?? []) as CategoryExpenseTransactionRow[];

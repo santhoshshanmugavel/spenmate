@@ -7,6 +7,9 @@ vi.mock("@spencare/domain-application", () => ({
   searchTransactions: vi.fn(),
   listCategories: vi.fn(),
   listBudgetsWithUsage: vi.fn(),
+  getBudgetRecommendations: vi.fn(),
+  redactBudgetRecommendations: vi.fn((input) => input),
+  currentBudgetPeriodStart: vi.fn(() => "2026-11-01"),
   listGoals: vi.fn(),
   calculateProgress: vi.fn(),
   getUpcomingBills: vi.fn(),
@@ -23,6 +26,13 @@ vi.mock("@spencare/domain-application", () => ({
   // Credit card billing
   getCreditCardBillingStatus: vi.fn(),
   getAccount: vi.fn(),
+  requireCreditCardAccounting: vi.fn((account) => ({
+    cardDebtMinor: account.card_debt_minor,
+    issuerCreditBalanceMinor: account.issuer_credit_balance_minor,
+    cashAdvancePoolMinor: account.cash_advance_pool_minor,
+    availableCreditMinor: account.available_credit_minor,
+    utilizationPercent: account.utilization_percent,
+  })),
   getAccountBalance: vi.fn(),
   getNetWorth: vi.fn(),
   getProfileForDisplay: vi.fn(),
@@ -99,6 +109,36 @@ describe("registerReadTools — scope enforcement", () => {
   });
 });
 
+describe("getBudgetRecommendations", () => {
+  it("returns the shared deterministic recommendation query through the Privacy Mode boundary", async () => {
+    const domainApp = await import("@spencare/domain-application");
+    vi.mocked(domainApp.getProfile).mockResolvedValue({ privacy_mode_enabled: false } as never);
+    vi.mocked(domainApp.getBudgetRecommendations).mockResolvedValue([
+      {
+        categoryId: "cat-a",
+        categoryName: "Dining",
+        periodStart: "2026-11-01",
+        eligible: true,
+        averageSpendMinor: 20_000,
+        suggestedLimitMinor: 20_000,
+        months: [],
+      },
+    ] as never);
+
+    const { registerReadTools } = await import("./readTools.js");
+    const server = fakeServer();
+    registerReadTools(server as never, readCtx(["read"]));
+    const result = await server.call("getBudgetRecommendations");
+
+    expect(result.isError).toBeUndefined();
+    expect(domainApp.getBudgetRecommendations).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "u1" }),
+      "2026-11-01",
+    );
+    expect(domainApp.redactBudgetRecommendations).toHaveBeenCalledWith(expect.any(Array), false);
+  });
+});
+
 describe("registerReadTools — Privacy Mode", () => {
   it("redacts the Safe-to-Spend figure when Privacy Mode is enabled", async () => {
     const domainApp = await import("@spencare/domain-application");
@@ -159,7 +199,12 @@ describe("registerReadTools — getCreditCardBillingSummary canonical source (si
       statement_close_day: 21,
       payment_due_day: 2,
       credit_limit_minor: 10000000,
-      credit_used_minor: 4183986,
+      credit_used_minor: -999999,
+      card_debt_minor: 4183986,
+      issuer_credit_balance_minor: 0,
+      cash_advance_pool_minor: 0,
+      available_credit_minor: 5816014,
+      utilization_percent: 41.84,
     } as never);
     vi.mocked(domainApp.getCreditCardBillingStatus).mockResolvedValue(mockBillingStatus() as never);
 
@@ -204,6 +249,8 @@ describe("registerReadTools — getCreditCardBillingSummary canonical source (si
     vi.mocked(domainApp.getAccount).mockResolvedValue({
       id: "acct1", type: "credit_card", name: "New Card", currency: "INR",
       statement_close_day: null, payment_due_day: null, credit_limit_minor: 1000000, credit_used_minor: 0,
+      card_debt_minor: 0, issuer_credit_balance_minor: 0, cash_advance_pool_minor: 0,
+      available_credit_minor: 1000000, utilization_percent: 0,
     } as never);
     vi.mocked(domainApp.getCreditCardBillingStatus).mockResolvedValue(null);
 
@@ -222,6 +269,8 @@ describe("registerReadTools — getCreditCardBillingSummary canonical source (si
     vi.mocked(domainApp.getAccount).mockResolvedValue({
       id: "acct1", type: "credit_card", name: "IDFC First Millennia",
       currency: "INR", statement_close_day: null, payment_due_day: 2, credit_limit_minor: 10000000, credit_used_minor: 4183986,
+      card_debt_minor: 4183986, issuer_credit_balance_minor: 0, cash_advance_pool_minor: 0,
+      available_credit_minor: 5816014, utilization_percent: 41.84,
     } as never);
     vi.mocked(domainApp.getCreditCardBillingStatus).mockResolvedValue(mockBillingStatus() as never);
 
@@ -454,7 +503,11 @@ const fakeObligation = {
   status: "unpaid",
 };
 
-const fakeCcAccount = { id: "cc1", type: "credit_card", name: "IDFC Credit Card", currency: "INR" };
+const fakeCcAccount = {
+  id: "cc1", type: "credit_card", name: "IDFC Credit Card", currency: "INR",
+  credit_limit_minor: 10000000, card_debt_minor: 0, issuer_credit_balance_minor: 0,
+  cash_advance_pool_minor: 0, available_credit_minor: 10000000, utilization_percent: 0,
+};
 
 describe("registerReadTools — list_credit_card_statements", () => {
   it("returns statements list for a CC account", async () => {

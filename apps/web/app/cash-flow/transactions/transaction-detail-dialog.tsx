@@ -111,7 +111,7 @@ export function TransactionDetailDialog({
     }
   }
   const value = DomainMoney.fromMinorUnits(BigInt(transaction.amount_minor), transaction.currency as never);
-  const canEdit = transaction.type === "income" || transaction.type === "expense";
+  const canEdit = !transaction.refund_event_id && (transaction.type === "income" || transaction.type === "expense");
   const { displayTitle, effectiveItemName, displayMerchant: rawDisplayMerchant } = getTransactionDisplay(transaction);
   // When a merchant identity is linked, prefer its canonical name + logo over raw bank text
   const displayMerchant = merchantData?.canonical_name ?? rawDisplayMerchant;

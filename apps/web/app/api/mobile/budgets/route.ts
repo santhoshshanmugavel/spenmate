@@ -52,6 +52,29 @@ async function resolveUser(request: Request) {
   };
 }
 
+type BudgetPrivacyState = "enabled" | "disabled" | "unknown";
+
+async function readBudgetPrivacyState(
+  loadProfile: () => PromiseLike<unknown>,
+): Promise<BudgetPrivacyState> {
+  try {
+    const result = await loadProfile() as { data?: unknown; error?: unknown };
+    if (
+      result.error !== null && result.error !== undefined ||
+      !result.data ||
+      typeof result.data !== "object" ||
+      !("privacy_mode_enabled" in result.data)
+    ) {
+      return "unknown";
+    }
+    const privacyModeEnabled = (result.data as Record<string, unknown>).privacy_mode_enabled;
+    if (typeof privacyModeEnabled !== "boolean") return "unknown";
+    return privacyModeEnabled ? "enabled" : "disabled";
+  } catch {
+    return "unknown";
+  }
+}
+
 function currentMonthStart(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
@@ -71,22 +94,26 @@ export async function GET(request: Request): Promise<Response> {
   }
 
   try {
-    const [budgets, categories, profileRow] = await Promise.all([
+    const [budgets, categories, privacyState] = await Promise.all([
       listBudgetsWithUsage(ctx, periodStart),
       listCategories(ctx),
-      ctx.supabase.from("profiles").select("privacy_mode").eq("id", ctx.userId).maybeSingle(),
+      readBudgetPrivacyState(
+        () => ctx.supabase.from("profiles").select("privacy_mode_enabled").eq("user_id", ctx.userId).maybeSingle(),
+      ),
     ]);
-    const privacyMode = profileRow.data?.privacy_mode === true;
+    const amountsMasked = privacyState !== "disabled";
     const categoryMap = new Map(categories.map((c) => [c.id, c.name]));
     const enriched = budgets.map((b) => ({
       ...b,
-      limitMinor: privacyMode ? 0 : b.limitMinor,
-      spentMinor: privacyMode ? 0 : b.spentMinor,
-      remainingMinor: privacyMode ? 0 : b.remainingMinor,
-      actualSpendMinor: privacyMode ? 0 : (b.actualSpendMinor ?? 0),
+      limitMinor: amountsMasked ? 0 : b.limitMinor,
+      spentMinor: amountsMasked ? 0 : b.spentMinor,
+      remainingMinor: amountsMasked ? 0 : b.remainingMinor,
+      percentUsed: amountsMasked ? 0 : b.percentUsed,
+      status: amountsMasked ? "under" : b.status,
+      actualSpendMinor: amountsMasked ? 0 : (b.actualSpendMinor ?? 0),
       categoryName: categoryMap.get(b.categoryId) ?? b.categoryId,
     }));
-    return Response.json({ budgets: enriched });
+    return Response.json({ budgets: enriched, privacyState, amountsMasked });
   } catch {
     return Response.json({ error: "Failed to load budgets." }, { status: 500 });
   }
@@ -131,7 +158,15 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ error: result.error.message }, { status });
   }
 
-  return Response.json({ budget: result.value }, { status: 201 });
+  const privacyState = await readBudgetPrivacyState(
+    () => ctx.supabase.from("profiles").select("privacy_mode_enabled").eq("user_id", ctx.userId).maybeSingle(),
+  );
+  const amountsMasked = privacyState !== "disabled";
+  return Response.json({
+    budget: amountsMasked ? { ...result.value, amount_minor: 0 } : result.value,
+    privacyState,
+    amountsMasked,
+  }, { status: 201 });
 }
 
 /** PATCH /api/mobile/budgets — update a budget's limit */
@@ -169,7 +204,15 @@ export async function PATCH(request: Request): Promise<Response> {
     return Response.json({ error: result.error.message }, { status });
   }
 
-  return Response.json({ budget: result.value });
+  const privacyState = await readBudgetPrivacyState(
+    () => ctx.supabase.from("profiles").select("privacy_mode_enabled").eq("user_id", ctx.userId).maybeSingle(),
+  );
+  const amountsMasked = privacyState !== "disabled";
+  return Response.json({
+    budget: amountsMasked ? { ...result.value, amount_minor: 0 } : result.value,
+    privacyState,
+    amountsMasked,
+  });
 }
 
 /** DELETE /api/mobile/budgets — hard-delete a budget */

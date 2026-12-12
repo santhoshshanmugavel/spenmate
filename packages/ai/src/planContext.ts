@@ -149,7 +149,7 @@ export async function buildPlanContext(ctx: AuthContext, planId: string, privacy
     })),
     transactions: transactions.map((t) => ({
       id: t.id,
-      type: t.type,
+      type: t.refund_event_id ? (t.type === "income" ? "refund" : "refund_reversal") : t.type,
       amount: amount(t.amount_minor, t.currency, "ACTUAL", privacyModeEnabled),
       occurredAt: t.occurred_at,
       merchant: t.merchant,

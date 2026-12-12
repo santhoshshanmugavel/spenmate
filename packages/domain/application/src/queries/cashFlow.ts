@@ -1,3 +1,4 @@
+import { reportingTransactionType } from "@spencare/domain-core";
 import {
   addMonthsToPeriodStart,
   calculateCashFlowTotals,
@@ -63,7 +64,11 @@ async function listPeriodTransactions(ctx: AuthContext, period: CashFlowPeriod):
 
 /** `TransactionRow` (infra, snake_case) -> `CashFlowTransactionInput` (domain-core, camelCase) -- the one, explicit mapping boundary between the two layers, so a missed field is a compile error here, not a silent `NaN` inside the pure aggregator. */
 function toCashFlowInput(row: TransactionRow): CashFlowTransactionInput {
-  return { type: row.type, amountMinor: row.amount_minor, categoryId: row.category_id };
+  return {
+    type: reportingTransactionType(row),
+    amountMinor: row.amount_minor,
+    categoryId: row.category_id,
+  };
 }
 
 /** income/expense/net for a period -- the Overview section's headline numbers. */

@@ -28,9 +28,20 @@ describe("toAiAccountSummaryInput — shared account mapping (Phase 18 relocatio
     expect(result).toEqual({ id: "a1", name: "HDFC Bank", type: "bank", currency: "INR", spendable: true, balanceMinor: 500000 });
   });
 
-  it("maps a credit_card account as non-spendable, using credit_limit_minor/credit_used_minor -- never balance_minor", () => {
+  it("maps a credit_card account from the shared accounting projection -- never balance_minor or the signed legacy field", () => {
     const result = toAiAccountSummaryInput(
-      accountRow({ type: "credit_card", name: "HDFC Credit Card", balance_minor: 0, credit_limit_minor: 10000000, credit_used_minor: 3000000 }),
+      accountRow({
+        type: "credit_card",
+        name: "HDFC Credit Card",
+        balance_minor: 0,
+        credit_limit_minor: 10000000,
+        credit_used_minor: -999999,
+        card_debt_minor: 3000000,
+        issuer_credit_balance_minor: 0,
+        cash_advance_pool_minor: 0,
+        available_credit_minor: 7000000,
+        utilization_percent: 30,
+      }),
     );
     expect(result).toEqual({
       id: "a1",
@@ -39,7 +50,11 @@ describe("toAiAccountSummaryInput — shared account mapping (Phase 18 relocatio
       currency: "INR",
       spendable: false,
       creditLimitMinor: 10000000,
-      creditUsedMinor: 3000000,
+      cardDebtMinor: 3000000,
+      issuerCreditBalanceMinor: 0,
+      cashAdvancePoolMinor: 0,
+      availableCreditMinor: 7000000,
+      utilizationPercent: 30,
     });
     expect(result).not.toHaveProperty("balanceMinor");
   });
@@ -49,9 +64,19 @@ describe("toAiAccountSummaryInput — shared account mapping (Phase 18 relocatio
     expect(result).toEqual({ id: "a1", name: "Zerodha", type: "investment", currency: "INR", spendable: false, marketValueMinor: 5000000 });
   });
 
-  it("defaults credit_limit_minor/credit_used_minor to 0 if somehow null on a credit_card row (defensive)", () => {
-    const result = toAiAccountSummaryInput(accountRow({ type: "credit_card", credit_limit_minor: null, credit_used_minor: null }));
-    expect(result).toMatchObject({ creditLimitMinor: 0, creditUsedMinor: 0 });
+  it("requires the canonical accounting projection for a credit card", () => {
+    expect(() => toAiAccountSummaryInput(accountRow({ type: "credit_card" }))).toThrow(/projection missing/);
+    const result = toAiAccountSummaryInput(accountRow({
+      type: "credit_card",
+      credit_limit_minor: null,
+      credit_used_minor: null,
+      card_debt_minor: 0,
+      issuer_credit_balance_minor: 0,
+      cash_advance_pool_minor: 0,
+      available_credit_minor: 0,
+      utilization_percent: 0,
+    }));
+    expect(result).toMatchObject({ creditLimitMinor: 0, cardDebtMinor: 0, utilizationPercent: 0 });
   });
 
   it("EPFO AI safety (Phase 3 Part 2): returns null rather than a fabricated ₹0", () => {
@@ -70,7 +95,11 @@ describe("toAiAccountSummariesForContext — filters out EPFO nulls", () => {
     const accounts = [
       accountRow({ id: "b1", type: "bank", name: "HDFC", balance_minor: 500000 }),
       accountRow({ id: "e1", type: "epfo", name: "EPFO" }),
-      accountRow({ id: "c1", type: "credit_card", name: "AmEx", credit_limit_minor: 100000, credit_used_minor: 20000 }),
+      accountRow({
+        id: "c1", type: "credit_card", name: "AmEx", credit_limit_minor: 100000, credit_used_minor: 20000,
+        card_debt_minor: 20000, issuer_credit_balance_minor: 0, cash_advance_pool_minor: 0,
+        available_credit_minor: 80000, utilization_percent: 20,
+      }),
       accountRow({ id: "i1", type: "investment", name: "Zerodha", market_value_minor: 300000 }),
       accountRow({ id: "e2", type: "epfo", name: "EPFO second" }),
     ];

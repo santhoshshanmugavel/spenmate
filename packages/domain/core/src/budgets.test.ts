@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { addMonthsToPeriodStart, calculateBudgetUsage, lastDayOfMonth, BUDGET_STATUS_THRESHOLDS } from "./budgets.js";
+import {
+  addMonthsToPeriodStart,
+  calculateBudgetRecommendation,
+  calculateBudgetUsage,
+  lastDayOfMonth,
+  BUDGET_STATUS_THRESHOLDS,
+} from "./budgets.js";
 
 describe("lastDayOfMonth", () => {
   it("returns the 31st for a 31-day month", () => {
@@ -99,5 +105,54 @@ describe("calculateBudgetUsage", () => {
     const usage = calculateBudgetUsage(1_000_000_000_000, 500_000_000_000);
     expect(usage.percentUsed).toBe(50);
     expect(usage.remainingMinor).toBe(500_000_000_000);
+  });
+});
+
+describe("calculateBudgetRecommendation", () => {
+  it("uses the ceiling of average net spending across three complete months", () => {
+    const result = calculateBudgetRecommendation([
+      { periodStart: "2026-08-01", expenseMinor: 10001, refundMinor: 1, activityCount: 2 },
+      { periodStart: "2026-09-01", expenseMinor: 20000, refundMinor: 0, activityCount: 1 },
+      { periodStart: "2026-10-01", expenseMinor: 30000, refundMinor: 0, activityCount: 4 },
+    ]);
+
+    expect(result).toEqual({
+      eligible: true,
+      averageSpendMinor: 20000,
+      suggestedLimitMinor: 20000,
+      months: [
+        { periodStart: "2026-08-01", expenseMinor: 10001, refundMinor: 1, spendMinor: 10000, activityCount: 2 },
+        { periodStart: "2026-09-01", expenseMinor: 20000, refundMinor: 0, spendMinor: 20000, activityCount: 1 },
+        { periodStart: "2026-10-01", expenseMinor: 30000, refundMinor: 0, spendMinor: 30000, activityCount: 4 },
+      ],
+    });
+  });
+
+  it("does not treat a month with no recorded activity as zero-spend evidence", () => {
+    const result = calculateBudgetRecommendation([
+      { periodStart: "2026-08-01", expenseMinor: 10000, refundMinor: 0, activityCount: 1 },
+      { periodStart: "2026-09-01", expenseMinor: 0, refundMinor: 0, activityCount: 0 },
+      { periodStart: "2026-10-01", expenseMinor: 30000, refundMinor: 0, activityCount: 2 },
+    ]);
+    expect(result).toMatchObject({ eligible: false, reason: "insufficient_history", observedMonths: 2 });
+  });
+
+  it("floors net spending at zero when refunds exceed same-month expenses", () => {
+    const result = calculateBudgetRecommendation([
+      { periodStart: "2026-08-01", expenseMinor: 10000, refundMinor: 12000, activityCount: 2 },
+      { periodStart: "2026-09-01", expenseMinor: 30000, refundMinor: 0, activityCount: 1 },
+      { periodStart: "2026-10-01", expenseMinor: 20000, refundMinor: 0, activityCount: 1 },
+    ]);
+    expect(result).toMatchObject({ eligible: true, suggestedLimitMinor: 16667 });
+    if (result.eligible) expect(result.months[0]?.spendMinor).toBe(0);
+  });
+
+  it("rejects a suggested limit beyond the supported budget input range", () => {
+    const result = calculateBudgetRecommendation([
+      { periodStart: "2026-08-01", expenseMinor: 1_000_000_000_001, refundMinor: 0, activityCount: 1 },
+      { periodStart: "2026-09-01", expenseMinor: 1_000_000_000_001, refundMinor: 0, activityCount: 1 },
+      { periodStart: "2026-10-01", expenseMinor: 1_000_000_000_001, refundMinor: 0, activityCount: 1 },
+    ]);
+    expect(result).toMatchObject({ eligible: false, reason: "amount_out_of_range" });
   });
 });

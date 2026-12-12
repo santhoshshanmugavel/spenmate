@@ -11,9 +11,16 @@ import {
   checkCreditCardBillingReminder, checkPlanItemReminder, checkPlanBudgetRisk, checkPlanCompletion,
   checkVehicleReminder,
 } from "./eventRules";
-import { resolveRecurringDay } from "@spencare/domain-core";
+import { lastDayOfMonth, resolveRecurringDay } from "@spencare/domain-core";
 import { savingDatesForOccurrence } from "@spencare/domain-core";
-import { getCreditCardBillingStatus, listPlansWithSummaries } from "@spencare/domain-application";
+import {
+  getCreditCardBillingStatus,
+  listAccounts,
+  listBudgetsWithUsage,
+  listCategories,
+  listPlansWithSummaries,
+  requireCreditCardAccounting,
+} from "@spencare/domain-application";
 import type { NotificationRunStats } from "./engine";
 
 interface CheckOutcome {
@@ -116,41 +123,19 @@ async function runChecksForUser(
   const svcCtx = { userId, email: userEmail, supabase: serviceRoleSupabase, serviceRoleSupabase };
 
   // ---- Budget checks ----
-  // Budgets are category-based; find all active budgets covering today
-  const { data: budgets } = await serviceRoleSupabase
-    .from("budgets")
-    .select("id, category_id, amount_minor, period_start, period_end")
-    .eq("user_id", userId)
-    .is("deleted_at", null)
-    .lte("period_start", todayIso)
-    .gte("period_end", todayIso);
+  // Reuse the canonical query so notification thresholds match web/mobile/
+  // Spensa/MCP, including linked refunds and commitment-aware spend rules.
+  const budgetPeriodStart = `${todayIso.slice(0, 7)}-01`;
+  const [budgets, categories] = await Promise.all([
+    listBudgetsWithUsage(svcCtx, budgetPeriodStart),
+    listCategories(svcCtx),
+  ]);
+  const categoryNameById = new Map(categories.map((category) => [category.id, category.name]));
 
-  for (const budget of budgets ?? []) {
+  for (const budget of budgets) {
     try {
-      // Fetch category name for display
-      const { data: category } = await serviceRoleSupabase
-        .from("categories")
-        .select("name")
-        .eq("id", budget.category_id)
-        .maybeSingle();
-
-      const budgetName = category?.name ?? "Budget";
-
-      // Sum expenses in this category during the budget period
-      const { data: txns } = await serviceRoleSupabase
-        .from("transactions")
-        .select("amount_minor, currency")
-        .eq("user_id", userId)
-        .eq("category_id", budget.category_id)
-        .eq("type", "expense")
-        .gte("occurred_at", budget.period_start)
-        .lte("occurred_at", budget.period_end + "T23:59:59Z")
-        .is("deleted_at", null);
-
-      const spentMinor = (txns ?? []).reduce((sum, t) => sum + Math.abs(t.amount_minor ?? 0), 0);
-      const currency = txns?.[0]?.currency ?? "INR";
-
-      const periodEnd = new Date(budget.period_end);
+      const budgetName = categoryNameById.get(budget.categoryId) ?? "Budget";
+      const periodEnd = new Date(lastDayOfMonth(budget.periodStart) + "T00:00:00Z");
       const daysLeft = Math.max(0, Math.ceil((periodEnd.getTime() - today.getTime()) / (1000 * 60 * 60 * 24)));
 
       await checkBudgetThreshold({
@@ -159,10 +144,10 @@ async function runChecksForUser(
         userEmail,
         budgetId: budget.id,
         budgetName,
-        spentMinor,
-        limitMinor: budget.amount_minor,
+        spentMinor: budget.spentMinor,
+        limitMinor: budget.limitMinor,
         daysLeft,
-        currency,
+        currency: "INR",
       }, stats);
       checksRun++;
     } catch {
@@ -171,13 +156,14 @@ async function runChecksForUser(
   }
 
   // ---- Account balance checks ----
-  const { data: accounts } = await serviceRoleSupabase
-    .from("accounts")
-    .select("id, name, type, balance_minor, credit_limit_minor, credit_used_minor, currency, statement_close_day, payment_due_day")
-    .eq("user_id", userId)
-    .eq("is_archived", false);
+  const accounts = await listAccounts({
+    userId,
+    email: userEmail,
+    supabase: serviceRoleSupabase,
+    serviceRoleSupabase,
+  });
 
-  for (const account of accounts ?? []) {
+  for (const account of accounts) {
     if (account.type === "bank" || account.type === "cash") {
       try {
         const LOW_THRESHOLD = 50000; // ₹500 in minor units
@@ -199,17 +185,20 @@ async function runChecksForUser(
   }
 
   // ---- Credit utilization checks ----
-  for (const account of accounts ?? []) {
+  for (const account of accounts) {
     if (account.type === "credit_card" && account.credit_limit_minor) {
       try {
+        const accounting = requireCreditCardAccounting(account);
         await checkCreditUtilization({
           serviceRoleSupabase,
           userId,
           userEmail,
           accountId: account.id,
           accountName: account.name,
-          creditUsedMinor: account.credit_used_minor ?? 0,
+          cardDebtMinor: accounting.cardDebtMinor,
           creditLimitMinor: account.credit_limit_minor,
+          availableCreditMinor: accounting.availableCreditMinor,
+          utilizationPercent: accounting.utilizationPercent,
           currency: account.currency ?? "INR",
         }, stats);
         checksRun++;
@@ -440,7 +429,7 @@ async function runChecksForUser(
   // One reminder per card per month, keyed on the bill due date. There
   // is no separate "statement close" reminder in the new model -- the
   // cycle closes on the same date the bill is due.
-  for (const account of accounts ?? []) {
+  for (const account of accounts) {
     if (account.type !== "credit_card") continue;
     const payDay: number | null = (account as { payment_due_day?: number | null }).payment_due_day ?? null;
     if (payDay == null) continue;
@@ -464,7 +453,9 @@ async function runChecksForUser(
       // Billing status failure must not block reminders.
     }
 
-    const outstanding = obligationRemainingMinor ?? (account.credit_used_minor ?? 0);
+    const outstanding = obligationRemainingMinor ?? (
+      account.type === "credit_card" ? requireCreditCardAccounting(account).cardDebtMinor : 0
+    );
 
     const todayYear = today.getUTCFullYear();
     const todayMonth = today.getUTCMonth() + 1;

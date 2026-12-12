@@ -14,10 +14,12 @@ import {
   calculateCreditCardBillCycle,
   billingConfigFromAccount,
   deriveCreditCardPaymentStatus,
+  remainingStatementPayableMinor,
   type CreditCardBillSnapshot,
   type CreditCardPaymentStatus,
 } from "@spencare/domain-core";
 import { computeStatementBalanceForPeriod } from "../queries/accounts.js";
+import { readTrustedMcpBilling } from "./mcpBillingRead.js";
 import type { AuthContext } from "../types.js";
 
 export type ObligationStatus = "unpaid" | "partial" | "paid";
@@ -59,116 +61,42 @@ export async function upsertCreditCardObligation(
     periodStart: string;
     periodEnd: string;
     statementBalanceMinor: number;
-    dueDate: string | null;
+    dueDate: string;
   },
 ): Promise<CreditCardObligation> {
-  const { accountId, statementDate, periodStart, periodEnd, statementBalanceMinor, dueDate } = input;
-
-  // Optimistic INSERT: avoids SELECT→INSERT TOCTOU race where two concurrent
-  // renders both see no row, both INSERT, and the second throws 23505. On any
-  // error (including 23505) we fall through to fetch-then-update.
-  const { data: inserted, error: insertError } = await ctx.supabase
-    .from("credit_card_payment_obligations" as never)
-    .insert({
-      user_id: ctx.userId,
-      account_id: accountId,
-      statement_date: statementDate,
-      period_start: periodStart,
-      period_end: periodEnd,
-      statement_balance_minor: statementBalanceMinor,
-      paid_minor: 0,
-      status: "unpaid",
-      due_date: dueDate,
-    } as never)
-    .select("id")
-    .single();
-
-  if (!insertError && inserted) {
-    return {
-      id: (inserted as { id: string }).id,
-      accountId,
-      statementDate,
-      periodStart,
-      periodEnd,
-      statementBalanceMinor,
-      paidMinor: 0,
-      adjustmentsMinor: 0,
-      remainingMinor: statementBalanceMinor,
-      status: "unpaid",
-      dueDate,
-    };
+  const { data, error } = await ctx.supabase.rpc("upsert_cc_obligation", {
+    p_user_id: ctx.userId,
+    p_account_id: input.accountId,
+    p_statement_date: input.statementDate,
+    p_period_start: input.periodStart,
+    p_period_end: input.periodEnd,
+    p_statement_balance_minor: input.statementBalanceMinor,
+    p_due_date: input.dueDate,
+  });
+  if (error) throw new Error(`upsert_cc_obligation_failed: ${error.message}`);
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    throw new Error("upsert_cc_obligation_invalid_response");
   }
-
-  // Row already exists (or INSERT failed for another reason): fetch it and update.
-  const { data: existing } = await ctx.supabase
-    .from("credit_card_payment_obligations" as never)
-    .select("id, paid_minor, status, statement_balance_minor, original_statement_balance_minor, due_date")
-    .eq("user_id", ctx.userId)
-    .eq("account_id", accountId)
-    .eq("statement_date", statementDate)
-    .maybeSingle();
-
-  const existingRow = existing as {
-    id: string; paid_minor: number; status: string;
-    statement_balance_minor: number;
-    original_statement_balance_minor: number | null;
-    due_date: string | null;
-  } | null;
-
-  if (!existingRow) {
-    throw new Error(`Failed to create obligation: ${insertError?.message}`);
+  const row = data;
+  if (typeof row.id !== "string" || typeof row.account_id !== "string"
+    || typeof row.statement_date !== "string" || typeof row.period_start !== "string"
+    || typeof row.period_end !== "string" || typeof row.statement_balance_minor !== "number"
+    || typeof row.paid_minor !== "number" || typeof row.remaining_minor !== "number"
+    || typeof row.status !== "string") {
+    throw new Error("upsert_cc_obligation_invalid_response");
   }
-
-  const paidMinor = existingRow.paid_minor ?? 0;
-  // If frozen OR already fully paid, preserve existing statement_balance_minor.
-  // Updating the balance on a fully-paid obligation would retroactively create
-  // artificial debt when spending in the same billing period is recomputed after
-  // a config change (e.g. switching to two-date billing model).
-  const isFullyPaid = existingRow.status === "paid";
-  // For frozen or paid obligations, preserve the stored balance.
-  // Null-coalesce to paidMinor as a safety net when statement_balance_minor is
-  // absent (can happen for legacy force_mark rows that pre-date the column).
-  const frozenBalance = existingRow.original_statement_balance_minor != null || isFullyPaid
-    ? (existingRow.statement_balance_minor ?? paidMinor)
-    : statementBalanceMinor;
-  const adjustmentsMinor = await fetchAdjustmentsMinor(ctx, existingRow.id);
-  const remaining = Math.max(0, frozenBalance - paidMinor - adjustmentsMinor);
-  const status: ObligationStatus =
-    remaining === 0 ? "paid" : paidMinor > 0 ? "partial" : "unpaid";
-
-  if (existingRow.original_statement_balance_minor == null && !isFullyPaid) {
-    // Not yet frozen and not fully paid: safe to update mutable fields.
-    await ctx.supabase
-      .from("credit_card_payment_obligations" as never)
-      .update({
-        statement_balance_minor: statementBalanceMinor,
-        period_start: periodStart,
-        period_end: periodEnd,
-        due_date: dueDate,
-        status,
-        updated_at: new Date().toISOString(),
-      } as never)
-      .eq("id", existingRow.id);
-  }
-
-  // When frozen, return the persisted due_date from DB — never the caller's
-  // current config value, which may have changed since the statement was closed.
-  const effectiveDueDate = existingRow.original_statement_balance_minor != null
-    ? existingRow.due_date
-    : dueDate;
-
   return {
-    id: existingRow.id,
-    accountId,
-    statementDate,
-    periodStart,
-    periodEnd,
-    statementBalanceMinor: frozenBalance,
-    paidMinor,
-    adjustmentsMinor,
-    remainingMinor: remaining,
-    status,
-    dueDate: effectiveDueDate,
+    id: row.id,
+    accountId: row.account_id,
+    statementDate: row.statement_date,
+    periodStart: row.period_start,
+    periodEnd: row.period_end,
+    statementBalanceMinor: row.statement_balance_minor,
+    paidMinor: row.paid_minor,
+    adjustmentsMinor: Math.max(0, row.statement_balance_minor - row.paid_minor - row.remaining_minor),
+    remainingMinor: row.remaining_minor,
+    status: row.status as ObligationStatus,
+    dueDate: typeof row.due_date === "string" ? row.due_date : null,
   };
 }
 
@@ -203,7 +131,9 @@ export async function getCreditCardObligation(
     statementBalanceMinor: r.statement_balance_minor,
     paidMinor: r.paid_minor,
     adjustmentsMinor,
-    remainingMinor: Math.max(0, r.statement_balance_minor - r.paid_minor - adjustmentsMinor),
+    remainingMinor: remainingStatementPayableMinor({
+      statementBalanceMinor: r.statement_balance_minor, appliedCreditsMinor: adjustmentsMinor, cashPaidMinor: r.paid_minor,
+    }),
     status: r.status as ObligationStatus,
     dueDate: r.due_date,
   };
@@ -243,7 +173,9 @@ export async function getActiveObligationForAccount(
     statementBalanceMinor: r.statement_balance_minor,
     paidMinor: r.paid_minor,
     adjustmentsMinor,
-    remainingMinor: Math.max(0, r.statement_balance_minor - r.paid_minor - adjustmentsMinor),
+    remainingMinor: remainingStatementPayableMinor({
+      statementBalanceMinor: r.statement_balance_minor, appliedCreditsMinor: adjustmentsMinor, cashPaidMinor: r.paid_minor,
+    }),
     status: r.status as ObligationStatus,
     dueDate: r.due_date,
   };
@@ -266,9 +198,7 @@ export async function applyPaymentToObligation(
   transactionId: string,
   _preloadedObligation?: CreditCardObligation,
 ): Promise<PaymentMatchResult> {
-  const { data, error } = await (ctx.supabase as unknown as {
-    rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }>;
-  }).rpc("apply_payment_to_obligation", {
+  const { data, error } = await ctx.supabase.rpc("apply_payment_to_obligation", {
     p_user_id:        ctx.userId,
     p_obligation_id:  obligationId,
     p_transaction_id: transactionId,
@@ -320,9 +250,7 @@ export async function reversePaymentAllocation(
   ctx: AuthContext,
   transactionId: string,
 ): Promise<Array<{ linkId: string; obligationId: string; amountReversedMinor: number; newObligationStatus: string }>> {
-  const { data, error } = await (ctx.supabase as unknown as {
-    rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }>;
-  }).rpc("reverse_payment_allocation_v2", {
+  const { data, error } = await ctx.supabase.rpc("reverse_payment_allocation_v2", {
     p_user_id:        ctx.userId,
     p_transaction_id: transactionId,
   });
@@ -429,7 +357,8 @@ export interface CreditCardBillingStatus {
  * directly from that period's actual transactions (never the account's
  * live credit_used_minor, which keeps growing as the next, still-open
  * cycle accumulates spending), upserts its obligation row, and derives
- * a deterministic payment status.
+ * a deterministic payment status. MCP reads use a read-only, session-bound
+ * snapshot and fail closed if the stored billing state needs reconciliation.
  *
  * Supports both billing models:
  * - Single-date: payment_due_day only (cycle closes = day bill is due)
@@ -457,14 +386,29 @@ export async function getCreditCardBillingStatus(
 
   const periodEndInclusive = subtractOneDay(closedCycleEnd);
 
+  if ("mcpSessionId" in ctx) {
+    const read = await readTrustedMcpBilling(ctx, {
+      accountId: account.id, statementDate: closedCycleEnd,
+      periodStart: closedCycleStart, periodEnd: periodEndInclusive, dueDate: closedDueDate,
+      openStart: openCycleStart, openEnd: subtractOneDay(openCycleEnd),
+    });
+    const paymentStatus = deriveCreditCardPaymentStatus({
+      todayIso, dueDate: closedDueDate, obligationStatus: read.obligation.status,
+      statementBalanceMinor: read.obligation.statementBalanceMinor,
+      remainingMinor: read.obligation.remainingMinor,
+    });
+    return {
+      snapshot, statementBalanceMinor: read.obligation.statementBalanceMinor,
+      openCycleBalanceMinor: read.openCycleBalanceMinor, obligation: read.obligation, paymentStatus,
+    };
+  }
+
   const openCycleBalanceMinor = await computeStatementBalanceForPeriod(
     ctx, account.id, openCycleStart, subtractOneDay(openCycleEnd),
   );
-
   const statementBalanceMinor = await computeStatementBalanceForPeriod(
     ctx, account.id, closedCycleStart, periodEndInclusive,
   );
-
   let obligation = await upsertCreditCardObligation(ctx, {
     accountId: account.id,
     statementDate: closedCycleEnd,
@@ -498,6 +442,7 @@ export async function getCreditCardBillingStatus(
     dueDate: closedDueDate,
     obligationStatus: obligation.status,
     statementBalanceMinor: obligation.statementBalanceMinor,
+    remainingMinor: obligation.remainingMinor,
   });
 
   return { snapshot, statementBalanceMinor, openCycleBalanceMinor, obligation, paymentStatus };
@@ -512,9 +457,7 @@ export async function allocateCcTransfer(
   ctx: AuthContext,
   transactionId: string,
 ): Promise<{ outcome: string; totalToLinks?: number; totalToPool?: number; reason?: string }> {
-  const { data, error } = await (ctx.supabase as unknown as {
-    rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }>;
-  }).rpc("allocate_cc_transfer", {
+  const { data, error } = await ctx.supabase.rpc("allocate_cc_transfer", {
     p_user_id:        ctx.userId,
     p_transaction_id: transactionId,
   });
@@ -533,9 +476,7 @@ export async function paySpecificObligation(
   transactionId: string,
   obligationId: string,
 ): Promise<{ outcome: string; amountApplied?: number; totalToPool?: number; reason?: string }> {
-  const { data, error } = await (ctx.supabase as unknown as {
-    rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }>;
-  }).rpc("pay_specific_obligation", {
+  const { data, error } = await ctx.supabase.rpc("pay_specific_obligation", {
     p_user_id:        ctx.userId,
     p_transaction_id: transactionId,
     p_obligation_id:  obligationId,
@@ -558,9 +499,7 @@ export async function markObligationPaidExternally(
   obligationId: string,
   note?: string,
 ): Promise<{ ok: boolean; reason?: string }> {
-  const { data, error } = await (ctx.supabase as unknown as {
-    rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }>;
-  }).rpc("mark_obligation_paid_externally", {
+  const { data, error } = await ctx.supabase.rpc("mark_obligation_paid_externally", {
     p_user_id:       ctx.userId,
     p_obligation_id: obligationId,
     p_note:          note ?? "Marked paid externally by user",
@@ -582,30 +521,56 @@ export async function forceMarkCreditCardObligationPaid(
 }
 
 async function fetchAdjustmentsMinor(ctx: AuthContext, obligationId: string): Promise<number> {
-  const { data: adjs } = await (ctx.supabase
-    .from("cc_reconciliation_adjustments" as never)
-    .select("amount_minor" as never)
-    .eq("user_id" as never, ctx.userId as never)
-    .eq("obligation_id" as never, obligationId as never)
-    .eq("source_evidence" as never, "user_confirmed" as never)) as unknown as {
-    data: { amount_minor: number }[] | null;
-  };
-  return (adjs ?? []).reduce((s, r) => s + r.amount_minor, 0);
+  const [adjsResult, creditsResult] = await Promise.all([
+    (ctx.supabase
+      .from("cc_reconciliation_adjustments" as never)
+      .select("amount_minor" as never)
+      .eq("user_id" as never, ctx.userId as never)
+      .eq("obligation_id" as never, obligationId as never)
+      .eq("source_evidence" as never, "user_confirmed" as never)) as unknown as { data: { amount_minor: number }[] | null },
+    (ctx.supabase
+      .from("cc_statement_credit_applications" as never)
+      .select("amount_applied_minor" as never)
+      .eq("user_id" as never, ctx.userId as never)
+      .eq("obligation_id" as never, obligationId as never)
+      .is("reversed_at" as never, null)) as unknown as { data: { amount_applied_minor: number }[] | null },
+  ]);
+
+  const adjs = (adjsResult as unknown as { data: { amount_minor: number }[] | null }).data;
+  const credits = (creditsResult as unknown as { data: { amount_applied_minor: number }[] | null }).data;
+
+  const adjSum = (adjs ?? []).reduce((s, r) => s + r.amount_minor, 0);
+  const creditSum = (credits ?? []).reduce((s, r) => s + r.amount_applied_minor, 0);
+  return adjSum + creditSum;
 }
 
-async function fetchAdjustmentsMinorBatch(ctx: AuthContext, oblIds: string[]): Promise<Map<string, number>> {
+export async function fetchAdjustmentsMinorBatch(ctx: AuthContext, oblIds: string[]): Promise<Map<string, number>> {
   const map = new Map<string, number>();
   if (oblIds.length === 0) return map;
-  const { data: adjs } = await (ctx.supabase
-    .from("cc_reconciliation_adjustments" as never)
-    .select("obligation_id,amount_minor" as never)
-    .eq("user_id" as never, ctx.userId as never)
-    .eq("source_evidence" as never, "user_confirmed" as never)
-    .in("obligation_id" as never, oblIds as never)) as unknown as {
-    data: { obligation_id: string; amount_minor: number }[] | null;
-  };
+
+  const [adjsResult, creditsResult] = await Promise.all([
+    (ctx.supabase
+      .from("cc_reconciliation_adjustments" as never)
+      .select("obligation_id,amount_minor" as never)
+      .eq("user_id" as never, ctx.userId as never)
+      .eq("source_evidence" as never, "user_confirmed" as never)
+      .in("obligation_id" as never, oblIds as never)) as unknown as { data: { obligation_id: string; amount_minor: number }[] | null },
+    (ctx.supabase
+      .from("cc_statement_credit_applications" as never)
+      .select("obligation_id,amount_applied_minor" as never)
+      .eq("user_id" as never, ctx.userId as never)
+      .is("reversed_at" as never, null)
+      .in("obligation_id" as never, oblIds as never)) as unknown as { data: { obligation_id: string; amount_applied_minor: number }[] | null },
+  ]);
+
+  const adjs = (adjsResult as unknown as { data: { obligation_id: string; amount_minor: number }[] | null }).data;
+  const credits = (creditsResult as unknown as { data: { obligation_id: string; amount_applied_minor: number }[] | null }).data;
+
   for (const adj of adjs ?? []) {
     map.set(adj.obligation_id, (map.get(adj.obligation_id) ?? 0) + adj.amount_minor);
+  }
+  for (const credit of credits ?? []) {
+    map.set(credit.obligation_id, (map.get(credit.obligation_id) ?? 0) + credit.amount_applied_minor);
   }
   return map;
 }
@@ -651,7 +616,9 @@ export async function listCardStatements(
       statementBalanceMinor: r.statement_balance_minor,
       paidMinor: r.paid_minor,
       adjustmentsMinor,
-      remainingMinor: Math.max(0, r.statement_balance_minor - r.paid_minor - adjustmentsMinor),
+      remainingMinor: remainingStatementPayableMinor({
+        statementBalanceMinor: r.statement_balance_minor, appliedCreditsMinor: adjustmentsMinor, cashPaidMinor: r.paid_minor,
+      }),
       status: r.status as ObligationStatus,
       dueDate: r.due_date,
     };
@@ -708,7 +675,9 @@ export async function batchListCardStatements(
         statementBalanceMinor: r.statement_balance_minor,
         paidMinor: r.paid_minor,
         adjustmentsMinor,
-        remainingMinor: Math.max(0, r.statement_balance_minor - r.paid_minor - adjustmentsMinor),
+        remainingMinor: remainingStatementPayableMinor({
+          statementBalanceMinor: r.statement_balance_minor, appliedCreditsMinor: adjustmentsMinor, cashPaidMinor: r.paid_minor,
+        }),
         status: r.status as ObligationStatus,
         dueDate: r.due_date,
       });

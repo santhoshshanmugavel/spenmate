@@ -105,3 +105,21 @@ export async function callConfirmCommand(client: TypedSupabaseClient, userId: st
   }
   return result;
 }
+
+/** MCP transfer execution is bound to a verified session and a human approval. */
+export async function callConfirmApprovedMcpTransfer(
+  client: TypedSupabaseClient,
+  confirmationId: string,
+  sessionId: string,
+): Promise<Record<string, unknown>> {
+  const { data, error } = await client.rpc("confirm_approved_mcp_transfer", {
+    p_confirmation_id: confirmationId,
+    p_session_id: sessionId,
+  });
+  if (error) throw error;
+  const result = data as Record<string, unknown>;
+  if (result && typeof result === "object" && typeof result.error === "string") {
+    throw new Error(result.error);
+  }
+  return result;
+}

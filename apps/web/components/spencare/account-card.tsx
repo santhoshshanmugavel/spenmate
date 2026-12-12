@@ -63,15 +63,14 @@ const TYPE_LABELS: Record<AccountRow["type"], string> = {
   epfo: "EPFO",
 };
 
-function utilizationTone(usedMinor: number, limitMinor: number): { percent: number; tone: ProgressTone } {
-  const percent = limitMinor > 0 ? Math.min(100, Math.round((usedMinor / limitMinor) * 100)) : 0;
+function utilizationTone(percent: number): ProgressTone {
   const tone: ProgressTone =
     percent >= CREDIT_UTILIZATION_THRESHOLDS.danger
       ? "danger"
       : percent >= CREDIT_UTILIZATION_THRESHOLDS.warning
         ? "warning"
         : "success";
-  return { percent, tone };
+  return tone;
 }
 
 function actionLabels(type: AccountRow["type"]): { edit: string; delete: string } {
@@ -258,11 +257,18 @@ function AccountCardBody({
 }) {
   if (account.type === "credit_card") {
     const limit = account.credit_limit_minor ?? 0;
-    const used = account.credit_used_minor ?? 0;
-    const available = DomainMoney.fromMinorUnits(BigInt(limit - used), account.currency as never);
+    const used = account.card_debt_minor;
+    const availableMinor = account.available_credit_minor;
+    const percent = account.utilization_percent;
+    const issuerCreditMinor = account.issuer_credit_balance_minor ?? 0;
+    const cashAdvanceMinor = account.cash_advance_pool_minor ?? 0;
+    if (used === undefined || availableMinor === undefined || percent === undefined) {
+      return <p className="text-xs text-muted-foreground">Credit details unavailable</p>;
+    }
+    const available = DomainMoney.fromMinorUnits(BigInt(availableMinor), account.currency as never);
     const usedMoney = DomainMoney.fromMinorUnits(BigInt(used), account.currency as never);
     const limitMoney = DomainMoney.fromMinorUnits(BigInt(limit), account.currency as never);
-    const { percent, tone } = utilizationTone(used, limit);
+    const tone = utilizationTone(percent);
     return (
       <div>
         <Money
@@ -277,6 +283,17 @@ function AccountCardBody({
           <Money value={usedMoney} masked={masked} size="body" className="inline" /> used ·{" "}
           <Money value={limitMoney} masked={masked} size="body" className="inline" /> total limit
         </p>
+        {issuerCreditMinor > 0 || cashAdvanceMinor > 0 ? (
+          <p className="mt-1 text-xs text-muted-foreground">
+            {issuerCreditMinor > 0 ? (
+              <>Issuer credit <Money value={DomainMoney.fromMinorUnits(BigInt(issuerCreditMinor), account.currency as never)} masked={masked} size="body" className="inline" /></>
+            ) : null}
+            {issuerCreditMinor > 0 && cashAdvanceMinor > 0 ? " · " : null}
+            {cashAdvanceMinor > 0 ? (
+              <>Cash advance <Money value={DomainMoney.fromMinorUnits(BigInt(cashAdvanceMinor), account.currency as never)} masked={masked} size="body" className="inline" /></>
+            ) : null}
+          </p>
+        ) : null}
         {paymentAccountName ? (
           <p className="mt-2 text-xs text-muted-foreground">
             Paid from <span className="font-medium text-foreground">{paymentAccountName}</span>

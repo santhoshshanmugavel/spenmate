@@ -22,9 +22,9 @@ const amountMinorSchema = z
  * are not independent facts, so there is nothing for the caller to get
  * wrong here that validation should catch separately.
  */
-const periodStartSchema = z
+export const budgetPeriodStartSchema = z
   .string()
-  .refine((v) => /^\d{4}-\d{2}-01$/.test(v), "Choose a month (period must start on the 1st).");
+  .refine((v) => /^\d{4}-(0[1-9]|1[0-2])-01$/.test(v), "Choose a valid month (period must start on the 1st).");
 
 /**
  * Phase 26: `applyToUpcoming` is the plain-language "apply this budget to
@@ -37,7 +37,7 @@ const periodStartSchema = z
 export const createBudgetSchema = z.object({
   categoryId: z.string().uuid(),
   amountMinor: amountMinorSchema,
-  periodStart: periodStartSchema,
+  periodStart: budgetPeriodStartSchema,
   applyToUpcoming: z.boolean().optional(),
 });
 export type CreateBudgetInput = z.infer<typeof createBudgetSchema>;
@@ -54,3 +54,13 @@ export const updateBudgetSchema = z.object({
   applyToUpcoming: z.boolean().optional(),
 });
 export type UpdateBudgetInput = z.infer<typeof updateBudgetSchema>;
+
+/** AI can ask for a grounded estimate without supplying or inventing an amount. */
+export const getBudgetRecommendationsSchema = z.object({
+  periodStart: budgetPeriodStartSchema.optional(),
+});
+
+export const proposeRecommendedBudgetSchema = z.object({
+  categoryId: z.string().uuid(),
+  periodStart: budgetPeriodStartSchema.optional(),
+});

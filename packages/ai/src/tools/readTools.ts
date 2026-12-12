@@ -4,6 +4,9 @@ import {
   listAccounts,
   listTransactions,
   listBudgetsWithUsage,
+  getBudgetRecommendations,
+  redactBudgetRecommendations,
+  currentBudgetPeriodStart,
   listCategories,
   listGoals,
   getGoal,
@@ -15,18 +18,18 @@ import {
   getGoalContributionPlan,
   getCreditCardBillingStatus,
   getAccount,
+  requireCreditCardAccounting,
   type AuthContext,
 } from "@spencare/domain-application";
 import { lastDayOfMonth, redactFinancialSnapshot, redactBudgetSummaries, redactGoalSummaries, redactBillSummaries, redactCashFlowSummary } from "@spencare/domain-core";
-import { searchTransactionsToolSchema, getUpcomingBillsToolSchema } from "@spencare/validation";
+import {
+  getBudgetRecommendationsSchema,
+  searchTransactionsToolSchema,
+  getUpcomingBillsToolSchema,
+} from "@spencare/validation";
 import type { ToolDefinition } from "../provider.js";
 
 const CURRENCY = "INR";
-
-function currentPeriodStart(): string {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
-}
 
 export interface ToolHandlerContext {
   ctx: AuthContext;
@@ -141,7 +144,7 @@ const searchTransactionsTool: ReadToolHandler = {
     const categoryNameById = new Map(categories.map((c) => [c.id, c.name]));
     return transactions.map((t) => ({
       id: t.id,
-      type: t.type,
+      type: t.refund_event_id ? (t.type === "income" ? "refund" : "refund_reversal") : t.type,
       merchant: t.merchant,
       category: t.category_id ? (categoryNameById.get(t.category_id) ?? null) : null,
       occurredAt: t.occurred_at,
@@ -153,12 +156,34 @@ const searchTransactionsTool: ReadToolHandler = {
 const getBudgetStatusTool: ReadToolHandler = {
   definition: { name: "getBudgetStatus", description: "Get this month's budget usage by category.", inputSchema: { type: "object", properties: {} } },
   execute: async ({ ctx, privacyModeEnabled }) => {
-    const [usages, categories] = await Promise.all([listBudgetsWithUsage(ctx, currentPeriodStart()), listCategories(ctx)]);
+    const [usages, categories] = await Promise.all([listBudgetsWithUsage(ctx, currentBudgetPeriodStart()), listCategories(ctx)]);
     const categoryNameById = new Map(categories.map((c) => [c.id, c.name]));
     return redactBudgetSummaries(
       usages.map((u) => ({ id: u.id, categoryName: categoryNameById.get(u.categoryId) ?? "Category", limitMinor: u.limitMinor, spentMinor: u.spentMinor, currency: CURRENCY })),
       privacyModeEnabled,
     );
+  },
+};
+
+const getBudgetRecommendationsTool: ReadToolHandler = {
+  definition: {
+    name: "getBudgetRecommendations",
+    description:
+      "Get deterministic category budget suggestions based only on the user's recorded transactions. The estimate is the average net spend over the three completed months before the target month; linked refunds are deducted, transfers and ordinary income are excluded, and no buffer is added. A category without recorded activity in all three months is marked insufficient_history — do not guess or substitute zeroes.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        periodStart: { type: "string", description: "Target month as YYYY-MM-01; defaults to the current month." },
+      },
+    },
+  },
+  execute: async ({ ctx, privacyModeEnabled }, rawInput) => {
+    const input = getBudgetRecommendationsSchema.parse(rawInput ?? {});
+    const recommendations = await getBudgetRecommendations(
+      ctx,
+      input.periodStart ?? currentBudgetPeriodStart(),
+    );
+    return redactBudgetRecommendations(recommendations, privacyModeEnabled);
   },
 };
 
@@ -214,7 +239,7 @@ const getUpcomingBillsTool: ReadToolHandler = {
 const getCashFlowSummaryTool: ReadToolHandler = {
   definition: { name: "getCashFlowSummary", description: "Get this month's income, expense, and net cash flow totals.", inputSchema: { type: "object", properties: {} } },
   execute: async ({ ctx, privacyModeEnabled }) => {
-    const periodStart = currentPeriodStart();
+    const periodStart = currentBudgetPeriodStart();
     const periodEnd = lastDayOfMonth(periodStart);
     const totals = await getCashFlowOverview(ctx, { periodStart, periodEnd });
     return redactCashFlowSummary({ incomeMinor: totals.incomeMinor, expenseMinor: totals.expenseMinor, netMinor: totals.netMinor, currency: CURRENCY }, privacyModeEnabled);
@@ -294,14 +319,15 @@ const getCreditCardBillingTool: ReadToolHandler = {
       statement_close_day?: number | null;
       payment_due_day?: number | null;
       credit_limit_minor?: number | null;
-      credit_used_minor?: number | null;
     };
 
-    const currentOutstandingMinor = acctRow.credit_used_minor ?? 0;
+    const accounting = requireCreditCardAccounting(account);
+    const currentOutstandingMinor = accounting.cardDebtMinor;
+    const issuerCreditBalanceMinor = accounting.issuerCreditBalanceMinor;
+    const cashAdvancePoolMinor = accounting.cashAdvancePoolMinor;
     const creditLimitMinor = acctRow.credit_limit_minor ?? 0;
-    const availableCreditMinor = creditLimitMinor - currentOutstandingMinor;
-    const utilizationPercent =
-      creditLimitMinor > 0 ? Math.round((currentOutstandingMinor / creditLimitMinor) * 100) : null;
+    const availableCreditMinor = accounting.availableCreditMinor;
+    const utilizationPercent = Math.round(accounting.utilizationPercent);
 
     const todayIso = new Date().toISOString().slice(0, 10);
     const billing = await getCreditCardBillingStatus(
@@ -319,10 +345,12 @@ const getCreditCardBillingTool: ReadToolHandler = {
         accountName: account.name,
         currency: account.currency,
         billDueDay: null,
-        currentOutstandingMinor: privacyModeEnabled ? null : currentOutstandingMinor,
+         currentOutstandingMinor: privacyModeEnabled ? null : currentOutstandingMinor,
+         issuerCreditBalanceMinor: privacyModeEnabled ? null : issuerCreditBalanceMinor,
+         cashAdvancePoolMinor: privacyModeEnabled ? null : cashAdvancePoolMinor,
         availableCreditMinor: privacyModeEnabled ? null : availableCreditMinor,
         creditLimitMinor: privacyModeEnabled ? null : creditLimitMinor,
-        utilizationPercent,
+         utilizationPercent: privacyModeEnabled ? null : utilizationPercent,
         currentBillAmountMinor: null,
         paymentStatus: "no_bill_configured" as const,
         note: "Bill due day is not set for this card. No bill date can be calculated.",
@@ -346,10 +374,12 @@ const getCreditCardBillingTool: ReadToolHandler = {
       billPaidMinor: privacyModeEnabled ? null : billing.obligation.paidMinor,
       billRemainingMinor: privacyModeEnabled ? null : billing.obligation.remainingMinor,
       billStatus: billing.obligation.status,
-      currentOutstandingMinor: privacyModeEnabled ? null : currentOutstandingMinor,
+       currentOutstandingMinor: privacyModeEnabled ? null : currentOutstandingMinor,
+       issuerCreditBalanceMinor: privacyModeEnabled ? null : issuerCreditBalanceMinor,
+       cashAdvancePoolMinor: privacyModeEnabled ? null : cashAdvancePoolMinor,
       availableCreditMinor: privacyModeEnabled ? null : availableCreditMinor,
       creditLimitMinor: privacyModeEnabled ? null : creditLimitMinor,
-      utilizationPercent,
+       utilizationPercent: privacyModeEnabled ? null : utilizationPercent,
       paymentStatus: billing.paymentStatus,
       obligation: {
         status: billing.obligation.status,
@@ -367,6 +397,7 @@ export const READ_TOOLS: ReadToolHandler[] = [
   getAccountsTool,
   searchTransactionsTool,
   getBudgetStatusTool,
+  getBudgetRecommendationsTool,
   getGoalProgressTool,
   getUpcomingBillsTool,
   getCashFlowSummaryTool,

@@ -4,7 +4,7 @@ import type { TypedSupabaseClient } from "./supabaseClients.js";
  * Credit Card Payment Sources repository.
  *
  * A payment source is a CONFIGURATION RELATIONSHIP: it tells the Safe-to-Spend
- * engine to reserve the card's outstanding balance (credit_used_minor) from the
+ * engine to reserve the card's projected debt from the
  * linked bank/cash account. No money moves. The reserve is derived, not stored.
  *
  * Invariants enforced here:
@@ -104,7 +104,7 @@ export async function deleteCreditCardPaymentSource(
  * Returns a map: paymentAccountId → total reserved minor units.
  *
  * For each active credit card that has a payment source, the reserved amount
- * equals the card's current credit_used_minor (outstanding balance). This is
+ * equals the card's projected current debt. This is
  * the canonical derivation — never a manually stored reserve amount.
  *
  * Accepts pre-loaded accounts and payment sources to avoid N+1 queries.
@@ -115,7 +115,7 @@ export interface CardPaymentReserveState {
   totalMinor: number;
   /**
    * Per bank/cash account: total reserved for card payments.
-   * Key: payment_account_id. Value: sum of credit_used_minor for all
+    * Key: payment_account_id. Value: sum of projected debt for all
    * credit cards pointing at that account.
    */
   perPaymentAccount: Record<string, number>;
@@ -138,14 +138,14 @@ export interface AccountLike {
   id: string;
   name: string;
   type: string;
-  credit_used_minor: number | null;
+  card_debt_minor?: number;
 }
 
 /**
  * Derives the card payment reserve state from already-loaded accounts and
  * payment-source rows. Pure computation — no I/O.
  *
- * Only credit cards whose credit_used_minor > 0 contribute a meaningful reserve.
+ * Only credit cards whose projected debt > 0 contribute a meaningful reserve.
  * Cards without a payment source contribute zero (opt-in behavior per spec §53).
  */
 export function deriveCardPaymentReserveState(
@@ -163,7 +163,10 @@ export function deriveCardPaymentReserveState(
     if (!card || card.type !== "credit_card") continue;
     if (!paymentAccount) continue;
 
-    const outstandingMinor = card.credit_used_minor ?? 0;
+    if (card.card_debt_minor === undefined) {
+      throw new Error(`Credit-card accounting projection missing for payment reserve: ${card.id}`);
+    }
+    const outstandingMinor = card.card_debt_minor;
     const reservedMinor = Math.max(0, outstandingMinor);
 
     totalMinor += reservedMinor;

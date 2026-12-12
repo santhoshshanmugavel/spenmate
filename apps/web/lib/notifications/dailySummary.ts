@@ -133,7 +133,7 @@ async function buildDailySummaryContext(
 
   const { data: txRows } = await supabase
     .from("transactions")
-    .select("amount_minor, currency, category_id, type, description")
+    .select("amount_minor, currency, category_id, type, description, refund_event_id")
     .eq("user_id", userId)
     .in("type", ["expense", "income"])
     .is("deleted_at", null)
@@ -170,7 +170,11 @@ async function buildDailySummaryContext(
 
   for (const tx of txRows) {
     const abs = Math.abs(tx.amount_minor);
-    if (tx.type === "expense") {
+    if (tx.refund_event_id) {
+      const delta = tx.type === "income" ? -abs : abs;
+      spentMinor += delta;
+      if (tx.category_id) categorySpend[tx.category_id] = (categorySpend[tx.category_id] ?? 0) + delta;
+    } else if (tx.type === "expense") {
       spentMinor += abs;
       if (tx.category_id) {
         categorySpend[tx.category_id] = (categorySpend[tx.category_id] ?? 0) + abs;

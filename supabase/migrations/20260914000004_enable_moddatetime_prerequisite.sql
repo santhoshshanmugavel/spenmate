@@ -1,0 +1,11 @@
+-- Make the moddatetime trigger dependency available before its first use in
+-- 20260915000001_credit_card_payment_sources.sql.
+--
+-- This is intentionally an earlier-version, forward-only migration: it does
+-- not rewrite existing migrations or mutate financial data. On environments
+-- where moddatetime is already installed (including production, where it is
+-- in public), IF NOT EXISTS leaves the extension unchanged. Applying this
+-- out of order to an existing linked database requires an explicitly reviewed
+-- `supabase db push --include-all`; it must not be marked applied without
+-- executing the SQL.
+create extension if not exists moddatetime with schema public;

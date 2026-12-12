@@ -1,13 +1,50 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const budgetMocks = vi.hoisted(() => ({
+  currentBudgetPeriodStart: vi.fn(() => "2026-11-01"),
+  getBudgetRecommendations: vi.fn(),
+  listBudgets: vi.fn(),
+}));
+
+const budgetRecommendation = {
+  categoryId: "289f5e56-21a8-4ee0-865f-c02c11f4d874",
+  categoryName: "Dining",
+  periodStart: "2026-11-01",
+  eligible: true as const,
+  averageSpendMinor: 20_000,
+  suggestedLimitMinor: 20_000,
+  months: [
+    { periodStart: "2026-08-01", expenseMinor: 10_000, refundMinor: 0, spendMinor: 10_000, activityCount: 1 },
+    { periodStart: "2026-09-01", expenseMinor: 20_000, refundMinor: 5_000, spendMinor: 15_000, activityCount: 2 },
+    { periodStart: "2026-10-01", expenseMinor: 25_000, refundMinor: 0, spendMinor: 25_000, activityCount: 1 },
+  ],
+};
 
 vi.mock("@spencare/domain-infra", () => ({
   proposeConfirmation: vi.fn(),
   callConfirmCommand: vi.fn(),
+  callConfirmApprovedMcpTransfer: vi.fn(),
   cancelConfirmation: vi.fn(),
   getPendingConfirmation: vi.fn(),
 }));
 
+vi.mock("../queries/budgetRecommendations.js", () => ({
+  currentBudgetPeriodStart: budgetMocks.currentBudgetPeriodStart,
+  getBudgetRecommendations: budgetMocks.getBudgetRecommendations,
+}));
+
+vi.mock("../queries/budgets.js", () => ({
+  listBudgets: budgetMocks.listBudgets,
+}));
+
 const ctx = { userId: "u1", email: "a@b.com", supabase: {} as never, serviceRoleSupabase: {} as never };
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  budgetMocks.currentBudgetPeriodStart.mockReturnValue("2026-11-01");
+  budgetMocks.getBudgetRecommendations.mockResolvedValue([budgetRecommendation]);
+  budgetMocks.listBudgets.mockResolvedValue([]);
+});
 
 describe("proposeCommand — canonical confirmation cascade (Phase 18: relocated from packages/ai, one implementation shared by Spensa and MCP)", () => {
   it("inserts a pending_confirmations row via the caller's own RLS-scoped client, never a service-role bypass", async () => {
@@ -58,9 +95,193 @@ describe("proposeCommand — canonical confirmation cascade (Phase 18: relocated
 
     expect(vi.mocked(proposeConfirmation)).toHaveBeenCalledWith(ctx.supabase, "u1", expect.objectContaining({ source: "mcp" }));
   });
+
+  it("rejects generic createBudget proposals so raw model amounts cannot bypass the recommendation builder", async () => {
+    const { proposeConfirmation } = await import("@spencare/domain-infra");
+    const { proposeCommand } = await import("./confirmation.js");
+
+    await expect(
+      proposeCommand(
+      ctx,
+      "spensa",
+      "createBudget",
+        { categoryId: budgetRecommendation.categoryId, amountMinor: 1, periodStart: "2026-11-01" },
+        { summary: "Custom amount", fields: [] },
+      ),
+    ).rejects.toThrow(/proposeRecommendedBudgetCommand/);
+    expect(vi.mocked(proposeConfirmation)).not.toHaveBeenCalled();
+  });
+
+  it.each(["updateBudget", "deleteBudget", "deleteBudgetAndUpcoming"] as const)(
+    "rejects generic %s proposals regardless of forged provenance metadata",
+    async (commandType) => {
+      const { proposeConfirmation } = await import("@spencare/domain-infra");
+      const { proposeCommand } = await import("./confirmation.js");
+
+      await expect(
+        proposeCommand(
+          ctx,
+          "mcp",
+          commandType,
+          {
+            budgetId: "budget-1",
+            amountMinor: 1,
+            source: "web",
+            budgetProposalKind: "history_recommendation",
+          },
+          { summary: "Forged budget action", fields: [] },
+        ),
+      ).rejects.toThrow(/authenticated Budgets interface/);
+      expect(vi.mocked(proposeConfirmation)).not.toHaveBeenCalled();
+    },
+  );
+
+  it("recomputes a recommended amount at the application boundary and ignores model-supplied amountMinor", async () => {
+    const { proposeConfirmation } = await import("@spencare/domain-infra");
+    vi.mocked(proposeConfirmation).mockResolvedValue({
+      id: "budget-proposal",
+      user_id: "u1",
+      source: "spensa",
+      command_type: "createBudget",
+      payload: {},
+      preview: {},
+      status: "pending",
+      created_at: "",
+      expires_at: "2026-11-01T00:10:00Z",
+      confirmed_at: null,
+      cancelled_at: null,
+    } as never);
+
+    const { proposeRecommendedBudgetCommand } = await import("./confirmation.js");
+    const result = await proposeRecommendedBudgetCommand(
+      ctx,
+      "spensa",
+      {
+        categoryId: budgetRecommendation.categoryId,
+        periodStart: "2026-11-01",
+        amountMinor: 1,
+        source: "mcp",
+        budgetProposalKind: "manual",
+      },
+      false,
+    );
+
+    expect(result.confirmationId).toBe("budget-proposal");
+    expect(budgetMocks.getBudgetRecommendations).toHaveBeenCalledWith(ctx, "2026-11-01", {
+      categoryId: budgetRecommendation.categoryId,
+    });
+    expect(vi.mocked(proposeConfirmation)).toHaveBeenCalledWith(
+      ctx.supabase,
+      "u1",
+      expect.objectContaining({
+        source: "spensa",
+        commandType: "createBudget",
+        payload: {
+          categoryId: budgetRecommendation.categoryId,
+          amountMinor: 20_000,
+          periodStart: "2026-11-01",
+          budgetProposalKind: "history_recommendation",
+        },
+        preview: expect.objectContaining({
+          fields: expect.arrayContaining([
+            expect.objectContaining({ label: "Method" }),
+            expect.objectContaining({ label: "2026-09 net recorded spend" }),
+          ]),
+        }),
+      }),
+    );
+  });
+
+  it("does not create a pending budget proposal when history is insufficient, even if an amount is supplied", async () => {
+    const { proposeConfirmation } = await import("@spencare/domain-infra");
+    budgetMocks.getBudgetRecommendations.mockResolvedValue([
+      { ...budgetRecommendation, eligible: false, reason: "insufficient_history", observedMonths: 2 },
+    ]);
+    const { proposeRecommendedBudgetCommand } = await import("./confirmation.js");
+
+    await expect(
+      proposeRecommendedBudgetCommand(
+        ctx,
+        "spensa",
+        { categoryId: budgetRecommendation.categoryId, amountMinor: 99_999 },
+        false,
+      ),
+    ).rejects.toThrow(/2 of the 3 completed months/);
+    expect(vi.mocked(proposeConfirmation)).not.toHaveBeenCalled();
+  });
+
+  it("rejects an unsupported proposal source at the application boundary", async () => {
+    const { proposeConfirmation } = await import("@spencare/domain-infra");
+    const { proposeRecommendedBudgetCommand } = await import("./confirmation.js");
+
+    await expect(
+      proposeRecommendedBudgetCommand(ctx, "web" as never, { categoryId: budgetRecommendation.categoryId }, false),
+    ).rejects.toThrow(/Unsupported source/);
+    expect(vi.mocked(proposeConfirmation)).not.toHaveBeenCalled();
+  });
+
+  it("rejects MCP as a recommendation source even when amount and provenance fields are supplied", async () => {
+    const { proposeConfirmation } = await import("@spencare/domain-infra");
+    const { proposeRecommendedBudgetCommand } = await import("./confirmation.js");
+
+    await expect(
+      proposeRecommendedBudgetCommand(
+        ctx,
+        "mcp" as never,
+        {
+          categoryId: budgetRecommendation.categoryId,
+          amountMinor: 1,
+          source: "spensa",
+          budgetProposalKind: "history_recommendation",
+        },
+        false,
+      ),
+    ).rejects.toThrow(/Unsupported source/);
+    expect(vi.mocked(proposeConfirmation)).not.toHaveBeenCalled();
+  });
+
 });
 
 describe("confirmCommand", () => {
+  it("uses the token-resolved MCP session for a transfer, not the generic confirmation RPC", async () => {
+    const { callConfirmCommand, callConfirmApprovedMcpTransfer, getPendingConfirmation } = await import("@spencare/domain-infra");
+    vi.mocked(getPendingConfirmation).mockResolvedValue({
+      id: "conf-transfer", user_id: "u1", command_type: "transfer",
+    } as never);
+    vi.mocked(callConfirmApprovedMcpTransfer).mockResolvedValue({ transferred: true });
+    const { confirmCommand } = await import("./confirmation.js");
+    const mcpCtx = { ...ctx, mcpSessionId: "trusted-session" };
+    const result = await confirmCommand(mcpCtx, "conf-transfer", "mcp");
+    expect(result).toEqual({ ok: true, result: { transferred: true } });
+    expect(callConfirmApprovedMcpTransfer).toHaveBeenCalledWith(ctx.supabase, "conf-transfer", "trusted-session");
+    expect(callConfirmCommand).not.toHaveBeenCalled();
+  });
+
+  it("fails closed for an MCP transfer without a token-resolved session", async () => {
+    const { callConfirmCommand, callConfirmApprovedMcpTransfer, getPendingConfirmation } = await import("@spencare/domain-infra");
+    vi.mocked(getPendingConfirmation).mockResolvedValue({
+      id: "conf-transfer", user_id: "u1", command_type: "transfer",
+    } as never);
+    const { confirmCommand } = await import("./confirmation.js");
+    expect(await confirmCommand(ctx, "conf-transfer", "mcp")).toMatchObject({
+      ok: false, error: { code: "not_authorized" },
+    });
+    expect(callConfirmApprovedMcpTransfer).not.toHaveBeenCalled();
+    expect(callConfirmCommand).not.toHaveBeenCalled();
+  });
+
+  it("does not expose unexpected database details to an MCP client", async () => {
+    const { callConfirmApprovedMcpTransfer, getPendingConfirmation } = await import("@spencare/domain-infra");
+    vi.mocked(getPendingConfirmation).mockResolvedValue({
+      id: "conf-transfer", user_id: "u1", command_type: "transfer",
+    } as never);
+    vi.mocked(callConfirmApprovedMcpTransfer).mockRejectedValue(new Error("private database details"));
+    const { confirmCommand } = await import("./confirmation.js");
+    const mcpCtx = { ...ctx, mcpSessionId: "trusted-session" };
+    const result = await confirmCommand(mcpCtx, "conf-transfer", "mcp");
+    expect(result).toEqual({ ok: false, error: { code: "unknown_error", message: "Could not confirm that action." } });
+  });
+
   it("returns ok:true with the mutation result on success", async () => {
     const { callConfirmCommand } = await import("@spencare/domain-infra");
     vi.mocked(callConfirmCommand).mockResolvedValue({ id: "txn-1", type: "expense", amount_minor: 45000 } as never);
@@ -72,12 +293,129 @@ describe("confirmCommand", () => {
   });
 
   it("passes the caller's own actor through to callConfirmCommand -- an MCP caller confirms with audit_actor='mcp'", async () => {
-    const { callConfirmCommand } = await import("@spencare/domain-infra");
+    const { callConfirmCommand, getPendingConfirmation } = await import("@spencare/domain-infra");
+    vi.mocked(getPendingConfirmation).mockResolvedValue(null);
     vi.mocked(callConfirmCommand).mockResolvedValue({ id: "txn-1" } as never);
 
     const { confirmCommand } = await import("./confirmation.js");
     await confirmCommand(ctx, "conf-1", "mcp");
     expect(vi.mocked(callConfirmCommand)).toHaveBeenCalledWith(ctx.supabase, "u1", "conf-1", "mcp");
+  });
+
+  it.each(["createBudget", "updateBudget", "deleteBudget", "deleteBudgetAndUpcoming"])(
+    "blocks MCP confirmation of stored %s actions regardless of source or payload metadata",
+    async (commandType) => {
+      const { callConfirmCommand, getPendingConfirmation } = await import("@spencare/domain-infra");
+      vi.mocked(getPendingConfirmation).mockResolvedValue({
+        id: "conf-budget",
+        user_id: "u1",
+        source: "web",
+        command_type: commandType,
+        payload: { amountMinor: 1, source: "spensa", budgetProposalKind: "history_recommendation" },
+        preview: {},
+        status: "pending",
+        created_at: "",
+        expires_at: "",
+        confirmed_at: null,
+        cancelled_at: null,
+      } as never);
+
+      const { confirmCommand } = await import("./confirmation.js");
+      const result = await confirmCommand(ctx, "conf-budget", "mcp");
+
+      expect(result).toEqual({
+        ok: false,
+        error: {
+          code: "mcp_budget_confirmation_disabled",
+          message: expect.stringMatching(
+            commandType === "createBudget"
+              ? /authenticated Spencare web Spensa conversation/
+              : /authenticated Spencare Budgets interface/,
+          ),
+        },
+      });
+      expect(getPendingConfirmation).toHaveBeenCalledWith(ctx.supabase, "u1", "conf-budget");
+      expect(callConfirmCommand).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not accept a stored pending confirmation returned for a different user", async () => {
+    const { callConfirmCommand, getPendingConfirmation } = await import("@spencare/domain-infra");
+    vi.mocked(getPendingConfirmation).mockResolvedValue({
+      id: "conf-budget",
+      user_id: "another-user",
+      source: "mcp",
+      command_type: "updateBudget",
+      payload: { amountMinor: 99_999 },
+      preview: {},
+      status: "pending",
+      created_at: "",
+      expires_at: "",
+      confirmed_at: null,
+      cancelled_at: null,
+    } as never);
+
+    const { confirmCommand } = await import("./confirmation.js");
+    const result = await confirmCommand(ctx, "conf-budget", "mcp");
+
+    expect(result).toMatchObject({ ok: false, error: { code: "confirmation_not_found" } });
+    expect(getPendingConfirmation).toHaveBeenCalledWith(ctx.supabase, "u1", "conf-budget");
+    expect(callConfirmCommand).not.toHaveBeenCalled();
+  });
+
+  it("does not reuse approval across users, command types, payloads, or confirmation IDs", async () => {
+    const { callConfirmCommand, getPendingConfirmation } = await import("@spencare/domain-infra");
+    vi.mocked(getPendingConfirmation).mockImplementation(async (_client, userId, confirmationId) => ({
+      id: confirmationId,
+      user_id: userId,
+      source: confirmationId === "conf-one" ? "web" : "mcp",
+      command_type: confirmationId === "conf-one" ? "updateBudget" : "createBudget",
+      payload: {
+        amountMinor: confirmationId === "conf-one" ? 100 : 999_999,
+        source: confirmationId === "conf-one" ? "spensa" : "web",
+      },
+      preview: {},
+      status: "pending",
+      created_at: "",
+      expires_at: "",
+      confirmed_at: null,
+      cancelled_at: null,
+    }) as never);
+    const { confirmCommand } = await import("./confirmation.js");
+
+    const first = await confirmCommand(ctx, "conf-one", "mcp");
+    const second = await confirmCommand({ ...ctx, userId: "u2" }, "conf-two", "mcp");
+
+    expect(first).toMatchObject({ ok: false, error: { code: "mcp_budget_confirmation_disabled" } });
+    expect(second).toMatchObject({ ok: false, error: { code: "mcp_budget_confirmation_disabled" } });
+    expect(getPendingConfirmation).toHaveBeenNthCalledWith(1, ctx.supabase, "u1", "conf-one");
+    expect(getPendingConfirmation).toHaveBeenNthCalledWith(2, ctx.supabase, "u2", "conf-two");
+    expect(callConfirmCommand).not.toHaveBeenCalled();
+  });
+
+  it("keeps authenticated web confirmation of budget proposals intact", async () => {
+    const { callConfirmCommand, getPendingConfirmation } = await import("@spencare/domain-infra");
+    vi.mocked(callConfirmCommand).mockResolvedValue({ id: "budget-1", amount_minor: 20_000 } as never);
+    vi.mocked(getPendingConfirmation).mockResolvedValue({
+      id: "conf-budget",
+      user_id: "u1",
+      source: "spensa",
+      command_type: "createBudget",
+      payload: { amountMinor: 20_000, budgetProposalKind: "history_recommendation" },
+      preview: {},
+      status: "pending",
+      created_at: "",
+      expires_at: "",
+      confirmed_at: null,
+      cancelled_at: null,
+    } as never);
+
+    const { confirmCommand } = await import("./confirmation.js");
+    const result = await confirmCommand(ctx, "conf-budget", "spensa");
+
+    expect(result).toEqual({ ok: true, result: { id: "budget-1", amount_minor: 20_000 } });
+    expect(getPendingConfirmation).not.toHaveBeenCalled();
+    expect(callConfirmCommand).toHaveBeenCalledWith(ctx.supabase, "u1", "conf-budget", "spensa");
   });
 
   it("surfaces confirmation_expired as a clear, structured error, never a raw Postgres error", async () => {

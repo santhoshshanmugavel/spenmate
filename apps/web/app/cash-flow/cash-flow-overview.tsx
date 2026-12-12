@@ -164,6 +164,14 @@ export function CashFlowOverview({
   const categoryById = new Map(categories.map((c) => [c.id, c]));
   const accountById = new Map(accounts.map((a) => [a.id, a]));
   const commitmentById = new Map(commitments.map((c) => [c.id, c]));
+  const selectedSpendableMinor = selectedAccount === null
+    ? null
+    : selectedAccount.type === "credit_card"
+      ? selectedAccount.available_credit_minor ?? null
+      : getSpendableMinor({
+          type: selectedAccount.type,
+          balanceMinor: selectedAccount.balance_minor,
+        });
   // Bank/Cash/Credit Card are filterable here (Investment still excluded
   // -- no per-account decomposition the architecture supports for it).
   // Deliberately uses `expenseSource`, not `safeToSpendEligible` -- Phase
@@ -365,23 +373,17 @@ export function CashFlowOverview({
               {selectedAccount.name}
             </span>
             <div>
-              <Money
-                value={DomainMoney.fromMinorUnits(
-                  BigInt(
-                    getSpendableMinor({
-                      type: selectedAccount.type,
-                      balanceMinor: selectedAccount.balance_minor,
-                      creditLimitMinor: selectedAccount.credit_limit_minor,
-                      creditUsedMinor: selectedAccount.credit_used_minor,
-                    }) ?? 0,
-                  ),
-                  selectedAccount.currency as never,
-                )}
-                masked={masked}
-                size="hero"
-                tone="neutral"
-                className="text-2xl"
-              />
+              {selectedSpendableMinor === null ? (
+                <span className="text-sm text-muted-foreground">Credit details unavailable</span>
+              ) : (
+                <Money
+                  value={DomainMoney.fromMinorUnits(BigInt(selectedSpendableMinor), selectedAccount.currency as never)}
+                  masked={masked}
+                  size="hero"
+                  tone="neutral"
+                  className="text-2xl"
+                />
+              )}
             </div>
             {selectedAccount.type === "credit_card" ? (
               <p className="text-xs text-muted-foreground">Credit is not included in Safe to Spend.</p>
