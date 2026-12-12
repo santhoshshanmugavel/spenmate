@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { MerchantIdentityField } from "./merchant-identity-field";
+import { useState } from "react";
 
 // Silence fetch in tests
 beforeAll(() => {
@@ -90,6 +91,31 @@ describe("MerchantIdentityField", () => {
     await waitFor(() => screen.getByRole("listbox"));
     await userEvent.click(screen.getByRole("option", { name: /amazon/i }));
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ merchantId: "m1", rawText: "Amazon" }));
+  });
+
+  it("never reuses the initial merchant logo for a newly selected merchant without a logo", async () => {
+    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ merchants: [{ id: "unknown", canonical_name: "Unknown shop", entity_type: "business", verification_status: "curated", logo_url: null }] }),
+    });
+    function ControlledField() {
+      const [value, setValue] = useState<{ merchantId: string | null; rawText: string }>({ merchantId: "district", rawText: "District" });
+      return <MerchantIdentityField value={value} onChange={setValue} initialLogoUrl="https://example.com/district.png" />;
+    }
+    render(<ControlledField />);
+    expect(screen.getByRole("img")).toHaveAttribute("src", "https://example.com/district.png");
+    await userEvent.click(screen.getByRole("button", { name: /clear merchant/i }));
+    await userEvent.type(screen.getByRole("combobox"), "Unknown");
+    await userEvent.click(await screen.findByRole("option", { name: /unknown shop/i }));
+    expect(screen.queryByRole("img")).toBeNull();
+  });
+
+  it("shows a historical raw merchant logo without forcing a new identity selection", async () => {
+    const { onChange } = setup({ value: { merchantId: null, rawText: "District" }, initialLogoUrl: "https://example.com/district.png" });
+    expect(screen.getByRole("img")).toHaveAttribute("src", "https://example.com/district.png");
+    expect(onChange).not.toHaveBeenCalled();
+    await userEvent.type(screen.getByRole("combobox"), " other");
+    expect(screen.queryByRole("img")).toBeNull();
   });
 
   it("shows Logo.dev attribution when suggestions are present", async () => {

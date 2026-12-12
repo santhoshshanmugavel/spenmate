@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 import { searchMerchants } from "@spencare/domain-application";
-import { getMerchantLogoSignedUrl } from "@spencare/domain-infra";
+import { displaysFromRows } from "@/lib/merchant-display";
 import { logoDevCandidateMatches } from "../../../../lib/logo-dev-merchant-matcher";
 
 export const dynamic = "force-dynamic";
@@ -71,16 +71,9 @@ export async function GET(request: Request) {
     fetchLogoDevCandidates(q, limit, cdnKey),
   ]);
 
-  // Generate signed URLs only for merchants that already have a cached logo asset.
-  const dbMerchants = await Promise.all(
-    rows.map(async (m) => {
-      let logo_url: string | null = null;
-      if (m.logo_asset_id) {
-        logo_url = await getMerchantLogoSignedUrl(serviceClient, `${m.id}/logo_dev.png`).catch(() => null);
-      }
-      if (!logo_url && m.website_domain && cdnKey) {
-        logo_url = cdnLogoUrl(m.website_domain, cdnKey);
-      }
+  const displays = await displaysFromRows(serviceClient, rows);
+  const dbMerchants = rows.map((m) => {
+      const logo_url = displays.get(m.id)?.logo_url ?? null;
       return {
         id: m.id,
         canonical_name: m.canonical_name,
@@ -89,8 +82,7 @@ export async function GET(request: Request) {
         logo_url,
         website_domain: m.website_domain ?? null,
       };
-    }),
-  );
+    });
 
   // Dedup Logo.dev candidates against DB results by domain and name slug.
   const dbDomains = new Set(dbMerchants.map(m => m.website_domain).filter(Boolean));

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { Popover as PopoverPrimitive } from "radix-ui";
 import { cn } from "@/lib/utils";
@@ -59,7 +59,13 @@ export function MerchantIdentityField({
   );
   // Logo URL for the accepted chip: set by accept() when user picks from search,
   // or falls back to initialLogoUrl (pre-fetched for the already-linked merchant).
-  const [acceptedLogoUrl, setAcceptedLogoUrl] = useState<string | null>(null);
+  const [acceptedLogo, setAcceptedLogo] = useState<{ merchantId: string; url: string | null } | null>(null);
+  const [initialIdentity] = useState(() => ({ merchantId: value.merchantId, rawText: value.rawText }));
+  const acceptedLogoUrl = acceptedLogo?.merchantId === value.merchantId
+    ? acceptedLogo.url
+    : value.merchantId === initialIdentity.merchantId ? initialLogoUrl ?? null : null;
+  const showInitialPreview = !value.merchantId
+    && inputText === initialIdentity.rawText && !!inputText.trim();
   const [suggestions, setSuggestions] = useState<MerchantSearchResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -67,15 +73,16 @@ export function MerchantIdentityField({
 
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  // Stable per-mount ID; avoids hydration mismatch by not using Math.random in render
-  const listboxId = useRef<string | null>(null);
-  if (!listboxId.current) listboxId.current = `mif-${Date.now().toString(36)}`;
+  const listboxId = useId();
 
-  // Sync when parent resets the form (e.g. after sheet closes)
-  useEffect(() => {
+  // Adjust before rendering when the parent resets the form, not in an effect
+  // that would briefly show the previous merchant's chip.
+  const [previousValue, setPreviousValue] = useState(value);
+  if (value.rawText !== previousValue.rawText || value.merchantId !== previousValue.merchantId) {
+    setPreviousValue(value);
     setInputText(value.rawText);
     setAcceptedName(value.merchantId ? value.rawText : null);
-  }, [value.rawText, value.merchantId]);
+  }
 
   // Cancel pending debounce on unmount to prevent setState-after-unmount
   useEffect(() => {
@@ -147,7 +154,7 @@ export function MerchantIdentityField({
         const created = await onCreateMerchant(m.canonical_name, m.website_domain);
         setInputText(created.canonical_name);
         setAcceptedName(created.canonical_name);
-        setAcceptedLogoUrl(created.logo_url ?? m.logo_url);
+        setAcceptedLogo({ merchantId: created.id, url: created.logo_url ?? m.logo_url });
         onChange({ merchantId: created.id, rawText: created.canonical_name });
       } catch {
         // keep raw text
@@ -158,7 +165,7 @@ export function MerchantIdentityField({
     }
     setInputText(m.canonical_name);
     setAcceptedName(m.canonical_name);
-    setAcceptedLogoUrl(m.logo_url);
+    setAcceptedLogo({ merchantId: m.id, url: m.logo_url });
     setSuggestions([]);
     setActiveIndex(-1);
     setOpen(false);
@@ -174,7 +181,7 @@ export function MerchantIdentityField({
       const created = await onCreateMerchant(name);
       setInputText(created.canonical_name);
       setAcceptedName(created.canonical_name);
-      setAcceptedLogoUrl(created.logo_url ?? null);
+      setAcceptedLogo({ merchantId: created.id, url: created.logo_url ?? null });
       onChange({ merchantId: created.id, rawText: created.canonical_name });
     } catch {
       // keep raw text; user can still submit with it
@@ -186,7 +193,7 @@ export function MerchantIdentityField({
   function handleClear() {
     setInputText("");
     setAcceptedName(null);
-    setAcceptedLogoUrl(null);
+    setAcceptedLogo(null);
     setSuggestions([]);
     setOpen(false);
     setActiveIndex(-1);
@@ -223,9 +230,9 @@ export function MerchantIdentityField({
 
   const activeDescendant =
     activeIndex >= 0 && activeIndex < suggestions.length
-      ? `${listboxId.current}-opt-${activeIndex}`
+      ? `${listboxId}-opt-${activeIndex}`
       : showCreate && activeIndex === suggestions.length
-        ? `${listboxId.current}-create`
+        ? `${listboxId}-create`
         : undefined;
 
   return (
@@ -241,7 +248,7 @@ export function MerchantIdentityField({
                   disabled && "cursor-not-allowed opacity-50",
                 )}
               >
-                <MerchantIdentity canonicalName={acceptedName} logoUrl={acceptedLogoUrl ?? initialLogoUrl ?? null} categoryIconName={categoryIconName} size="sm" />
+                <MerchantIdentity canonicalName={acceptedName} logoUrl={acceptedLogoUrl} categoryIconName={categoryIconName} size="sm" />
                 <span className="flex-1 truncate font-medium">{acceptedName}</span>
                 {!disabled && (
                   <button
@@ -256,13 +263,19 @@ export function MerchantIdentityField({
               </div>
             ) : (
               /* ── Default state: text input ── */
-              <input
+              <>
+                {showInitialPreview ? (
+                  <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2">
+                    <MerchantIdentity canonicalName={inputText} logoUrl={initialLogoUrl} size="sm" />
+                  </span>
+                ) : null}
+                <input
                 ref={inputRef}
                 id={id}
                 type="text"
                 role="combobox"
                 aria-expanded={open}
-                aria-controls={listboxId.current ?? undefined}
+                aria-controls={listboxId}
                 aria-activedescendant={activeDescendant}
                 aria-autocomplete="list"
                 aria-invalid={!!error}
@@ -272,6 +285,7 @@ export function MerchantIdentityField({
                   "flex min-h-[44px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50",
                   error && "border-destructive focus-visible:ring-destructive",
                   creating && "opacity-60",
+                  showInitialPreview && "pl-12",
                 )}
                 placeholder={placeholder}
                 value={inputText}
@@ -281,7 +295,8 @@ export function MerchantIdentityField({
                   if (inputText.trim() && suggestions.length > 0) setOpen(true);
                 }}
                 disabled={disabled || creating}
-              />
+                />
+              </>
             )}
             {/* Loading spinner */}
             {loading && (
@@ -303,7 +318,7 @@ export function MerchantIdentityField({
             onInteractOutside={() => { setOpen(false); setActiveIndex(-1); }}
           >
             <ul
-              id={listboxId.current ?? undefined}
+              id={listboxId}
               role="listbox"
               aria-label="Merchant suggestions"
               className="max-h-56 overflow-y-auto py-1"
@@ -311,7 +326,7 @@ export function MerchantIdentityField({
               {suggestions.map((m, i) => (
                 <li
                   key={m.id}
-                  id={`${listboxId.current}-opt-${i}`}
+                  id={`${listboxId}-opt-${i}`}
                   role="option"
                   aria-selected={i === activeIndex}
                   className={cn(
@@ -332,7 +347,7 @@ export function MerchantIdentityField({
 
               {showCreate && (
                 <li
-                  id={`${listboxId.current}-create`}
+                  id={`${listboxId}-create`}
                   role="option"
                   aria-selected={activeIndex === suggestions.length}
                   className={cn(

@@ -19,6 +19,7 @@ import { EditTransactionSheet } from "./edit-transaction-sheet";
 import { DeleteTransactionDialog } from "./delete-transaction-dialog";
 import { getSmartSaveAllocationAction, excludeFromSmartSaveAction, removeFromSmartSaveExclusionAction, getMerchantForTransactionAction, type SmartSaveTransactionData } from "./actions";
 import { MerchantIdentity } from "@/components/spencare/merchant-identity";
+import type { MerchantDisplay } from "@/lib/merchant-display";
 
 /**
  * The "Transaction Spensa Sidekick" (Phase 30B reference-fidelity
@@ -64,6 +65,7 @@ export function TransactionDetailDialog({
   onOpenChange,
   onMutated,
   masked,
+  merchantDisplay,
 }: {
   transaction: TransactionRow;
   account?: AccountRow;
@@ -74,25 +76,32 @@ export function TransactionDetailDialog({
   onOpenChange: (open: boolean) => void;
   onMutated: () => void;
   masked?: boolean;
+  /** The exact display already resolved for the row, including historical unlinked merchants. */
+  merchantDisplay?: MerchantDisplay;
 }) {
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [ssData, setSsData] = useState<SmartSaveTransactionData | null>(null);
   const [ssExcluding, setSsExcluding] = useState(false);
   const [ssReincluding, setSsReincluding] = useState(false);
-  const [merchantData, setMerchantData] = useState<{ canonical_name: string; logo_url: string | null } | null>(null);
+  const merchantRequestKey = JSON.stringify([transaction.id, transaction.merchant_identity_id, transaction.merchant]);
+  const [fetchedMerchant, setFetchedMerchant] = useState<{ key: string; display: MerchantDisplay | null } | null>(null);
 
-  // Lazy-fetch merchant identity (canonical name + logo) when sheet opens
+  // Reuse the row's display. Other entry points use the same user-scoped resolver,
+  // not a second logo pipeline that requires a linked identity.
   useEffect(() => {
-    if (!open || !transaction.merchant_identity_id) { setMerchantData(null); return; }
-    getMerchantForTransactionAction(transaction.merchant_identity_id)
-      .then((m) => setMerchantData(m))
-      .catch(() => setMerchantData(null));
-  }, [open, transaction.merchant_identity_id]);
+    if (!open || merchantDisplay) return;
+    let active = true;
+    getMerchantForTransactionAction(transaction.id)
+      .then((display) => { if (active) setFetchedMerchant({ key: merchantRequestKey, display }); })
+      .catch(() => { if (active) setFetchedMerchant({ key: merchantRequestKey, display: null }); });
+    return () => { active = false; };
+  }, [open, transaction.id, merchantRequestKey, merchantDisplay]);
 
   // Lazy-fetch Smart Save data when the sheet opens for an eligible expense
   useEffect(() => {
     if (!open || transaction.type !== "expense") return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Existing Smart Save loading state is reset when a different expense opens.
     setSsData(null);
     getSmartSaveAllocationAction(transaction.id).then(setSsData).catch(() => setSsData({ allocation: null, excluded: false }));
   }, [open, transaction.id, transaction.type]);
@@ -114,6 +123,7 @@ export function TransactionDetailDialog({
   const canEdit = !transaction.refund_event_id && (transaction.type === "income" || transaction.type === "expense");
   const { displayTitle, effectiveItemName, displayMerchant: rawDisplayMerchant } = getTransactionDisplay(transaction);
   // When a merchant identity is linked, prefer its canonical name + logo over raw bank text
+  const merchantData = merchantDisplay ?? (fetchedMerchant?.key === merchantRequestKey ? fetchedMerchant.display : null);
   const displayMerchant = merchantData?.canonical_name ?? rawDisplayMerchant;
   const merchantLogoUrl = merchantData?.logo_url ?? null;
   const title = displayTitle;

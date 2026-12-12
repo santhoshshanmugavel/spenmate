@@ -1,9 +1,10 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
 import type { AccountRow, CategoryRow, TransactionRow } from "@spencare/domain-application";
 import { TransactionDetailDialog } from "./transaction-detail-dialog";
+import { getMerchantForTransactionAction } from "./actions";
 
 vi.mock("./actions", () => ({
   updateTransactionAction: vi.fn(async () => ({ ok: true, value: {} })),
@@ -12,6 +13,7 @@ vi.mock("./actions", () => ({
   getSmartSaveAllocationAction: vi.fn(async () => ({ allocation: null, excluded: false })),
   confirmMerchantForTransactionAction: vi.fn(async () => ({ ok: true })),
   createPrivateMerchantAction: vi.fn(async () => ({ id: "m1", canonical_name: "Test" })),
+  getMerchantForTransactionAction: vi.fn(async () => null),
 }));
 
 const account: AccountRow = {
@@ -148,5 +150,42 @@ describe("<TransactionDetailDialog> — accessibility and content", () => {
     );
     await user.click(screen.getByRole("button", { name: "Delete" }));
     expect(screen.getByText(/delete this expense/i, { ignore: ".sr-only" })).toBeInTheDocument();
+  });
+});
+
+describe("merchant display consistency", () => {
+  const district = { canonical_name: "District", logo_url: "https://example.com/district.png" };
+  const props = { accounts: [account], categories: [category], open: true, onOpenChange: () => {}, onMutated: () => {} };
+
+  it.each(["expense", "income"] as const)("uses the supplied row logo immediately for historical %s", (type) => {
+    vi.mocked(getMerchantForTransactionAction).mockClear();
+    render(<TransactionDetailDialog {...props} transaction={{ ...expenseTxn, type, merchant: "DISTRICT", item_name: "Mr. Bhaaarath | PVR Aerohub" }} merchantDisplay={district} />);
+    expect(screen.getByRole("img", { name: "District" })).toHaveAttribute("src", district.logo_url);
+    expect(getMerchantForTransactionAction).not.toHaveBeenCalled();
+  });
+
+  it("resolves unlinked historical transactions from other entry points by transaction ID", async () => {
+    vi.mocked(getMerchantForTransactionAction).mockResolvedValueOnce(district);
+    render(<TransactionDetailDialog {...props} transaction={expenseTxn} />);
+    expect(await screen.findByRole("img", { name: "District" })).toHaveAttribute("src", district.logo_url);
+    expect(getMerchantForTransactionAction).toHaveBeenCalledWith(expenseTxn.id);
+  });
+
+  it("does not leak a previous transaction's logo during a slow response", async () => {
+    let resolveOld!: (value: typeof district) => void;
+    vi.mocked(getMerchantForTransactionAction).mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve; }));
+    vi.mocked(getMerchantForTransactionAction).mockResolvedValueOnce(null);
+    const { rerender } = render(<TransactionDetailDialog {...props} transaction={expenseTxn} />);
+    rerender(<TransactionDetailDialog {...props} transaction={{ ...expenseTxn, id: "other", merchant: "Unknown shop" }} />);
+    resolveOld(district);
+    await waitFor(() => expect(screen.queryByRole("img")).toBeNull());
+    expect(screen.getByRole("heading", { name: "Unknown shop" })).toBeInTheDocument();
+  });
+
+  it("passes the same historical merchant logo into editing without changing its identity", async () => {
+    render(<TransactionDetailDialog {...props} transaction={{ ...expenseTxn, merchant: "District" }} merchantDisplay={district} />);
+    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.getByRole("img", { name: "District" })).toHaveAttribute("src", district.logo_url);
+    expect(screen.getByRole("combobox", { name: /merchant/i })).toHaveValue("District");
   });
 });

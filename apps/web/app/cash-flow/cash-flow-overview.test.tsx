@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
@@ -107,6 +107,16 @@ describe("<CashFlowOverview> — accounts but no transactions", () => {
   it("shows an honest empty transactions state, not a fabricated row", () => {
     render(<CashFlowOverview {...baseProps} recentTransactions={[]} expenseByCategory={[]} />);
     expect(screen.getByText(/no transactions yet/i)).toBeInTheDocument();
+  });
+});
+
+describe("dashboard merchant consistency", () => {
+  it.each(["expense", "income"] as const)("passes the exact %s widget logo into the detail drawer", async (type) => {
+    const logo = "https://example.com/district.png";
+    render(<CashFlowOverview {...baseProps} recentTransactions={[{ ...transaction, type, merchant: "District", item_name: "Movie ticket" }]} merchantById={{ t1: { canonical_name: "District", logo_url: logo } }} />);
+    expect(screen.getByRole("img", { name: "District" })).toHaveAttribute("src", logo);
+    await userEvent.click(screen.getByRole("button", { name: /Movie ticket/ }));
+    expect(within(screen.getByRole("dialog")).getByRole("img", { name: "District" })).toHaveAttribute("src", logo);
   });
 });
 
