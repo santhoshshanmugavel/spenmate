@@ -2,6 +2,18 @@ import { describe, expect, it } from "vitest";
 import { normalizeMerchantName, extractDomainHint } from "./merchantNormalizer.js";
 
 describe("normalizeMerchantName", () => {
+  it.each([
+    ["Instamart", "instamart"],
+    ["INSTAMART", "instamart"],
+    ["Swiggy Instamart Online", "swiggy instamart online"],
+    ["Instamart order #261211IMALR00409", "instamart"],
+    ["Instamart REF: 261211IMALR00409", "instamart"],
+    ["Instamart 123456789", "instamart"],
+    ["Instamart Pharmacy", "instamart pharmacy"],
+    ["Amazon Forest Shop", "amazon forest shop"],
+  ])("normalizes %s conservatively", (raw, expected) => {
+    expect(normalizeMerchantName(raw)).toBe(expected);
+  });
   // UPI descriptors
   it("strips UPI/ prefix", () => {
     expect(normalizeMerchantName("UPI/SWIGGY/9876543210")).toBe("swiggy");
@@ -65,6 +77,27 @@ describe("normalizeMerchantName", () => {
   });
   it("UPI reference suffix stripped", () => {
     expect(normalizeMerchantName("HDFC-TXN123ABC")).toBe("hdfc");
+  });
+
+  // Domain TLD stripping (added Phase 5: district.in → district)
+  it("strips .in TLD suffix", () => {
+    expect(normalizeMerchantName("district.in")).toBe("district");
+  });
+  it("strips .com TLD suffix", () => {
+    expect(normalizeMerchantName("bookmyshow.com")).toBe("bookmyshow");
+  });
+  it("strips .co.in TLD suffix", () => {
+    expect(normalizeMerchantName("irctc.co.in")).toBe("irctc");
+  });
+  it("handles mixed case TLD", () => {
+    expect(normalizeMerchantName("District.In")).toBe("district");
+  });
+  it("preserves .india as not a TLD", () => {
+    expect(normalizeMerchantName("amazon.india")).toBe("amazon india");
+  });
+  it("preserves mid-string dots as word separators (not TLD)", () => {
+    // ".cabs" is 4 chars, not a TLD — the dot splits into two words.
+    expect(normalizeMerchantName("ola.cabs")).toBe("ola cabs");
   });
 
   // Domain hint extraction

@@ -26,10 +26,11 @@ const UPI_SUFFIX_RE = /[-/][A-Z0-9]{6,}$/i;
  * 1. Strip UPI/IMPS/NEFT/RTGS prefix
  * 2. Take the first segment before "/" (UPI reference separators)
  * 3. Strip UPI transaction reference suffix
- * 4. Lowercase
- * 5. Remove all punctuation except hyphens between word chars
- * 6. Collapse whitespace
- * 7. Remove trailing noise tokens (ltd, pvt, etc.)
+ * 4. Strip trailing top-level domain suffixes (.in, .com, .co, .org, etc.)
+ * 5. Lowercase
+ * 6. Remove all punctuation except hyphens between word chars
+ * 7. Collapse whitespace
+ * 8. Remove trailing noise tokens (ltd, pvt, etc.)
  */
 export function normalizeMerchantName(raw: string): string {
   if (!raw || !raw.trim()) return "";
@@ -45,11 +46,21 @@ export function normalizeMerchantName(raw: string): string {
 
   // Strip trailing reference IDs
   s = s.replace(UPI_SUFFIX_RE, "");
+  // Only explicit order/reference descriptors or long numeric IDs are noise.
+  // Never truncate a merchant to its first word or use substring brand matching.
+  s = s.replace(/\s+(?:order|ref|reference|txn|transaction)\s*[:#-]?\s*[A-Z0-9-]*\d[A-Z0-9-]*$/i, "");
+  s = s.replace(/\s+#?\d{6,}$/, "");
 
-  // Lowercase
+  // Lowercase early so domain-strip regexes are case-insensitive naturally
   s = s.toLowerCase();
 
-  // Remove punctuation except internal hyphens between word characters
+  // Strip trailing domain suffixes (must run before punctuation stripping because
+  // the dot is the separator we're matching). Handles "district.in", "swiggy.com",
+  // "amazon.in", etc. Only strips standalone TLD suffixes — "foo.in" → "foo",
+  // but "foo.india" → stays "foo.india" (not a real TLD pattern).
+  s = s.replace(/\.[a-z]{2,3}(?:\.[a-z]{2})?$/i, "");
+
+  // Remove punctuation except hyphens between word characters
   s = s.replace(/[^\w\s-]/g, " ");
   s = s.replace(/(?<!\w)-(?!\w)/g, " ");  // leading/trailing hyphens → space
 
