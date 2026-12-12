@@ -166,13 +166,22 @@ export function CommitmentSheet({ open, onOpenChange, onSaved, accounts, categor
   const [merchantIdentity, setMerchantIdentity] = useState({ merchantId: existing?.merchant_identity_id ?? null as string | null, rawText: "" });
   const [initialLogoUrl, setInitialLogoUrl] = useState<string | null>(null);
   useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
     const id = existing?.merchant_identity_id;
-    if (!id) { setInitialLogoUrl(null); return; }
+    setInitialLogoUrl(null);
+    if (!id) return;
     getMerchantForTransactionAction(id).then(d => {
+      if (cancelled) return;
       setInitialLogoUrl(d?.logo_url ?? null);
-      setMerchantIdentity(prev => ({ ...prev, rawText: d?.canonical_name ?? "" }));
+      setMerchantIdentity(prev => prev.merchantId === id
+        ? { ...prev, rawText: d?.canonical_name ?? "" }
+        : prev);
+    }).catch(() => {
+      // Keep the persisted identity if its display details cannot be loaded.
     });
-  }, [existing?.merchant_identity_id]);
+    return () => { cancelled = true; };
+  }, [open, existing?.id, existing?.merchant_identity_id]);
   // Contribution count: how many saving installments have already been set aside (for initial reservation on create).
   const [contributionCount, setContributionCount] = useState(0);
 
