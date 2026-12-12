@@ -529,8 +529,6 @@ export function CashFlowOverview({
                             {group.items.map((e: UpcomingEvent) => {
                               if (e.kind === "commitment_payment") {
                                 const commitment = commitmentById.get(e.sourceId);
-                                const paymentAccount = e.paymentAccountId ? accountById.get(e.paymentAccountId) : null;
-                                const isCredit = paymentAccount?.type === "credit_card";
                                 const category = e.categoryId ? categoryById.get(e.categoryId) : null;
                                 const fakeOcc = e.occurrenceId && commitment ? ({
                                   id: e.occurrenceId,

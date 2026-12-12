@@ -107,7 +107,7 @@ async function runChecksForUser(
   // the correct local calendar date rather than always using UTC.
   const { data: profile } = await serviceRoleSupabase
     .from("profiles")
-    .select("timezone")
+    .select("timezone, preferred_currency")
     .eq("user_id", userId)
     .maybeSingle();
   const userTimezone = profile?.timezone ?? "UTC";

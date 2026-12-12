@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { createExpenseSchema, createIncomeSchema, updateTransactionSchema } from "./transactions.js";
+import { createExpenseSchema, createIncomeSchema, createItemizedExpenseSchema, transactionItemSchema, updateTransactionSchema } from "./transactions.js";
 import { addContributionSchema, withdrawContributionSchema, createGoalSchema, updateGoalSchema } from "./goals.js";
 import { markPaidSchema, createBillSchema, updateBillSchema } from "./bills.js";
 import { createBudgetSchema, updateBudgetSchema } from "./budgets.js";
@@ -19,6 +19,7 @@ import { profileUpdateSchema, updatePrivacyModeSchema } from "./auth.js";
 
 // ── Existing 6 propose schemas (Phase 16, unchanged) ──────────────────────
 export const proposeAddExpenseSchema = createExpenseSchema;
+export const proposeAddItemizedExpenseSchema = createItemizedExpenseSchema;
 export const proposeAddIncomeSchema = createIncomeSchema;
 export const proposeGoalContributionSchema = addContributionSchema;
 export const proposeMarkBillPaidSchema = markPaidSchema;
@@ -26,6 +27,7 @@ export const proposeCreateBudgetSchema = createBudgetSchema;
 export const proposeCreateGoalSchema = createGoalSchema;
 
 export type ProposeAddExpenseInput = z.infer<typeof proposeAddExpenseSchema>;
+export type ProposeAddItemizedExpenseInput = z.infer<typeof proposeAddItemizedExpenseSchema>;
 export type ProposeAddIncomeInput = z.infer<typeof proposeAddIncomeSchema>;
 export type ProposeGoalContributionInput = z.infer<typeof proposeGoalContributionSchema>;
 export type ProposeMarkBillPaidInput = z.infer<typeof proposeMarkBillPaidSchema>;
@@ -39,6 +41,7 @@ export type ProposeCreateGoalInput = z.infer<typeof proposeCreateGoalSchema>;
 // The full merged payload is what gets stored in pending_confirmations.
 export const proposeUpdateTransactionSchema = updateTransactionSchema.partial().extend({
   transactionId: z.string().uuid(),
+  items: z.array(transactionItemSchema).min(1).max(50).optional(),
 });
 export type ProposeUpdateTransactionInput = z.infer<typeof proposeUpdateTransactionSchema>;
 
@@ -188,6 +191,7 @@ export type ProposeUpdateCommitmentInput = z.infer<typeof updateCommitmentSchema
 export const CONFIRMATION_COMMAND_TYPES = [
   // Phase 16 originals
   "createTransaction",
+  "createItemizedTransaction",
   "addContribution",
   "markBillPaid",
   "createBudget",
@@ -273,6 +277,11 @@ export const searchTransactionsToolSchema = z.object({
   limit: z.number().int().positive().max(50).default(10),
 });
 export type SearchTransactionsToolInput = z.infer<typeof searchTransactionsToolSchema>;
+
+export const getTransactionDetailsToolSchema = z.object({
+  transactionId: z.string().uuid(),
+});
+export type GetTransactionDetailsToolInput = z.infer<typeof getTransactionDetailsToolSchema>;
 
 export const getUpcomingBillsToolSchema = z.object({
   limit: z.number().int().positive().max(20).default(5),

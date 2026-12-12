@@ -3,6 +3,9 @@ import {
   getDashboardSummary,
   listAccounts,
   listTransactions,
+  getTransaction,
+  getTransactionItems,
+  listTransactionItemSummaries,
   listBudgetsWithUsage,
   getBudgetRecommendations,
   redactBudgetRecommendations,
@@ -26,6 +29,7 @@ import {
   getBudgetRecommendationsSchema,
   searchTransactionsToolSchema,
   getUpcomingBillsToolSchema,
+  getTransactionDetailsToolSchema,
 } from "@spencare/validation";
 import type { ToolDefinition } from "../provider.js";
 
@@ -139,17 +143,76 @@ const searchTransactionsTool: ReadToolHandler = {
   },
   execute: async ({ ctx, privacyModeEnabled }, rawInput) => {
     const input = searchTransactionsToolSchema.parse(rawInput ?? {});
-    const transactions = await listTransactions(ctx, { accountId: input.accountId, limit: input.limit });
-    const [categories] = await Promise.all([listCategories(ctx)]);
+    const [transactions, categories] = await Promise.all([
+      listTransactions(ctx, { accountId: input.accountId, limit: input.limit }),
+      listCategories(ctx),
+    ]);
+    const itemSummaries = (await listTransactionItemSummaries(ctx, transactions.map((t) => t.id)).catch(() => [])) ?? [];
     const categoryNameById = new Map(categories.map((c) => [c.id, c.name]));
+    const itemSummaryById = new Map(itemSummaries.map((s) => [s.transaction_id, s]));
     return transactions.map((t) => ({
       id: t.id,
       type: t.refund_event_id ? (t.type === "income" ? "refund" : "refund_reversal") : t.type,
       merchant: t.merchant,
       category: t.category_id ? (categoryNameById.get(t.category_id) ?? null) : null,
+      itemCount: itemSummaryById.get(t.id)?.item_count ?? 0,
+      itemCategories: (itemSummaryById.get(t.id)?.category_ids ?? []).map((id) => categoryNameById.get(id) ?? "Category"),
+      isRefund: Boolean(t.refund_of_item_id),
+      refundOfItemId: t.refund_of_item_id ?? null,
       occurredAt: t.occurred_at,
       amount: privacyModeEnabled ? { private: true } : { amountMinor: t.amount_minor, currency: t.currency },
     }));
+  },
+};
+
+const getTransactionDetailsTool: ReadToolHandler = {
+  definition: {
+    name: "getTransactionDetails",
+    description:
+      "Get a transaction by ID. For itemized purchases, returns the real saved item names, brands, item amounts, categories, category totals, and recorded refunds. Call this before describing products; never invent a product or refund.",
+    inputSchema: {
+      type: "object",
+      properties: { transactionId: { type: "string" } },
+      required: ["transactionId"],
+    },
+  },
+  execute: async ({ ctx, privacyModeEnabled }, rawInput) => {
+    const input = getTransactionDetailsToolSchema.parse(rawInput);
+    const [transaction, categories] = await Promise.all([getTransaction(ctx, input.transactionId), listCategories(ctx)]);
+    if (!transaction) return null;
+    const items = transaction.is_itemized ? await getTransactionItems(ctx, transaction.id) : [];
+    const categoryNameById = new Map(categories.map((category) => [category.id, category.name]));
+    const categoryTotals = new Map<string, number>();
+    for (const item of items) {
+      categoryTotals.set(
+        item.category_id,
+        (categoryTotals.get(item.category_id) ?? 0) + item.amount_minor - item.refunded_minor,
+      );
+    }
+    return {
+      id: transaction.id,
+      merchant: transaction.merchant,
+      occurredAt: transaction.occurred_at,
+      isItemized: Boolean(transaction.is_itemized),
+      isRefund: Boolean(transaction.refund_of_item_id),
+      amount: privacyModeEnabled ? { private: true } : { amountMinor: transaction.amount_minor, currency: transaction.currency },
+      categoryTotals: [...categoryTotals].map(([categoryId, amountMinor]) => ({
+        category: categoryNameById.get(categoryId) ?? "Category",
+        amount: privacyModeEnabled ? { private: true } : { amountMinor, currency: transaction.currency },
+      })),
+      items: items.map((item) => ({
+        id: item.id,
+        name: item.item_name,
+        brand: item.brand,
+        category: categoryNameById.get(item.category_id) ?? null,
+        amount: privacyModeEnabled ? { private: true } : { amountMinor: item.amount_minor, currency: transaction.currency },
+        refundedAmount: privacyModeEnabled ? { private: true } : { amountMinor: item.refunded_minor, currency: transaction.currency },
+        refunds: item.refunds.map((refund) => ({
+          occurredAt: refund.occurred_at,
+          amount: privacyModeEnabled ? { private: true } : { amountMinor: refund.amount_minor, currency: transaction.currency },
+        })),
+      })),
+    };
   },
 };
 
@@ -394,6 +457,7 @@ export const READ_TOOLS: ReadToolHandler[] = [
   getDashboardSummaryTool,
   getAccountsTool,
   searchTransactionsTool,
+  getTransactionDetailsTool,
   getBudgetStatusTool,
   getBudgetRecommendationsTool,
   getGoalProgressTool,

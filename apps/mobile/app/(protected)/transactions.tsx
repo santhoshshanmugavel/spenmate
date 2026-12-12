@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -22,7 +22,10 @@ import {
   type AccountJSON,
   type CategoryJSON,
   type TransactionJSON,
+  type TransactionItemJSON,
+  type TransactionDetailsJSON,
 } from "../../lib/api";
+import { radius, spacing, typography, type Theme, useTheme } from "../../lib/theme";
 
 // ── Money helpers ─────────────────────────────────────────────────────────────
 
@@ -72,6 +75,77 @@ function todayISO(): string {
     String(d.getMonth() + 1).padStart(2, "0"),
     String(d.getDate()).padStart(2, "0"),
   ].join("-");
+}
+
+function makeItemizedStyles(t: Theme) {
+  return StyleSheet.create({
+    toggle: {
+      minHeight: 48,
+      borderWidth: 1,
+      borderColor: t.border,
+      borderRadius: radius.md,
+      backgroundColor: t.card,
+      alignItems: "center",
+      justifyContent: "center",
+      paddingHorizontal: spacing.md,
+      marginBottom: spacing.md,
+    },
+    toggleActive: { borderColor: t.primary, backgroundColor: t.primarySubtle },
+    toggleText: { color: t.foreground, fontSize: typography.size.base, fontWeight: typography.weight.semibold },
+    section: {
+      borderWidth: 1,
+      borderColor: t.border,
+      backgroundColor: t.backgroundSubtle,
+      borderRadius: radius.lg,
+      padding: spacing.md,
+      marginBottom: spacing.lg,
+      gap: spacing.md,
+    },
+    itemCard: {
+      borderWidth: 1,
+      borderColor: t.border,
+      backgroundColor: t.card,
+      borderRadius: radius.md,
+      padding: spacing.md,
+      gap: spacing.sm,
+    },
+    itemInput: {
+      minHeight: 48,
+      borderWidth: 1,
+      borderColor: t.border,
+      borderRadius: radius.md,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+      backgroundColor: t.card,
+      color: t.foreground,
+      fontSize: typography.size.base,
+    },
+    fieldLabel: {
+      color: t.foreground,
+      fontSize: typography.size.sm,
+      fontWeight: typography.weight.medium,
+      marginBottom: spacing.xs,
+    },
+    itemTitle: { color: t.foreground, fontSize: typography.size.md, fontWeight: typography.weight.semibold },
+    muted: { color: t.foregroundMuted, fontSize: typography.size.xs },
+    primaryButton: {
+      minHeight: 48,
+      borderRadius: radius.md,
+      backgroundColor: t.primary,
+      alignItems: "center",
+      justifyContent: "center",
+      paddingHorizontal: spacing.md,
+    },
+    primaryButtonText: { color: t.primaryForeground, fontSize: typography.size.sm, fontWeight: typography.weight.semibold },
+    categoryOption: {
+      minHeight: 48,
+      justifyContent: "center",
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: t.separator,
+      paddingHorizontal: spacing.sm,
+    },
+    error: { color: t.destructive, fontSize: typography.size.xs },
+  });
 }
 
 // ── Type helpers ──────────────────────────────────────────────────────────────
@@ -238,17 +312,21 @@ export function countActiveFilters(f: ActiveFilters): number {
 function TransactionRow({
   transaction,
   privacyMode,
+  onPress,
   onEdit,
   onDelete,
 }: {
   transaction: TransactionJSON;
   privacyMode: boolean;
+  onPress: (t: TransactionJSON) => void;
   onEdit: (t: TransactionJSON) => void;
   onDelete: (t: TransactionJSON) => void;
 }) {
   const credit = isCredit(transaction);
   const label = transaction.merchant ?? transaction.item_name ?? typeLabel(transaction.type);
-  const sub = transaction.category_name ?? typeLabel(transaction.type);
+  const sub = transaction.item_count
+    ? `${transaction.item_count} items${transaction.item_category_names?.length ? ` · ${transaction.item_category_names.slice(0, 2).join(", ")}${transaction.item_category_names.length > 2 ? ` + ${transaction.item_category_names.length - 2} more` : ""}` : ""}`
+    : transaction.category_name ?? typeLabel(transaction.type);
   const amount = privacyMode
     ? "₹ ••••"
     : formatMoney(transaction.amount_minor, transaction.currency);
@@ -271,10 +349,13 @@ function TransactionRow({
   }
 
   return (
-    <TouchableOpacity
+    <Pressable
       style={styles.row}
+      android_ripple={{ color: "rgba(0,0,0,0.08)", borderless: false }}
+      onPress={() => onPress(transaction)}
       onLongPress={handleLongPress}
       delayLongPress={400}
+      accessibilityRole="button"
       accessibilityLabel={`${label}, ${amount}. Long press to edit or delete.`}
     >
       <View style={styles.rowLeft}>
@@ -284,7 +365,7 @@ function TransactionRow({
       <Text style={[styles.rowAmount, credit ? styles.credit : styles.debit]}>
         {credit ? "+" : "−"}{amount}
       </Text>
-    </TouchableOpacity>
+    </Pressable>
   );
 }
 
@@ -297,6 +378,7 @@ interface AddTransactionModalProps {
   accounts: AccountJSON[];
   categories: CategoryJSON[];
   accessToken: string;
+  onManageCategories: () => void;
 }
 
 function AddTransactionModal({
@@ -306,8 +388,21 @@ function AddTransactionModal({
   accounts,
   categories,
   accessToken,
+  onManageCategories,
 }: AddTransactionModalProps) {
+  const theme = useTheme();
+  const itemStyles = useMemo(() => makeItemizedStyles(theme), [theme]);
   const [kind, setKind] = useState<"expense" | "income">("expense");
+  const [itemized, setItemized] = useState(false);
+  const [items, setItems] = useState<Array<{
+    key: string;
+    name: string;
+    brand: string;
+    amountText: string;
+    amountMinor: number;
+    categoryId: string;
+  }>>([]);
+  const [categoryTarget, setCategoryTarget] = useState<string | null>(null);
   const [amountText, setAmountText] = useState("");
   const [merchant, setMerchant] = useState("");
   const [occurredAt, setOccurredAt] = useState(todayISO());
@@ -325,17 +420,27 @@ function AddTransactionModal({
 
   async function handleSave() {
     setError(null);
-    const amountMinor = majorToMinor(amountText);
+    const amountMinor = itemized
+      ? items.reduce((sum, item) => sum + item.amountMinor, 0)
+      : majorToMinor(amountText);
     if (amountMinor <= 0) {
-      setError("Enter a valid amount greater than zero.");
+      setError(itemized ? "Add item amounts greater than zero." : "Enter a valid amount greater than zero.");
+      return;
+    }
+    if (itemized && (items.length === 0 || items.some((item) => !item.name.trim() || !item.categoryId || item.amountMinor <= 0))) {
+      setError("Each item needs a name, positive amount, and category.");
       return;
     }
     if (!selectedAccountId) {
       setError("Select an account.");
       return;
     }
-    if (!selectedCategoryId) {
+    if (!itemized && !selectedCategoryId) {
       setError("Select a category.");
+      return;
+    }
+    if (itemized && kind !== "expense") {
+      setError("Only expenses can contain purchase items.");
       return;
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(occurredAt)) {
@@ -349,10 +454,18 @@ function AddTransactionModal({
         {
           kind,
           account_id: selectedAccountId,
-          category_id: selectedCategoryId,
+          category_id: itemized ? items[0]!.categoryId : selectedCategoryId!,
           amount_minor: amountMinor,
           merchant: merchant.trim() || undefined,
           occurred_at: occurredAt,
+          ...(itemized ? {
+            items: items.map((item) => ({
+              name: item.name.trim(),
+              brand: item.brand.trim() || undefined,
+              amount_minor: item.amountMinor,
+              category_id: item.categoryId,
+            })),
+          } : {}),
         },
         accessToken,
       );
@@ -361,6 +474,8 @@ function AddTransactionModal({
       setMerchant("");
       setOccurredAt(todayISO());
       setKind("expense");
+      setItemized(false);
+      setItems([]);
       onSaved();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to save transaction.");
@@ -397,7 +512,7 @@ function AddTransactionModal({
             </TouchableOpacity>
             <TouchableOpacity
               style={[styles.typeTab, kind === "income" && styles.typeTabActive]}
-              onPress={() => setKind("income")}
+              onPress={() => { setKind("income"); setItemized(false); }}
             >
               <Text style={[styles.typeTabText, kind === "income" && styles.typeTabActiveText]}>
                 Income
@@ -405,17 +520,135 @@ function AddTransactionModal({
             </TouchableOpacity>
           </View>
 
-          {/* Amount */}
-          <View style={styles.formGroup}>
-            <Text style={styles.formLabel}>Amount (₹)</Text>
-            <TextInput
-              style={styles.formInput}
-              placeholder="0.00"
-              keyboardType="decimal-pad"
-              value={amountText}
-              onChangeText={setAmountText}
-            />
-          </View>
+          {kind === "expense" ? (
+            <Pressable
+              style={[itemStyles.toggle, itemized && itemStyles.toggleActive]}
+              onPress={() => setItemized((value) => !value)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: itemized }}
+              accessibilityLabel={itemized ? "Use single-category expense" : "Add multiple items"}
+            >
+              <Text style={itemStyles.toggleText}>{itemized ? "Use one category" : "Add multiple items"}</Text>
+            </Pressable>
+          ) : null}
+
+          {!itemized ? (
+            <View style={styles.formGroup}>
+              <Text style={styles.formLabel}>Amount ({accounts.find((a) => a.id === selectedAccountId)?.currency ?? "INR"})</Text>
+              <TextInput
+                style={styles.formInput}
+                placeholder="0.00"
+                keyboardType="decimal-pad"
+                value={amountText}
+                onChangeText={setAmountText}
+                accessibilityLabel="Amount"
+              />
+            </View>
+          ) : (
+            <View style={itemStyles.section}>
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                <View>
+                  <Text style={itemStyles.itemTitle}>Items</Text>
+                  <Text style={itemStyles.muted}>One purchase · one account movement</Text>
+                </View>
+                <Pressable
+                  style={itemStyles.primaryButton}
+                  onPress={() => setItems((current) => [...current, {
+                    key: `item-${Date.now()}-${current.length}`,
+                    name: "",
+                    brand: "",
+                    amountText: "",
+                    amountMinor: 0,
+                    categoryId: "",
+                  }])}
+                  accessibilityRole="button"
+                  accessibilityLabel="Add item"
+                >
+                  <Text style={itemStyles.primaryButtonText}>+ Add item</Text>
+                </Pressable>
+              </View>
+              {items.map((item, index) => (
+                <View key={item.key} style={itemStyles.itemCard}>
+                  <Text style={itemStyles.itemTitle}>Item {index + 1}</Text>
+                  <Text style={itemStyles.fieldLabel}>Name *</Text>
+                  <TextInput
+                    style={itemStyles.itemInput}
+                    value={item.name}
+                    onChangeText={(name) => setItems((current) => current.map((row) => row.key === item.key ? { ...row, name } : row))}
+                    placeholder="e.g. Milk"
+                    placeholderTextColor={theme.foregroundSubtle}
+                    accessibilityLabel={`Item ${index + 1} name`}
+                  />
+                  <Text style={itemStyles.fieldLabel}>Brand (optional)</Text>
+                  <TextInput
+                    style={itemStyles.itemInput}
+                    value={item.brand}
+                    onChangeText={(brand) => setItems((current) => current.map((row) => row.key === item.key ? { ...row, brand } : row))}
+                    placeholder="e.g. Amul"
+                    placeholderTextColor={theme.foregroundSubtle}
+                    accessibilityLabel={`Item ${index + 1} brand`}
+                  />
+                  <Text style={itemStyles.fieldLabel}>Amount ({accounts.find((a) => a.id === selectedAccountId)?.currency ?? "INR"}) *</Text>
+                  <TextInput
+                    style={itemStyles.itemInput}
+                    value={item.amountText}
+                    onChangeText={(amountText) => {
+                      const amountMinor = majorToMinor(amountText);
+                      setItems((current) => current.map((row) => row.key === item.key ? { ...row, amountText, amountMinor } : row));
+                    }}
+                    placeholder="0.00"
+                    keyboardType="decimal-pad"
+                    accessibilityLabel={`Item ${index + 1} amount`}
+                  />
+                  <Pressable
+                    style={itemStyles.itemInput}
+                    onPress={() => setCategoryTarget(categoryTarget === item.key ? null : item.key)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Choose category for item ${index + 1}`}
+                  >
+                    <Text style={{ color: item.categoryId ? theme.foreground : theme.foregroundMuted }}>
+                      {categories.find((category) => category.id === item.categoryId)?.name ?? "Choose category *"}
+                    </Text>
+                  </Pressable>
+                  {categoryTarget === item.key ? (
+                    <View>
+                      {categories.map((category) => (
+                        <Pressable
+                          key={category.id}
+                          style={itemStyles.categoryOption}
+                          onPress={() => {
+                            setItems((current) => current.map((row) => row.key === item.key ? { ...row, categoryId: category.id } : row));
+                            setCategoryTarget(null);
+                          }}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Set category ${category.name}`}
+                        >
+                          <Text style={{ color: theme.foreground }}>{category.name}</Text>
+                        </Pressable>
+                      ))}
+                      <Pressable style={itemStyles.categoryOption} onPress={onManageCategories} accessibilityRole="button" accessibilityLabel="Manage categories">
+                        <Text style={{ color: theme.primary, fontWeight: typography.weight.semibold }}>Manage categories</Text>
+                      </Pressable>
+                    </View>
+                  ) : null}
+                  <Pressable
+                    style={[itemStyles.categoryOption, { borderBottomWidth: 0 }]}
+                    onPress={() => setItems((current) => current.filter((row) => row.key !== item.key))}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remove item ${item.name || index + 1}`}
+                  >
+                    <Text style={{ color: theme.destructive }}>Remove item</Text>
+                  </Pressable>
+                </View>
+              ))}
+              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                <Text style={itemStyles.itemTitle}>Purchase total</Text>
+                <Text style={{ color: theme.expense, fontSize: typography.size.xl, fontWeight: typography.weight.semibold }}>
+                  {formatMoney(items.reduce((sum, item) => sum + item.amountMinor, 0), accounts.find((a) => a.id === selectedAccountId)?.currency ?? "INR")}
+                </Text>
+              </View>
+            </View>
+          )}
 
           {/* Merchant */}
           <View style={styles.formGroup}>
@@ -451,7 +684,14 @@ function AddTransactionModal({
                 <TouchableOpacity
                   key={a.id}
                   style={[styles.pickerRow, selectedAccountId === a.id && styles.pickerRowSelected]}
-                  onPress={() => setSelectedAccountId(a.id)}
+                  onPress={() => {
+                    const selectedAccount = accounts.find((account) => account.id === selectedAccountId);
+                    if (itemized && items.length > 0 && selectedAccount && selectedAccount.currency !== a.currency) {
+                      setError("Choose the account currency before adding items.");
+                      return;
+                    }
+                    setSelectedAccountId(a.id);
+                  }}
                 >
                   <Text style={[styles.pickerRowText, selectedAccountId === a.id && styles.pickerRowTextSelected]}>
                     {a.name}
@@ -462,8 +702,8 @@ function AddTransactionModal({
             )}
           </View>
 
-          {/* Category picker */}
-          <View style={styles.formGroup}>
+          {/* Category picker stays simple for a single transaction. */}
+          {!itemized ? <View style={styles.formGroup}>
             <Text style={styles.formLabel}>Category</Text>
             {categories.length === 0 ? (
               <Text style={styles.emptyPicker}>No categories found.</Text>
@@ -481,7 +721,7 @@ function AddTransactionModal({
                 </TouchableOpacity>
               ))
             )}
-          </View>
+          </View> : null}
 
           {error && <Text style={styles.formError}>{error}</Text>}
 
@@ -513,6 +753,21 @@ function EditTransactionModal({
   categories,
   accessToken,
 }: EditTransactionModalProps) {
+  const theme = useTheme();
+  const itemStyles = useMemo(() => makeItemizedStyles(theme), [theme]);
+  const [itemized, setItemized] = useState(Boolean(transaction.is_itemized));
+  const [items, setItems] = useState<Array<{
+    id?: string;
+    key: string;
+    name: string;
+    brand: string;
+    amountText: string;
+    amountMinor: number;
+    categoryId: string;
+    refundedMinor: number;
+  }>>([]);
+  const [itemsLoading, setItemsLoading] = useState(Boolean(transaction.is_itemized));
+  const [categoryTarget, setCategoryTarget] = useState<string | null>(null);
   const [amountText, setAmountText] = useState(
     minorToMajor(transaction.amount_minor).toFixed(2),
   );
@@ -527,9 +782,27 @@ function EditTransactionModal({
 
   const eligibleAccounts = accounts.filter((a) => !a.is_archived);
 
+  useEffect(() => {
+    if (!visible || !transaction.is_itemized) return;
+    setItemsLoading(true);
+    api.getTransactionDetails(accessToken, transaction.id)
+      .then(({ transaction: detail }) => setItems(detail.items.map((item) => ({
+        id: item.id,
+        key: item.id,
+        name: item.item_name,
+        brand: item.brand ?? "",
+        amountText: minorToMajor(item.amount_minor).toFixed(2),
+        amountMinor: item.amount_minor,
+        categoryId: item.category_id,
+        refundedMinor: item.refunded_minor,
+      }))))
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : "Couldn't load transaction items."))
+      .finally(() => setItemsLoading(false));
+  }, [visible, transaction.id, transaction.is_itemized, accessToken]);
+
   async function handleSave() {
     setError(null);
-    const amountMinor = majorToMinor(amountText);
+    const amountMinor = itemized ? items.reduce((sum, item) => sum + item.amountMinor, 0) : majorToMinor(amountText);
     if (amountMinor <= 0) {
       setError("Enter a valid amount greater than zero.");
       return;
@@ -538,8 +811,12 @@ function EditTransactionModal({
       setError("Select an account.");
       return;
     }
-    if (!selectedCategoryId) {
+    if (!itemized && !selectedCategoryId) {
       setError("Select a category.");
+      return;
+    }
+    if (itemized && (items.length === 0 || items.some((item) => !item.name.trim() || item.amountMinor <= 0 || !item.categoryId))) {
+      setError("Each item needs a name, positive amount, and category.");
       return;
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(occurredAt)) {
@@ -553,10 +830,19 @@ function EditTransactionModal({
         {
           transaction_id: transaction.id,
           account_id: selectedAccountId,
-          category_id: selectedCategoryId,
+          category_id: itemized ? items[0]!.categoryId : selectedCategoryId!,
           amount_minor: amountMinor,
           merchant: merchant.trim() || undefined,
           occurred_at: occurredAt,
+          ...(itemized ? {
+            items: items.map((item) => ({
+              ...(item.id ? { id: item.id } : {}),
+              name: item.name.trim(),
+              brand: item.brand.trim() || undefined,
+              amount_minor: item.amountMinor,
+              category_id: item.categoryId,
+            })),
+          } : {}),
         },
         accessToken,
       );
@@ -584,17 +870,19 @@ function EditTransactionModal({
         </View>
 
         <ScrollView style={styles.modalBody} keyboardShouldPersistTaps="handled">
-          {/* Amount */}
-          <View style={styles.formGroup}>
-            <Text style={styles.formLabel}>Amount (₹)</Text>
-            <TextInput
-              style={styles.formInput}
-              placeholder="0.00"
-              keyboardType="decimal-pad"
-              value={amountText}
-              onChangeText={setAmountText}
-            />
-          </View>
+          {!itemized ? (
+            <View style={styles.formGroup}>
+              <Text style={styles.formLabel}>Amount (₹)</Text>
+              <TextInput
+                style={styles.formInput}
+                placeholder="0.00"
+                keyboardType="decimal-pad"
+                value={amountText}
+                onChangeText={setAmountText}
+                accessibilityLabel="Amount"
+              />
+            </View>
+          ) : null}
 
           {/* Merchant */}
           <View style={styles.formGroup}>
@@ -607,6 +895,109 @@ function EditTransactionModal({
               maxLength={120}
             />
           </View>
+
+          {itemized ? (
+            <View style={itemStyles.section}>
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                <View>
+                  <Text style={itemStyles.itemTitle}>Purchase items</Text>
+                  <Text style={itemStyles.muted}>Edit products and categories. Total is recalculated.</Text>
+                </View>
+                <Pressable
+                  style={itemStyles.primaryButton}
+                  onPress={() => setItems((current) => [...current, {
+                    key: `new-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+                    name: "",
+                    brand: "",
+                    amountText: "",
+                    amountMinor: 0,
+                    categoryId: "",
+                    refundedMinor: 0,
+                  }])}
+                  accessibilityRole="button"
+                  accessibilityLabel="Add item"
+                >
+                  <Text style={itemStyles.primaryButtonText}>+ Add item</Text>
+                </Pressable>
+              </View>
+              {itemsLoading ? <ActivityIndicator color={theme.primary} accessibilityLabel="Loading items" /> : null}
+              {items.map((item, index) => {
+                const hasRefund = item.refundedMinor > 0;
+                return (
+                  <View key={item.key} style={itemStyles.itemCard}>
+                    <Text style={itemStyles.itemTitle}>Item {index + 1}</Text>
+                    <Text style={itemStyles.fieldLabel}>Name *</Text>
+                    <TextInput
+                      style={itemStyles.itemInput}
+                      value={item.name}
+                      onChangeText={(name) => setItems((current) => current.map((row) => row.key === item.key ? { ...row, name } : row))}
+                      accessibilityLabel={`Item ${index + 1} name`}
+                    />
+                    <Text style={itemStyles.fieldLabel}>Brand (optional)</Text>
+                    <TextInput
+                      style={itemStyles.itemInput}
+                      value={item.brand}
+                      onChangeText={(brand) => setItems((current) => current.map((row) => row.key === item.key ? { ...row, brand } : row))}
+                      accessibilityLabel={`Item ${index + 1} brand`}
+                    />
+                    <Text style={itemStyles.fieldLabel}>Amount *</Text>
+                    <TextInput
+                      style={itemStyles.itemInput}
+                      value={item.amountText}
+                      editable={!hasRefund}
+                      keyboardType="decimal-pad"
+                      onChangeText={(amountText) => setItems((current) => current.map((row) => row.key === item.key
+                        ? { ...row, amountText, amountMinor: majorToMinor(amountText) }
+                        : row))}
+                      accessibilityLabel={`Item ${index + 1} amount`}
+                    />
+                    <Pressable
+                      style={itemStyles.itemInput}
+                      onPress={() => setCategoryTarget(categoryTarget === item.key ? null : item.key)}
+                      disabled={hasRefund}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Choose category for item ${index + 1}`}
+                    >
+                      <Text style={{ color: theme.foreground }}>
+                        {categories.find((category) => category.id === item.categoryId)?.name ?? "Choose category *"}
+                      </Text>
+                    </Pressable>
+                    {categoryTarget === item.key ? categories.map((category) => (
+                      <Pressable
+                        key={category.id}
+                        style={itemStyles.categoryOption}
+                        onPress={() => {
+                          setItems((current) => current.map((row) => row.key === item.key ? { ...row, categoryId: category.id } : row));
+                          setCategoryTarget(null);
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Set category ${category.name}`}
+                      >
+                        <Text style={{ color: theme.foreground }}>{category.name}</Text>
+                      </Pressable>
+                    )) : null}
+                    <Pressable
+                      style={itemStyles.categoryOption}
+                      disabled={hasRefund}
+                      onPress={() => setItems((current) => current.filter((row) => row.key !== item.key))}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove item ${item.name || index + 1}`}
+                    >
+                      <Text style={{ color: hasRefund ? theme.foregroundMuted : theme.destructive }}>
+                        {hasRefund ? "Refund exists — item cannot be removed" : "Remove item"}
+                      </Text>
+                    </Pressable>
+                  </View>
+                );
+              })}
+              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                <Text style={itemStyles.itemTitle}>Purchase total</Text>
+                <Text style={{ color: theme.expense, fontSize: typography.size.xl, fontWeight: typography.weight.semibold }}>
+                  {formatMoney(items.reduce((sum, item) => sum + item.amountMinor, 0), transaction.currency)}
+                </Text>
+              </View>
+            </View>
+          ) : null}
 
           {/* Date */}
           <View style={styles.formGroup}>
@@ -626,11 +1017,18 @@ function EditTransactionModal({
             {eligibleAccounts.length === 0 ? (
               <Text style={styles.emptyPicker}>No accounts found.</Text>
             ) : (
-              eligibleAccounts.map((a) => (
+              eligibleAccounts.filter((a) => !itemized || a.currency === transaction.currency).map((a) => (
                 <TouchableOpacity
                   key={a.id}
                   style={[styles.pickerRow, selectedAccountId === a.id && styles.pickerRowSelected]}
-                  onPress={() => setSelectedAccountId(a.id)}
+                  onPress={() => {
+                    const current = accounts.find((account) => account.id === selectedAccountId);
+                    if (itemized && items.length > 0 && current && current.currency !== a.currency) {
+                      setError("The account currency must match the purchase currency.");
+                      return;
+                    }
+                    setSelectedAccountId(a.id);
+                  }}
                 >
                   <Text style={[styles.pickerRowText, selectedAccountId === a.id && styles.pickerRowTextSelected]}>
                     {a.name}
@@ -642,7 +1040,7 @@ function EditTransactionModal({
           </View>
 
           {/* Category picker */}
-          <View style={styles.formGroup}>
+          {!itemized ? <View style={styles.formGroup}>
             <Text style={styles.formLabel}>Category</Text>
             {categories.length === 0 ? (
               <Text style={styles.emptyPicker}>No categories found.</Text>
@@ -660,13 +1058,341 @@ function EditTransactionModal({
                 </TouchableOpacity>
               ))
             )}
-          </View>
+          </View> : null}
 
           {error && <Text style={styles.formError}>{error}</Text>}
 
           <View style={styles.bottomPad} />
         </ScrollView>
       </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+
+function makeTransactionDetailStyles(t: Theme) {
+  return StyleSheet.create({
+    wrapper: { flex: 1, backgroundColor: t.background },
+    header: {
+      minHeight: 56,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      paddingHorizontal: spacing.lg,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: t.separator,
+      backgroundColor: t.card,
+    },
+    headerButton: { minWidth: 48, minHeight: 48, justifyContent: "center" },
+    headerButtonText: { color: t.primary, fontSize: typography.size.base, fontWeight: typography.weight.semibold },
+    title: { color: t.foreground, fontSize: typography.size.lg, fontWeight: typography.weight.semibold, flexShrink: 1 },
+    content: { padding: spacing.lg, paddingBottom: spacing.xxl },
+    sectionTitle: {
+      color: t.foregroundMuted,
+      fontSize: typography.size.sm,
+      fontWeight: typography.weight.semibold,
+      textTransform: "uppercase",
+      letterSpacing: 0.5,
+      marginBottom: spacing.sm,
+      marginTop: spacing.md,
+    },
+    row: {
+      minHeight: 56,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: spacing.md,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: t.separator,
+    },
+    itemName: { color: t.foreground, fontSize: typography.size.md, fontWeight: typography.weight.medium },
+    fieldLabel: { color: t.foreground, fontSize: typography.size.sm, fontWeight: typography.weight.medium },
+    muted: { color: t.foregroundMuted, fontSize: typography.size.xs, marginTop: spacing.xs },
+    amount: { color: t.expense, fontSize: typography.size.lg, fontWeight: typography.weight.semibold },
+    positiveAmount: { color: t.income, fontSize: typography.size.sm, fontWeight: typography.weight.medium, marginTop: spacing.sm },
+    card: {
+      backgroundColor: t.card,
+      borderWidth: 1,
+      borderColor: t.border,
+      borderRadius: radius.lg,
+      padding: spacing.md,
+      marginBottom: spacing.md,
+    },
+    input: {
+      minHeight: 48,
+      borderWidth: 1,
+      borderColor: t.border,
+      borderRadius: radius.md,
+      paddingHorizontal: spacing.md,
+      color: t.foreground,
+      backgroundColor: t.card,
+      fontSize: typography.size.base,
+      marginTop: spacing.xs,
+    },
+    button: {
+      minHeight: 48,
+      borderRadius: radius.md,
+      backgroundColor: t.primary,
+      alignItems: "center",
+      justifyContent: "center",
+      paddingHorizontal: spacing.md,
+      marginTop: spacing.sm,
+    },
+    buttonText: { color: t.primaryForeground, fontSize: typography.size.base, fontWeight: typography.weight.semibold },
+    outlineButton: {
+      minHeight: 48,
+      borderWidth: 1,
+      borderColor: t.border,
+      borderRadius: radius.md,
+      alignItems: "center",
+      justifyContent: "center",
+      paddingHorizontal: spacing.md,
+      marginTop: spacing.sm,
+    },
+    outlineText: { color: t.foreground, fontSize: typography.size.sm, fontWeight: typography.weight.medium },
+    error: { color: t.destructive, fontSize: typography.size.sm, marginTop: spacing.sm },
+  });
+}
+
+interface TransactionDetailsModalProps {
+  visible: boolean;
+  transaction: TransactionJSON;
+  accounts: AccountJSON[];
+  privacyMode: boolean;
+  accessToken: string;
+  onClose: () => void;
+  onEdit: () => void;
+  onMutated: () => void;
+}
+
+function TransactionDetailsModal({
+  visible,
+  transaction,
+  accounts,
+  privacyMode,
+  accessToken,
+  onClose,
+  onEdit,
+  onMutated,
+}: TransactionDetailsModalProps) {
+  const theme = useTheme();
+  const detailStyles = useMemo(() => makeTransactionDetailStyles(theme), [theme]);
+  const [detail, setDetail] = useState<TransactionDetailsJSON | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [refundItemId, setRefundItemId] = useState<string | null>(null);
+  const [refundAmount, setRefundAmount] = useState("");
+  const [refundAccountId, setRefundAccountId] = useState(transaction.account_id);
+  const [savingRefund, setSavingRefund] = useState(false);
+
+  const loadDetail = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const response = await api.getTransactionDetails(accessToken, transaction.id);
+      setDetail(response.transaction);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't load transaction details.");
+    } finally {
+      setLoading(false);
+    }
+  }, [accessToken, transaction.id]);
+
+  useEffect(() => {
+    if (visible) void loadDetail();
+  }, [visible, loadDetail]);
+
+  const categoryTotals = new Map<string, number>();
+  for (const item of detail?.items ?? []) {
+    categoryTotals.set(
+      item.category_id,
+      (categoryTotals.get(item.category_id) ?? 0) + item.amount_minor - item.refunded_minor,
+    );
+  }
+
+  async function saveRefund(item: TransactionItemJSON) {
+    const amountMinor = majorToMinor(refundAmount);
+    const remaining = item.amount_minor - item.refunded_minor;
+    if (amountMinor <= 0 || amountMinor > remaining) {
+      setError(`Refund must be positive and no more than ${formatMoney(remaining, transaction.currency)}.`);
+      return;
+    }
+    if (!refundAccountId) {
+      setError("Choose the account where the refund was received.");
+      return;
+    }
+    setSavingRefund(true);
+    setError(null);
+    try {
+      await api.recordItemRefund({
+        transaction_id: transaction.id,
+        item_id: item.id,
+        account_id: refundAccountId,
+        amount_minor: amountMinor,
+        occurred_at: new Date().toISOString(),
+      }, accessToken);
+      setRefundItemId(null);
+      setRefundAmount("");
+      await loadDetail();
+      onMutated();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't record this refund.");
+    } finally {
+      setSavingRefund(false);
+    }
+  }
+
+  const refundAccounts = accounts.filter((account) =>
+    !account.is_archived &&
+    account.currency === transaction.currency &&
+    ["bank", "cash", "credit_card"].includes(account.type),
+  );
+  const editable = (transaction.type === "expense" || transaction.type === "income") &&
+    !transaction.refund_of_item_id && !transaction.refund_event_id && !transaction.refund_status;
+
+  return (
+    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+      <View style={detailStyles.wrapper}>
+        <View style={detailStyles.header}>
+          <Pressable style={detailStyles.headerButton} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close transaction details">
+            <Text style={detailStyles.headerButtonText}>Close</Text>
+          </Pressable>
+          <Text style={detailStyles.title} numberOfLines={1}>
+            {transaction.merchant ?? transaction.item_name ?? typeLabel(transaction.type)}
+          </Text>
+          {editable ? (
+            <Pressable style={detailStyles.headerButton} onPress={onEdit} accessibilityRole="button" accessibilityLabel="Edit transaction">
+              <Text style={detailStyles.headerButtonText}>Edit</Text>
+            </Pressable>
+          ) : <View style={detailStyles.headerButton} />}
+        </View>
+        {loading && !detail ? (
+          <View style={styles.center}><ActivityIndicator size="large" color={theme.primary} accessibilityLabel="Loading transaction details" /></View>
+        ) : error && !detail ? (
+          <View style={styles.center}>
+            <Text style={detailStyles.error}>{error}</Text>
+            <Pressable onPress={() => void loadDetail()} accessibilityRole="button" accessibilityLabel="Retry loading details">
+              <Text style={detailStyles.headerButtonText}>Try again</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <FlatList
+            data={detail?.items ?? []}
+            keyExtractor={(item) => item.id}
+            contentContainerStyle={detailStyles.content}
+            ListHeaderComponent={
+              <View>
+                <View style={detailStyles.card}>
+                  <Text style={detailStyles.sectionTitle}>Purchase</Text>
+                  <Text style={detailStyles.amount}>
+                    {privacyMode ? "••••" : formatMoney(transaction.amount_minor, transaction.currency)}
+                  </Text>
+                  <Text style={detailStyles.muted}>{toLocalDate(transaction.occurred_at)}</Text>
+                  {detail?.is_itemized ? (
+                    <Text style={detailStyles.muted}>{detail.items.length} items · one account movement</Text>
+                  ) : null}
+                </View>
+                {detail?.is_itemized ? (
+                  <View style={detailStyles.card}>
+                    <Text style={detailStyles.sectionTitle}>Net category spending</Text>
+                    {[...categoryTotals].map(([categoryId, amountMinor]) => {
+                      const item = detail.items.find((row) => row.category_id === categoryId);
+                      return (
+                        <View key={categoryId} style={detailStyles.row}>
+                          <Text style={detailStyles.itemName}>{item?.category_name ?? "Category"}</Text>
+                          <Text style={detailStyles.amount}>
+                            {privacyMode ? "••••" : formatMoney(amountMinor, transaction.currency)}
+                          </Text>
+                        </View>
+                      );
+                    })}
+                  </View>
+                ) : null}
+                {error ? <Text style={detailStyles.error} accessibilityLiveRegion="polite">{error}</Text> : null}
+                {detail?.is_itemized ? <Text style={detailStyles.sectionTitle}>Items</Text> : null}
+              </View>
+            }
+            renderItem={({ item, index }) => {
+              const remaining = item.amount_minor - item.refunded_minor;
+              return (
+                <View style={detailStyles.card}>
+                  <View style={detailStyles.row}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={detailStyles.itemName}>{item.item_name}</Text>
+                      <Text style={detailStyles.muted}>{[item.brand, item.category_name].filter(Boolean).join(" · ")}</Text>
+                    </View>
+                    <Text style={detailStyles.amount}>
+                      {privacyMode ? "••••" : formatMoney(item.amount_minor, transaction.currency)}
+                    </Text>
+                  </View>
+                  {item.refunds.map((refund) => (
+                    <Text key={refund.id} style={detailStyles.positiveAmount}>
+                      Refund · {privacyMode ? "••••" : formatMoney(refund.amount_minor, transaction.currency)} · {toLocalDate(refund.occurred_at)}
+                    </Text>
+                  ))}
+                  {remaining > 0 ? (
+                    refundItemId === item.id ? (
+                      <View style={{ marginTop: spacing.md }}>
+                        <Text style={detailStyles.fieldLabel}>Refund amount (up to {privacyMode ? "••••" : formatMoney(remaining, transaction.currency)})</Text>
+                        <TextInput
+                          style={detailStyles.input}
+                          value={refundAmount}
+                          onChangeText={setRefundAmount}
+                          keyboardType="decimal-pad"
+                          placeholder="0.00"
+                          accessibilityLabel={`Refund amount for ${item.item_name}`}
+                        />
+                        <Text style={[detailStyles.fieldLabel, { marginTop: spacing.sm }]}>Refund received into</Text>
+                        {refundAccounts.map((account) => (
+                          <Pressable
+                            key={account.id}
+                            style={detailStyles.outlineButton}
+                            onPress={() => setRefundAccountId(account.id)}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Refund account ${account.name}`}
+                            accessibilityState={{ selected: refundAccountId === account.id }}
+                          >
+                            <Text style={detailStyles.outlineText}>{refundAccountId === account.id ? "✓ " : ""}{account.name}</Text>
+                          </Pressable>
+                        ))}
+                        <Pressable style={detailStyles.button} onPress={() => void saveRefund(item)} disabled={savingRefund} accessibilityRole="button" accessibilityLabel="Save refund">
+                          <Text style={detailStyles.buttonText}>{savingRefund ? "Saving…" : "Record refund"}</Text>
+                        </Pressable>
+                        <Pressable style={detailStyles.outlineButton} onPress={() => setRefundItemId(null)} accessibilityRole="button" accessibilityLabel="Cancel refund">
+                          <Text style={detailStyles.outlineText}>Cancel</Text>
+                        </Pressable>
+                      </View>
+                    ) : (
+                      <Pressable
+                        style={detailStyles.outlineButton}
+                        onPress={() => {
+                          setRefundItemId(item.id);
+                          setRefundAccountId(transaction.account_id);
+                          setRefundAmount("");
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Record refund for ${item.item_name}`}
+                      >
+                        <Text style={detailStyles.outlineText}>Record return / refund</Text>
+                      </Pressable>
+                    )
+                  ) : (
+                    <Text style={detailStyles.muted}>Fully refunded · original purchase retained</Text>
+                  )}
+                  <Text style={detailStyles.muted}>Item {index + 1} of {detail?.items.length ?? 0}</Text>
+                </View>
+              );
+            }}
+            ListFooterComponent={detail?.is_itemized ? (
+              <View style={[detailStyles.card, detailStyles.row]}>
+                <Text style={detailStyles.itemName}>Purchase total</Text>
+                <Text style={detailStyles.amount}>
+                  {privacyMode ? "••••" : formatMoney(transaction.amount_minor, transaction.currency)}
+                </Text>
+              </View>
+            ) : null}
+          />
+        )}
+      </View>
     </Modal>
   );
 }
@@ -879,6 +1605,7 @@ export default function TransactionsScreen() {
   const [privacyMode, setPrivacyMode] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
   const [editingTransaction, setEditingTransaction] = useState<TransactionJSON | null>(null);
+  const [detailTransaction, setDetailTransaction] = useState<TransactionJSON | null>(null);
   const [filterAccountId, setFilterAccountId] = useState<string | null>(null);
   const [filterCategoryId, setFilterCategoryId] = useState<string | null>(null);
   const [filterDateMode, setFilterDateMode] = useState<DateFilterMode>("all");
@@ -903,7 +1630,11 @@ export default function TransactionsScreen() {
   function handleDeleteRequest(t: TransactionJSON) {
     Alert.alert(
       "Delete transaction?",
-      `"${t.merchant ?? t.item_name ?? typeLabel(t.type)}" will be removed. This cannot be undone.`,
+      t.is_itemized
+        ? `"${t.merchant ?? "This purchase"}" and its items will be removed. Any linked refund account movements will also be reversed. This cannot be undone.`
+        : t.refund_of_item_id
+          ? "The refund will be removed and the credited account balance reversed. This cannot be undone."
+          : `"${t.merchant ?? t.item_name ?? typeLabel(t.type)}" will be removed. This cannot be undone.`,
       [
         {
           text: "Delete",
@@ -1131,6 +1862,7 @@ export default function TransactionsScreen() {
               <TransactionRow
                 transaction={item.transaction}
                 privacyMode={privacyMode}
+                onPress={setDetailTransaction}
                 onEdit={handleEditRequest}
                 onDelete={handleDeleteRequest}
               />
@@ -1163,6 +1895,7 @@ export default function TransactionsScreen() {
           accounts={accounts}
           categories={categories}
           accessToken={session?.accessToken ?? ""}
+          onManageCategories={() => router.push("/(protected)/settings/categories")}
         />
       )}
 
@@ -1180,6 +1913,22 @@ export default function TransactionsScreen() {
           accessToken={session?.accessToken ?? ""}
         />
       )}
+
+      {detailTransaction ? (
+        <TransactionDetailsModal
+          visible={true}
+          transaction={detailTransaction}
+          accounts={accounts}
+          privacyMode={privacyMode}
+          accessToken={session?.accessToken ?? ""}
+          onClose={() => setDetailTransaction(null)}
+          onEdit={() => {
+            setEditingTransaction(detailTransaction);
+            setDetailTransaction(null);
+          }}
+          onMutated={() => load(true)}
+        />
+      ) : null}
 
       <FilterSheet
         visible={showFilterSheet}

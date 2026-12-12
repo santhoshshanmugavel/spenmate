@@ -17,6 +17,13 @@ const listTransactionsMock = vi.fn(async (_client: unknown, _userId: string, opt
   if (options.limit) rows = rows.slice(0, options.limit as number);
   return rows.map((r) => ({ ...r }));
 });
+const listCashFlowCategoryTransactionsMock = vi.fn(async (
+  _client: unknown,
+  _userId: string,
+  options: { mode: "expense" | "income" },
+) => allTransactions
+  .filter((row) => row.type === options.mode)
+  .map((row) => ({ category_id: row.category_id, amount_minor: row.amount_minor })));
 
 const predictionRows = [
   { id: "p1", status: "open" },
@@ -31,6 +38,7 @@ const listBillPredictionsMock = vi.fn(async (_client: unknown, _userId: string, 
 
 vi.mock("@spencare/domain-infra", () => ({
   listTransactions: (...args: unknown[]) => listTransactionsMock(...(args as [unknown, string, Record<string, unknown>])),
+  listCashFlowCategoryTransactions: (...args: unknown[]) => listCashFlowCategoryTransactionsMock(...(args as [unknown, string, { mode: "expense" | "income" }])),
   listBillPredictions: (...args: unknown[]) => listBillPredictionsMock(...(args as [unknown, string, Record<string, unknown>])),
 }));
 
@@ -62,6 +70,27 @@ describe("getCashFlowOverview", () => {
     expect(result.expenseMinor).toBe(5000);
     expect(result.netMinor).toBe(15000);
   });
+
+  it("reconciles purchase and refund dates independently across day, week, and month ranges", async () => {
+    const purchase = { ...allTransactions[1]!, id: "purchase", amount_minor: 45000, occurred_at: "2026-08-29" };
+    const refunds = [
+      { ...purchase, id: "partial", type: "income", amount_minor: 2500, occurred_at: "2026-08-30", refund_of_item_id: "milk" },
+      { ...purchase, id: "rest", type: "income", amount_minor: 3500, occurred_at: "2026-09-01", refund_of_item_id: "milk" },
+      { ...purchase, id: "different-item", type: "income", amount_minor: 8000, occurred_at: "2026-09-02", refund_of_item_id: "biscuits" },
+    ];
+    for (const [periodStart, periodEnd, expected, expectedRefund] of [
+      ["2026-08-29", "2026-08-29", 45000, 0],
+      ["2026-08-30", "2026-08-30", -2500, 2500],
+      ["2026-08-27", "2026-09-02", 31000, 14000],
+      ["2026-08-01", "2026-08-31", 42500, 2500],
+      ["2026-09-01", "2026-09-30", -11500, 11500],
+    ] as const) {
+      listTransactionsMock.mockResolvedValueOnce([purchase, ...refunds]
+        .filter((row) => row.occurred_at >= periodStart && row.occurred_at <= periodEnd));
+      expect(await getCashFlowOverview(makeCtx(), { periodStart, periodEnd }))
+        .toEqual({ expenseMinor: expected, incomeMinor: 0, refundMinor: expectedRefund, netMinor: -expected });
+    }
+  });
 });
 
 describe("getCashFlowByCategory", () => {
@@ -69,6 +98,19 @@ describe("getCashFlowByCategory", () => {
     const slices = await getCashFlowByCategory(makeCtx(), { periodStart: "2026-08-01", periodEnd: "2026-08-31" }, "expense");
     expect(slices).toHaveLength(1);
     expect(slices[0]!.categoryId).toBe("dining");
+  });
+
+  it("passes the account filter to the item-aware category projection", async () => {
+    await getCashFlowByCategory(makeCtx("real-user"), {
+      periodStart: "2026-08-01",
+      periodEnd: "2026-08-31",
+      accountId: bankAccountId,
+    }, "expense");
+    expect(listCashFlowCategoryTransactionsMock).toHaveBeenCalledWith(
+      expect.anything(),
+      "real-user",
+      expect.objectContaining({ accountId: bankAccountId, mode: "expense" }),
+    );
   });
 });
 

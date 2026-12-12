@@ -2,12 +2,14 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   proposeAddExpenseSchema,
+  proposeAddItemizedExpenseSchema,
   proposeAddIncomeSchema,
   proposeGoalContributionSchema,
   proposeMarkBillPaidSchema,
   proposeRecommendedBudgetSchema,
   proposeCreateGoalSchema,
   proposeUpdateTransactionSchema,
+  updateItemizedTransactionSchema,
   proposeDeleteTransactionSchema,
   proposeTransferSchema,
   proposeCreateAccountSchema,
@@ -54,6 +56,7 @@ import {
   listBillPredictions,
   listMcpSessions,
   getTransaction,
+  getTransactionItems,
   getAccount,
   getGoal,
   getGmailCandidateQuery,
@@ -132,6 +135,48 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
         const [accName, catName] = await Promise.all([accountName(ctx, input.accountId), categoryName(ctx, input.categoryId)]);
         const preview = buildExpenseIncomePreview("expense", accName, catName, input.amountMinor, input.occurredAt, privacyModeEnabled);
         return proposeCommand(ctx, "mcp", "createTransaction", { ...input, type: "expense" }, preview);
+      }),
+  );
+
+  server.registerTool(
+    "proposeAddItemizedExpense",
+    {
+      description:
+        "Propose ONE expense transaction containing multiple products. Each item needs its own name, amountMinor, and categoryId; item amounts must sum to amountMinor. This only creates a pending proposal. The user must review and confirm it before any account balance changes.",
+      inputSchema: proposeAddItemizedExpenseSchema.shape,
+    },
+    async (rawInput: unknown) =>
+      runScopedTool(ctx, "proposeAddItemizedExpense", "write", async () => {
+        const input = proposeAddItemizedExpenseSchema.parse(rawInput);
+        const [accounts, categories, privacyModeEnabled] = await Promise.all([
+          listAccounts(ctx),
+          listCategories(ctx),
+          isPrivacyModeEnabled(ctx),
+        ]);
+        const account = accounts.find((candidate) => candidate.id === input.accountId);
+        if (!account) throw new Error("The selected account is unavailable.");
+        const categoryNameById = new Map(categories.map((category) => [category.id, category.name]));
+        if (input.items.some((item) => !categoryNameById.has(item.categoryId))) {
+          throw new Error("Choose an available category for every item.");
+        }
+        const amountText = describeAmountForProvider(input.amountMinor, account.currency, privacyModeEnabled);
+        const itemFields: ProposalPreviewField[] = input.items.map((item, index) => ({
+          label: `${index + 1}. ${item.name}${item.brand ? ` · ${item.brand}` : ""}`,
+          value: `${describeAmountForProvider(item.amountMinor, account.currency, privacyModeEnabled)} · ${categoryNameById.get(item.categoryId)}`,
+        }));
+        return proposeCommand(ctx, "mcp", "createItemizedTransaction", {
+          ...input,
+          type: "expense",
+        }, {
+          summary: `Record one ${amountText} purchase from ${input.merchant ?? "the selected merchant"} with ${input.items.length} categorized items.`,
+          fields: [
+            { label: "Account", value: account.name },
+            { label: "Merchant", value: input.merchant ?? "Not specified" },
+            ...itemFields,
+            { label: "Total", value: amountText },
+            { label: "Date", value: input.occurredAt },
+          ],
+        });
       }),
   );
 
@@ -244,6 +289,47 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
         const txn = await getTransaction(ctx, input.transactionId);
         if (!txn) throw new Error(`Transaction ${input.transactionId} not found.`);
 
+        if (txn.is_itemized) {
+          const currentItems = await getTransactionItems(ctx, txn.id);
+          const mergedItems = input.items ?? currentItems.map((item) => ({
+            id: item.id,
+            name: item.item_name,
+            brand: item.brand ?? undefined,
+            amountMinor: item.amount_minor,
+            categoryId: item.category_id,
+          }));
+          const merged = updateItemizedTransactionSchema.parse({
+            accountId: input.accountId ?? txn.account_id,
+            amountMinor: input.amountMinor ?? mergedItems.reduce((sum, item) => sum + item.amountMinor, 0),
+            itemName: input.itemName !== undefined ? input.itemName : (txn.item_name ?? undefined),
+            merchant: input.merchant !== undefined ? input.merchant : (txn.merchant ?? undefined),
+            description: input.description !== undefined ? input.description : (txn.description ?? undefined),
+            occurredAt: input.occurredAt ?? txn.occurred_at,
+            items: mergedItems,
+          });
+          const account = await accountName(ctx, merged.accountId);
+          const categories = await listCategories(ctx);
+          const categoryNames = new Map(categories.map((category) => [category.id, category.name]));
+          const amountText = describeAmountForProvider(merged.amountMinor, "INR", privacyModeEnabled);
+          const label = txn.merchant ?? txn.item_name ?? txn.id;
+          return proposeCommand(ctx, "mcp", "updateTransaction", {
+            transactionId: input.transactionId,
+            ...merged,
+          }, {
+            summary: `Update itemized purchase "${label}": ${amountText}, ${merged.items.length} items.`,
+            fields: [
+              { label: "Purchase", value: label },
+              { label: "Account", value: account },
+              ...merged.items.map((item, index) => ({
+                label: `${index + 1}. ${item.name}${item.brand ? ` · ${item.brand}` : ""}`,
+                value: `${describeAmountForProvider(item.amountMinor, "INR", privacyModeEnabled)} · ${categoryNames.get(item.categoryId) ?? "Category"}`,
+              })),
+              { label: "Total", value: amountText },
+              { label: "Date & time", value: merged.occurredAt },
+            ],
+          });
+        }
+
         // Merge: AI-supplied fields win; existing transaction fields are the fallback.
         // account_id / category_id / amount_minor / occurred_at are never null on a
         // valid transaction row, so the non-null cast is safe.
@@ -292,6 +378,19 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
       runScopedTool(ctx, "proposeDeleteTransaction", "write", async () => {
         const input = proposeDeleteTransactionSchema.parse(rawInput);
         const txn = await getTransaction(ctx, input.transactionId);
+        if (txn?.refund_event_id) {
+          return proposeCommand(ctx, "mcp", "reverseRefund", {
+            refundId: txn.refund_event_id,
+            note: "Refund reversal requested from transaction history",
+          }, {
+            summary: `Reverse refund for "${txn.merchant ?? txn.item_name ?? txn.id}".`,
+            fields: [
+              { label: "Purchase", value: txn.merchant ?? txn.item_name ?? txn.id },
+              { label: "Action", value: "Reverse linked refund and restore the prior account/statement balance" },
+              { label: "Date", value: txn.occurred_at },
+            ],
+          });
+        }
         return proposeCommand(ctx, "mcp", "deleteTransaction", input, {
           summary: `Delete transaction ${txn ? `"${txn.item_name ?? txn.merchant ?? txn.id}"` : input.transactionId}.`,
           fields: [{ label: "Transaction", value: txn?.item_name ?? txn?.merchant ?? input.transactionId }],

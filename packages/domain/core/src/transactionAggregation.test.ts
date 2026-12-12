@@ -117,6 +117,15 @@ describe("sumByPeriod", () => {
     expect(sumByPeriod(txns, "income")).toBe(500);
     expect(sumByPeriod(txns, "expense")).toBe(2000);
   });
+
+  it("classifies refund-event ledger rows as contra-expense, not earned income", () => {
+    const txns = [
+      txn({ type: "expense", amount_minor: 45000 }),
+      txn({ type: "refund", amount_minor: 2500 }),
+    ];
+    expect(sumByPeriod(txns, "income")).toBe(0);
+    expect(sumByPeriod(txns, "expense")).toBe(42500);
+  });
 });
 
 describe("sumByCategory", () => {
@@ -150,12 +159,33 @@ describe("sumByCategory", () => {
     expect(result.get("dining")).toBe(1000);
   });
 
+  it("nets refund-event rows in their original category", () => {
+    const txns = [
+      txn({ type: "expense", category_id: "groceries", amount_minor: 10000 }),
+      txn({ type: "refund", category_id: "groceries", amount_minor: 2000 }),
+    ];
+    expect(sumByCategory(txns, "expense").get("groceries")).toBe(8000);
+    expect(sumByCategory(txns, "income").has("groceries")).toBe(false);
+  });
+
   it("returns empty map for empty input", () => {
     expect(sumByCategory([], "expense").size).toBe(0);
   });
 });
 
 describe("sumByMerchant", () => {
+  it("attributes multiple linked refunds to the original merchant without counting them as income", () => {
+    const purchase = txn({ merchant: "Instamart", amount_minor: 45000 });
+    const partial = txn({ merchant: "Instamart", description: "Refund · Milk", type: "income", amount_minor: 2500, refund_of_item_id: "milk" });
+    const another = txn({ merchant: "Instamart", description: "Refund · Biscuits", type: "income", amount_minor: 8000, refund_of_item_id: "biscuits" });
+    const transactions = [purchase, partial, another, txn({ transfer_pair_id: "payment", amount_minor: 45000 })];
+    expect(sumByMerchant(transactions, "expense")).toEqual([{ merchant: "Instamart", totalMinor: 34500 }]);
+    expect(sumByPeriod(transactions, "expense")).toBe(34500);
+    expect(sumByPeriod(transactions, "income")).toBe(0);
+    expect(countTransactions([purchase])).toBe(1);
+    expect(countTransactions(transactions)).toBe(3);
+  });
+
   it("groups by first word of description", () => {
     const txns = [
       txn({ type: "expense", description: "Swiggy food order", amount_minor: 500 }),

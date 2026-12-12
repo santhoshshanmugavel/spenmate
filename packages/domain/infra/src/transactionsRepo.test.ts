@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { searchTransactions } from "./transactionsRepo.js";
+import { callDeleteTransaction, searchTransactions } from "./transactionsRepo.js";
 import type { TypedSupabaseClient } from "./supabaseClients.js";
 
 function makeClient() {
   const calls: Array<[string, ...unknown[]]> = [];
   const builder: Record<string, unknown> = {};
-  const chainMethods = ["select", "eq", "is", "not", "in", "gte", "gt", "lte", "lt", "or", "order"];
+  const chainMethods = ["select", "eq", "is", "not", "in", "gte", "gt", "lte", "lt", "or", "order", "range"];
   for (const method of chainMethods) {
     builder[method] = vi.fn((...args: unknown[]) => {
       calls.push([method, ...args]);
@@ -28,7 +28,7 @@ function makeClient() {
 }
 
 describe("searchTransactions budget history filters", () => {
-  it("classifies only linked income ledger entries as refunds, not refund reversals", async () => {
+  it("classifies both item-linked and refund-event income ledger entries as refunds", async () => {
     const { client, calls } = makeClient();
 
     await searchTransactions(client, "user-a", {
@@ -39,9 +39,9 @@ describe("searchTransactions budget history filters", () => {
     });
 
     expect(calls).toContainEqual(["eq", "type", "income"]);
-    expect(calls).toContainEqual(["not", "refund_event_id", "is", null]);
+    expect(calls).toContainEqual(["or", "refund_event_id.not.is.null,refund_of_item_id.not.is.null"]);
     expect(calls).toContainEqual(["is", "transfer_pair_id", null]);
-    expect(calls).toContainEqual(["eq", "category_id", "category-a"]);
+    expect(calls).toContainEqual(["or", "category_id.eq.category-a"]);
     expect(calls).toContainEqual(["is", "deleted_at", null]);
     expect(calls).toContainEqual(["lt", "occurred_at", "2026-11-01T00:00:00+05:30"]);
     expect(calls).not.toContainEqual(["lte", "occurred_at", expect.anything()]);
@@ -70,5 +70,18 @@ describe("listTransactions date-only upper bound", () => {
     const { listTransactions } = await import("./transactionsRepo.js");
     await listTransactions(client, "user-a", { occurredTo: "2026-10-31" });
     expect(calls).toContainEqual(["lt", "occurred_at", "2026-11-01T00:00:00+05:30"]);
+  });
+});
+
+describe("refund-event transaction deletion", () => {
+  it("reverses the main refund event instead of deleting its ledger row", async () => {
+    const rpc = vi.fn().mockResolvedValue({ error: null });
+    const client = { rpc } as unknown as TypedSupabaseClient;
+    await callDeleteTransaction(client, "user-a", "ledger-row", { refundEventId: "refund-event" });
+    expect(rpc).toHaveBeenCalledWith("reverse_refund", {
+      p_user_id: "user-a",
+      p_refund_id: "refund-event",
+      p_note: "Refund reversal requested from transaction history",
+    });
   });
 });

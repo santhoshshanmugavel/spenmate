@@ -51,6 +51,15 @@ describe("calculateCashFlowTotals", () => {
     ]);
     expect(partial).toEqual({ incomeMinor: 0, expenseMinor: 70000, refundMinor: 80000, netMinor: -70000 });
   });
+
+  it("treats linked item refunds as expense reductions, not new income", () => {
+    const result = calculateCashFlowTotals([
+      txn({ type: "expense", amountMinor: 45000 }),
+      txn({ type: "income", amountMinor: 10000, refundOfItemId: "item-eggs" }),
+      txn({ type: "income", amountMinor: 20000 }),
+    ]);
+    expect(result).toEqual({ incomeMinor: 20000, expenseMinor: 35000, refundMinor: 10000, netMinor: -15000 });
+  });
 });
 
 describe("calculateCategoryBreakdown", () => {
@@ -118,6 +127,23 @@ describe("calculateCategoryBreakdown", () => {
     expect(slices).toHaveLength(1);
     expect(slices[0]!.categoryId).toBe("salary");
     expect(slices[0]!.percent).toBe(100);
+  });
+
+  it("applies a linked refund to its original item's expense category only", () => {
+    const transactions = [
+      txn({ type: "expense", categoryId: "groceries", amountMinor: 10000 }),
+      txn({ type: "income", categoryId: "groceries", amountMinor: 2500, refundOfItemId: "item-eggs" }),
+      txn({ type: "income", categoryId: "salary", amountMinor: 90000 }),
+    ];
+    expect(calculateCategoryBreakdown(transactions, "expense")).toEqual([
+      { categoryId: "groceries", amountMinor: 7500, percent: 100 },
+    ]);
+    expect(calculateCategoryBreakdown(transactions, "income")).toEqual([
+      { categoryId: "salary", amountMinor: 90000, percent: 100 },
+    ]);
+    expect(calculateCategoryBreakdown(transactions, "refund")).toEqual([
+      { categoryId: "groceries", amountMinor: 2500, percent: 100 },
+    ]);
   });
 
   it("nets a refund against the original category and exposes refunds separately", () => {

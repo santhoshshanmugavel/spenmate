@@ -8,12 +8,13 @@ import remarkGfm from "remark-gfm";
 import { AlertTriangle, Sparkles, MessageSquarePlus, Send, Bot, Mic, MicOff, Copy, Check, RefreshCw, Headphones, HeadphoneOff, Paperclip, X, FileText, Image as ImageIcon } from "lucide-react";
 import { Loader } from "@/components/spencare/loader";
 import type { AccountRow, CategoryRow, GoalRow } from "@spencare/domain-application";
-import type { AiConversationRow, AiMessageRow } from "@spencare/ai";
+import type { AiConversationRow, AiMessageRow, ReceiptExtraction } from "@spencare/ai";
 import { Button } from "@/components/ui/button";
 import { ConsequentialActionPreview, type ActionPreview, type ConsequentialActionState } from "@/components/spencare/consequential-action-preview";
 import { confirmCommandAction, cancelCommandAction } from "../actions";
 import { cn } from "@/lib/utils";
 import { generateQuickReplies, type QuickReply } from "@/lib/quick-replies";
+import { AddTransactionSheet } from "@/app/cash-flow/transactions/add-transaction-sheet";
 
 interface DisplayMessage {
   id: string;
@@ -64,7 +65,7 @@ export function SpensaChat({
   /** When set on a new conversation, auto-sent on mount to seed Spensa with context (e.g. navigating from Goals → Create with Spensa AI). */
   starterMessage?: string | null;
 }) {
-  void accounts; void categories; void goals;
+  void goals;
 
   const router = useRouter();
   const [activeConversationId, setActiveConversationId] = useState<string | null>(conversationId);
@@ -84,7 +85,9 @@ export function SpensaChat({
     attachmentId: string | null;
     status: "uploading" | "uploaded" | "extracting" | "ready" | "error";
     errorMessage?: string;
+    extraction?: ReceiptExtraction;
   } | null>(null);
+  const [receiptReviewOpen, setReceiptReviewOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const recognitionRef = useRef<any>(null);
@@ -233,28 +236,22 @@ export function SpensaChat({
         return;
       }
       const attachmentId = data.attachmentId;
-      // If it's an image, auto-extract receipt
-      if (file.type.startsWith("image/")) {
+      // Receipts and invoices can be images or PDFs. Bank-statement CSVs use
+      // the existing import workflow instead.
+      if (file.type.startsWith("image/") || file.type === "application/pdf") {
         setPendingAttachment({ file, attachmentId, status: "extracting" });
         const extractRes = await fetch("/api/spensa/extract-receipt", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ attachmentId }),
         });
-        const extractData = await extractRes.json() as { extraction?: Record<string, unknown>; error?: string };
-        if (extractRes.ok && extractData.extraction) {
-          const e = extractData.extraction;
-          const parts: string[] = [];
-          if (e.merchantName) parts.push(`Merchant: ${e.merchantName}`);
-          if (e.amountMinor && e.currency) {
-            const amount = (e.amountMinor as number) / 100;
-            parts.push(`Amount: ${e.currency} ${amount.toFixed(2)}`);
-          }
-          if (e.occurredAt) parts.push(`Date: ${e.occurredAt}`);
-          if (parts.length > 0) {
-            setInput((prev) => (prev ? prev + "\n" : "") + `[Receipt] ${parts.join(", ")}`);
-          }
-          setPendingAttachment({ file, attachmentId, status: "ready" });
+        const extractData = await extractRes.json() as { extraction?: ReceiptExtraction; error?: string };
+        if (extractRes.ok && extractData.extraction
+          && extractData.extraction.documentKind !== "statement"
+          && (file.type !== "application/pdf" || extractData.extraction.documentKind === "receipt")) {
+          setPendingAttachment({ file, attachmentId, status: "ready", extraction: extractData.extraction });
+        } else if (extractData.extraction?.documentKind === "statement") {
+          setPendingAttachment({ file, attachmentId, status: "error", errorMessage: "Use Cash Flow → Import for statements." });
         } else {
           setPendingAttachment({ file, attachmentId, status: "uploaded" });
         }
@@ -511,7 +508,7 @@ export function SpensaChat({
             <div className="relative flex-1">
               {pendingAttachment && (
                 <div className={cn(
-                  "mb-2 flex items-center gap-2 rounded-lg border px-3 py-2 text-xs",
+                  "mb-2 flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-xs",
                   pendingAttachment.status === "error"
                     ? "border-destructive/40 bg-destructive/5 text-destructive"
                     : "border-border/60 bg-muted/60 text-foreground/80",
@@ -519,7 +516,7 @@ export function SpensaChat({
                   {pendingAttachment.file.type.startsWith("image/")
                     ? <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" />
                     : <FileText className="size-3.5 shrink-0 text-muted-foreground" />}
-                  <span className="truncate flex-1">{pendingAttachment.file.name}</span>
+                  <span className="min-w-0 flex-1 truncate">{pendingAttachment.file.name}</span>
                   <span className="shrink-0 text-muted-foreground">
                     {pendingAttachment.status === "uploading" && "Uploading..."}
                     {pendingAttachment.status === "extracting" && "Reading receipt..."}
@@ -527,6 +524,15 @@ export function SpensaChat({
                     {pendingAttachment.status === "ready" && "Ready"}
                     {pendingAttachment.status === "error" && (pendingAttachment.errorMessage ?? "Error")}
                   </span>
+                  {pendingAttachment.extraction ? (
+                    <button
+                      type="button"
+                      className="min-h-11 shrink-0 rounded px-2 font-medium text-primary focus-visible:outline-2 focus-visible:outline-primary"
+                      onClick={() => setReceiptReviewOpen(true)}
+                    >
+                      Review purchase
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     onClick={() => setPendingAttachment(null)}
@@ -607,6 +613,20 @@ export function SpensaChat({
           </p>
         </div>
       </div>
+      {pendingAttachment?.extraction && receiptReviewOpen ? (
+        <AddTransactionSheet
+          open={receiptReviewOpen}
+          onOpenChange={setReceiptReviewOpen}
+          onCreated={() => {
+            setReceiptReviewOpen(false);
+            setPendingAttachment(null);
+            router.refresh();
+          }}
+          accounts={accounts}
+          categories={categories}
+          initialReceipt={pendingAttachment.extraction}
+        />
+      ) : null}
     </div>
   );
 }

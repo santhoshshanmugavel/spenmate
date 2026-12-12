@@ -28,6 +28,8 @@ export interface CashFlowTransactionInput {
   type: CashFlowTransactionType;
   amountMinor: number;
   categoryId: string | null;
+  /** A linked income row represents returned purchase money, not new income. */
+  refundOfItemId?: string | null;
 }
 
 export interface CashFlowTotals {
@@ -52,7 +54,11 @@ export function calculateCashFlowTotals(transactions: readonly CashFlowTransacti
   let expenseMinor = 0;
   let refundMinor = 0;
   for (const t of transactions) {
-    if (t.type === "income") incomeMinor += t.amountMinor;
+    if (t.type === "income" && t.refundOfItemId) {
+      refundMinor += t.amountMinor;
+      expenseMinor -= t.amountMinor;
+    }
+    else if (t.type === "income") incomeMinor += t.amountMinor;
     else if (t.type === "expense") expenseMinor += t.amountMinor;
     else if (t.type === "refund") {
       refundMinor += t.amountMinor;
@@ -92,19 +98,16 @@ export function calculateCategoryBreakdown(
   const totals = new Map<string | null, number>();
   let grandTotal = 0;
   for (const t of transactions) {
-    if (mode === "income" && t.type === "income") {
-      totals.set(t.categoryId, (totals.get(t.categoryId) ?? 0) + t.amountMinor);
-      grandTotal += t.amountMinor;
-    } else if (mode === "refund" && t.type === "refund") {
-      totals.set(t.categoryId, (totals.get(t.categoryId) ?? 0) + t.amountMinor);
-      grandTotal += t.amountMinor;
-    } else if (mode === "expense" && t.type === "expense") {
-      totals.set(t.categoryId, (totals.get(t.categoryId) ?? 0) + t.amountMinor);
-      grandTotal += t.amountMinor;
-    } else if (mode === "expense" && t.type === "refund") {
-      totals.set(t.categoryId, (totals.get(t.categoryId) ?? 0) - t.amountMinor);
-      grandTotal -= t.amountMinor;
-    }
+    const isItemRefund = t.type === "income" && Boolean(t.refundOfItemId);
+    const isEventRefund = t.type === "refund";
+    if (mode === "income" && (t.type !== "income" || isItemRefund)) continue;
+    if (mode === "refund" && !isItemRefund && !isEventRefund) continue;
+    if (mode === "expense" && t.type !== "expense" && !isItemRefund && !isEventRefund) continue;
+    const amountMinor = mode === "refund"
+      ? t.amountMinor
+      : isItemRefund || isEventRefund ? -t.amountMinor : t.amountMinor;
+    totals.set(t.categoryId, (totals.get(t.categoryId) ?? 0) + amountMinor);
+    grandTotal += amountMinor;
   }
   return [...totals.entries()]
     .map(([categoryId, amountMinor]) => ({

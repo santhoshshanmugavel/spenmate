@@ -682,6 +682,11 @@ function makeBillingStatusCtx(input: {
                         is: () => ({ gte: () => ({ lte: () => Promise.resolve({ data: rows, error: null }) }) }),
                       };
                     }
+                    if (typeValue === "income") {
+                      return {
+                        not: () => ({ gte: () => ({ lte: () => ({ is: () => Promise.resolve({ data: [], error: null }) }) }) }),
+                      };
+                    }
                     // expense / other — statement balance path
                     return {
                       is: () => ({
@@ -701,7 +706,7 @@ function makeBillingStatusCtx(input: {
                 eq: () => ({
                   // getCreditCardObligation (2 eqs: id + user_id) — used when the
                   // caller doesn't supply a preloaded obligation (e.g. after a match).
-                  maybeSingle: () => Promise.resolve({ data: null, error: null }),
+                  maybeSingle: () => Promise.resolve({ data: obligation, error: null }),
                   // upsertCreditCardObligation / getActiveObligationForAccount use 3 eqs
                   eq: () => ({
                     maybeSingle: () => Promise.resolve({ data: obligation, error: null }),

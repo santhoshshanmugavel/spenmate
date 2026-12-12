@@ -1,5 +1,7 @@
 import {
   getTransaction as getTransactionRow,
+  getTransactionItems as getTransactionItemsRows,
+  listTransactionItemSummaries as listTransactionItemSummariesRows,
   listCategories as listCategoriesRow,
   listTransactions as listTransactionsRow,
   searchTransactions as searchTransactionsRow,
@@ -8,8 +10,12 @@ import {
   type SearchTransactionsOptions,
   type SearchTransactionsResult,
   type TransactionRow,
+  type TransactionItemDetail,
+  type TransactionItemSummary,
 } from "@spencare/domain-infra";
 import type { AuthContext } from "../types.js";
+
+export type { TransactionItemDetail, TransactionItemSummary };
 
 export async function listTransactions(
   ctx: AuthContext,
@@ -20,6 +26,17 @@ export async function listTransactions(
 
 export async function getTransaction(ctx: AuthContext, transactionId: string): Promise<TransactionRow | null> {
   return getTransactionRow(ctx.supabase, ctx.userId, transactionId);
+}
+
+export async function getTransactionItems(ctx: AuthContext, transactionId: string): Promise<TransactionItemDetail[]> {
+  return getTransactionItemsRows(ctx.supabase, ctx.userId, transactionId);
+}
+
+export async function listTransactionItemSummaries(
+  ctx: AuthContext,
+  transactionIds: string[],
+): Promise<TransactionItemSummary[]> {
+  return listTransactionItemSummariesRows(ctx.supabase, ctx.userId, transactionIds);
 }
 
 /** System + user categories, for the Add/Edit Transaction category picker. */

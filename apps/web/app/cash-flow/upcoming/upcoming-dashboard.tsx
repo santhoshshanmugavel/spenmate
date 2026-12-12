@@ -20,6 +20,7 @@ import type {
   GoalRow,
 } from "@spencare/domain-application";
 
+
 import { MerchantIdentity } from "@/components/spencare/merchant-identity";
 import type { MerchantDisplay } from "@/lib/merchant-display";
 import { Card, CardContent } from "@/components/ui/card";

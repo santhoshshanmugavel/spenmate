@@ -6,14 +6,15 @@ import {
   comparePeriods,
   lastDayOfMonth,
   type CashFlowBreakdownMode,
-  type CashFlowTotals,
   type CashFlowTransactionInput,
+  type CashFlowTotals,
   type CategorySlice,
   type PeriodComparison,
 } from "@spencare/domain-core";
 import {
   listBillPredictions as listBillPredictionsRow,
   listTransactions as listTransactionsRow,
+  listCashFlowCategoryTransactions,
   type BillPredictionWithDefinition,
   type TransactionRow,
 } from "@spencare/domain-infra";
@@ -68,13 +69,14 @@ function toCashFlowInput(row: TransactionRow): CashFlowTransactionInput {
     type: reportingTransactionType(row),
     amountMinor: row.amount_minor,
     categoryId: row.category_id,
+    refundOfItemId: row.refund_of_item_id,
   };
 }
 
 /** income/expense/net for a period -- the Overview section's headline numbers. */
 export async function getCashFlowOverview(ctx: AuthContext, period: CashFlowPeriod): Promise<CashFlowTotals> {
   const transactions = await listPeriodTransactions(ctx, period);
-  return calculateCashFlowTotals(transactions.map(toCashFlowInput));
+  return calculateCashFlowTotals(transactions.filter((row) => !row.transfer_pair_id).map(toCashFlowInput));
 }
 
 /** Category breakdown for the donut -- `mode` selects Spending or Income, per component-inventory.md §10's two observed variants. */
@@ -83,8 +85,22 @@ export async function getCashFlowByCategory(
   period: CashFlowPeriod,
   mode: CashFlowBreakdownMode,
 ): Promise<CategorySlice[]> {
-  const transactions = await listPeriodTransactions(ctx, period);
-  return calculateCategoryBreakdown(transactions.map(toCashFlowInput), mode);
+  const queryMode = mode === "income" ? "income" : "expense";
+  const rows = await listCashFlowCategoryTransactions(ctx.supabase, ctx.userId, {
+    periodStart: period.periodStart,
+    periodEnd: period.periodEnd,
+    accountId: period.accountId,
+    mode: queryMode,
+  });
+  const inputs: CashFlowTransactionInput[] = rows.flatMap((row): CashFlowTransactionInput[] => {
+    if (mode === "refund") {
+      return row.amount_minor < 0
+        ? [{ type: "refund" as const, amountMinor: -row.amount_minor, categoryId: row.category_id }]
+        : [];
+    }
+    return [{ type: mode, amountMinor: row.amount_minor, categoryId: row.category_id }];
+  });
+  return calculateCategoryBreakdown(inputs, mode);
 }
 
 export interface CashFlowPeriodComparison {

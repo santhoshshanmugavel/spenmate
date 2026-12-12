@@ -10,9 +10,17 @@ import { callConfirmCommand } from "./pendingConfirmationsRepo.js";
  * into a thrown error so every other caller keeps a single, uniform
  * "confirm rejected" contract.
  */
-function fakeRpcClient(rpcResult: { data: unknown; error: unknown }) {
+function fakeRpcClient(rpcResult: { data: unknown; error: unknown }, commandType = "createTransaction") {
+  const query = {
+    select() { return this; },
+    eq() { return this; },
+    async maybeSingle() {
+      return { data: { id: "conf-1", command_type: commandType }, error: null };
+    },
+  };
   return {
     rpc: async () => rpcResult,
+    from: () => query,
   } as never;
 }
 
@@ -31,5 +39,48 @@ describe("callConfirmCommand — normalizes the RPC's non-throwing error shape",
   it("still throws the real Postgres error for a genuine RPC-level failure (e.g. not_authorized)", async () => {
     const client = fakeRpcClient({ data: null, error: { message: "not_authorized", code: "P0001" } });
     await expect(callConfirmCommand(client, "user-1", "conf-1")).rejects.toMatchObject({ message: "not_authorized" });
+  });
+
+  it("routes itemized proposals through the atomic itemized confirmation RPC", async () => {
+    const calls: string[] = [];
+    const client = {
+      from: () => ({
+        select() { return this; },
+        eq() { return this; },
+        async maybeSingle() {
+          return { data: { id: "conf-1", command_type: "createItemizedTransaction" }, error: null };
+        },
+      }),
+      rpc: async (name: string) => {
+        calls.push(name);
+        return { data: { id: "txn-1" }, error: null };
+      },
+    } as never;
+    await callConfirmCommand(client, "user-1", "conf-1", "mcp");
+    expect(calls).toEqual(["confirm_itemized_transaction"]);
+  });
+
+  it("routes main refund-event delete confirmations through the refund reversal RPC", async () => {
+    const calls: string[] = [];
+    let read = 0;
+    const client = {
+      from: () => {
+        const result = read++ === 0
+          ? { id: "conf-1", command_type: "deleteTransaction", payload: { transactionId: "ledger-row" } }
+          : { refund_event_id: "refund-event" };
+        return {
+          select() { return this; },
+          eq() { return this; },
+          async maybeSingle() { return { data: result, error: null }; },
+        };
+      },
+      rpc: async (name: string) => {
+        calls.push(name);
+        return { data: { reversed: true }, error: null };
+      },
+    } as never;
+    const result = await callConfirmCommand(client, "user-1", "conf-1", "mcp");
+    expect(result).toEqual({ reversed: true });
+    expect(calls).toEqual(["confirm_refund_transaction_delete"]);
   });
 });

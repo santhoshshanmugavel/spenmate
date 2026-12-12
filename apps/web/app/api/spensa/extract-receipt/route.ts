@@ -4,7 +4,7 @@ import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 import { extractReceiptFromImage, ReceiptExtractionCapabilityError } from "@spencare/ai";
 import { NoProviderConfiguredError } from "@spencare/ai";
 
-const SUPPORTED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+const SUPPORTED_DOCUMENT_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif", "application/pdf"]);
 
 export async function POST(request: NextRequest) {
   const supabase = await createServerSupabaseClient();
@@ -35,9 +35,9 @@ export async function POST(request: NextRequest) {
 
   const att = attachment as { id: string; user_id: string; storage_path: string; mime_type: string; status: string };
 
-  if (!SUPPORTED_IMAGE_TYPES.has(att.mime_type)) {
+  if (!SUPPORTED_DOCUMENT_TYPES.has(att.mime_type)) {
     return NextResponse.json(
-      { error: `Receipt extraction supports images only. This file is ${att.mime_type}.` },
+      { error: `Receipt extraction supports images and PDF files. This file is ${att.mime_type}.` },
       { status: 415 },
     );
   }
@@ -76,7 +76,7 @@ export async function POST(request: NextRequest) {
     extraction = await extractReceiptFromImage(
       ctx,
       imageBase64,
-      att.mime_type as "image/png" | "image/jpeg" | "image/webp" | "image/gif",
+      att.mime_type as "image/png" | "image/jpeg" | "image/webp" | "image/gif" | "application/pdf",
     );
   } catch (err) {
     if (err instanceof NoProviderConfiguredError) {

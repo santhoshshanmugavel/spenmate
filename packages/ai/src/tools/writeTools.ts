@@ -1,6 +1,7 @@
 import type { AuthContext } from "@spencare/domain-application";
 import {
   proposeAddExpenseSchema,
+  proposeAddItemizedExpenseSchema,
   proposeAddIncomeSchema,
   proposeGoalContributionSchema,
   proposeMarkBillPaidSchema,
@@ -81,6 +82,70 @@ const proposeAddExpenseTool: WriteToolHandler = {
     const [accName, catName] = await Promise.all([accountName(ctx, input.accountId), categoryName(ctx, input.categoryId)]);
     const preview = buildExpenseIncomePreview("expense", accName, catName, input.amountMinor, privacyModeEnabled);
     return proposeCommand(ctx, "spensa", "createTransaction", { ...input, type: "expense" }, preview);
+  },
+};
+
+const proposeAddItemizedExpenseTool: WriteToolHandler = {
+  definition: {
+    name: "proposeAddItemizedExpense",
+    description:
+      "Propose one expense transaction with multiple products. Each item has its own name, amountMinor, and categoryId. The item amounts must add up to the purchase amount. This creates a pending proposal only; the user must explicitly confirm before it is recorded.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        accountId: { type: "string" },
+        amountMinor: { type: "number" },
+        merchant: { type: "string" },
+        itemName: { type: "string" },
+        description: { type: "string" },
+        occurredAt: { type: "string" },
+        items: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              name: { type: "string" },
+              brand: { type: "string" },
+              amountMinor: { type: "number" },
+              categoryId: { type: "string" },
+            },
+            required: ["name", "amountMinor", "categoryId"],
+          },
+        },
+      },
+      required: ["accountId", "amountMinor", "occurredAt", "items"],
+    },
+  },
+  execute: async ({ ctx, privacyModeEnabled }, rawInput) => {
+    const input = proposeAddItemizedExpenseSchema.parse({
+      ...(rawInput && typeof rawInput === "object" ? rawInput : {}),
+      kind: "expense",
+    });
+    const [accounts, categories] = await Promise.all([listAccounts(ctx), listCategories(ctx)]);
+    const account = accounts.find((candidate) => candidate.id === input.accountId);
+    if (!account) throw new Error("The selected account is unavailable.");
+    const categoryNameById = new Map(categories.map((category) => [category.id, category.name]));
+    if (input.items.some((item) => !categoryNameById.has(item.categoryId))) {
+      throw new Error("Choose an available category for every item.");
+    }
+    const amountText = describeAmountForProvider(input.amountMinor, account.currency, privacyModeEnabled);
+    const fields: ProposalPreviewField[] = [
+      { label: "Account", value: account.name },
+      { label: "Merchant", value: input.merchant ?? "Not specified" },
+      ...input.items.map((item, index) => ({
+        label: `${index + 1}. ${item.name}${item.brand ? ` · ${item.brand}` : ""}`,
+        value: `${describeAmountForProvider(item.amountMinor, account.currency, privacyModeEnabled)} · ${categoryNameById.get(item.categoryId)}`,
+      })),
+      { label: "Total", value: amountText },
+      { label: "Date", value: input.occurredAt },
+    ];
+    return proposeCommand(ctx, "spensa", "createItemizedTransaction", {
+      ...input,
+      type: "expense",
+    }, {
+      summary: `Record one ${amountText} purchase with ${input.items.length} categorized items.`,
+      fields,
+    });
   },
 };
 
@@ -357,6 +422,7 @@ const proposeDeleteGoalContributionPlanTool: WriteToolHandler = {
 
 export const WRITE_TOOLS: WriteToolHandler[] = [
   proposeAddExpenseTool,
+  proposeAddItemizedExpenseTool,
   proposeAddIncomeTool,
   proposeGoalContributionTool,
   proposeMarkBillPaidTool,

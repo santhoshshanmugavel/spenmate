@@ -1,4 +1,4 @@
-import { getProfile, listAccounts, listCategories, searchTransactions, type AuthContext, getProfileForDisplay, listCaptureCandidatesQuery,
+import { getProfile, listAccounts, listCategories, searchTransactions, listTransactionItemSummaries, type AuthContext, getProfileForDisplay, listCaptureCandidatesQuery,
 } from "@spencare/domain-application";
 import { hasCapability } from "@spencare/domain-core";
 import { listSmartSaveAllocationsByTransactionIds } from "@spencare/domain-infra";
@@ -58,6 +58,7 @@ export default async function TransactionsPage() {
     ).catch(() => []),
     buildMerchantById(supabase, ctx.serviceRoleSupabase, user.id, initialPage.transactions).catch(() => ({})),
   ]);
+  const itemSummaries = await listTransactionItemSummaries(ctx, initialPage.transactions.map((t) => t.id)).catch(() => []);
 
   // Build a lookup of transactionId → status for the initial page rows
   const smartSaveAllocationMap = new Map(
@@ -112,6 +113,10 @@ export default async function TransactionsPage() {
           masked={profile?.privacy_mode_enabled ?? false}
           smartSaveAllocationMap={smartSaveAllocationMap}
           initialMerchantById={initialMerchantById}
+          initialItemSummaryById={Object.fromEntries(itemSummaries.map((s) => [
+            s.transaction_id,
+            { itemCount: s.item_count, categoryIds: s.category_ids },
+          ]))}
         />
       </div>
     </AppShell>

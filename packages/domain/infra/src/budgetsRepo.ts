@@ -285,22 +285,16 @@ export async function getCategorySpending(
   userId: string,
   options: { categoryIds: string[]; periodStart: string; periodEnd: string },
 ): Promise<Record<string, number>> {
-  if (options.categoryIds.length === 0) return {};
-  const { data, error } = await client
-    .from("transactions")
-    .select("category_id, amount_minor, type")
-    .eq("user_id", userId)
-    .or("type.eq.expense,and(type.eq.income,refund_event_id.not.is.null)")
-    .in("category_id", options.categoryIds)
-    .is("transfer_pair_id", null)
-    .gte("occurred_at", options.periodStart + "T00:00:00+05:30")
-    .lt("occurred_at", istDateExclusiveUpperBound(options.periodEnd))
-    .is("deleted_at", null);
-  if (error) throw error;
   const totals: Record<string, number> = {};
-  for (const row of data ?? []) {
-    const categoryId = row.category_id as string;
-    totals[categoryId] = (totals[categoryId] ?? 0) + (row.type === "income" ? -row.amount_minor : row.amount_minor);
+  const [rows, refundEvents] = await Promise.all([
+    listCategoryExpenseTransactions(client, userId, options),
+    listCategoryRefundTransactions(client, userId, options),
+  ]);
+  for (const row of rows) {
+    totals[row.category_id] = (totals[row.category_id] ?? 0) + row.amount_minor;
+  }
+  for (const refund of refundEvents) {
+    totals[refund.category_id] = (totals[refund.category_id] ?? 0) - refund.amount_minor;
   }
   return totals;
 }
@@ -318,8 +312,10 @@ export async function getCategorySpending(
  * cash-flow aggregates, category donut charts) must stay unchanged.
  */
 export interface CategoryExpenseTransactionRow {
+  /** Parent transaction id for purchases; refund transaction id for a refund. */
   id: string;
   category_id: string;
+  /** Negative for a linked refund so budget actuals are net of returns. */
   amount_minor: number;
 }
 
@@ -329,24 +325,75 @@ export async function listCategoryExpenseTransactions(
   options: { categoryIds: string[]; periodStart: string; periodEnd: string },
 ): Promise<CategoryExpenseTransactionRow[]> {
   if (options.categoryIds.length === 0) return [];
-  const { data, error } = await client
+  const from = /^\d{4}-\d{2}-\d{2}$/.test(options.periodStart)
+    ? options.periodStart + "T00:00:00+05:30" : options.periodStart;
+  const to = /^\d{4}-\d{2}-\d{2}$/.test(options.periodEnd)
+    ? options.periodEnd + "T23:59:59.999+05:30" : options.periodEnd;
+  const [legacyResult, itemResult, itemRefundResult] = await Promise.all([
+    client
     .from("transactions")
     .select("id, category_id, amount_minor")
     .eq("user_id", userId)
     .eq("type", "expense")
+    .eq("is_itemized", false)
     .in("category_id", options.categoryIds)
-    .is("transfer_pair_id", null)
-    .gte("occurred_at", options.periodStart + "T00:00:00+05:30")
+    .gte("occurred_at", from)
     .lt("occurred_at", istDateExclusiveUpperBound(options.periodEnd))
-    .is("deleted_at", null);
-  if (error) throw error;
-  return (data ?? []) as CategoryExpenseTransactionRow[];
+    .is("transfer_pair_id", null)
+    .is("deleted_at", null),
+    client
+      .from("transaction_items")
+      .select("transaction_id, category_id, amount_minor, transactions!transaction_items_parent_owner_fk!inner(id, user_id, type, occurred_at, transfer_pair_id, deleted_at)")
+      .eq("user_id", userId)
+      .in("category_id", options.categoryIds)
+      .eq("transactions.user_id", userId)
+      .eq("transactions.type", "expense")
+      .gte("transactions.occurred_at", from)
+      .lt("transactions.occurred_at", istDateExclusiveUpperBound(options.periodEnd))
+      .is("transactions.transfer_pair_id", null)
+      .is("transactions.deleted_at", null)
+      .is("deleted_at", null),
+    client
+      .from("transactions")
+      .select("id, category_id, amount_minor")
+      .eq("user_id", userId)
+      .eq("type", "income")
+      .not("refund_of_item_id", "is", null)
+      .in("category_id", options.categoryIds)
+      .gte("occurred_at", from)
+      .lt("occurred_at", istDateExclusiveUpperBound(options.periodEnd))
+      .is("transfer_pair_id", null)
+      .is("deleted_at", null),
+  ]);
+  if (legacyResult.error) throw legacyResult.error;
+  if (itemResult.error) throw itemResult.error;
+  if (itemRefundResult.error) throw itemRefundResult.error;
+  const legacy = (legacyResult.data ?? []) as CategoryExpenseTransactionRow[];
+  const items = ((itemResult.data ?? []) as Array<{
+    transaction_id: string;
+    category_id: string;
+    amount_minor: number;
+  }>).map((item) => ({
+    id: item.transaction_id,
+    category_id: item.category_id,
+    amount_minor: item.amount_minor,
+  }));
+  const refunds = ((itemRefundResult.data ?? []) as Array<{
+    id: string;
+    category_id: string | null;
+    amount_minor: number;
+  }>).flatMap((refund) => refund.category_id ? [{
+    id: refund.id,
+    category_id: refund.category_id,
+    amount_minor: -refund.amount_minor,
+  }] : []);
+  return [...legacy, ...items, ...refunds];
 }
 
 /**
- * Linked refund ledger entries in budget categories/periods. These are
- * persisted as income for account balance mechanics, but are contra-expense
- * entries for spend reporting and never ordinary income.
+ * Refund-event ledger rows for budget reporting. The caller subtracts these
+ * from item/legacy spending; item-linked refunds are already included as
+ * negative rows by `listCategoryExpenseTransactions`.
  */
 export async function listCategoryRefundTransactions(
   client: TypedSupabaseClient,
@@ -354,6 +401,10 @@ export async function listCategoryRefundTransactions(
   options: { categoryIds: string[]; periodStart: string; periodEnd: string },
 ): Promise<CategoryExpenseTransactionRow[]> {
   if (options.categoryIds.length === 0) return [];
+  const from = /^\d{4}-\d{2}-\d{2}$/.test(options.periodStart)
+    ? options.periodStart + "T00:00:00+05:30" : options.periodStart;
+  const to = /^\d{4}-\d{2}-\d{2}$/.test(options.periodEnd)
+    ? istDateExclusiveUpperBound(options.periodEnd) : options.periodEnd;
   const { data, error } = await client
     .from("transactions")
     .select("id, category_id, amount_minor")
@@ -362,11 +413,103 @@ export async function listCategoryRefundTransactions(
     .not("refund_event_id", "is", null)
     .in("category_id", options.categoryIds)
     .is("transfer_pair_id", null)
-    .gte("occurred_at", options.periodStart + "T00:00:00+05:30")
-    .lt("occurred_at", istDateExclusiveUpperBound(options.periodEnd))
+    .gte("occurred_at", from)
+    .lt("occurred_at", to)
     .is("deleted_at", null);
   if (error) throw error;
   return (data ?? []) as CategoryExpenseTransactionRow[];
+}
+
+export interface CashFlowCategoryTransactionRow {
+  category_id: string | null;
+  amount_minor: number;
+}
+
+/** Category-donut projection: legacy parent categories, child allocations and both refund models. */
+export async function listCashFlowCategoryTransactions(
+  client: TypedSupabaseClient,
+  userId: string,
+  options: { periodStart: string; periodEnd: string; accountId?: string; mode: "expense" | "income" },
+): Promise<CashFlowCategoryTransactionRow[]> {
+  const type = options.mode === "expense" ? "expense" : "income";
+  const from = /^\d{4}-\d{2}-\d{2}$/.test(options.periodStart)
+    ? options.periodStart + "T00:00:00+05:30" : options.periodStart;
+  const to = /^\d{4}-\d{2}-\d{2}$/.test(options.periodEnd)
+    ? istDateExclusiveUpperBound(options.periodEnd) : options.periodEnd;
+
+  let legacyQuery = client
+    .from("transactions")
+    .select("category_id, amount_minor")
+    .eq("user_id", userId)
+    .eq("type", type)
+    .eq("is_itemized", false)
+    .gte("occurred_at", from)
+    .lt("occurred_at", to)
+    .is("transfer_pair_id", null)
+    .is("deleted_at", null);
+  if (options.mode === "income") {
+    legacyQuery = legacyQuery.is("refund_of_item_id", null).is("refund_event_id", null);
+  }
+  if (options.accountId) legacyQuery = legacyQuery.eq("account_id", options.accountId);
+  if (options.mode === "income") {
+    const { data, error } = await legacyQuery;
+    if (error) throw error;
+    return (data ?? []) as CashFlowCategoryTransactionRow[];
+  }
+
+  let itemQuery = client
+    .from("transaction_items")
+    .select("category_id, amount_minor, transactions!transaction_items_parent_owner_fk!inner(user_id, account_id, type, occurred_at, transfer_pair_id, deleted_at)")
+    .eq("user_id", userId)
+    .eq("transactions.user_id", userId)
+    .eq("transactions.type", "expense")
+    .gte("transactions.occurred_at", from)
+    .lt("transactions.occurred_at", to)
+    .is("transactions.transfer_pair_id", null)
+    .is("transactions.deleted_at", null)
+    .is("deleted_at", null);
+  let itemRefundQuery = client
+    .from("transactions")
+    .select("category_id, amount_minor")
+    .eq("user_id", userId)
+    .eq("type", "income")
+    .not("refund_of_item_id", "is", null)
+    .gte("occurred_at", from)
+    .lt("occurred_at", to)
+    .is("transfer_pair_id", null)
+    .is("deleted_at", null);
+  let eventRefundQuery = client
+    .from("transactions")
+    .select("category_id, amount_minor")
+    .eq("user_id", userId)
+    .eq("type", "income")
+    .not("refund_event_id", "is", null)
+    .gte("occurred_at", from)
+    .lt("occurred_at", to)
+    .is("transfer_pair_id", null)
+    .is("deleted_at", null);
+  if (options.accountId) {
+    itemQuery = itemQuery.eq("transactions.account_id", options.accountId);
+    itemRefundQuery = itemRefundQuery.eq("account_id", options.accountId);
+    eventRefundQuery = eventRefundQuery.eq("account_id", options.accountId);
+  }
+
+  const [legacyResult, itemResult, itemRefundResult, eventRefundResult] = await Promise.all([
+    legacyQuery, itemQuery, itemRefundQuery, eventRefundQuery,
+  ]);
+  if (legacyResult.error) throw legacyResult.error;
+  if (itemResult.error) throw itemResult.error;
+  if (itemRefundResult.error) throw itemRefundResult.error;
+  if (eventRefundResult.error) throw eventRefundResult.error;
+  const legacy = (legacyResult.data ?? []) as CashFlowCategoryTransactionRow[];
+  const items = (itemResult.data ?? []) as Array<{ category_id: string; amount_minor: number }>;
+  const refunds = [
+    ...((itemRefundResult.data ?? []) as CashFlowCategoryTransactionRow[]),
+    ...((eventRefundResult.data ?? []) as CashFlowCategoryTransactionRow[]),
+  ].flatMap((refund) => refund.category_id
+    ? [{ category_id: refund.category_id, amount_minor: -refund.amount_minor }]
+    : []);
+  return [...legacy, ...items, ...refunds];
 }
 
 /**
@@ -381,6 +524,7 @@ export async function listCategoryRefundTransactions(
 export interface MatchedCommitmentForTransactionRow {
   matched_transaction_id: string;
   commitment_id: string;
+  category_id: string | null;
   amount_minor: number;
   payment_frequency: RecurrenceInterval | string;
 }
@@ -394,7 +538,7 @@ export async function listCommitmentsMatchedToTransactions(
   const { data, error } = await client
     .from("planned_commitment_occurrences")
     .select(
-      "matched_transaction_id, commitment_id, planned_commitments(amount_minor, payment_frequency, deleted_at)",
+      "matched_transaction_id, commitment_id, planned_commitments(category_id, amount_minor, payment_frequency, deleted_at)",
     )
     .eq("user_id", userId)
     .in("matched_transaction_id", transactionIds);
@@ -403,7 +547,7 @@ export async function listCommitmentsMatchedToTransactions(
     matched_transaction_id: string | null;
     commitment_id: string;
     planned_commitments:
-      | { amount_minor: number; payment_frequency: string; deleted_at: string | null }
+      | { category_id: string | null; amount_minor: number; payment_frequency: string; deleted_at: string | null }
       | null;
   }>;
   return rows
@@ -416,6 +560,7 @@ export async function listCommitmentsMatchedToTransactions(
     .map((r) => ({
       matched_transaction_id: r.matched_transaction_id as string,
       commitment_id: r.commitment_id,
+      category_id: r.planned_commitments!.category_id,
       amount_minor: r.planned_commitments!.amount_minor,
       payment_frequency: r.planned_commitments!.payment_frequency,
     }));

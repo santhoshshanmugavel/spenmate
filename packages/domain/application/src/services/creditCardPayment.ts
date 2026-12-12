@@ -418,35 +418,24 @@ export async function getCreditCardBillingStatus(
   const openCycleBalanceMinor = await computeStatementBalanceForPeriod(
     ctx, account.id, openCycleStart, subtractOneDay(openCycleEnd),
   );
-  const statementBalanceMinor = await computeStatementBalanceForPeriod(
+  // Until the user confirms a prepared draft, this is a non-persisted estimate.
+  // Item-linked refunds are included only when their occurred_at falls inside
+  // the cycle. Existing obligations remain immutable and authoritative below.
+  const statementBalanceMinor = Math.max(0, await computeStatementBalanceForPeriod(
     ctx, account.id, closedCycleStart, periodEndInclusive,
-  );
-  const { data: obligationRow, error: obligationReadError } = await ctx.supabase
+  ));
+  const { data: obligationData, error: obligationReadError } = await ctx.supabase
     .from("credit_card_payment_obligations" as never)
-    .select("id, account_id, statement_date, period_start, period_end, statement_balance_minor, paid_minor, status, due_date, created_at")
+    .select("id")
     .eq("user_id", ctx.userId)
     .eq("account_id", account.id)
     .eq("statement_date", closedCycleEnd)
     .maybeSingle();
   if (obligationReadError) throw new Error(`credit_card_obligation_read_failed: ${obligationReadError.message}`);
-  let obligation: CreditCardObligation | null = null;
-  if (obligationRow && typeof obligationRow === "object" && "id" in obligationRow) {
-    const r = obligationRow as {
-      id: string; account_id: string; statement_date: string; period_start: string;
-      period_end: string; statement_balance_minor: number; paid_minor: number;
-      status: string; due_date: string | null; created_at: string;
-    };
-    obligation = {
-      id: r.id, accountId: r.account_id, statementDate: r.statement_date,
-      periodStart: r.period_start, periodEnd: r.period_end,
-      statementBalanceMinor: r.statement_balance_minor, paidMinor: r.paid_minor,
-      adjustmentsMinor: 0,
-      remainingMinor: r.status === "paid" ? 0 : Math.max(0, r.statement_balance_minor - r.paid_minor),
-      status: r.status as ObligationStatus, dueDate: r.due_date, generatedAt: r.created_at,
-    };
-  }
-  // Until the user confirms a prepared draft, expose only a non-persisted
-  // estimate. No payment matching/allocation is possible without an obligation.
+  const obligationRow = obligationData as { id: string } | null;
+  let obligation = obligationRow && typeof obligationRow === "object" && "id" in obligationRow
+    ? await getCreditCardObligation(ctx, String(obligationRow.id))
+    : null;
   if (!obligation) {
     obligation = {
       id: "",

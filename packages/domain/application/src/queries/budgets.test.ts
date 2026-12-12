@@ -138,6 +138,7 @@ describe("commitment-aware budget derivation (Family Star / generalized commitme
       {
         matched_transaction_id: "txn-fs",
         commitment_id: "cmt-fs",
+        category_id: catInsurance,
         amount_minor: 1275400,
         payment_frequency: "quarterly",
       },
@@ -159,6 +160,29 @@ describe("commitment-aware budget derivation (Family Star / generalized commitme
     expect(ins.actualSpendMinor).toBe(1275400); // real cash out preserved
     expect(ins.remainingMinor).toBe(623600 - 425133);
     expect(ins.status).toBe("under"); // 68% of 6236, not overbudget
+  });
+
+  it("does not suppress another category's items on a matched itemized purchase", async () => {
+    const infra = await import("@spencare/domain-infra");
+    vi.mocked(infra.listCategoryExpenseTransactions).mockResolvedValueOnce([
+      { id: "purchase", category_id: catDining, amount_minor: 10000 },
+      { id: "purchase", category_id: catTransport, amount_minor: 20000 },
+    ]);
+    vi.mocked(infra.listCommitmentsMatchedToTransactions).mockResolvedValueOnce([{
+      matched_transaction_id: "purchase",
+      commitment_id: "commitment",
+      category_id: catDining,
+      amount_minor: 30000,
+      payment_frequency: "quarterly",
+    }]);
+    vi.mocked(infra.listPlannedCommitments).mockResolvedValueOnce([{
+      id: "commitment", category_id: catDining, amount_minor: 30000,
+      payment_frequency: "quarterly", status: "active",
+    } as never]);
+
+    const usages = await listBudgetsWithUsage(makeCtx(), "2026-08-01");
+    expect(usages.find((u) => u.categoryId === catDining)?.spentMinor).toBe(10000);
+    expect(usages.find((u) => u.categoryId === catTransport)?.spentMinor).toBe(20000);
   });
 
   it("a plain ordinary transaction with no commitment keeps its full budget weight", async () => {

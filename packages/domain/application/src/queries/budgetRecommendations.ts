@@ -23,7 +23,6 @@ export function currentBudgetPeriodStart(now = new Date()): string {
   if (!year || !month) throw new Error("Couldn't determine the current budget month.");
   return `${year}-${month}-01`;
 }
-
 export type BudgetRecommendation = BudgetRecommendationCalculation & {
   categoryId: string;
   categoryName: string;
@@ -207,4 +206,3 @@ export function redactBudgetRecommendations(
     };
   });
 }
-

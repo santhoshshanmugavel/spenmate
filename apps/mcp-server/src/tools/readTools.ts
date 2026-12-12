@@ -25,6 +25,8 @@ import {
   getNetWorth,
   getProfileForDisplay,
   getTransaction,
+  getTransactionItems,
+  listTransactionItemSummaries,
   getAccount,
   getAccountBalance,
   getGoal,
@@ -201,7 +203,9 @@ export function registerReadTools(server: McpServer, ctx: McpAuthContext): void 
           listCategories(ctx),
           isPrivacyModeEnabled(ctx),
         ]);
+        const itemSummaries = await listTransactionItemSummaries(ctx, result.transactions.map((t) => t.id));
         const categoryNameById = new Map(categories.map((c) => [c.id, c.name]));
+        const itemSummaryById = new Map(itemSummaries.map((summary) => [summary.transaction_id, summary]));
         return {
           transactions: result.transactions.map((t) => ({
             id: t.id,
@@ -209,7 +213,11 @@ export function registerReadTools(server: McpServer, ctx: McpAuthContext): void 
             itemName: t.item_name,
             merchant: t.merchant,
             category: t.category_id ? (categoryNameById.get(t.category_id) ?? null) : null,
+            itemCount: itemSummaryById.get(t.id)?.item_count ?? 0,
+            itemCategories: (itemSummaryById.get(t.id)?.category_ids ?? []).map((id) => categoryNameById.get(id) ?? "Category"),
             occurredAt: t.occurred_at,
+            isRefund: Boolean(t.refund_of_item_id || t.refund_event_id),
+            refundOfItemId: t.refund_of_item_id ?? null,
             amount: privacyModeEnabled ? { private: true } : { amountMinor: t.amount_minor, currency: t.currency },
           })),
           nextCursor: result.nextCursor,
@@ -345,18 +353,45 @@ export function registerReadTools(server: McpServer, ctx: McpAuthContext): void 
       runScopedTool(ctx, "getTransaction", "read", async () => {
         const [txn, categories, privacyModeEnabled] = await Promise.all([getTransaction(ctx, rawInput.transactionId), listCategories(ctx), isPrivacyModeEnabled(ctx)]);
         if (!txn) return null;
+        const items = txn.is_itemized ? await getTransactionItems(ctx, txn.id) : [];
         const categoryNameById = new Map(categories.map((c) => [c.id, c.name]));
+        const categoryTotals = new Map<string, number>();
+        for (const item of items) {
+          categoryTotals.set(
+            item.category_id,
+            (categoryTotals.get(item.category_id) ?? 0) + item.amount_minor - item.refunded_minor,
+          );
+        }
         return {
           id: txn.id,
-          type: txn.type,
+          type: txn.refund_event_id ? (txn.type === "income" ? "refund" : "refund_reversal") : txn.type,
           itemName: txn.item_name,
           merchant: txn.merchant,
           description: txn.description,
           category: txn.category_id ? (categoryNameById.get(txn.category_id) ?? null) : null,
           categoryId: txn.category_id,
+          isItemized: Boolean(txn.is_itemized),
+          isRefund: Boolean(txn.refund_of_item_id || txn.refund_event_id),
+          refundOfItemId: txn.refund_of_item_id ?? null,
           accountId: txn.account_id,
           occurredAt: txn.occurred_at,
           amount: privacyModeEnabled ? { private: true } : { amountMinor: txn.amount_minor, currency: txn.currency },
+          categoryTotals: [...categoryTotals].map(([categoryId, amountMinor]) => ({
+            category: categoryNameById.get(categoryId) ?? "Category",
+            amount: privacyModeEnabled ? { private: true } : { amountMinor, currency: txn.currency },
+          })),
+          items: items.map((item) => ({
+            id: item.id,
+            name: item.item_name,
+            brand: item.brand,
+            category: categoryNameById.get(item.category_id) ?? null,
+            amount: privacyModeEnabled ? { private: true } : { amountMinor: item.amount_minor, currency: txn.currency },
+            refundedAmount: privacyModeEnabled ? { private: true } : { amountMinor: item.refunded_minor, currency: txn.currency },
+            refunds: item.refunds.map((refund) => ({
+              occurredAt: refund.occurred_at,
+              amount: privacyModeEnabled ? { private: true } : { amountMinor: refund.amount_minor, currency: txn.currency },
+            })),
+          })),
         };
       }),
   );

@@ -114,6 +114,30 @@ describe("registerWriteTools — proposeAddExpense (write-scoped session)", () =
   });
 });
 
+describe("registerWriteTools — itemized expense", () => {
+  it("offers one categorized purchase as a pending proposal without confirming", async () => {
+    const domain = await import("@spencare/domain-application");
+    const { registerWriteTools } = await import("./writeTools.js");
+    const accountId = "8cad1f12-3b01-4a55-9aa9-3ce1fef58491";
+    const categoryId = "289f5e56-21a8-4ee0-865f-c02c11f4d874";
+    vi.mocked(domain.getProfile).mockResolvedValue({ privacy_mode_enabled: false } as never);
+    vi.mocked(domain.listAccounts).mockResolvedValue([{ id: accountId, name: "Bank", currency: "INR" }] as never);
+    vi.mocked(domain.listCategories).mockResolvedValue([{ id: categoryId, name: "Groceries" }] as never);
+    vi.mocked(domain.proposeCommand).mockResolvedValue({ confirmationId: "conf", summary: "Review", fields: [], expiresAt: "2026-12-01" });
+    const server = fakeServer();
+    registerWriteTools(server as never, ctxWithScopes(["write"]));
+    const result = await server.call("proposeAddItemizedExpense", {
+      kind: "expense", accountId, amountMinor: 10000, merchant: "Instamart", occurredAt: "2026-12-01",
+      items: [{ name: "Milk", amountMinor: 6000, categoryId }, { name: "Tomatoes", amountMinor: 4000, categoryId }],
+    });
+    expect(result.isError).toBeUndefined();
+    expect(vi.mocked(domain.proposeCommand)).toHaveBeenCalledWith(expect.anything(), "mcp", "createItemizedTransaction",
+      expect.objectContaining({ amountMinor: 10000, items: expect.arrayContaining([expect.objectContaining({ name: "Milk" })]) }),
+      expect.objectContaining({ fields: expect.arrayContaining([expect.objectContaining({ label: "1. Milk" })]) }));
+    expect(vi.mocked(domain.confirmCommand)).not.toHaveBeenCalled();
+  });
+});
+
 describe("registerWriteTools — budget write restrictions", () => {
   it("keeps history recommendations read-only through MCP and explains the authenticated web path", async () => {
     const domainApp = await import("@spencare/domain-application");
@@ -179,6 +203,39 @@ describe("registerWriteTools — budget write restrictions", () => {
         periodStart: "2026-11-01",
       }),
     ).rejects.toThrow("tool proposeCreateBudget was not registered");
+  });
+});
+
+describe("registerWriteTools — refund-event deletion", () => {
+  it("proposes the established refund reversal workflow instead of deleting its ledger row", async () => {
+    const domain = await import("@spencare/domain-application");
+    vi.mocked(domain.getTransaction).mockResolvedValue({
+      id: "11111111-1111-4111-8111-111111111111",
+      refund_event_id: "refund-event",
+      merchant: "Instamart",
+      item_name: null,
+      occurred_at: "2026-12-01T10:00:00Z",
+    } as never);
+    vi.mocked(domain.proposeCommand).mockResolvedValue({
+      confirmationId: "confirmation",
+      summary: "Reverse refund",
+      fields: [],
+      expiresAt: "2026-12-01T11:00:00Z",
+    });
+    const { registerWriteTools } = await import("./writeTools.js");
+    const server = fakeServer();
+    registerWriteTools(server as never, ctxWithScopes(["write"]));
+
+    const result = await server.call("proposeDeleteTransaction", { transactionId: "11111111-1111-4111-8111-111111111111" });
+
+    expect(result.isError).toBeUndefined();
+    expect(vi.mocked(domain.proposeCommand)).toHaveBeenCalledWith(
+      expect.anything(),
+      "mcp",
+      "reverseRefund",
+      expect.objectContaining({ refundId: "refund-event" }),
+      expect.objectContaining({ summary: expect.stringContaining("Reverse refund") }),
+    );
   });
 });
 

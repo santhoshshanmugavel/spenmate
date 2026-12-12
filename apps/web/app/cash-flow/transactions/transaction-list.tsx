@@ -57,12 +57,18 @@ function rowAriaLabel(
   account: AccountRow | undefined,
   category: CategoryRow | undefined,
   masked: boolean,
+  itemCount?: number,
 ): string {
   const { displayTitle } = getTransactionDisplay(t);
   const amount = masked
     ? "amount hidden"
     : formatMinorUnitsPlain(t.amount_minor, t.currency);
-  const parts = [displayTitle, category?.name, accountTag(account), amount].filter(Boolean);
+  const parts = [
+    displayTitle,
+    itemCount ? `${itemCount} items` : category?.name,
+    accountTag(account),
+    amount,
+  ].filter(Boolean);
   return parts.join(", ");
 }
 
@@ -86,6 +92,7 @@ export function TransactionList({
   masked,
   smartSaveAllocationMap,
   initialMerchantById,
+  initialItemSummaryById,
 }: {
   initialTransactions: TransactionRow[];
   initialNextCursor: Cursor;
@@ -99,6 +106,7 @@ export function TransactionList({
   smartSaveAllocationMap?: ReadonlyMap<string, "confirmed" | "pending_cc">;
   /** Pre-fetched merchant display data (canonical name + signed logo URL) keyed by transaction id. */
   initialMerchantById?: Record<string, MerchantDisplay>;
+  initialItemSummaryById?: Record<string, { itemCount: number; categoryIds: string[] }>;
 }) {
   const router = useRouter();
   const [addOpen, setAddOpen] = useState(false);
@@ -123,6 +131,9 @@ export function TransactionList({
   );
   const [merchantById, setMerchantById] = useState<Record<string, MerchantDisplay>>(
     initialMerchantById ?? {},
+  );
+  const [itemSummaryById, setItemSummaryById] = useState(
+    initialItemSummaryById ?? {},
   );
 
   // Request-sequencing guard: an older in-flight response from a stale
@@ -173,6 +184,9 @@ export function TransactionList({
         });
         setMerchantById((prev) =>
           opts.append ? { ...prev, ...page.merchantById } : page.merchantById,
+        );
+        setItemSummaryById((prev) =>
+          opts.append ? { ...prev, ...page.itemSummaryById } : page.itemSummaryById,
         );
       } finally {
         if (requestId === latestRequestId.current) {
@@ -387,9 +401,16 @@ export function TransactionList({
                   const { displayTitle, effectiveItemName, displayMerchant } = getTransactionDisplay(t);
                   const merchantDisplay = merchantById[t.id];
                   const merchantName = merchantDisplay?.canonical_name ?? displayMerchant;
-                  const subtitle = effectiveItemName && merchantName
+                  const itemSummary = itemSummaryById[t.id];
+                  const itemCategoryNames = itemSummary?.categoryIds
+                    .map((id) => categoryById.get(id)?.name)
+                    .filter((name): name is string => Boolean(name)) ?? [];
+                  const itemSubtitle = itemSummary
+                    ? `${itemSummary.itemCount} items${itemCategoryNames.length ? ` · ${itemCategoryNames.slice(0, 2).join(", ")}${itemCategoryNames.length > 2 ? ` + ${itemCategoryNames.length - 2} more` : ""}` : ""}`
+                    : null;
+                  const subtitle = itemSubtitle ?? (effectiveItemName && merchantName
                     ? merchantName
-                    : transactionHint(t, category);
+                    : transactionHint(t, category));
                   const ssStatus = t.type === "expense" ? ssMap.get(t.id) : undefined;
                   return (
                     <ListRow
@@ -407,6 +428,11 @@ export function TransactionList({
                             {category.name}
                           </span>
                         ) : null,
+                        itemSummary ? (
+                          <span key="items" className="rounded-md bg-muted/70 px-1.5 py-0.5 text-xs text-muted-foreground">
+                            {itemSummary.itemCount} items
+                          </span>
+                        ) : null,
                         account ? <span key="acct">{accountTag(account)}</span> : null,
                         ssStatus ? (
                           <span key="ss" className="inline-flex items-center gap-0.5" aria-label={ssStatus === "pending_cc" ? "Smart Save pending" : "Smart Save active"}>
@@ -419,7 +445,7 @@ export function TransactionList({
                       ].filter(Boolean)}
                       trailing={trailingFor(t, masked)}
                       onClick={() => setDetail(t)}
-                      aria-label={rowAriaLabel(t, account, category, masked)}
+                      aria-label={rowAriaLabel(t, account, category, masked, itemSummary?.itemCount)}
                       hoverActions={
                         <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive hover:bg-destructive/10" onClick={() => setQuickDeleting(t)}>
                           Delete

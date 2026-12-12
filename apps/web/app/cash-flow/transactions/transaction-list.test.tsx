@@ -15,7 +15,7 @@ vi.mock("./actions", () => ({
   transferAction: vi.fn(async () => ({ ok: true, value: {} })),
   updateTransactionAction: vi.fn(async () => ({ ok: true, value: {} })),
   deleteTransactionAction: vi.fn(async () => ({ ok: true, value: undefined })),
-  searchTransactionsAction: vi.fn(async () => ({ transactions: [], nextCursor: null, smartSaveBySrcTxId: {}, merchantById: {} })),
+  searchTransactionsAction: vi.fn(async () => ({ transactions: [], nextCursor: null, smartSaveBySrcTxId: {}, merchantById: {}, itemSummaryById: {} })),
   getSmartSaveAllocationAction: vi.fn(async () => ({ allocation: null, excluded: false })),
   confirmMerchantForTransactionAction: vi.fn(async () => ({ ok: true })),
   createPrivateMerchantAction: vi.fn(async () => ({ id: "m1", canonical_name: "Test" })),
@@ -166,6 +166,7 @@ describe("<TransactionList> — server-side search + filters", () => {
     vi.mocked(searchTransactionsAction).mockResolvedValueOnce({
       transactions: [transaction], nextCursor: null, smartSaveBySrcTxId: {},
       merchantById: { [transaction.id]: { canonical_name: "District", logo_url: logo } },
+      itemSummaryById: {},
     });
     render(<TransactionList initialTransactions={[]} initialNextCursor={null} accounts={[account]} allAccounts={[account]} categories={[category]} masked={false} />);
     await userEvent.type(screen.getByLabelText("Search transactions"), "District");
@@ -205,6 +206,7 @@ describe("<TransactionList> — server-side search + filters", () => {
       nextCursor: null,
       smartSaveBySrcTxId: {},
       merchantById: {},
+      itemSummaryById: {},
     });
     const user = userEvent.setup();
     render(<TransactionList initialTransactions={[expense()]} initialNextCursor={null} accounts={[account]} allAccounts={[account]} categories={[category]} masked={false} />);
@@ -233,6 +235,7 @@ describe("<TransactionList> — server-side search + filters", () => {
       nextCursor: null,
       smartSaveBySrcTxId: {},
       merchantById: {},
+      itemSummaryById: {},
     });
     await user.click(screen.getByRole("button", { name: /load more/i }));
     await screen.findByText("Amazon B");
@@ -251,7 +254,7 @@ describe("<TransactionList> — server-side search + filters", () => {
 
   it("empty-state message with Clear filters appears when a filtered search returns nothing", async () => {
     const { searchTransactionsAction } = await import("./actions");
-    vi.mocked(searchTransactionsAction).mockResolvedValueOnce({ transactions: [], nextCursor: null, smartSaveBySrcTxId: {}, merchantById: {} });
+    vi.mocked(searchTransactionsAction).mockResolvedValueOnce({ transactions: [], nextCursor: null, smartSaveBySrcTxId: {}, merchantById: {}, itemSummaryById: {} });
     const user = userEvent.setup();
     render(<TransactionList initialTransactions={[expense()]} initialNextCursor={null} accounts={[account]} allAccounts={[account]} categories={[category]} masked={false} />);
     await user.type(screen.getByLabelText("Search transactions"), "nothingmatches");

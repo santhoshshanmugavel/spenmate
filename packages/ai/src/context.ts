@@ -88,6 +88,13 @@ export interface AiContext {
   goals: AiGoalSummaryRedacted[];
   bills: AiBillSummaryRedacted[];
   cashFlow: AiCashFlowSummaryRedacted;
+  /** Explicit ledger semantics prevent Spensa from summing parents and items together. */
+  transactionAccounting: {
+    parentIsSingleFinancialMovement: true;
+    itemizedExpenseCategorySource: "transaction_items";
+    legacyExpenseCategorySource: "transactions.category_id";
+    linkedRefunds: "reduce_expense_not_income";
+  };
   /** Per-card billing summary for Spensa: outstanding, unbilled, statement balance, next due date. */
   creditCards: AiCreditCardSummary[];
   recentActivity: RecentActivitySummary[];
@@ -243,6 +250,12 @@ export async function buildAiContext(ctx: AuthContext, uiContext?: AiContext["ui
     goals: goalSummaries,
     bills: billSummaries,
     cashFlow,
+    transactionAccounting: {
+      parentIsSingleFinancialMovement: true,
+      itemizedExpenseCategorySource: "transaction_items",
+      legacyExpenseCategorySource: "transactions.category_id",
+      linkedRefunds: "reduce_expense_not_income",
+    },
     creditCards,
     // recentActivity intentionally starts empty -- no `listRecentAuditEntries`
     // query exists yet (audit_log is select-only for the owner per

@@ -60,12 +60,13 @@ async function derivedCommitmentAwareSpending(
   );
   const activeCommitments = await listPlannedCommitments(ctx.supabase, ctx.userId);
 
-  const matchedByTxnId = new Map<string, CommitmentLike>(
-    matched.map((m) => [
-      m.matched_transaction_id,
-      { amount_minor: m.amount_minor, payment_frequency: m.payment_frequency as PaymentFrequency },
-    ]),
-  );
+  const matchedByCategory = new Map<string, Map<string, CommitmentLike>>();
+  for (const m of matched) {
+    if (!m.category_id) continue;
+    const bucket = matchedByCategory.get(m.category_id) ?? new Map<string, CommitmentLike>();
+    bucket.set(m.matched_transaction_id, { amount_minor: m.amount_minor, payment_frequency: m.payment_frequency as PaymentFrequency });
+    matchedByCategory.set(m.category_id, bucket);
+  }
   const activeByCategory = new Map<string, CommitmentLike[]>();
   for (const c of activeCommitments) {
     if (c.category_id == null || c.status !== "active") continue;
@@ -85,7 +86,7 @@ async function derivedCommitmentAwareSpending(
   for (const categoryId of options.categoryIds) {
     const result = calculateCommitmentAwareSpend({
       transactions: txnsByCategory.get(categoryId) ?? [],
-      matchedTransactionCommitments: matchedByTxnId,
+      matchedTransactionCommitments: matchedByCategory.get(categoryId) ?? new Map(),
       activeCommitments: activeByCategory.get(categoryId) ?? [],
       periodStart: options.periodStart,
       periodEnd: options.periodEnd,
@@ -192,12 +193,13 @@ export async function listBudgetsWithUsage(ctx: AuthContext, periodStart: string
   const currentPeriodStart = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}-01`;
   const isFuturePeriod = periodStart > currentPeriodStart;
 
-  const matchedByTxnId = new Map<string, CommitmentLike>(
-    matched.map((m) => [
-      m.matched_transaction_id,
-      { amount_minor: m.amount_minor, payment_frequency: m.payment_frequency as PaymentFrequency },
-    ]),
-  );
+  const matchedByCategory = new Map<string, Map<string, CommitmentLike>>();
+  for (const m of matched) {
+    if (!m.category_id) continue;
+    const bucket = matchedByCategory.get(m.category_id) ?? new Map<string, CommitmentLike>();
+    bucket.set(m.matched_transaction_id, { amount_minor: m.amount_minor, payment_frequency: m.payment_frequency as PaymentFrequency });
+    matchedByCategory.set(m.category_id, bucket);
+  }
   const activeByCategory = new Map<string, CommitmentLike[]>();
   for (const c of activeCommitments) {
     if (c.category_id == null || c.status !== "active") continue;
@@ -227,7 +229,7 @@ export async function listBudgetsWithUsage(ctx: AuthContext, periodStart: string
       isFuturePeriod && categoryTxns.length === 0 ? [] : (activeByCategory.get(b.category_id) ?? []);
     const result = calculateCommitmentAwareSpend({
       transactions: categoryTxns,
-      matchedTransactionCommitments: matchedByTxnId,
+      matchedTransactionCommitments: matchedByCategory.get(b.category_id) ?? new Map(),
       activeCommitments: effectiveActiveCommitments,
       periodStart,
       periodEnd,

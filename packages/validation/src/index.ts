@@ -60,9 +60,15 @@ export {
   createExpenseSchema,
   createIncomeSchema,
   createTransferSchema,
+  createItemizedExpenseSchema,
   updateTransactionSchema,
+  updateItemizedTransactionSchema,
+  recordItemRefundSchema,
   type CreateTransactionInput,
+  type CreateItemizedExpenseInput,
   type UpdateTransactionInput,
+  type UpdateItemizedTransactionInput,
+  type RecordItemRefundInput,
 } from "./transactions.js";
 
 export {
@@ -161,12 +167,14 @@ export {
 
 export {
   proposeAddExpenseSchema,
+  proposeAddItemizedExpenseSchema,
   proposeAddIncomeSchema,
   proposeGoalContributionSchema,
   proposeMarkBillPaidSchema,
   proposeCreateBudgetSchema,
   proposeCreateGoalSchema,
   type ProposeAddExpenseInput,
+  type ProposeAddItemizedExpenseInput,
   type ProposeAddIncomeInput,
   type ProposeGoalContributionInput,
   type ProposeMarkBillPaidInput,
@@ -232,7 +240,9 @@ export {
   cancelCommandSchema,
   type CancelCommandInput,
   searchTransactionsToolSchema,
+  getTransactionDetailsToolSchema,
   type SearchTransactionsToolInput,
+  type GetTransactionDetailsToolInput,
   getUpcomingBillsToolSchema,
   type GetUpcomingBillsToolInput,
   sendMessageSchema,
