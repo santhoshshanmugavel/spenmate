@@ -66,6 +66,16 @@ export async function updateCreditRelationship(
   relationshipId: string,
   patch: Partial<CreditRelationshipInput>,
 ): Promise<CreditRelationship> {
+  if (patch.currency != null) {
+    const { count, error: countError } = await ctx.supabase
+      .from("cc_credit_relationship_members" as never)
+      .select("*", { count: "exact", head: true } as never)
+      .eq("relationship_id", relationshipId)
+      .eq("user_id", ctx.userId) as unknown as { count: number | null; error: { message: string } | null };
+    if (countError) throw new Error(`update_credit_relationship_failed: ${countError.message}`);
+    if ((count ?? 0) > 0) throw new Error("update_credit_relationship_failed: cc_relationship_currency_locked");
+  }
+
   const update: Record<string, unknown> = { updated_at: new Date().toISOString() };
   if (patch.name != null) update.name = patch.name.trim();
   if (patch.creditLimitMinor != null) update.credit_limit_minor = patch.creditLimitMinor;

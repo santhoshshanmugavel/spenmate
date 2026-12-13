@@ -107,7 +107,7 @@ describe("createCreditRelationship", () => {
 });
 
 describe("updateCreditRelationship", () => {
-  it("maps updated row correctly", async () => {
+  it("maps updated row correctly (no currency change)", async () => {
     const updatedRow = {
       id: "rel-1", user_id: "user-1", name: "IDFC Premium",
       credit_limit_minor: 10_000_000, currency: "INR",
@@ -127,6 +127,70 @@ describe("updateCreditRelationship", () => {
     });
     expect(result.name).toBe("IDFC Premium");
     expect(result.creditLimitMinor).toBe(10_000_000);
+  });
+
+  it("allows currency change when relationship has zero members", async () => {
+    const updatedRow = {
+      id: "rel-1", user_id: "user-1", name: "IDFC Group",
+      credit_limit_minor: 7_500_000, currency: "USD",
+      created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-13T00:00:00Z",
+    };
+    const ctx = fakeCtx({
+      from: vi.fn().mockImplementation((table: string) => {
+        if (table === "cc_credit_relationship_members") {
+          return {
+            select: vi.fn().mockReturnThis(),
+            eq:     vi.fn().mockReturnThis(),
+            then:   vi.fn().mockImplementation((cb: (v: { count: number; error: null }) => unknown) =>
+              Promise.resolve(cb({ count: 0, error: null }))),
+          };
+        }
+        return {
+          update: vi.fn().mockReturnThis(),
+          eq:     vi.fn().mockReturnThis(),
+          select: vi.fn().mockReturnThis(),
+          single: vi.fn().mockResolvedValue({ data: updatedRow, error: null }),
+        };
+      }),
+    });
+    const result = await updateCreditRelationship(ctx, "rel-1", { currency: "USD" });
+    expect(result.currency).toBe("USD");
+  });
+
+  it("rejects currency change when relationship has members", async () => {
+    const ctx = fakeCtx({
+      from: vi.fn().mockImplementation((table: string) => {
+        if (table === "cc_credit_relationship_members") {
+          return {
+            select: vi.fn().mockReturnThis(),
+            eq:     vi.fn().mockReturnThis(),
+            then:   vi.fn().mockImplementation((cb: (v: { count: number; error: null }) => unknown) =>
+              Promise.resolve(cb({ count: 2, error: null }))),
+          };
+        }
+        return { update: vi.fn().mockReturnThis() };
+      }),
+    });
+    await expect(updateCreditRelationship(ctx, "rel-1", { currency: "USD" }))
+      .rejects.toThrow("cc_relationship_currency_locked");
+  });
+
+  it("does not check members when no currency change requested", async () => {
+    const fromSpy = vi.fn().mockReturnValue({
+      update: vi.fn().mockReturnThis(),
+      eq:     vi.fn().mockReturnThis(),
+      select: vi.fn().mockReturnThis(),
+      single: vi.fn().mockResolvedValue({
+        data: { id: "rel-1", user_id: "user-1", name: "X", credit_limit_minor: 1_000_000, currency: "INR",
+                created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-13T00:00:00Z" },
+        error: null,
+      }),
+    });
+    const ctx = fakeCtx({ from: fromSpy });
+    await updateCreditRelationship(ctx, "rel-1", { name: "X" });
+    // should NOT query cc_credit_relationship_members
+    const membersCalls = fromSpy.mock.calls.filter((args) => args[0] === "cc_credit_relationship_members");
+    expect(membersCalls).toHaveLength(0);
   });
 });
 

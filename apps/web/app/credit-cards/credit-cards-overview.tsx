@@ -336,11 +336,12 @@ function AddCardToGroupDialog({
               All credit cards are already in a shared group.
             </p>
           ) : (
-            <div className="divide-y divide-border rounded-lg border border-border overflow-hidden">
+            <div className="divide-y divide-border rounded-lg border border-border overflow-hidden" role="group" aria-label="Select a card to add">
               {eligibleCards.map((acc) => (
                 <button
                   key={acc.id}
                   type="button"
+                  aria-pressed={selectedId === acc.id}
                   onClick={() => setSelectedId(acc.id)}
                   className={`w-full px-4 py-3 text-left flex items-center justify-between gap-3 transition-colors hover:bg-accent/50 ${selectedId === acc.id ? "bg-accent" : ""}`}
                 >
