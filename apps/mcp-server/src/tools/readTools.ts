@@ -30,8 +30,6 @@ import {
   compareCashFlowPeriods,
   getCashFlowTrend,
   listBillPredictions,
-  listGmailCandidatesQuery,
-  getGmailStatus,
   listMcpSessions,
   getSecurityStatus,
   getOnboardingStatusQuery,
@@ -477,40 +475,6 @@ export function registerReadTools(server: McpServer, ctx: McpAuthContext): void 
           predictions.map((p) => ({ id: p.id, merchant: p.bill_definitions.merchant_pattern, expectedAmountMinor: p.expected_amount_minor, currency: CURRENCY, expectedDate: p.expected_date })),
           privacyModeEnabled,
         ).map((redacted, i) => ({ ...redacted, billDefinitionId: predictions[i]!.bill_definition_id, status: predictions[i]!.status }));
-      }),
-  );
-
-  server.registerTool(
-    "listGmailCandidates",
-    {
-      description: "List Gmail-extracted financial candidates pending review.",
-      inputSchema: { status: z.enum(["pending", "edited", "accepted", "rejected", "matched_existing"]).optional() },
-    },
-    async (rawInput: { status?: "pending" | "edited" | "accepted" | "rejected" | "matched_existing" }) =>
-      runScopedTool(ctx, "listGmailCandidates", "read", async () => {
-        const candidates = await listGmailCandidatesQuery(ctx, rawInput.status as Parameters<typeof listGmailCandidatesQuery>[1]);
-        return candidates.map((c) => ({
-          id: c.id,
-          candidateType: c.candidateType,
-          direction: c.direction,
-          reviewStatus: c.reviewStatus,
-          normalizedMerchant: c.normalizedMerchant,
-          normalizedDate: c.normalizedDate,
-          accountId: c.accountId,
-          suggestedCategoryId: c.suggestedCategoryId,
-          receivedAt: c.receivedAt,
-        }));
-      }),
-  );
-
-  server.registerTool(
-    "getGmailStatus",
-    { description: "Get the status of the user's Gmail connection.", inputSchema: {} },
-    async () =>
-      runScopedTool(ctx, "getGmailStatus", "read", async () => {
-        const status = await getGmailStatus(ctx);
-        if (!status) return { connected: false };
-        return { connected: true, googleEmail: status.googleEmail, syncStatus: status.syncStatus };
       }),
   );
 

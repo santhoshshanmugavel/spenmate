@@ -1,10 +1,8 @@
 import { headers } from "next/headers";
 
 /**
- * The current request's origin, derived the same way for every OAuth
- * redirect this app builds (Google Sign-In's `signInWithGoogleAction`,
- * Gmail's dedicated `beginGmailConnectAction` -- Phase 19). Extracted here
- * once both needed it, rather than duplicated per Server Action file.
+ * The current request's origin, shared by Google Sign-In redirects and
+ * origin-aware settings/API displays rather than duplicated per caller.
  */
 export async function requestOrigin(): Promise<string> {
   const h = await headers();

@@ -371,37 +371,7 @@ export {
 // apps/web's own lib/supabase/service.ts already does.
 export { createServiceRoleClient, type TypedSupabaseClient } from "@spencare/domain-infra";
 
-export {
-  beginGmailConnect,
-  completeGmailConnect,
-  getGmailStatus,
-  disconnectGmail,
-  MissingGmailOAuthConfigError,
-  type GmailConnectInitiation,
-  type CompleteGmailConnectInput,
-} from "./commands/gmailConnection.js";
 
-export { runGmailSync, safeSyncErrorMessage, type GmailSyncSummary } from "./commands/gmailSync.js";
-export { runGmailSyncForAllConnectedUsers, type ScheduledSyncOutcome } from "./commands/gmailScheduledSync.js";
-
-export {
-  listGmailCandidatesQuery,
-  getGmailCandidateQuery,
-  editGmailCandidate,
-  rejectGmailCandidate,
-  markGmailCandidateMatchedExisting,
-  acceptGmailCandidate,
-  type EditGmailCandidateInput,
-} from "./commands/gmailCandidates.js";
-
-export {
-  type GmailConnectionStatus,
-  type GmailSyncStatus,
-  type GmailCandidateRow,
-  type GmailCandidateType,
-  type GmailCandidateReviewStatus,
-  type GmailCandidateDirection,
-} from "@spencare/domain-infra";
 
 export { exportUserData, type ExportBundle } from "./commands/exportData.js";
 export { calculateNextOccurrence, FREQUENCY_LABELS, type GoalContributionFrequency } from "@spencare/domain-core";
@@ -668,28 +638,3 @@ export {
 } from "./commands/vehiclePhoto.js";
 
 export { getVehiclePhotoSignedUrl } from "@spencare/domain-infra";
-
-// ATC Phase 2
-export {
-  processCaptureEvent,
-  type IncomingCaptureEventPayload,
-  type ProcessCaptureEventResult,
-} from "./commands/captureEvent.js";
-
-// ATC Phase 3
-export {
-  listCaptureCandidatesQuery,
-  editCaptureCandidate,
-  dismissCaptureCandidate,
-  acceptCaptureCandidate,
-  reconcileAcceptedCandidates,
-  type EditCaptureCandidateInput,
-  type ReconciliationOutcome,
-  type ReconciliationStatus,
-  type ReconciliationResult,
-} from "./commands/captureReview.js";
-export type {
-  CaptureCandidateRow,
-  CaptureCandidateReviewStatus,
-  CaptureDateSource,
-} from "@spencare/domain-infra";

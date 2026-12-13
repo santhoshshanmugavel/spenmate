@@ -21,9 +21,6 @@ export * from "./aiProviderCredentialsRepo.js";
 export * from "./pendingConfirmationsRepo.js";
 export * from "./mcpSessionsRepo.js";
 export * from "./oauthRepo.js";
-export * from "./gmailApiClient.js";
-export * from "./gmailConnectionsRepo.js";
-export * from "./gmailFinancialCandidatesRepo.js";
 export * from "./accountDeletionRepo.js";
 export * from "./rateLimitRepo.js";
 export * from "./notificationsRepo.js";
@@ -83,45 +80,9 @@ export {
   callConfirmEpfoPassbookBatch,
 } from "./epfoRepo.js";
 
-// ATC Phase 2
-export {
-  insertCaptureEvent,
-  updateCaptureEventStatus,
-  listPendingCaptureEvents,
-  upsertDeviceRegistration,
-  getActiveDeviceRegistration,
-  listDeviceRegistrations,
-  revokeDeviceRegistration,
-  type CaptureSource,
-  type CaptureProcessingStatus,
-  type CaptureEventRow,
-  type DeviceRegistrationRow,
-  type InsertCaptureEventInput,
-  type UpsertDeviceRegistrationInput,
-} from "./captureEventsRepo.js";
-
-// ATC Phase 3
-export {
-  insertCaptureCandidate,
-  getCaptureCandidate,
-  listCaptureCandidates,
-  listCaptureCandidatesBatch,
-  CAPTURE_CANDIDATES_BATCH_SIZE,
-  updateCaptureCandidate,
-  claimCaptureCandidate,
-  findTransferCounterpart,
-  linkTransferPair,
-  type CaptureCandidateRow,
-  type CaptureCandidateReviewStatus,
-  type CaptureDateSource,
-  type InsertCaptureCandidateInput,
-  type UpdateCaptureCandidateInput,
-} from "./captureCandidatesRepo.js";
-
 export * from "./merchantsRepo.js";
 export * from "./merchantAssetsRepo.js";
 export { fetchLogoViaApi, fetchLogoWithOutcome, type LogoResult, type LogoFetchOutcome } from "./logoProviderAdapter.js";
-export { linkTransferPair as linkGmailTransferPair } from "./gmailFinancialCandidatesRepo.js";
 export {
   findSmartSaveAllocationByTransaction,
   findReversedSmartSaveAllocationId,
