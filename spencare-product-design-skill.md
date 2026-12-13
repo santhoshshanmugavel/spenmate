@@ -252,3 +252,23 @@ known limitation or follow-up.
 The goal is a coherent, trustworthy, accessible Spencare experience
 across the whole product---not just a screen that looks good in
 isolation.
+
+
+## Required Design Intelligence Reference
+
+For every new feature, redesign, screen, flow, component, prototype, or UI-affecting engineering task, read the shared knowledge base before proposing or implementing the UI:
+
+- `docs/design-intelligence/Spencare_Design_Intelligence_Rules.md`
+
+This is the mandatory companion to this skill. It consolidates Spencare-specific product design rules, financial-truth and trust constraints, UX laws, platform guidance, visual craft, responsive/accessibility/motion principles, UX-copy patterns, design-agent skill routing, review checklists, and decision-story capture.
+
+Apply its evidence labels exactly:
+- **[PRODUCT]** — requirements supported by Spencare product specifications.
+- **[PLATFORM]** — official platform guidance.
+- **[SOURCE]** — external design principle or method.
+- **[RECOMMENDATION]** — proposal requiring product validation.
+- **[OPEN]** — unresolved product/engineering decision.
+
+The current task scope, approved PRD/product rules, financial calculations, security/privacy requirements, and engineering architecture remain authoritative. This knowledge base does not authorize changes to business logic or scope. If a conflict appears, surface it instead of silently resolving it.
+
+For every UI task, follow the knowledge-base workflow: inspect context and product requirements; frame the user goal and success criteria; map relevant states and recovery; compare alternatives for significant work; reuse tokens/components; preserve product truth and user control; verify responsive, accessibility, interaction, and edge-case behaviour; critique before declaring completion; and report only checks actually run.
