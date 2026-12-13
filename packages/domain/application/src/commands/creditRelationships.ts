@@ -122,6 +122,17 @@ export async function addCardToRelationship(
   relationshipId: string,
   accountId: string,
 ): Promise<void> {
+  const { data: account, error: accountError } = await ctx.supabase
+    .from("accounts" as never)
+    .select("id, type, user_id")
+    .eq("id", accountId)
+    .eq("user_id", ctx.userId)
+    .maybeSingle();
+  if (accountError) throw new Error(`add_card_to_relationship_failed: ${(accountError as { message: string }).message}`);
+  if (!account) throw new Error("add_card_to_relationship_failed: account_not_found");
+  const acc = account as { id: string; type: string; user_id: string };
+  if (acc.type !== "credit_card") throw new Error(`add_card_to_relationship_failed: account_not_credit_card`);
+
   const { error } = await ctx.supabase
     .from("cc_credit_relationship_members" as never)
     .insert({

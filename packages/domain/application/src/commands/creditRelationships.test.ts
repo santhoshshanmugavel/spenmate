@@ -188,14 +188,77 @@ describe("getRelationshipForAccount", () => {
   });
 });
 
+// ── DEF-4 fix: account ownership and type validation ─────────────────────────
+
+function makeAddCardCtx(accountRow: Record<string, unknown> | null, insertError: { message: string } | null = null) {
+  const insertResult = { error: insertError };
+  return fakeCtx({
+    from: vi.fn().mockImplementation((table: string) => {
+      if (table === "accounts") {
+        return {
+          select: vi.fn().mockReturnThis(),
+          eq:     vi.fn().mockReturnThis(),
+          maybeSingle: vi.fn().mockResolvedValue({ data: accountRow, error: null }),
+        };
+      }
+      // cc_credit_relationship_members insert
+      return { insert: vi.fn().mockResolvedValue(insertResult) };
+    }),
+  });
+}
+
 describe("addCardToRelationship", () => {
-  it("throws when insert errors", async () => {
-    const ctx = fakeCtx({
-      from: vi.fn().mockReturnValue({
-        insert: vi.fn().mockResolvedValue({ error: { message: "unique violation" } }),
-      }),
-    });
-    await expect(addCardToRelationship(ctx, "rel-1", "acc-1")).rejects.toThrow(
+  it("succeeds for an owned credit-card account", async () => {
+    const ctx = makeAddCardCtx({ id: "acc-cc", type: "credit_card", user_id: "user-1" });
+    await expect(addCardToRelationship(ctx, "rel-1", "acc-cc")).resolves.toBeUndefined();
+  });
+
+  it("rejects an owned bank account", async () => {
+    const ctx = makeAddCardCtx({ id: "acc-bank", type: "bank", user_id: "user-1" });
+    await expect(addCardToRelationship(ctx, "rel-1", "acc-bank")).rejects.toThrow(
+      "account_not_credit_card",
+    );
+  });
+
+  it("rejects an owned cash account", async () => {
+    const ctx = makeAddCardCtx({ id: "acc-cash", type: "cash", user_id: "user-1" });
+    await expect(addCardToRelationship(ctx, "rel-1", "acc-cash")).rejects.toThrow(
+      "account_not_credit_card",
+    );
+  });
+
+  it("rejects an account belonging to another user (RLS returns null)", async () => {
+    // The accounts SELECT uses eq("user_id", ctx.userId), so another user's
+    // account is invisible: maybeSingle returns null.
+    const ctx = makeAddCardCtx(null);
+    await expect(addCardToRelationship(ctx, "rel-1", "acc-other")).rejects.toThrow(
+      "account_not_found",
+    );
+  });
+
+  it("rejects a missing account", async () => {
+    const ctx = makeAddCardCtx(null);
+    await expect(addCardToRelationship(ctx, "rel-1", "acc-missing")).rejects.toThrow(
+      "account_not_found",
+    );
+  });
+
+  it("propagates a duplicate-membership DB error after validation passes", async () => {
+    const ctx = makeAddCardCtx(
+      { id: "acc-cc", type: "credit_card", user_id: "user-1" },
+      { message: "duplicate key value violates unique constraint" },
+    );
+    await expect(addCardToRelationship(ctx, "rel-1", "acc-cc")).rejects.toThrow(
+      "add_card_to_relationship_failed",
+    );
+  });
+
+  it("throws when insert errors after a valid account lookup", async () => {
+    const ctx = makeAddCardCtx(
+      { id: "acc-cc", type: "credit_card", user_id: "user-1" },
+      { message: "foreign key violation" },
+    );
+    await expect(addCardToRelationship(ctx, "rel-1", "acc-cc")).rejects.toThrow(
       "add_card_to_relationship_failed",
     );
   });

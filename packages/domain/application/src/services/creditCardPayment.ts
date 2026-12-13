@@ -90,6 +90,18 @@ export async function upsertCreditCardObligation(
     || typeof row.status !== "string") {
     throw new Error("upsert_cc_obligation_invalid_response");
   }
+  const isNew = row.is_new === true;
+
+  // For existing obligations the upsert RPC does not return minimum_amount_due_minor
+  // (it predates the column). Read it back via the owner-scoped SELECT so callers
+  // always see the actual persisted value instead of a hard-coded null.
+  let minimumAmountDueMinor: number | null = null;
+  if (!isNew) {
+    const full = await getCreditCardObligation(ctx, String(row.id));
+    if (!full) throw new Error("upsert_cc_obligation_read_back_failed");
+    minimumAmountDueMinor = full.minimumAmountDueMinor;
+  }
+
   return {
     id: row.id,
     accountId: row.account_id,
@@ -102,9 +114,9 @@ export async function upsertCreditCardObligation(
     remainingMinor: row.remaining_minor,
     status: row.status as ObligationStatus,
     dueDate: typeof row.due_date === "string" ? row.due_date : null,
-    minimumAmountDueMinor: null,
+    minimumAmountDueMinor,
     generatedAt: typeof row.created_at === "string" ? row.created_at : undefined,
-    isNew: row.is_new === true,
+    isNew,
   };
 }
 
