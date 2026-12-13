@@ -496,7 +496,7 @@ describe("upsertCreditCardObligation", () => {
     // second call (the SELECT for getCreditCardObligation) return null.
     const originalFrom = ctx.supabase.from.bind(ctx.supabase);
     let rpcCallCount = 0;
-    (ctx.supabase as Record<string, unknown>).rpc = vi.fn().mockImplementation(
+    (ctx.supabase as unknown as Record<string, unknown>).rpc = vi.fn().mockImplementation(
       async (fn: string, args: Record<string, unknown>) => {
         if (fn === "upsert_cc_obligation") {
           rpcCallCount++;
@@ -515,7 +515,7 @@ describe("upsertCreditCardObligation", () => {
     );
     // Make the SELECT for getCreditCardObligation return null (row disappeared)
     let selectCallCount = 0;
-    (ctx.supabase as Record<string, unknown>).from = vi.fn().mockImplementation(
+    (ctx.supabase as unknown as Record<string, unknown>).from = vi.fn().mockImplementation(
       (name: string) => {
         if (name === "credit_card_payment_obligations") {
           selectCallCount++;
@@ -525,7 +525,7 @@ describe("upsertCreditCardObligation", () => {
             maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
           };
         }
-        return originalFrom(name);
+        return originalFrom(name as never);
       },
     );
 
