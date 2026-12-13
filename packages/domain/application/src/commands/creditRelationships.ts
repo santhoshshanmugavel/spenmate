@@ -124,14 +124,30 @@ export async function addCardToRelationship(
 ): Promise<void> {
   const { data: account, error: accountError } = await ctx.supabase
     .from("accounts" as never)
-    .select("id, type, user_id")
+    .select("id, type, user_id, currency")
     .eq("id", accountId)
     .eq("user_id", ctx.userId)
     .maybeSingle();
   if (accountError) throw new Error(`add_card_to_relationship_failed: ${(accountError as { message: string }).message}`);
   if (!account) throw new Error("add_card_to_relationship_failed: account_not_found");
-  const acc = account as { id: string; type: string; user_id: string };
+  const acc = account as { id: string; type: string; user_id: string; currency: string };
   if (acc.type !== "credit_card") throw new Error(`add_card_to_relationship_failed: account_not_credit_card`);
+
+  const { data: rel, error: relError } = await ctx.supabase
+    .from("cc_credit_relationships" as never)
+    .select("currency")
+    .eq("id", relationshipId)
+    .eq("user_id", ctx.userId)
+    .maybeSingle();
+  if (relError) throw new Error(`add_card_to_relationship_failed: ${(relError as { message: string }).message}`);
+  if (!rel) throw new Error("add_card_to_relationship_failed: relationship_not_found");
+  const relationship = rel as { currency: string };
+
+  const accCurrency = (acc.currency ?? "").trim().toUpperCase();
+  const relCurrency = (relationship.currency ?? "").trim().toUpperCase();
+  if (!accCurrency || !relCurrency || accCurrency !== relCurrency) {
+    throw new Error(`add_card_to_relationship_failed: cc_relationship_currency_mismatch`);
+  }
 
   const { error } = await ctx.supabase
     .from("cc_credit_relationship_members" as never)

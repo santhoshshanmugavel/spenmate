@@ -314,7 +314,12 @@ function AddCardToGroupDialog({
         onOpenChange(false);
         setSelectedId(null);
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to add card to group.");
+        const msg = err instanceof Error ? err.message : "";
+        if (msg.includes("cc_relationship_currency_mismatch")) {
+          setError(`This card uses a different currency than the "${relationship.name}" group. Only cards with the same currency can be added.`);
+        } else {
+          setError(msg || "Failed to add card to group.");
+        }
       }
     });
   }

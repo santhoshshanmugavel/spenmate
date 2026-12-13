@@ -190,8 +190,13 @@ describe("getRelationshipForAccount", () => {
 
 // ── DEF-4 fix: account ownership and type validation ─────────────────────────
 
-function makeAddCardCtx(accountRow: Record<string, unknown> | null, insertError: { message: string } | null = null) {
+function makeAddCardCtx(
+  accountRow: Record<string, unknown> | null,
+  insertError: { message: string } | null = null,
+  relationshipCurrency: string | null = "INR",
+) {
   const insertResult = { error: insertError };
+  const relRow = relationshipCurrency != null ? { currency: relationshipCurrency } : null;
   return fakeCtx({
     from: vi.fn().mockImplementation((table: string) => {
       if (table === "accounts") {
@@ -201,6 +206,13 @@ function makeAddCardCtx(accountRow: Record<string, unknown> | null, insertError:
           maybeSingle: vi.fn().mockResolvedValue({ data: accountRow, error: null }),
         };
       }
+      if (table === "cc_credit_relationships") {
+        return {
+          select: vi.fn().mockReturnThis(),
+          eq:     vi.fn().mockReturnThis(),
+          maybeSingle: vi.fn().mockResolvedValue({ data: relRow, error: null }),
+        };
+      }
       // cc_credit_relationship_members insert
       return { insert: vi.fn().mockResolvedValue(insertResult) };
     }),
@@ -208,20 +220,73 @@ function makeAddCardCtx(accountRow: Record<string, unknown> | null, insertError:
 }
 
 describe("addCardToRelationship", () => {
-  it("succeeds for an owned credit-card account", async () => {
-    const ctx = makeAddCardCtx({ id: "acc-cc", type: "credit_card", user_id: "user-1" });
+  it("succeeds for an owned INR credit-card in an INR relationship", async () => {
+    const ctx = makeAddCardCtx({ id: "acc-cc", type: "credit_card", user_id: "user-1", currency: "INR" });
     await expect(addCardToRelationship(ctx, "rel-1", "acc-cc")).resolves.toBeUndefined();
   });
 
+  it("succeeds for an owned USD credit-card in a USD relationship", async () => {
+    const ctx = makeAddCardCtx(
+      { id: "acc-cc", type: "credit_card", user_id: "user-1", currency: "USD" },
+      null,
+      "USD",
+    );
+    await expect(addCardToRelationship(ctx, "rel-1", "acc-cc")).resolves.toBeUndefined();
+  });
+
+  it("rejects an INR card in a USD relationship (currency mismatch)", async () => {
+    const ctx = makeAddCardCtx(
+      { id: "acc-inr", type: "credit_card", user_id: "user-1", currency: "INR" },
+      null,
+      "USD",
+    );
+    await expect(addCardToRelationship(ctx, "rel-1", "acc-inr")).rejects.toThrow(
+      "cc_relationship_currency_mismatch",
+    );
+  });
+
+  it("rejects a USD card in an INR relationship (currency mismatch)", async () => {
+    const ctx = makeAddCardCtx(
+      { id: "acc-usd", type: "credit_card", user_id: "user-1", currency: "USD" },
+      null,
+      "INR",
+    );
+    await expect(addCardToRelationship(ctx, "rel-1", "acc-usd")).rejects.toThrow(
+      "cc_relationship_currency_mismatch",
+    );
+  });
+
+  it("rejects when account currency is missing/empty", async () => {
+    const ctx = makeAddCardCtx(
+      { id: "acc-nocur", type: "credit_card", user_id: "user-1", currency: "" },
+      null,
+      "INR",
+    );
+    await expect(addCardToRelationship(ctx, "rel-1", "acc-nocur")).rejects.toThrow(
+      "cc_relationship_currency_mismatch",
+    );
+  });
+
+  it("rejects when relationship is not found (RLS returns null)", async () => {
+    const ctx = makeAddCardCtx(
+      { id: "acc-cc", type: "credit_card", user_id: "user-1", currency: "INR" },
+      null,
+      null, // relationship not found
+    );
+    await expect(addCardToRelationship(ctx, "rel-99", "acc-cc")).rejects.toThrow(
+      "relationship_not_found",
+    );
+  });
+
   it("rejects an owned bank account", async () => {
-    const ctx = makeAddCardCtx({ id: "acc-bank", type: "bank", user_id: "user-1" });
+    const ctx = makeAddCardCtx({ id: "acc-bank", type: "bank", user_id: "user-1", currency: "INR" });
     await expect(addCardToRelationship(ctx, "rel-1", "acc-bank")).rejects.toThrow(
       "account_not_credit_card",
     );
   });
 
   it("rejects an owned cash account", async () => {
-    const ctx = makeAddCardCtx({ id: "acc-cash", type: "cash", user_id: "user-1" });
+    const ctx = makeAddCardCtx({ id: "acc-cash", type: "cash", user_id: "user-1", currency: "INR" });
     await expect(addCardToRelationship(ctx, "rel-1", "acc-cash")).rejects.toThrow(
       "account_not_credit_card",
     );
@@ -245,7 +310,7 @@ describe("addCardToRelationship", () => {
 
   it("propagates a duplicate-membership DB error after validation passes", async () => {
     const ctx = makeAddCardCtx(
-      { id: "acc-cc", type: "credit_card", user_id: "user-1" },
+      { id: "acc-cc", type: "credit_card", user_id: "user-1", currency: "INR" },
       { message: "duplicate key value violates unique constraint" },
     );
     await expect(addCardToRelationship(ctx, "rel-1", "acc-cc")).rejects.toThrow(
@@ -255,7 +320,7 @@ describe("addCardToRelationship", () => {
 
   it("throws when insert errors after a valid account lookup", async () => {
     const ctx = makeAddCardCtx(
-      { id: "acc-cc", type: "credit_card", user_id: "user-1" },
+      { id: "acc-cc", type: "credit_card", user_id: "user-1", currency: "INR" },
       { message: "foreign key violation" },
     );
     await expect(addCardToRelationship(ctx, "rel-1", "acc-cc")).rejects.toThrow(
