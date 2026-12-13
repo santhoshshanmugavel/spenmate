@@ -26,7 +26,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ChevronRight, CreditCard, Plus, AlertCircle, CheckCircle2, Clock } from "lucide-react";
-import { createRelationshipAction, updateRelationshipAction } from "./actions";
+import { createRelationshipAction, addCardToRelationshipAction } from "./actions";
 
 type PaymentStatus = "statement_closed" | "due_soon" | "due_today" | "overdue" | "paid";
 
@@ -123,6 +123,7 @@ function RelationshipSection({
   relationship,
   accounting,
   memberAccounts,
+  eligibleCards,
   billingStatusByCardId,
   masked,
   currency,
@@ -130,11 +131,13 @@ function RelationshipSection({
   relationship: CreditRelationship;
   accounting: CreditRelationshipAccounting | undefined;
   memberAccounts: AccountRow[];
+  eligibleCards: AccountRow[];
   billingStatusByCardId: Record<string, CreditCardBillingStatusView>;
   masked: boolean;
   currency: string;
 }) {
   const util = accounting ? accounting.groupUtilizationPercent : null;
+  const [addOpen, setAddOpen] = useState(false);
 
   return (
     <div className="rounded-xl border border-border overflow-hidden">
@@ -185,6 +188,24 @@ function RelationshipSection({
           <p className="px-4 py-3 text-sm text-muted-foreground">No cards in this group yet.</p>
         )}
       </div>
+      {/* Add card footer */}
+      <div className="px-4 py-2.5 border-t border-border bg-muted/20">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="text-xs text-muted-foreground h-auto py-0.5"
+          onClick={() => setAddOpen(true)}
+        >
+          <Plus className="size-3 mr-1" />Add card to group
+        </Button>
+      </div>
+
+      <AddCardToGroupDialog
+        open={addOpen}
+        onOpenChange={setAddOpen}
+        relationship={relationship}
+        eligibleCards={eligibleCards}
+      />
     </div>
   );
 }
@@ -268,6 +289,89 @@ function CreateRelationshipDialog({
   );
 }
 
+/** Dialog to add an ungrouped card to an existing shared relationship. */
+function AddCardToGroupDialog({
+  open,
+  onOpenChange,
+  relationship,
+  eligibleCards,
+}: {
+  open: boolean;
+  onOpenChange: (v: boolean) => void;
+  relationship: CreditRelationship;
+  eligibleCards: AccountRow[];
+}) {
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [isPending, startTransition] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+
+  function handleAdd() {
+    if (!selectedId) return;
+    setError(null);
+    startTransition(async () => {
+      try {
+        await addCardToRelationshipAction(relationship.id, selectedId);
+        onOpenChange(false);
+        setSelectedId(null);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to add card to group.");
+      }
+    });
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-sm">
+        <DialogHeader>
+          <DialogTitle>Add card to &ldquo;{relationship.name}&rdquo;</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-3 pt-1">
+          {eligibleCards.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              All credit cards are already in a shared group.
+            </p>
+          ) : (
+            <div className="divide-y divide-border rounded-lg border border-border overflow-hidden">
+              {eligibleCards.map((acc) => (
+                <button
+                  key={acc.id}
+                  type="button"
+                  onClick={() => setSelectedId(acc.id)}
+                  className={`w-full px-4 py-3 text-left flex items-center justify-between gap-3 transition-colors hover:bg-accent/50 ${selectedId === acc.id ? "bg-accent" : ""}`}
+                >
+                  <div>
+                    <p className="text-sm font-medium">{acc.name}</p>
+                    {acc.credit_limit_minor != null && (
+                      <p className="text-xs text-muted-foreground">
+                        Limit: {(acc.credit_limit_minor / 100).toLocaleString()}
+                      </p>
+                    )}
+                  </div>
+                  {selectedId === acc.id && <CheckCircle2 className="size-4 text-primary shrink-0" />}
+                </button>
+              ))}
+            </div>
+          )}
+          {error && (
+            <p className="text-sm text-destructive flex items-center gap-1.5">
+              <AlertCircle className="size-3.5 shrink-0" />{error}
+            </p>
+          )}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button
+            disabled={!selectedId || isPending || eligibleCards.length === 0}
+            onClick={handleAdd}
+          >
+            {isPending ? "Adding…" : "Add to group"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export interface CreditCardsOverviewProps {
   accounts: AccountRow[];
   billingStatusByCardId: Record<string, CreditCardBillingStatusView>;
@@ -302,17 +406,20 @@ export function CreditCardsOverview({
   const independentCards = accounts.filter((a) => !relationshipByCardId[a.id]);
 
   // Global summary — avoid double-counting shared limits.
+  // Track whether any group accounting is unavailable; if so, suppress the
+  // global utilization figure rather than show a misleading number.
   const seenRelationshipIds = new Set<string>();
   let totalDebtMinor = 0;
   let totalStatementRemainingMinor = 0;
   let totalUnbilledMinor = 0;
   let totalAvailableMinor = 0;
   let totalLimitMinor = 0;
+  let groupAccountingIncomplete = false;
 
   for (const acc of accounts) {
     const rel = relationshipByCardId[acc.id];
     const billing = billingStatusByCardId[acc.id];
-    // Per-card debt
+    // Per-card debt (always exact)
     totalDebtMinor += acc.card_debt_minor ?? 0;
     // Statement remaining
     if (billing) {
@@ -323,10 +430,13 @@ export function CreditCardsOverview({
     if (rel) {
       if (!seenRelationshipIds.has(rel.id)) {
         seenRelationshipIds.add(rel.id);
-        const acc2 = accountingByRelationshipId[rel.id];
-        if (acc2) {
-          totalLimitMinor += acc2.creditLimitMinor;
-          totalAvailableMinor += acc2.groupAvailableMinor;
+        const groupAccounting = accountingByRelationshipId[rel.id];
+        if (groupAccounting) {
+          totalLimitMinor += groupAccounting.creditLimitMinor;
+          totalAvailableMinor += groupAccounting.groupAvailableMinor;
+        } else {
+          // Group accounting unavailable — flag so utilization is suppressed
+          groupAccountingIncomplete = true;
         }
       }
     } else {
@@ -337,7 +447,8 @@ export function CreditCardsOverview({
     }
   }
 
-  const globalUtilization = totalLimitMinor > 0
+  // Suppress utilization if any group accounting was missing to avoid misleading numbers.
+  const globalUtilization = (!groupAccountingIncomplete && totalLimitMinor > 0)
     ? Math.min(100, (totalDebtMinor / totalLimitMinor) * 100)
     : null;
 
@@ -401,6 +512,7 @@ export function CreditCardsOverview({
                   relationship={rel}
                   accounting={accountingByRelationshipId[rel.id]}
                   memberAccounts={cardsByRelationshipId[rel.id] ?? []}
+                  eligibleCards={independentCards}
                   billingStatusByCardId={billingStatusByCardId}
                   masked={masked}
                   currency={currency}

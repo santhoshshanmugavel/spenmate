@@ -114,7 +114,6 @@ export default async function CardDetailPage({
           accounting={accounting}
           masked={profile?.privacy_mode_enabled ?? false}
           currency={profile?.preferred_currency ?? "INR"}
-          todayIso={todayIso}
         />
       </div>
     </AppShell>

@@ -117,6 +117,7 @@ describe("<AccountDetailsSheet> — credit card billing (single-date model)", ()
           remainingMinor: 400000,
           status: "unpaid",
           dueDate: "2026-12-05",
+          minimumAmountDueMinor: null,
         }]}
         onLoadUnbilledActivity={async () => ({
           periodStart: "2026-11-20",

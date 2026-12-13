@@ -3,12 +3,9 @@
 import { revalidatePath } from "next/cache";
 import {
   createCreditRelationship,
-  updateCreditRelationship,
   addCardToRelationship,
   removeCardFromRelationship,
-  listRelationshipMembers,
   getStatementTransactions,
-  getUnbilledCardActivity,
   setObligationMinimumAmountDue,
   type AuthContext,
   type CreditRelationshipInput,
@@ -35,13 +32,6 @@ export async function createRelationshipAction(input: CreditRelationshipInput) {
   return rel;
 }
 
-export async function updateRelationshipAction(relationshipId: string, patch: Partial<CreditRelationshipInput>) {
-  const ctx = await requireAuthContext();
-  const rel = await updateCreditRelationship(ctx, relationshipId, patch);
-  revalidatePath("/credit-cards");
-  return rel;
-}
-
 export async function addCardToRelationshipAction(relationshipId: string, accountId: string) {
   const ctx = await requireAuthContext();
   await addCardToRelationship(ctx, relationshipId, accountId);
@@ -56,19 +46,9 @@ export async function removeCardFromRelationshipAction(relationshipId: string, a
   revalidatePath(`/credit-cards/${accountId}`);
 }
 
-export async function listRelationshipMembersAction(relationshipId: string) {
-  const ctx = await requireAuthContext();
-  return listRelationshipMembers(ctx, relationshipId);
-}
-
 export async function getStatementTransactionsAction(obligationId: string) {
   const ctx = await requireAuthContext();
   return getStatementTransactions(ctx, obligationId);
-}
-
-export async function getUnbilledCardActivityAction(accountId: string) {
-  const ctx = await requireAuthContext();
-  return getUnbilledCardActivity(ctx, accountId);
 }
 
 export async function setMinimumAmountDueAction(

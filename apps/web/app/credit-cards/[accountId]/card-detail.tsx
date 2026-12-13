@@ -38,9 +38,9 @@ import {
   Info,
 } from "lucide-react";
 import { CreditCardPaymentDialog } from "@/app/cash-flow/upcoming/credit-card-actions";
+import { ConfirmDialog } from "@/components/spencare/confirm-dialog";
 import {
   getStatementTransactionsAction,
-  getUnbilledCardActivityAction,
   setMinimumAmountDueAction,
   removeCardFromRelationshipAction,
 } from "../actions";
@@ -254,7 +254,6 @@ export interface CardDetailProps {
   accounting: CreditRelationshipAccounting | null;
   masked: boolean;
   currency: string;
-  todayIso: string;
 }
 
 export function CardDetail({
@@ -271,6 +270,7 @@ export function CardDetail({
 }: CardDetailProps) {
   const [payOpen, setPayOpen] = useState(false);
   const [madOpen, setMadOpen] = useState(false);
+  const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
   const [removeRelPending, startRemoveRel] = useTransition();
 
   const util = account.utilization_percent ?? null;
@@ -283,10 +283,11 @@ export function CardDetail({
       ? (STATUS_CONFIG[billingStatus.paymentStatus as PaymentStatus] ?? STATUS_CONFIG.statement_closed)
       : null;
 
-  function handleRemoveFromGroup() {
+  function handleConfirmRemove() {
     if (!relationship) return;
     startRemoveRel(async () => {
       await removeCardFromRelationshipAction(relationship.id, account.id);
+      setConfirmRemoveOpen(false);
     });
   }
 
@@ -410,7 +411,7 @@ export function CardDetail({
               size="sm"
               className="text-xs text-muted-foreground"
               disabled={removeRelPending}
-              onClick={handleRemoveFromGroup}
+              onClick={() => setConfirmRemoveOpen(true)}
             >
               {removeRelPending ? "Removing…" : "Remove from group"}
             </Button>
@@ -521,6 +522,24 @@ export function CardDetail({
           onOpenChange={setMadOpen}
           obligation={obligation}
           currency={currency}
+        />
+      )}
+
+      {/* Remove from group confirmation */}
+      {relationship && (
+        <ConfirmDialog
+          open={confirmRemoveOpen}
+          onOpenChange={setConfirmRemoveOpen}
+          title="Remove from shared group?"
+          description={`This card will leave the "${relationship.name}" shared credit relationship.`}
+          consequences={[
+            "The card's account, transactions, statements, and payment history are preserved.",
+            "Its debt will no longer contribute to the group's shared utilization.",
+            "The card will become an independent card with its own credit limit.",
+          ]}
+          confirmLabel={removeRelPending ? "Removing…" : "Remove from group"}
+          confirmDisabled={removeRelPending}
+          onConfirm={handleConfirmRemove}
         />
       )}
     </div>
