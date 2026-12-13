@@ -20,13 +20,25 @@ import {
 } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
-import { CATEGORY_ICONS, getCategoryIcon } from "@/lib/category-icons";
+import { CATEGORY_ICONS, getCategoryIcon, getCategoryIconByName, getCategoryColor, CATEGORY_NAME_TO_ICON } from "@/lib/category-icons";
 import { createCategoryAction, updateCategoryAction, deleteCategoryAction } from "@/app/settings/actions";
 
-function CategoryIconDisplay({ iconName }: { iconName: string | null }) {
-  const Icon = getCategoryIcon(iconName);
-  if (Icon) return <Icon className="size-4" aria-hidden="true" />;
-  return <Tag className="size-4 text-muted-foreground" aria-hidden="true" />;
+function CategoryIconDisplay({ iconName, name }: { iconName: string | null; name?: string }) {
+  const Icon = getCategoryIcon(iconName) ?? (name ? getCategoryIconByName(name) : null);
+  const resolvedIconName = iconName ?? (name ? CATEGORY_NAME_TO_ICON[name] : undefined) ?? null;
+  const colorClass = resolvedIconName ? getCategoryColor(resolvedIconName) : "";
+  return (
+    <span
+      className={cn(
+        "flex size-9 shrink-0 items-center justify-center rounded-xl",
+        colorClass || "bg-muted text-muted-foreground",
+      )}
+    >
+      {Icon
+        ? <Icon className="size-4" aria-hidden="true" />
+        : <Tag className="size-4" aria-hidden="true" />}
+    </span>
+  );
 }
 
 function IconPicker({ selected, onSelect }: { selected: string | null; onSelect: (name: string) => void }) {
@@ -263,9 +275,7 @@ export function CategoryManager({ initialCategories }: { initialCategories: Cate
             <ul className="divide-y">
               {customCategories.map((cat) => (
                 <li key={cat.id} className="flex items-center gap-3 px-4 py-3">
-                  <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted">
-                    <CategoryIconDisplay iconName={cat.icon} />
-                  </span>
+                  <CategoryIconDisplay iconName={cat.icon} name={cat.name} />
                   <span className="min-w-0 flex-1 truncate text-sm font-medium">{cat.name}</span>
                   <div className="flex shrink-0 gap-1">
                     <Button
@@ -303,9 +313,7 @@ export function CategoryManager({ initialCategories }: { initialCategories: Cate
           <ul className="divide-y">
             {systemCategories.map((cat) => (
               <li key={cat.id} className="flex items-center gap-3 px-4 py-3">
-                <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted">
-                  <CategoryIconDisplay iconName={cat.icon} />
-                </span>
+                <CategoryIconDisplay iconName={cat.icon} name={cat.name} />
                 <span className="min-w-0 flex-1 truncate text-sm font-medium">{cat.name}</span>
                 <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
                   <Lock className="size-3" aria-hidden="true" />
