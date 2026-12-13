@@ -740,6 +740,7 @@ export function UpcomingDashboard({
           <MerchantIdentity
             canonicalName={commitmentMerchant?.canonical_name ?? c.name}
             logoUrl={commitmentMerchant?.logo_url ?? null}
+            categoryIconName={c.category_id ? (categoryById.get(c.category_id)?.icon ?? null) : null}
             size="sm"
           />
           <span className="flex-1 min-w-0 text-sm font-medium text-foreground truncate">{c.name}</span>

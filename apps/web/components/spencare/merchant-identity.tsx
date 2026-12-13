@@ -109,9 +109,10 @@ export function MerchantIdentity({ canonicalName, logoUrl, categoryIconName, siz
     );
   }
 
-  // Category icons (colored) are shown ONLY when there is no merchant name at all —
-  // the row has no payee identity, only a category classification.
-  if (CategoryIcon && !canonicalName?.trim()) {
+  // Category icon takes precedence over the generic Store fallback.
+  // When no logo is available, the category color+icon communicates what the
+  // transaction is; the merchant name is still visible as text in the row.
+  if (CategoryIcon) {
     return (
       <span
         className={cn(
