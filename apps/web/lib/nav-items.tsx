@@ -1,4 +1,4 @@
-import { Home as HomeIcon, Sparkles, ArrowLeftRight, MapPinned, Target, Settings as SettingsIcon, Car, PiggyBank } from "lucide-react";
+import { Home as HomeIcon, Sparkles, ArrowLeftRight, MapPinned, Target, Settings as SettingsIcon, Car, PiggyBank, CreditCard } from "lucide-react";
 import type { NavigationRailItem } from "@/components/spencare/navigation-rail";
 
 /**
@@ -23,6 +23,7 @@ export const PRIMARY_NAV_ITEMS: NavigationRailItem[] = [
   { key: "plans", label: "Plans", icon: <MapPinned className="size-5" />, href: "/plans" },
   { key: "goals", label: "Goals", icon: <Target className="size-5" />, href: "/goals" },
   { key: "smart-save", label: "Smart Save", icon: <PiggyBank className="size-5" />, href: "/smart-save" },
+  { key: "credit-cards", label: "Credit Cards", icon: <CreditCard className="size-5" />, href: "/credit-cards" },
   { key: "vehicles", label: "Vehicles", icon: <Car className="size-5" />, href: "/vehicles" },
   { key: "settings", label: "Settings", icon: <SettingsIcon className="size-5" />, href: "/settings/profile" },
 ];
