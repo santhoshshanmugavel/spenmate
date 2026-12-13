@@ -640,6 +640,7 @@ export {
   allocateCcTransfer,
   paySpecificObligation,
   markObligationPaidExternally,
+  setObligationMinimumAmountDue,
   listCardStatements,
   batchListCardStatements,
   getStatementTransactions,
@@ -658,6 +659,20 @@ export {
   type CreditCardStatementDraftItem,
   type PaymentLinkInconsistency,
 } from "./services/creditCardPayment.js";
+
+export {
+  createCreditRelationship,
+  updateCreditRelationship,
+  listCreditRelationships,
+  getRelationshipForAccount,
+  addCardToRelationship,
+  removeCardFromRelationship,
+  listRelationshipMembers,
+  getCreditRelationshipAccounting,
+  type CreditRelationship,
+  type CreditRelationshipInput,
+  type CreditRelationshipAccounting,
+} from "./commands/creditRelationships.js";
 
 export {
   createVehicle,

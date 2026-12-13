@@ -68,7 +68,7 @@ export async function readTrustedMcpBilling(
       periodStart: input.periodStart, periodEnd: input.periodEnd, dueDate: input.dueDate,
       statementBalanceMinor: row.statement_balance_minor, paidMinor: row.paid_minor,
       adjustmentsMinor: row.adjustments_minor, remainingMinor: row.remaining_minor,
-      status: row.status as ObligationStatus,
+      status: row.status as ObligationStatus, minimumAmountDueMinor: null,
     },
   };
 }
