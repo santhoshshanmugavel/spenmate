@@ -1,0 +1,21 @@
+# Agent Permission Model
+
+Prompts describe responsibilities; OpenChamber tool permissions and GitHub protections enforce access. Apply least privilege in the UI.
+
+| Role group | Recommended access | Keep restricted |
+|---|---|---|
+| Lead / Product / Operations | Read repository, issues, PRs; create branches and PRs | Merge, deploy, secrets, production data |
+| Design / UX / Writing / Research | Read code/docs/design references; propose docs and UI changes | Production data, secrets, deploy |
+| Frontend / Backend / Data / MCP / AI | Scoped source read/write on feature branches; tests; PR creation | Production secrets/data, direct main writes, merge, deploy |
+| Database & Security | Read schema/migrations; propose migration and policy changes | Production SQL execution, secret access |
+| QA / Visual QA / Accessibility / Performance | Read code, run tests/audits, report findings; PR only when assigned | Production mutation, deploy |
+| Code Reviewer | Read-only repository and PR access; submit review findings | Editing reviewed branch, merging |
+| DevOps | Read CI/deployment configuration; propose workflow changes | Production deploy, env var/secret mutation without approval |
+
+## Non-negotiable controls
+- No agent receives service-role keys, provider API keys, OAuth tokens, or raw production customer data.
+- No agent writes directly to `main`; use a feature branch and pull request.
+- Require human approval for merge, production deployment, destructive migrations, permission changes, and secret rotation.
+- Production database access is not a default development tool.
+- Keep MCP tool access scoped to the task. Do not connect every MCP server to every agent.
+- Recheck OpenChamber's actual permission controls; a system prompt is not a security boundary.
