@@ -5,8 +5,7 @@ import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
  * `/api/cron/notifications` — checks all users for financial thresholds
  * that need alerting and fires the appropriate notifications.
  *
- * Pattern mirrors /api/cron/gmail-sync: authorized by CRON_SECRET bearer
- * token, runs at scheduled intervals via vercel.json.
+ * Uses the shared CRON_SECRET bearer token and the schedule in vercel.json.
  *
  * What this checks:
  * - Budget thresholds (50/80/90/100/over)

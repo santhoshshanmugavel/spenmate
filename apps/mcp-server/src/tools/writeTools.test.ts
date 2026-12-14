@@ -12,7 +12,7 @@ vi.mock("@spencare/domain-application", () => ({
   getTransactionItems: vi.fn(),
   getAccount: vi.fn(),
   getGoal: vi.fn(),
-  getGmailCandidateQuery: vi.fn(),
+
   getGoalContributionPlanById: vi.fn(),
   calculateNextOccurrence: vi.fn(),
   FREQUENCY_LABELS: {},

@@ -153,16 +153,6 @@ export type ProposeUpdateProfileInput = z.infer<typeof proposeUpdateProfileSchem
 export const proposeUpdatePrivacyModeSchema = updatePrivacyModeSchema;
 export type ProposeUpdatePrivacyModeInput = z.infer<typeof proposeUpdatePrivacyModeSchema>;
 
-export const proposeAcceptGmailCandidateSchema = z.object({
-  candidateId: z.string().uuid(),
-});
-export type ProposeAcceptGmailCandidateInput = z.infer<typeof proposeAcceptGmailCandidateSchema>;
-
-export const proposeRejectGmailCandidateSchema = z.object({
-  candidateId: z.string().uuid(),
-});
-export type ProposeRejectGmailCandidateInput = z.infer<typeof proposeRejectGmailCandidateSchema>;
-
 export const proposeRevokeMcpSessionSchema = z.object({
   sessionId: z.string().uuid(),
 });

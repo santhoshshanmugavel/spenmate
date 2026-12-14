@@ -25,8 +25,6 @@ import {
   proposeWithdrawContributionSchema,
   proposeUpdateProfileSchema,
   proposeUpdatePrivacyModeSchema,
-  proposeAcceptGmailCandidateSchema,
-  proposeRejectGmailCandidateSchema,
   proposeRevokeMcpSessionSchema,
   createGoalContributionPlanSchema,
   updateGoalContributionPlanSchema,
@@ -59,7 +57,7 @@ import {
   getTransactionItems,
   getAccount,
   getGoal,
-  getGmailCandidateQuery,
+
   proposeCommand,
   confirmCommand,
   cancelPendingCommand,
@@ -698,57 +696,6 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
         return proposeCommand(ctx, "mcp", "updatePrivacyMode", input, {
           summary: `${input.enabled ? "Enable" : "Disable"} Privacy Mode.`,
           fields: [{ label: "Privacy Mode", value: input.enabled ? "ON" : "OFF" }],
-        });
-      }),
-  );
-
-  server.registerTool(
-    "proposeAcceptGmailCandidate",
-    {
-      description:
-        "Propose accepting a Gmail-extracted financial candidate as a real transaction. The candidate must already have an account, category, amount, date, and direction set (use listGmailCandidates to check). Does NOT create the transaction -- creates a proposal; the user must confirm via confirmPendingAction.",
-      inputSchema: proposeAcceptGmailCandidateSchema.shape,
-    },
-    async (rawInput: unknown) =>
-      runScopedTool(ctx, "proposeAcceptGmailCandidate", "write", async () => {
-        const input = proposeAcceptGmailCandidateSchema.parse(rawInput);
-        const candidate = await getGmailCandidateQuery(ctx, input.candidateId);
-        if (!candidate) throw new Error("Gmail candidate not found.");
-        if (candidate.reviewStatus !== "pending" && candidate.reviewStatus !== "edited") throw new Error("This Gmail candidate has already been reviewed.");
-        if (!candidate.direction || candidate.direction === "transfer") throw new Error("Set the direction (income or expense) before accepting.");
-        if (!candidate.accountId) throw new Error("Set the account before accepting.");
-        if (!candidate.suggestedCategoryId) throw new Error("Set the category before accepting.");
-        if (!candidate.normalizedAmountMinor || !candidate.normalizedDate) throw new Error("The candidate is missing an amount or date.");
-        const privacyModeEnabled = await isPrivacyModeEnabled(ctx);
-        const [accName, catName] = await Promise.all([accountName(ctx, candidate.accountId), categoryName(ctx, candidate.suggestedCategoryId)]);
-        const amountText = describeAmountForProvider(candidate.normalizedAmountMinor, "INR", privacyModeEnabled);
-        return proposeCommand(ctx, "mcp", "acceptGmailCandidate", { ...input, accountId: candidate.accountId, categoryId: candidate.suggestedCategoryId }, {
-          summary: `Accept Gmail candidate as a ${candidate.direction}${candidate.normalizedMerchant ? ` at "${candidate.normalizedMerchant}"` : ""}: ${amountText} on ${accName}, category ${catName}.`,
-          fields: [
-            { label: "Type", value: candidate.direction },
-            { label: "Account", value: accName },
-            { label: "Category", value: catName },
-            { label: "Amount", value: amountText },
-            { label: "Date", value: candidate.normalizedDate },
-          ],
-        });
-      }),
-  );
-
-  server.registerTool(
-    "proposeRejectGmailCandidate",
-    {
-      description: "Propose rejecting a Gmail-extracted financial candidate (mark it as not a real transaction). Does NOT reject -- creates a proposal; the user must confirm via confirmPendingAction.",
-      inputSchema: proposeRejectGmailCandidateSchema.shape,
-    },
-    async (rawInput: unknown) =>
-      runScopedTool(ctx, "proposeRejectGmailCandidate", "write", async () => {
-        const input = proposeRejectGmailCandidateSchema.parse(rawInput);
-        const candidate = await getGmailCandidateQuery(ctx, input.candidateId);
-        if (!candidate) throw new Error("Gmail candidate not found.");
-        return proposeCommand(ctx, "mcp", "rejectGmailCandidate", input, {
-          summary: `Reject Gmail candidate${candidate.normalizedMerchant ? ` "${candidate.normalizedMerchant}"` : ""} as not a real transaction.`,
-          fields: [{ label: "Candidate", value: candidate.normalizedMerchant ?? input.candidateId }],
         });
       }),
   );

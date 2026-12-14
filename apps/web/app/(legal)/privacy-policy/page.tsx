@@ -8,7 +8,7 @@ export default function PrivacyPolicyPage() {
   return (
     <>
       <h1>Privacy Policy</h1>
-      <p className="text-muted-foreground">Last updated: November 2026</p>
+      <p className="text-muted-foreground">Last updated: December 2026</p>
 
       <p>
         Spencare (&ldquo;we&rdquo;, &ldquo;us&rdquo;, &ldquo;our&rdquo;) is a personal finance
@@ -38,18 +38,25 @@ export default function PrivacyPolicyPage() {
           stored in Supabase Storage under your account and are not accessible to anyone else.
         </li>
         <li>
-          <strong>Device notification text (Android):</strong> if you install the Spencare
-          Android app and grant the notification listener permission, our app reads
-          notification alerts sent by your banking apps in the notification shade — not your
-          SMS inbox. We use this text to suggest transactions for you to review and accept.
-          We do not read notifications from non-financial apps and we do not access your SMS
-          messages.
+          <strong>Device notification text (Android) — retired:</strong> the Spencare Android
+          app and notification-capture feature were retired in December 2026. We no longer
+          collect device notification data. If you previously installed the Spencare Android app
+          and granted notification-listener access, removing the server-side capture code does
+          not automatically revoke that permission on your device. You should uninstall the app
+          and remove its notification-listener permission in Android Settings &rarr; Apps &rarr;
+          Special app access &rarr; Notification access &rarr; Spencare. For questions about
+          historical notification data, contact <strong>hello@spencare.app</strong>.
         </li>
         <li>
-          <strong>Gmail transaction emails (optional):</strong> if you connect your Gmail
-          account, we request the <code>gmail.readonly</code> scope and scan recent emails
-          for financial transaction confirmations. Email content is used only for transaction
-          extraction and is not stored after processing. OAuth tokens are encrypted at rest.
+          <strong>Gmail transaction emails — retired:</strong> the Gmail integration was
+          retired in December 2026. We no longer connect to or scan Gmail accounts.
+          Previously, when this feature was active, we requested the{" "}
+          <code>gmail.readonly</code> scope to scan financial emails. We stored email headers
+          (subject line, sender address, receipt timestamp) and Gmail message identifiers
+          alongside extracted financial data (amounts, dates, merchant names). The email body
+          and PDF attachment content were not stored. OAuth tokens were encrypted at rest using
+          AES-256-GCM. If you previously connected Gmail, see &ldquo;Data Retention&rdquo; and
+          &ldquo;Your Rights and Controls&rdquo; below for how that historical data is handled.
         </li>
         <li>
           <strong>AI provider keys (optional):</strong> if you configure an AI provider (Google
@@ -105,8 +112,9 @@ export default function PrivacyPolicyPage() {
           .
         </li>
         <li>
-          <strong>Google</strong> (Alphabet Inc., USA) — optional social sign-in (Google
-          OAuth) and optional Gmail transaction scanning (gmail.readonly scope only).
+          <strong>Google</strong> (Alphabet Inc., USA) — optional social sign-in
+          (&ldquo;Sign in with Google&rdquo;). The Gmail integration (gmail.readonly scope)
+          was retired in December 2026 and is no longer active.
         </li>
         <li>
           <strong>Microsoft Clarity</strong> (Microsoft Corp., USA) — session replay and
@@ -142,9 +150,23 @@ export default function PrivacyPolicyPage() {
         Your data is retained for as long as your account is active. Financial data you delete
         is soft-deleted and excluded from all calculations immediately; it is permanently purged
         on a rolling basis. If you delete your account (Settings &rarr; Data &amp; Backup), all
-        your data is permanently removed from our systems. Gmail connection tokens are deleted
-        when you disconnect Gmail. AI provider keys and Telegram credentials are deleted when
-        you remove them from Settings.
+        your data is permanently removed from our systems, including any Gmail connection records
+        and Gmail-derived financial data collected while that feature was active.
+      </p>
+      <p>
+        The Gmail integration was retired in December 2026. Settings &rarr; Gmail is no longer
+        available. If you previously connected Gmail, your OAuth connection record and any
+        previously extracted email and financial records remain in our database until your account
+        is deleted. Revoking your authorisation via your Google Account (
+        <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">
+          myaccount.google.com/permissions
+        </a>
+        ) invalidates your OAuth token at Google&rsquo;s end but does not delete records stored
+        in Spencare&rsquo;s database. To request earlier deletion, contact{" "}
+        <strong>hello@spencare.app</strong>.
+      </p>
+      <p>
+        AI provider keys and Telegram credentials are deleted when you remove them from Settings.
       </p>
 
       <h2>5. Privacy Mode</h2>
@@ -171,8 +193,14 @@ export default function PrivacyPolicyPage() {
           Account permanently deletes your account and all associated data.
         </li>
         <li>
-          <strong>Revoke Gmail access:</strong> Settings &rarr; Gmail &rarr; Disconnect. You
-          can also revoke access in your Google account&rsquo;s security settings.
+          <strong>Revoke Gmail access:</strong> Settings &rarr; Gmail no longer exists. To
+          revoke OAuth authorisation, visit your Google Account at{" "}
+          <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">
+            myaccount.google.com/permissions
+          </a>{" "}
+          and remove Spencare. Note: revoking OAuth access does not delete records already
+          stored in Spencare&rsquo;s database. To request deletion of stored data, contact{" "}
+          <strong>hello@spencare.app</strong>.
         </li>
         <li>
           <strong>Remove AI provider key:</strong> Settings &rarr; AI &rarr; remove your key.
@@ -182,8 +210,10 @@ export default function PrivacyPolicyPage() {
           &rarr; Disconnect.
         </li>
         <li>
-          <strong>Revoke notification listener (Android):</strong> Android Settings &rarr;
-          Apps &rarr; Special app access &rarr; Notification access &rarr; Spencare.
+          <strong>Remove Android notification access:</strong> the notification-capture
+          feature has been retired. If you previously installed the Spencare Android app,
+          uninstall it and remove its notification-listener permission in Android Settings
+          &rarr; Apps &rarr; Special app access &rarr; Notification access &rarr; Spencare.
         </li>
         <li>
           <strong>Disable analytics:</strong> enable Privacy Mode in Settings &rarr; Privacy.
