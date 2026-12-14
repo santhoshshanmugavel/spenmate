@@ -7,8 +7,8 @@ import type { Database } from "@spencare/domain-infra";
  * (an `Authorization: Bearer <token>` MCP session token; a `CRON_SECRET`
  * bearer token) and never carry a browser session cookie at all -- a real
  * caller (Vercel Cron, a remote MCP client) has no Spencare login session
- * to present. Phase 22 forensic finding: `/api/cron/gmail-sync` (built in
- * Phase 21) and `/api/mcp` (built in Phase 22) were BOTH silently broken
+ * to present. Phase 22 forensic finding: scheduled `/api/cron/*` routes
+ * and `/api/mcp` (built in Phase 22) were BOTH silently broken
  * by this middleware's default "redirect to /login when there's no user"
  * behavior -- a real Vercel Cron invocation or MCP client request would
  * have been 307-redirected to `/login` before ever reaching either
@@ -29,11 +29,10 @@ import type { Database } from "@spencare/domain-infra";
 // Phase 39 (mobile): `/api/mobile` uses its own Bearer-token auth (Supabase
 // JWT for authenticated endpoints, no token for sign-in) -- it must never
 // be redirected to `/login` by the browser-session middleware.
-// ATC Phase 2: `/api/capture` uses the same JWT Bearer pattern as `/api/mobile`.
 // Phase 5 (merchant logos): `/api/admin` uses CRON_SECRET Bearer auth — same
 // pattern as `/api/cron`. Without this exemption, the middleware redirects it
 // to /login before the route's own auth check is ever reached.
-const SELF_AUTHENTICATING_API_PATHS = ["/api/cron", "/api/admin", "/api/mcp", "/api/telegram", "/api/mobile", "/api/capture", "/oauth/token", "/oauth/register", "/.well-known"];
+const SELF_AUTHENTICATING_API_PATHS = ["/api/cron", "/api/admin", "/api/mcp", "/api/telegram", "/api/mobile", "/oauth/token", "/oauth/register", "/.well-known"];
 
 const PUBLIC_PATHS = ["/login", "/signup", "/forgot-password", "/reset-password", "/auth"];
 const MFA_EXEMPT_PATHS = ["/verify-2fa", "/auth", "/logout"];

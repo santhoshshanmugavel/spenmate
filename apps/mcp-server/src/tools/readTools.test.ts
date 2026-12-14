@@ -45,8 +45,6 @@ vi.mock("@spencare/domain-application", () => ({
   compareCashFlowPeriods: vi.fn(),
   getCashFlowTrend: vi.fn(),
   listBillPredictions: vi.fn(),
-  listGmailCandidatesQuery: vi.fn(),
-  getGmailStatus: vi.fn(),
   listMcpSessions: vi.fn(),
   getSecurityStatus: vi.fn(),
   getOnboardingStatusQuery: vi.fn(),

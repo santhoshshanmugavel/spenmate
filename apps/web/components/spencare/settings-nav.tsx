@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, JSX } from "react";
 import Link from "next/link";
 import { Landmark, Sparkles, User, ShieldCheck, DatabaseBackup, Plug, EyeOff, Tag, Bell, PiggyBank } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -15,10 +15,9 @@ import { cn } from "@/lib/utils";
  * Settings route discoverable from within the app, reusing the exact
  * active/inactive treatment already established elsewhere (the
  * `bg-primary/10 text-primary` soft-highlight pattern used for "Active"
- * states in `<AiProviderManager>`/`<McpSessionManager>`/
- * `<GmailConnectionManager>`, not `<NavigationRail>`'s solid-pill
- * treatment, since these are row-shaped items, not circular icon
- * buttons).
+ * states in `<AiProviderManager>`/`<McpSessionManager>`, not
+ * `<NavigationRail>`'s solid-pill treatment, since these are row-shaped
+ * items, not circular icon buttons).
  *
  * Responsive behavior (added Phase 2 of the mobile-first work):
  *
@@ -39,13 +38,13 @@ import { cn } from "@/lib/utils";
  * presentation emerges from the viewport width.
  *
  * "Notifications" is deliberately EXCLUDED from the original source but
- * reinstated here for completeness; MCP and Gmail are net-new sections
- * this product's later phases added beyond the original six-item design
+ * reinstated here for completeness; MCP is a net-new section this
+ * product's later phases added beyond the original six-item design
  * -- appended after the original order rather than interleaved, so the
  * reused portion of the IA stays recognizable against its source.
  */
 
-export type SettingsNavKey = "accounts" | "ai" | "profile" | "privacy" | "security" | "data-backup" | "mcp" | "gmail" | "categories" | "notifications" | "smart-save";
+export type SettingsNavKey = "accounts" | "ai" | "profile" | "privacy" | "security" | "data-backup" | "mcp" | "categories" | "notifications" | "smart-save";
 
 interface SettingsNavItem {
   key: SettingsNavKey;
@@ -62,7 +61,6 @@ const SETTINGS_NAV_ITEMS: SettingsNavItem[] = [
   { key: "security", label: "Security", href: "/settings/security", icon: <ShieldCheck className="size-4" aria-hidden="true" /> },
   { key: "data-backup", label: "Data & Backup", href: "/settings/data-backup", icon: <DatabaseBackup className="size-4" aria-hidden="true" /> },
   { key: "mcp", label: "MCP", href: "/settings/mcp", icon: <Plug className="size-4" aria-hidden="true" /> },
-  // Gmail nav entry hidden (feature temporarily not exposed in UI; backend intact)
   { key: "categories", label: "Categories", href: "/settings/categories", icon: <Tag className="size-4" aria-hidden="true" /> },
   { key: "notifications", label: "Notifications", href: "/settings/notifications", icon: <Bell className="size-4" aria-hidden="true" /> },
   { key: "smart-save", label: "Smart Save", href: "/settings/smart-save", icon: <PiggyBank className="size-4" aria-hidden="true" /> },

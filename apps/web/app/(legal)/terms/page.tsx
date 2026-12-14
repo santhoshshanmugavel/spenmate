@@ -8,7 +8,7 @@ export default function TermsPage() {
   return (
     <>
       <h1>Terms of Service</h1>
-      <p className="text-muted-foreground">Last updated: November 2026</p>
+      <p className="text-muted-foreground">Last updated: December 2026</p>
 
       <p>
         By creating an account or using Spencare, you agree to these Terms of Service
@@ -90,26 +90,39 @@ export default function TermsPage() {
         financial, investment, tax, or legal advice.
       </p>
 
-      <h2>7. Notification Access (Android)</h2>
+      <h2>7. Notification Access (Android) — Retired</h2>
       <p>
-        The Spencare Android app can optionally read notification alerts sent by your banking
-        apps to suggest transactions for review. This feature uses Android&rsquo;s
-        NotificationListenerService API, which requires a special permission you grant
-        explicitly. The app reads only notification text to identify financial transactions
-        — it does not read your SMS inbox, contacts, call logs, or notifications from
-        non-financial apps.
+        The Spencare Android app and notification-capture feature were retired in December 2026
+        and are no longer available. No new notification data is collected by Spencare.
       </p>
       <p>
-        You can revoke this permission at any time in Android Settings &rarr; Apps &rarr;
-        Special app access &rarr; Notification access.
+        Removing the server-side capture code does not automatically revoke the
+        notification-listener permission from any device that previously had the app installed.
+        If you installed the Spencare Android app and granted notification-listener access, you
+        should uninstall the app and remove its permission in Android Settings &rarr; Apps &rarr;
+        Special app access &rarr; Notification access &rarr; Spencare.
+      </p>
+      <p>
+        For questions about historical notification data, contact us at{" "}
+        <strong>hello@spencare.app</strong>.
       </p>
 
-      <h2>8. Gmail Integration (Optional)</h2>
+      <h2>8. Gmail Integration — Retired</h2>
       <p>
-        If you connect Gmail, we request the <code>gmail.readonly</code> scope to scan
-        recent emails for financial transaction confirmations. We do not read, store, or
-        process emails that are not financial in nature. You can revoke Gmail access in
-        Settings &rarr; Gmail or in your Google account security settings at any time.
+        The Gmail integration was retired in December 2026 and is no longer available.
+        Settings &rarr; Gmail no longer exists in the application.
+      </p>
+      <p>
+        If you previously connected Gmail, your OAuth authorisation to Spencare may remain
+        active at Google unless you revoke it. To revoke it, visit your Google Account at{" "}
+        <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">
+          myaccount.google.com/permissions
+        </a>{" "}
+        and remove Spencare&rsquo;s access. Revoking access at Google does not delete records
+        already stored in Spencare&rsquo;s database. If you delete your Spencare account
+        (Settings &rarr; Data &amp; Backup), all associated Gmail-derived records are
+        permanently removed. To request earlier deletion, contact{" "}
+        <strong>hello@spencare.app</strong>.
       </p>
 
       <h2>9. No Warranties</h2>
