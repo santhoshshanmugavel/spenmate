@@ -6,6 +6,9 @@ import {
   createAccount,
   listAccounts,
   updateAccount,
+  correctAccountBalance,
+  updateCreditUsed,
+  updateInvestmentMarketValue,
   setCardPaymentSource,
   removeCardPaymentSource,
   listCardPaymentSources,
@@ -75,6 +78,27 @@ export async function updateAccountAction(accountId: string, input: UpdateAccoun
 export async function archiveAccountAction(accountId: string) {
   const ctx = await requireAuthContext();
   const result = await archiveAccount.execute(ctx, { accountId });
+  if (result.ok) revalidatePath("/settings/accounts");
+  return result;
+}
+
+export async function correctAccountBalanceAction(accountId: string, balanceMinor: number) {
+  const ctx = await requireAuthContext();
+  const result = await correctAccountBalance.execute(ctx, { accountId, balanceMinor });
+  if (result.ok) revalidatePath("/settings/accounts");
+  return result;
+}
+
+export async function updateCreditUsedAction(accountId: string, creditUsedMinor: number) {
+  const ctx = await requireAuthContext();
+  const result = await updateCreditUsed.execute(ctx, { accountId, creditUsedMinor });
+  if (result.ok) revalidatePath("/settings/accounts");
+  return result;
+}
+
+export async function updateInvestmentMarketValueAction(accountId: string, marketValueMinor: number) {
+  const ctx = await requireAuthContext();
+  const result = await updateInvestmentMarketValue.execute(ctx, { accountId, marketValueMinor });
   if (result.ok) revalidatePath("/settings/accounts");
   return result;
 }

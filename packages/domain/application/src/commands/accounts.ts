@@ -1,13 +1,22 @@
 import {
   createAccountSchema,
   updateAccountSchema,
+  correctAccountBalanceSchema,
+  updateCreditUsedSchema,
+  updateInvestmentMarketValueSchema,
   type CreateAccountInput,
   type UpdateAccountInput,
+  type CorrectAccountBalanceInput,
+  type UpdateCreditUsedInput,
+  type UpdateInvestmentMarketValueInput,
 } from "@spencare/validation";
 import { isSameMonthCreditCardBillingConfigValid } from "@spencare/domain-core";
 import {
   callArchiveAccount,
   createAccount as createAccountRow,
+  correctAccountBalance as correctAccountBalanceRow,
+  updateCreditUsed as updateCreditUsedRow,
+  updateInvestmentMarketValue as updateInvestmentMarketValueRow,
   getAccount as getAccountRow,
   listGoals as listGoalsRow,
   updateAccount as updateAccountRow,
@@ -127,6 +136,79 @@ export const updateAccount: Command<UpdateAccountCommandInput, AccountRow> = {
       const row = await updateAccountRow(ctx.supabase, ctx.userId, accountId, parsed.data);
       return ok(row);
     } catch {
+      return err({ code: "update_failed", message: "Couldn't save your changes. Try again." });
+    }
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Financial correction commands — each routes through a SECURITY DEFINER RPC
+// ---------------------------------------------------------------------------
+
+export interface CorrectAccountBalanceCommandInput extends CorrectAccountBalanceInput {}
+
+export const correctAccountBalance: Command<CorrectAccountBalanceCommandInput, AccountRow> = {
+  name: "correctAccountBalance",
+  consequential: false,
+  async execute(ctx: AuthContext, input: CorrectAccountBalanceCommandInput): Promise<Result<AccountRow>> {
+    const parsed = correctAccountBalanceSchema.safeParse(input);
+    if (!parsed.success) {
+      return err({ code: "validation_error", message: parsed.error.issues[0]?.message ?? "Invalid input." });
+    }
+    try {
+      const row = await correctAccountBalanceRow(ctx.supabase, ctx.userId, parsed.data.accountId, parsed.data.balanceMinor);
+      return ok(row);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "";
+      if (msg.includes("account_type_not_eligible")) {
+        return err({ code: "account_type_not_eligible", message: "Balance correction is only available for bank and cash accounts." });
+      }
+      return err({ code: "update_failed", message: "Couldn't save your changes. Try again." });
+    }
+  },
+};
+
+export interface UpdateCreditUsedCommandInput extends UpdateCreditUsedInput {}
+
+export const updateCreditUsed: Command<UpdateCreditUsedCommandInput, AccountRow> = {
+  name: "updateCreditUsed",
+  consequential: false,
+  async execute(ctx: AuthContext, input: UpdateCreditUsedCommandInput): Promise<Result<AccountRow>> {
+    const parsed = updateCreditUsedSchema.safeParse(input);
+    if (!parsed.success) {
+      return err({ code: "validation_error", message: parsed.error.issues[0]?.message ?? "Invalid input." });
+    }
+    try {
+      const row = await updateCreditUsedRow(ctx.supabase, ctx.userId, parsed.data.accountId, parsed.data.creditUsedMinor);
+      return ok(row);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "";
+      if (msg.includes("account_type_not_eligible")) {
+        return err({ code: "account_type_not_eligible", message: "Credit used correction is only available for credit card accounts." });
+      }
+      return err({ code: "update_failed", message: "Couldn't save your changes. Try again." });
+    }
+  },
+};
+
+export interface UpdateInvestmentMarketValueCommandInput extends UpdateInvestmentMarketValueInput {}
+
+export const updateInvestmentMarketValue: Command<UpdateInvestmentMarketValueCommandInput, AccountRow> = {
+  name: "updateInvestmentMarketValue",
+  consequential: false,
+  async execute(ctx: AuthContext, input: UpdateInvestmentMarketValueCommandInput): Promise<Result<AccountRow>> {
+    const parsed = updateInvestmentMarketValueSchema.safeParse(input);
+    if (!parsed.success) {
+      return err({ code: "validation_error", message: parsed.error.issues[0]?.message ?? "Invalid input." });
+    }
+    try {
+      const row = await updateInvestmentMarketValueRow(ctx.supabase, ctx.userId, parsed.data.accountId, parsed.data.marketValueMinor);
+      return ok(row);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "";
+      if (msg.includes("account_type_not_eligible")) {
+        return err({ code: "account_type_not_eligible", message: "Market value correction is only available for investment accounts." });
+      }
       return err({ code: "update_failed", message: "Couldn't save your changes. Try again." });
     }
   },

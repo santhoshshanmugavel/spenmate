@@ -27,7 +27,14 @@ import { FormField, errorId } from "@/components/spencare/form-field";
 import { DayOfMonthSelect, dayOfMonthLabel } from "@/components/spencare/day-of-month-select";
 import { toastConfirmed, toastError } from "@/lib/toast";
 import { parseMoneyInput, minorUnitsToDisplay } from "@/lib/money-input";
-import { updateAccountAction, setCardPaymentAccountAction, removeCardPaymentAccountAction } from "./actions";
+import {
+  updateAccountAction,
+  correctAccountBalanceAction,
+  updateCreditUsedAction,
+  updateInvestmentMarketValueAction,
+  setCardPaymentAccountAction,
+  removeCardPaymentAccountAction,
+} from "./actions";
 
 function todayIsoLocal(): string {
   const d = new Date();
@@ -148,19 +155,21 @@ function CreditCardBillingFields({
   );
 }
 
+type FinancialFieldKind = "balanceMinor" | "creditUsedMinor" | "marketValueMinor";
+
 /**
- * Only `name` and the type-appropriate value field are editable
- * (accounts.ts's updateAccountSchema deliberately excludes type/currency
- * -- Phase 7 §7: unspecified conversion policy documented, not invented).
+ * Financial value field metadata. The value is tracked in separate state (not via
+ * react-hook-form) because updateAccountSchema is metadata-only after the Phase H
+ * security baseline; financial corrections go through dedicated SECURITY DEFINER RPCs.
  */
-function valueFieldFor(account: AccountRow): { key: keyof UpdateAccountInput; label: string; initial: number } {
+function valueFieldFor(account: AccountRow): { kind: FinancialFieldKind; label: string; initial: number } {
   if (account.type === "credit_card") {
-    return { key: "creditUsedMinor", label: "Current outstanding balance", initial: account.card_debt_minor ?? 0 };
+    return { kind: "creditUsedMinor", label: "Current outstanding balance", initial: account.card_debt_minor ?? 0 };
   }
   if (account.type === "investment") {
-    return { key: "marketValueMinor", label: "Current value", initial: account.market_value_minor ?? 0 };
+    return { kind: "marketValueMinor", label: "Current value", initial: account.market_value_minor ?? 0 };
   }
-  return { key: "balanceMinor", label: account.type === "cash" ? "Cash available" : "Available balance", initial: account.balance_minor };
+  return { kind: "balanceMinor", label: account.type === "cash" ? "Cash available" : "Available balance", initial: account.balance_minor };
 }
 
 export function EditAccountSheet({
@@ -181,6 +190,7 @@ export function EditAccountSheet({
   currentPaymentAccountId?: string | null;
 }) {
   const valueField = valueFieldFor(account);
+  const [financialMinor, setFinancialMinor] = useState<number>(valueField.initial);
   const [display, setDisplay] = useState(minorUnitsToDisplay(valueField.initial, account.currency));
   const [selectedPaymentAccountId, setSelectedPaymentAccountId] = useState<string>(
     currentPaymentAccountId ?? "__none__",
@@ -195,7 +205,6 @@ export function EditAccountSheet({
     resolver: zodResolver(updateAccountSchema),
     defaultValues: {
       name: account.name,
-      [valueField.key]: valueField.initial,
       ...(account.type === "credit_card" ? {
         paymentDueDay: account.payment_due_day ?? null,
         statementCloseDay: account.statement_close_day ?? null,
@@ -205,13 +214,30 @@ export function EditAccountSheet({
   });
 
   async function onSubmit(data: UpdateAccountInput) {
+    // 1. Metadata update (name, billing days)
     const result = await updateAccountAction(account.id, data);
     if (!result.ok) {
       toastError(result.error.message);
       return;
     }
 
-    // For credit cards: save/remove payment source alongside the account update.
+    // 2. Financial correction via dedicated SECURITY DEFINER RPC (only if value changed)
+    if (financialMinor !== valueField.initial) {
+      let financialResult: { ok: boolean; error?: { message: string } };
+      if (valueField.kind === "creditUsedMinor") {
+        financialResult = await updateCreditUsedAction(account.id, financialMinor);
+      } else if (valueField.kind === "marketValueMinor") {
+        financialResult = await updateInvestmentMarketValueAction(account.id, financialMinor);
+      } else {
+        financialResult = await correctAccountBalanceAction(account.id, financialMinor);
+      }
+      if (!financialResult.ok) {
+        toastError(financialResult.error?.message ?? "Couldn't save the balance. Try again.");
+        return;
+      }
+    }
+
+    // 3. For credit cards: save/remove payment source alongside the account update.
     if (account.type === "credit_card") {
       if (selectedPaymentAccountId && selectedPaymentAccountId !== "__none__") {
         if (selectedPaymentAccountId !== currentPaymentAccountId) {
@@ -251,26 +277,20 @@ export function EditAccountSheet({
             />
           </FormField>
           <FormField id="edit-value" label={valueField.label}>
-            <Controller
-              control={control}
-              name={valueField.key}
-              render={({ field }) => (
-                <Input
-                  id="edit-value"
-                  inputMode="decimal"
-                  value={display}
-                  onChange={(e) => {
-                    const raw = e.target.value;
-                    const cleaned = raw.replace(/[^0-9.]/g, "");
-                    const parts = cleaned.split(".");
-                    const normalized = parts.length > 2 ? parts[0] + "." + parts.slice(1).join("") : cleaned;
-                    setDisplay(normalized);
-                    if (normalized === "" || normalized === ".") { field.onChange(0); return; }
-                    const { minor } = parseMoneyInput(normalized, account.currency);
-                    field.onChange(minor);
-                  }}
-                />
-              )}
+            <Input
+              id="edit-value"
+              inputMode="decimal"
+              value={display}
+              onChange={(e) => {
+                const raw = e.target.value;
+                const cleaned = raw.replace(/[^0-9.]/g, "");
+                const parts = cleaned.split(".");
+                const normalized = parts.length > 2 ? parts[0] + "." + parts.slice(1).join("") : cleaned;
+                setDisplay(normalized);
+                if (normalized === "" || normalized === ".") { setFinancialMinor(0); return; }
+                const { minor } = parseMoneyInput(normalized, account.currency);
+                setFinancialMinor(minor);
+              }}
             />
           </FormField>
           {account.type === "credit_card" ? (

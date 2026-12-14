@@ -1,8 +1,17 @@
 import { createClient } from "@supabase/supabase-js";
-import { createAccountSchema, updateAccountSchema } from "@spencare/validation";
+import {
+  createAccountSchema,
+  updateAccountSchema,
+  correctAccountBalanceSchema,
+  updateCreditUsedSchema,
+  updateInvestmentMarketValueSchema,
+} from "@spencare/validation";
 import {
   createAccount,
   updateAccount,
+  correctAccountBalance,
+  updateCreditUsed,
+  updateInvestmentMarketValue,
   archiveAccount,
   listAccounts,
   getAccount,
@@ -129,8 +138,11 @@ export async function POST(request: Request): Promise<Response> {
 }
 
 const updateBodySchema = updateAccountSchema.extend({ accountId: z.string().uuid() });
+const correctBalanceBodySchema = correctAccountBalanceSchema;
+const updateCreditUsedBodySchema = updateCreditUsedSchema;
+const updateMarketValueBodySchema = updateInvestmentMarketValueSchema;
 
-/** PATCH /api/mobile/accounts — update an account */
+/** PATCH /api/mobile/accounts — update account metadata */
 export async function PATCH(request: Request): Promise<Response> {
   const ctx = await resolveUser(request);
   if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
@@ -157,6 +169,57 @@ export async function PATCH(request: Request): Promise<Response> {
   const account = await getAccount(ctx, result.value.id);
   if (!account) return Response.json({ error: "Account updated but could not be loaded." }, { status: 500 });
   return Response.json({ account: toMobileAccount(account) });
+}
+
+/** PUT /api/mobile/accounts?op=correctBalance — correct bank/cash balance */
+/** PUT /api/mobile/accounts?op=updateCreditUsed — correct CC outstanding balance */
+/** PUT /api/mobile/accounts?op=updateMarketValue — correct investment market value */
+export async function PUT(request: Request): Promise<Response> {
+  const ctx = await resolveUser(request);
+  if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
+  if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
+
+  const { searchParams } = new URL(request.url);
+  const op = searchParams.get("op");
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return Response.json({ error: "Invalid JSON." }, { status: 400 });
+  }
+
+  if (op === "correctBalance") {
+    const parsed = correctBalanceBodySchema.safeParse(body);
+    if (!parsed.success) return Response.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
+    const result = await correctAccountBalance.execute(ctx, parsed.data);
+    if (!result.ok) {
+      const status = result.error.code === "not_found" ? 404 : result.error.code === "account_type_not_eligible" ? 422 : 422;
+      return Response.json({ error: result.error.message }, { status });
+    }
+    const account = await getAccount(ctx, result.value.id);
+    return Response.json({ account: account ? toMobileAccount(account) : result.value });
+  }
+
+  if (op === "updateCreditUsed") {
+    const parsed = updateCreditUsedBodySchema.safeParse(body);
+    if (!parsed.success) return Response.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
+    const result = await updateCreditUsed.execute(ctx, parsed.data);
+    if (!result.ok) return Response.json({ error: result.error.message }, { status: 422 });
+    const account = await getAccount(ctx, result.value.id);
+    return Response.json({ account: account ? toMobileAccount(account) : result.value });
+  }
+
+  if (op === "updateMarketValue") {
+    const parsed = updateMarketValueBodySchema.safeParse(body);
+    if (!parsed.success) return Response.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
+    const result = await updateInvestmentMarketValue.execute(ctx, parsed.data);
+    if (!result.ok) return Response.json({ error: result.error.message }, { status: 422 });
+    const account = await getAccount(ctx, result.value.id);
+    return Response.json({ account: account ? toMobileAccount(account) : result.value });
+  }
+
+  return Response.json({ error: "Unknown operation. Use ?op=correctBalance, ?op=updateCreditUsed, or ?op=updateMarketValue." }, { status: 400 });
 }
 
 const archiveBodySchema = z.object({ accountId: z.string().uuid() });

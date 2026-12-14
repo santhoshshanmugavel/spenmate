@@ -28,8 +28,14 @@ export {
   createAccount,
   updateAccount,
   archiveAccount,
+  correctAccountBalance,
+  updateCreditUsed,
+  updateInvestmentMarketValue,
   type UpdateAccountCommandInput,
   type ArchiveAccountInput,
+  type CorrectAccountBalanceCommandInput,
+  type UpdateCreditUsedCommandInput,
+  type UpdateInvestmentMarketValueCommandInput,
 } from "./commands/accounts.js";
 
 export {

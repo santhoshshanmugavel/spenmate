@@ -98,14 +98,33 @@ export type CreateAccountInput = z.infer<typeof createAccountSchema>;
  * decision instead of silently inventing a policy"); the safe, minimal
  * choice is not to allow it rather than guess a migration/conversion rule.
  */
+/**
+ * Metadata-only: financial fields removed (security baseline H migration 20261215000003).
+ * Balance, credit-used, credit-limit, and market-value corrections go through
+ * dedicated SECURITY DEFINER RPCs, not through this update path.
+ */
 export const updateAccountSchema = z.object({
   name: nameSchema.optional(),
-  balanceMinor: minorUnitsSchema.optional(),
-  creditLimitMinor: nonNegativeMinorUnitsSchema.optional(),
-  creditUsedMinor: nonNegativeMinorUnitsSchema.optional(),
-  marketValueMinor: nonNegativeMinorUnitsSchema.optional(),
   statementCloseDay: billingDaySchema,
   paymentDueDay: billingDaySchema,
   dueDateRelationship: dueDateRelationshipSchema,
 });
 export type UpdateAccountInput = z.infer<typeof updateAccountSchema>;
+
+export const correctAccountBalanceSchema = z.object({
+  accountId: z.string().uuid(),
+  balanceMinor: minorUnitsSchema,
+});
+export type CorrectAccountBalanceInput = z.infer<typeof correctAccountBalanceSchema>;
+
+export const updateCreditUsedSchema = z.object({
+  accountId: z.string().uuid(),
+  creditUsedMinor: nonNegativeMinorUnitsSchema,
+});
+export type UpdateCreditUsedInput = z.infer<typeof updateCreditUsedSchema>;
+
+export const updateInvestmentMarketValueSchema = z.object({
+  accountId: z.string().uuid(),
+  marketValueMinor: nonNegativeMinorUnitsSchema,
+});
+export type UpdateInvestmentMarketValueInput = z.infer<typeof updateInvestmentMarketValueSchema>;
