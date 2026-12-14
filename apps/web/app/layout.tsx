@@ -1,9 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Google_Sans_Flex, Geist_Mono } from "next/font/google";
-import { ThemeProvider } from "next-themes";
-import { TooltipProvider } from "@/components/ui/tooltip";
-import { Toaster } from "@/components/ui/sonner";
 import { ClarityLoader } from "@/components/clarity-loader";
+import { Providers } from "./providers";
 import "./globals.css";
 
 /**
@@ -77,12 +75,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     >
       <body className="min-h-full flex flex-col">
         {CLARITY_PROJECT_ID ? <ClarityLoader projectId={CLARITY_PROJECT_ID} /> : null}
-        <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
-          <TooltipProvider>
-            {children}
-            <Toaster />
-          </TooltipProvider>
-        </ThemeProvider>
+        <Providers>{children}</Providers>
       </body>
     </html>
   );
