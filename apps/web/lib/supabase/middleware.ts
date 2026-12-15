@@ -34,6 +34,10 @@ import type { Database } from "@spencare/domain-infra";
 // to /login before the route's own auth check is ever reached.
 const SELF_AUTHENTICATING_API_PATHS = ["/api/cron", "/api/admin", "/api/mcp", "/api/telegram", "/api/mobile", "/oauth/token", "/oauth/register", "/.well-known"];
 
+// Public legal pages are linked from the signed-out landing page and must
+// remain reachable without a browser session.
+const PUBLIC_LEGAL_PATHS = ["/privacy-policy", "/terms"];
+
 const PUBLIC_PATHS = ["/login", "/signup", "/forgot-password", "/reset-password", "/auth"];
 const MFA_EXEMPT_PATHS = ["/verify-2fa", "/auth", "/logout"];
 // Reachable regardless of onboarding-completion state -- /onboarding
@@ -55,7 +59,17 @@ function safeRedirectTarget(candidate: string | null): string | null {
 
 export async function updateSession(request: NextRequest): Promise<NextResponse> {
   const path = request.nextUrl.pathname;
-  if (SELF_AUTHENTICATING_API_PATHS.some((p) => path === p || path.startsWith(`${p}/`))) {
+  if (
+    path === "/manifest.webmanifest" ||
+    path === "/robots.txt" ||
+    path === "/sitemap.xml" ||
+    path === "/opengraph-image" ||
+    path === "/twitter-image" ||
+    SELF_AUTHENTICATING_API_PATHS.some((p) => path === p || path.startsWith(`${p}/`))
+  ) {
+    return NextResponse.next({ request });
+  }
+  if (PUBLIC_LEGAL_PATHS.includes(path)) {
     return NextResponse.next({ request });
   }
 
@@ -88,13 +102,14 @@ export async function updateSession(request: NextRequest): Promise<NextResponse>
   } = await supabase.auth.getUser();
 
   const isPublicPath = PUBLIC_PATHS.some((p) => path === p || path.startsWith(`${p}/`));
+  const isLandingPath = path === "/";
   const isMfaExempt = MFA_EXEMPT_PATHS.some((p) => path === p || path.startsWith(`${p}/`));
   const isOnboardingExempt = ONBOARDING_EXEMPT_PATHS.some(
     (p) => path === p || path.startsWith(`${p}/`),
   );
   const mfaPending = request.cookies.get("spencare_mfa_pending")?.value === "1";
 
-  if (!user && !isPublicPath) {
+  if (!user && !isPublicPath && !isLandingPath) {
     const url = request.nextUrl.clone();
     // Encode the full path+query so OAuth params survive the login round-trip
     // (e.g. /oauth/authorize?response_type=code&client_id=...&state=... must
@@ -129,14 +144,14 @@ export async function updateSession(request: NextRequest): Promise<NextResponse>
     onboardingComplete = data?.onboarding_completed_at != null;
   }
 
-  if (user && !mfaPending && isPublicPath && path !== "/reset-password" && !path.startsWith("/auth")) {
+  if (user && !mfaPending && (isPublicPath || isLandingPath) && path !== "/reset-password" && !path.startsWith("/auth")) {
     if (!onboardingComplete) {
       const url = request.nextUrl.clone();
       url.pathname = "/onboarding";
       url.search = "";
       return NextResponse.redirect(url);
     }
-    const target = safeRedirectTarget(request.nextUrl.searchParams.get("redirect"));
+    const target = isLandingPath ? null : safeRedirectTarget(request.nextUrl.searchParams.get("redirect"));
     // target may include a query string (e.g. /oauth/authorize?response_type=code&...)
     // -- use URL to reconstruct it rather than setting pathname + clearing search,
     // which would strip the query params the OAuth flow needs.
