@@ -300,7 +300,61 @@ describe("registerWriteTools — refund-event deletion", () => {
   });
 });
 
-describe("registerWriteTools — confirmPendingAction", () => {
+describe("registerWriteTools — confirmPendingAction never confirms", () => {
+  it("always rejects with a safe error and never calls confirmCommand or any proposal mutation", async () => {
+    const domainApp = await import("@spencare/domain-application");
+    const { registerWriteTools } = await import("./writeTools.js");
+    const server = fakeServer();
+    registerWriteTools(server as never, ctxWithScopes(["write"]));
+
+    const result = await server.call("confirmPendingAction", { confirmationId: "6a0f2b9a-1111-4a11-8b11-000000000001" });
+
+    expect(result.isError).toBe(true);
+    expect(result.data.code).toBe("DOMAIN_ERROR");
+    expect(result.data.message).toMatch(/authenticated Spencare interface/i);
+    expect(result.data.message).toMatch(/approvalPath/);
+    expect(vi.mocked(domainApp.confirmCommand)).not.toHaveBeenCalled();
+    expect(vi.mocked(domainApp.cancelPendingCommand)).not.toHaveBeenCalled();
+    expect(vi.mocked(domainApp.proposeCommand)).not.toHaveBeenCalled();
+  });
+
+  it("ignores model-supplied approval metadata and still touches nothing", async () => {
+    const domainApp = await import("@spencare/domain-application");
+    const { registerWriteTools } = await import("./writeTools.js");
+    const server = fakeServer();
+    registerWriteTools(server as never, ctxWithScopes(["write"]));
+
+    const result = await server.call("confirmPendingAction", {
+      confirmationId: "6a0f2b9a-1111-4a11-8b11-000000000001",
+      approved: true,
+      source: "web",
+      amountMinor: 1,
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.data.code).toBe("DOMAIN_ERROR");
+    expect(vi.mocked(domainApp.confirmCommand)).not.toHaveBeenCalled();
+    expect(vi.mocked(domainApp.cancelPendingCommand)).not.toHaveBeenCalled();
+    expect(vi.mocked(domainApp.proposeCommand)).not.toHaveBeenCalled();
+  });
+
+  it("rejects a malformed call at validation without reaching any domain function", async () => {
+    const domainApp = await import("@spencare/domain-application");
+    const { registerWriteTools } = await import("./writeTools.js");
+    const server = fakeServer();
+    registerWriteTools(server as never, ctxWithScopes(["write"]));
+
+    // No confirmationId at all -- e.g. a malformed/injected call -- must fail validation.
+    const result = await server.call("confirmPendingAction", { confirmationId: undefined });
+
+    expect(result.isError).toBe(true);
+    expect(result.data.code).toBe("VALIDATION_FAILED");
+    expect(vi.mocked(domainApp.confirmCommand)).not.toHaveBeenCalled();
+    expect(vi.mocked(domainApp.cancelPendingCommand)).not.toHaveBeenCalled();
+  });
+});
+
+describe("registerWriteTools — proposal approvalPath", () => {
   it("returns an approval path bound to the authenticated MCP session for a proposed transfer", async () => {
     const domainApp = await import("@spencare/domain-application");
     vi.mocked(domainApp.listAccounts).mockResolvedValue([
@@ -325,73 +379,24 @@ describe("registerWriteTools — confirmPendingAction", () => {
     );
   });
 
-  it("calls confirmCommand with actor='mcp' and returns the mutation result on success", async () => {
+  it("includes the approval path on a propose tool response, URL-encoded", async () => {
     const domainApp = await import("@spencare/domain-application");
-    vi.mocked(domainApp.confirmCommand).mockResolvedValue({ ok: true, result: { id: "txn-1" } });
-
-    const { registerWriteTools } = await import("./writeTools.js");
-    const server = fakeServer();
-    registerWriteTools(server as never, ctxWithScopes(["write"]));
-
-    const result = await server.call("confirmPendingAction", { confirmationId: "6a0f2b9a-1111-4a11-8b11-000000000001" });
-
-    expect(vi.mocked(domainApp.confirmCommand)).toHaveBeenCalledWith(expect.anything(), "6a0f2b9a-1111-4a11-8b11-000000000001", "mcp");
-    expect(result.data).toEqual({ id: "txn-1" });
-  });
-
-  it("surfaces a confirmation_expired rejection as a structured CONFIRMATION_EXPIRED error, never a raw exception", async () => {
-    const domainApp = await import("@spencare/domain-application");
-    vi.mocked(domainApp.confirmCommand).mockResolvedValue({ ok: false, error: { code: "confirmation_expired", message: "That proposal has expired." } });
-
-    const { registerWriteTools } = await import("./writeTools.js");
-    const server = fakeServer();
-    registerWriteTools(server as never, ctxWithScopes(["write"]));
-
-    const result = await server.call("confirmPendingAction", { confirmationId: "6a0f2b9a-1111-4a11-8b11-000000000001" });
-
-    expect(result.isError).toBe(true);
-    expect(result.data.code).toBe("CONFIRMATION_EXPIRED");
-  });
-
-  it("natural language in an argument is never treated as confirmation -- only an explicit confirmPendingAction call with a real confirmationId reaches confirmCommand", async () => {
-    const domainApp = await import("@spencare/domain-application");
-    const { registerWriteTools } = await import("./writeTools.js");
-    const server = fakeServer();
-    registerWriteTools(server as never, ctxWithScopes(["write"]));
-
-    // No confirmationId at all -- e.g. a malformed/injected call -- must fail validation, never fall through to confirmCommand.
-    const result = await server.call("confirmPendingAction", { confirmationId: undefined });
-    expect(result.isError).toBe(true);
-    expect(vi.mocked(domainApp.confirmCommand)).not.toHaveBeenCalled();
-  });
-
-  it("passes no model-supplied approval metadata and surfaces the server's budget-confirmation denial", async () => {
-    const domainApp = await import("@spencare/domain-application");
-    vi.mocked(domainApp.confirmCommand).mockResolvedValue({
-      ok: false,
-      error: {
-        code: "mcp_budget_confirmation_disabled",
-        message: "MCP cannot confirm budget actions. Use the authenticated Spencare Budgets interface.",
-      },
+    vi.mocked(domainApp.getProfile).mockResolvedValue({ privacy_mode_enabled: false } as never);
+    vi.mocked(domainApp.listAccounts).mockResolvedValue([{ id: "8cad1f12-3b01-4a55-9aa9-3ce1fef58491", name: "HDFC Bank" }] as never);
+    vi.mocked(domainApp.listCategories).mockResolvedValue([{ id: "289f5e56-21a8-4ee0-865f-c02c11f4d874", name: "Dining" }] as never);
+    vi.mocked(domainApp.proposeCommand).mockResolvedValue({
+      confirmationId: "conf / 1", summary: "Record...", fields: [], expiresAt: "2026-09-05T00:10:00Z",
     });
     const { registerWriteTools } = await import("./writeTools.js");
     const server = fakeServer();
-    registerWriteTools(server as never, ctxWithScopes(["write"]));
+    registerWriteTools(server as never, { ...ctxWithScopes(["write"]), mcpSessionId: "s 1" });
 
-    const result = await server.call("confirmPendingAction", {
-      confirmationId: "6a0f2b9a-1111-4a11-8b11-000000000001",
-      approved: true,
-      source: "web",
-      amountMinor: 1,
-    });
+    const result = await server.call("proposeAddExpense", { kind: "expense", accountId: "8cad1f12-3b01-4a55-9aa9-3ce1fef58491", categoryId: "289f5e56-21a8-4ee0-865f-c02c11f4d874", amountMinor: 45000, occurredAt: "2026-09-05" });
 
-    expect(vi.mocked(domainApp.confirmCommand)).toHaveBeenCalledWith(
-      expect.anything(),
-      "6a0f2b9a-1111-4a11-8b11-000000000001",
-      "mcp",
+    expect(result.isError).toBeUndefined();
+    expect(result.data.approvalPath).toBe(
+      "/settings/mcp/approve?confirmation=conf%20%2F%201&session=s%201",
     );
-    expect(result.isError).toBe(true);
-    expect(result.data.message).toMatch(/cannot confirm budget actions/i);
   });
 });
 
@@ -408,6 +413,7 @@ describe("registerWriteTools — financial Plan propose tools (Gate 11, write-sc
 
     expect(result.isError).toBeUndefined();
     expect(result.data.confirmationId).toBe("conf-1");
+    expect(result.data.approvalPath).toBe("/settings/mcp/approve?confirmation=conf-1&session=s1");
     expect(vi.mocked(domainApp.proposeCommand)).toHaveBeenCalledWith(
       expect.anything(),
       "mcp",

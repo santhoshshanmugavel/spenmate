@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { CONFIRMATION_COMMAND_TYPES } from "@spencare/validation";
 
 const budgetMocks = vi.hoisted(() => ({
   currentBudgetPeriodStart: vi.fn(() => "2026-11-01"),
@@ -275,44 +276,96 @@ describe("proposeCommand — canonical confirmation cascade (Phase 18: relocated
 
 });
 
+const MCP_CONFIRM_REJECTION = {
+  ok: false,
+  error: {
+    code: "mcp_confirmation_requires_user_approval",
+    message:
+      "MCP cannot confirm actions. Open the approval link in the authenticated Spencare interface to review and approve this proposal.",
+  },
+};
+
+function storedProposal(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "conf-1",
+    user_id: "u1",
+    source: "mcp",
+    command_type: "transfer",
+    payload: {},
+    preview: {},
+    status: "pending",
+    created_at: "",
+    expires_at: "2999-01-01T00:00:00Z",
+    confirmed_at: null,
+    cancelled_at: null,
+    ...overrides,
+  } as never;
+}
+
 describe("confirmCommand", () => {
-  it("uses the token-resolved MCP session for a transfer, not the generic confirmation RPC", async () => {
+  it.each([...CONFIRMATION_COMMAND_TYPES])(
+    "rejects MCP confirmation of %s without reading a proposal or calling any RPC",
+    async (commandType) => {
+      const { callConfirmCommand, callConfirmApprovedMcpTransfer, getPendingConfirmation } = await import("@spencare/domain-infra");
+      vi.mocked(getPendingConfirmation).mockResolvedValue(storedProposal({ command_type: commandType }));
+      const { confirmCommand } = await import("./confirmation.js");
+
+      const result = await confirmCommand(ctx, "conf-1", "mcp");
+
+      expect(result).toEqual(MCP_CONFIRM_REJECTION);
+      expect(getPendingConfirmation).not.toHaveBeenCalled();
+      expect(callConfirmCommand).not.toHaveBeenCalled();
+      expect(callConfirmApprovedMcpTransfer).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects MCP confirmation even for a transfer that already has a user approval", async () => {
     const { callConfirmCommand, callConfirmApprovedMcpTransfer, getPendingConfirmation } = await import("@spencare/domain-infra");
-    vi.mocked(getPendingConfirmation).mockResolvedValue({
-      id: "conf-transfer", user_id: "u1", command_type: "transfer",
-    } as never);
+    vi.mocked(getPendingConfirmation).mockResolvedValue(
+      storedProposal({ id: "conf-transfer", command_type: "transfer", status: "pending" }),
+    );
     vi.mocked(callConfirmApprovedMcpTransfer).mockResolvedValue({ transferred: true });
     const { confirmCommand } = await import("./confirmation.js");
     const mcpCtx = { ...ctx, mcpSessionId: "trusted-session" };
-    const result = await confirmCommand(mcpCtx, "conf-transfer", "mcp");
-    expect(result).toEqual({ ok: true, result: { transferred: true } });
-    expect(callConfirmApprovedMcpTransfer).toHaveBeenCalledWith(ctx.supabase, "conf-transfer", "trusted-session");
-    expect(callConfirmCommand).not.toHaveBeenCalled();
-  });
 
-  it("fails closed for an MCP transfer without a token-resolved session", async () => {
-    const { callConfirmCommand, callConfirmApprovedMcpTransfer, getPendingConfirmation } = await import("@spencare/domain-infra");
-    vi.mocked(getPendingConfirmation).mockResolvedValue({
-      id: "conf-transfer", user_id: "u1", command_type: "transfer",
-    } as never);
-    const { confirmCommand } = await import("./confirmation.js");
-    expect(await confirmCommand(ctx, "conf-transfer", "mcp")).toMatchObject({
-      ok: false, error: { code: "not_authorized" },
-    });
+    const result = await confirmCommand(mcpCtx, "conf-transfer", "mcp");
+
+    expect(result).toEqual(MCP_CONFIRM_REJECTION);
+    expect(getPendingConfirmation).not.toHaveBeenCalled();
     expect(callConfirmApprovedMcpTransfer).not.toHaveBeenCalled();
     expect(callConfirmCommand).not.toHaveBeenCalled();
   });
 
-  it("does not expose unexpected database details to an MCP client", async () => {
-    const { callConfirmApprovedMcpTransfer, getPendingConfirmation } = await import("@spencare/domain-infra");
-    vi.mocked(getPendingConfirmation).mockResolvedValue({
-      id: "conf-transfer", user_id: "u1", command_type: "transfer",
-    } as never);
-    vi.mocked(callConfirmApprovedMcpTransfer).mockRejectedValue(new Error("private database details"));
+  it("rejects MCP confirmation of another user's proposal", async () => {
+    const { callConfirmCommand, callConfirmApprovedMcpTransfer, getPendingConfirmation } = await import("@spencare/domain-infra");
+    vi.mocked(getPendingConfirmation).mockResolvedValue(
+      storedProposal({ user_id: "another-user", command_type: "updateBudget" }),
+    );
     const { confirmCommand } = await import("./confirmation.js");
-    const mcpCtx = { ...ctx, mcpSessionId: "trusted-session" };
-    const result = await confirmCommand(mcpCtx, "conf-transfer", "mcp");
-    expect(result).toEqual({ ok: false, error: { code: "unknown_error", message: "Could not confirm that action." } });
+
+    const result = await confirmCommand(ctx, "conf-1", "mcp");
+
+    expect(result).toEqual(MCP_CONFIRM_REJECTION);
+    expect(getPendingConfirmation).not.toHaveBeenCalled();
+    expect(callConfirmCommand).not.toHaveBeenCalled();
+    expect(callConfirmApprovedMcpTransfer).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["missing", null],
+    ["expired", storedProposal({ expires_at: "2000-01-01T00:00:00Z" })],
+    ["already confirmed", storedProposal({ status: "confirmed", confirmed_at: "2026-01-01T00:00:00Z" })],
+  ])("rejects MCP confirmation regardless of proposal state (%s)", async (_label, proposal) => {
+    const { callConfirmCommand, callConfirmApprovedMcpTransfer, getPendingConfirmation } = await import("@spencare/domain-infra");
+    vi.mocked(getPendingConfirmation).mockResolvedValue(proposal as never);
+    const { confirmCommand } = await import("./confirmation.js");
+
+    const result = await confirmCommand(ctx, "conf-1", "mcp");
+
+    expect(result).toEqual(MCP_CONFIRM_REJECTION);
+    expect(getPendingConfirmation).not.toHaveBeenCalled();
+    expect(callConfirmCommand).not.toHaveBeenCalled();
+    expect(callConfirmApprovedMcpTransfer).not.toHaveBeenCalled();
   });
 
   it("returns ok:true with the mutation result on success", async () => {
@@ -325,105 +378,65 @@ describe("confirmCommand", () => {
     if (result.ok) expect(result.result).toEqual({ id: "txn-1", type: "expense", amount_minor: 45000 });
   });
 
-  it("passes the caller's own actor through to callConfirmCommand -- an MCP caller confirms with audit_actor='mcp'", async () => {
-    const { callConfirmCommand, getPendingConfirmation } = await import("@spencare/domain-infra");
-    vi.mocked(getPendingConfirmation).mockResolvedValue(null);
+  it("passes the caller's own actor through to callConfirmCommand for an authenticated web caller", async () => {
+    const { callConfirmCommand } = await import("@spencare/domain-infra");
     vi.mocked(callConfirmCommand).mockResolvedValue({ id: "txn-1" } as never);
 
     const { confirmCommand } = await import("./confirmation.js");
-    await confirmCommand(ctx, "conf-1", "mcp");
-    expect(vi.mocked(callConfirmCommand)).toHaveBeenCalledWith(ctx.supabase, "u1", "conf-1", "mcp");
+    await confirmCommand(ctx, "conf-1", "spensa");
+    expect(vi.mocked(callConfirmCommand)).toHaveBeenCalledWith(ctx.supabase, "u1", "conf-1", "spensa");
   });
 
-  it.each(["createBudget", "updateBudget", "deleteBudget", "deleteBudgetAndUpcoming"])(
-    "blocks MCP confirmation of stored %s actions regardless of source or payload metadata",
+  it.each(["createBudget", "updateBudget", "deleteBudget", "deleteBudgetAndUpcoming"] as const)(
+    "rejects MCP confirmation of stored %s actions regardless of source or payload metadata",
     async (commandType) => {
       const { callConfirmCommand, getPendingConfirmation } = await import("@spencare/domain-infra");
-      vi.mocked(getPendingConfirmation).mockResolvedValue({
-        id: "conf-budget",
-        user_id: "u1",
-        source: "web",
-        command_type: commandType,
-        payload: { amountMinor: 1, source: "spensa", budgetProposalKind: "history_recommendation" },
-        preview: {},
-        status: "pending",
-        created_at: "",
-        expires_at: "",
-        confirmed_at: null,
-        cancelled_at: null,
-      } as never);
+      vi.mocked(getPendingConfirmation).mockResolvedValue(
+        storedProposal({
+          id: "conf-budget",
+          source: "web",
+          command_type: commandType,
+          payload: { amountMinor: 1, source: "spensa", budgetProposalKind: "history_recommendation" },
+        }),
+      );
 
       const { confirmCommand } = await import("./confirmation.js");
       const result = await confirmCommand(ctx, "conf-budget", "mcp");
 
-      expect(result).toEqual({
-        ok: false,
-        error: {
-          code: "mcp_budget_confirmation_disabled",
-          message: expect.stringMatching(
-            commandType === "createBudget"
-              ? /authenticated Spencare web Spensa conversation/
-              : /authenticated Spencare Budgets interface/,
-          ),
-        },
-      });
-      expect(getPendingConfirmation).toHaveBeenCalledWith(ctx.supabase, "u1", "conf-budget");
+      expect(result).toEqual(MCP_CONFIRM_REJECTION);
+      expect(getPendingConfirmation).not.toHaveBeenCalled();
       expect(callConfirmCommand).not.toHaveBeenCalled();
     },
   );
 
-  it("does not accept a stored pending confirmation returned for a different user", async () => {
+  it("gives the same rejection for a foreign proposal as for a missing one -- no existence oracle", async () => {
     const { callConfirmCommand, getPendingConfirmation } = await import("@spencare/domain-infra");
-    vi.mocked(getPendingConfirmation).mockResolvedValue({
-      id: "conf-budget",
-      user_id: "another-user",
-      source: "mcp",
-      command_type: "updateBudget",
-      payload: { amountMinor: 99_999 },
-      preview: {},
-      status: "pending",
-      created_at: "",
-      expires_at: "",
-      confirmed_at: null,
-      cancelled_at: null,
-    } as never);
-
     const { confirmCommand } = await import("./confirmation.js");
-    const result = await confirmCommand(ctx, "conf-budget", "mcp");
 
-    expect(result).toMatchObject({ ok: false, error: { code: "confirmation_not_found" } });
-    expect(getPendingConfirmation).toHaveBeenCalledWith(ctx.supabase, "u1", "conf-budget");
+    vi.mocked(getPendingConfirmation).mockResolvedValue(storedProposal({ user_id: "another-user" }));
+    const foreign = await confirmCommand(ctx, "conf-1", "mcp");
+
+    vi.mocked(getPendingConfirmation).mockResolvedValue(null);
+    const missing = await confirmCommand(ctx, "conf-1", "mcp");
+
+    expect(foreign).toEqual(MCP_CONFIRM_REJECTION);
+    expect(foreign).toEqual(missing);
+    expect(getPendingConfirmation).not.toHaveBeenCalled();
     expect(callConfirmCommand).not.toHaveBeenCalled();
   });
 
-  it("does not reuse approval across users, command types, payloads, or confirmation IDs", async () => {
-    const { callConfirmCommand, getPendingConfirmation } = await import("@spencare/domain-infra");
-    vi.mocked(getPendingConfirmation).mockImplementation(async (_client, userId, confirmationId) => ({
-      id: confirmationId,
-      user_id: userId,
-      source: confirmationId === "conf-one" ? "web" : "mcp",
-      command_type: confirmationId === "conf-one" ? "updateBudget" : "createBudget",
-      payload: {
-        amountMinor: confirmationId === "conf-one" ? 100 : 999_999,
-        source: confirmationId === "conf-one" ? "spensa" : "web",
-      },
-      preview: {},
-      status: "pending",
-      created_at: "",
-      expires_at: "",
-      confirmed_at: null,
-      cancelled_at: null,
-    }) as never);
+  it("never reuses an approval: repeated MCP calls across users and confirmation IDs all reject", async () => {
+    const { callConfirmCommand, callConfirmApprovedMcpTransfer, getPendingConfirmation } = await import("@spencare/domain-infra");
     const { confirmCommand } = await import("./confirmation.js");
 
     const first = await confirmCommand(ctx, "conf-one", "mcp");
     const second = await confirmCommand({ ...ctx, userId: "u2" }, "conf-two", "mcp");
 
-    expect(first).toMatchObject({ ok: false, error: { code: "mcp_budget_confirmation_disabled" } });
-    expect(second).toMatchObject({ ok: false, error: { code: "mcp_budget_confirmation_disabled" } });
-    expect(getPendingConfirmation).toHaveBeenNthCalledWith(1, ctx.supabase, "u1", "conf-one");
-    expect(getPendingConfirmation).toHaveBeenNthCalledWith(2, ctx.supabase, "u2", "conf-two");
+    expect(first).toEqual(MCP_CONFIRM_REJECTION);
+    expect(second).toEqual(MCP_CONFIRM_REJECTION);
+    expect(getPendingConfirmation).not.toHaveBeenCalled();
     expect(callConfirmCommand).not.toHaveBeenCalled();
+    expect(callConfirmApprovedMcpTransfer).not.toHaveBeenCalled();
   });
 
   it("keeps authenticated web confirmation of budget proposals intact", async () => {
@@ -472,6 +485,29 @@ describe("confirmCommand", () => {
     const result = await confirmCommand(ctx, "conf-1", "spensa");
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.code).toBe("confirmation_not_pending");
+  });
+});
+
+describe("executeApprovedMcpTransfer", () => {
+  it("calls the approved-transfer RPC with the user's own client, confirmation ID and MCP session ID", async () => {
+    const { callConfirmApprovedMcpTransfer } = await import("@spencare/domain-infra");
+    vi.mocked(callConfirmApprovedMcpTransfer).mockResolvedValue({ transferred: true });
+    const { executeApprovedMcpTransfer } = await import("./confirmation.js");
+
+    const result = await executeApprovedMcpTransfer(ctx, "conf-transfer", "session-1");
+
+    expect(result).toEqual({ transferred: true });
+    expect(callConfirmApprovedMcpTransfer).toHaveBeenCalledWith(ctx.supabase, "conf-transfer", "session-1");
+  });
+
+  it("propagates approved-transfer RPC errors to the caller", async () => {
+    const { callConfirmApprovedMcpTransfer } = await import("@spencare/domain-infra");
+    vi.mocked(callConfirmApprovedMcpTransfer).mockRejectedValue(new Error("human_approval_expired"));
+    const { executeApprovedMcpTransfer } = await import("./confirmation.js");
+
+    await expect(executeApprovedMcpTransfer(ctx, "conf-transfer", "session-1")).rejects.toThrow(
+      "human_approval_expired",
+    );
   });
 });
 
