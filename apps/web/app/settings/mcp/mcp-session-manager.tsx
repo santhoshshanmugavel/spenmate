@@ -27,7 +27,7 @@ import { createMcpSessionAction, revokeMcpSessionAction } from "../actions";
 
 const SCOPE_OPTIONS: { value: McpScope; label: string; hint: string }[] = [
   { value: "read", label: "Read", hint: "Balances, budgets, goals, bills, transactions." },
-  { value: "write", label: "Write", hint: "Propose expenses, income and contributions. An MCP client cannot confirm its own proposals; confirmation happens only in Spenmate." },
+  { value: "write", label: "Write", hint: "Propose a transfer for approval in Spenmate. An MCP client cannot confirm or execute its own proposals." },
 ];
 
 function sessionState(session: McpSessionStatus): "active" | "revoked" | "expired" {

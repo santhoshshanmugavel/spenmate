@@ -68,7 +68,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
     {
       description:
         "Cancel a previously-proposed action without confirming it. The proposal is discarded; nothing was ever mutated.",
-      inputSchema: { confirmationId: z.string() },
+      inputSchema: cancelCommandSchema.shape,
     },
     async (rawInput: { confirmationId: string }) =>
       runScopedTool(ctx, "cancelPendingAction", "write", async () => {

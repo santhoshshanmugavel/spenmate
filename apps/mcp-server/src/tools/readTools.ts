@@ -288,7 +288,7 @@ export function registerReadTools(server: McpServer, ctx: McpAuthContext): void 
     "listCategories",
     {
       description:
-        "List all the user's transaction categories (id + name). Call this first whenever you need to resolve a category name (e.g. 'Dining', 'Groceries') to a categoryId UUID before calling proposeAddExpense or proposeAddIncome.",
+        "List all the user's transaction categories (id + name). Call this first whenever you need to resolve a category name (e.g. 'Dining', 'Groceries') to a categoryId UUID.",
       inputSchema: {},
     },
     async () =>

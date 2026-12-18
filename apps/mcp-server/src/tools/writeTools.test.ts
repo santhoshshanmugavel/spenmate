@@ -31,6 +31,7 @@ function fakeServer() {
       const result = await cb(input);
       return { ...result, data: JSON.parse(result.content[0]!.text) };
     },
+    names: () => [...tools.keys()].sort(),
   };
 }
 
@@ -124,6 +125,24 @@ describe("registerWriteTools - proposal surface", () => {
     const server = fakeServer();
     registerWriteTools(server as never, ctxWithScopes(["write"]));
     await expect(server.call(toolName, {})).rejects.toThrow(/not registered/);
+  });
+
+  it("registers exactly the two retained write tools", async () => {
+    const { registerWriteTools } = await import("./writeTools.js");
+    const server = fakeServer();
+    registerWriteTools(server as never, ctxWithScopes(["write"]));
+    expect(server.names()).toEqual(["cancelPendingAction", "proposeTransfer"]);
+  });
+
+  it("a read-only session cannot cancel a proposal", async () => {
+    const { registerWriteTools } = await import("./writeTools.js");
+    const server = fakeServer();
+    registerWriteTools(server as never, ctxWithScopes(["read"]));
+    const result = await server.call("cancelPendingAction", {
+      confirmationId: "6a0f2b9a-1111-4a11-8b11-000000000001",
+    });
+    expect(result.isError).toBe(true);
+    expect(result.data.code).toBe("INSUFFICIENT_SCOPE");
   });
 
   it("confirmPendingAction is not exposed to any session", async () => {
