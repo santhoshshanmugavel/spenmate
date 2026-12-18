@@ -9,6 +9,7 @@ import {
   resumeCommitment,
   skipCommitmentOccurrence,
   reserveForOccurrence,
+  reserveForOccurrenceOutcome,
   markOccurrencePaidManually,
   payCommitmentOccurrenceAtomic,
   createTransaction,
@@ -186,16 +187,27 @@ export async function skipOccurrenceAction(occurrenceId: string) {
 
 export async function reserveOccurrenceAction(occurrenceId: string, additionalMinor: number) {
   const parse = reserveCommitmentSchema.safeParse({ occurrenceId, reserveAmountMinor: additionalMinor });
-  if (!parse.success) return { ok: false as const, error: { message: parse.error.issues[0]?.message ?? "Invalid input." } };
+  if (!parse.success) {
+    return { ok: false as const, outcome: "failure_confirmed" as const, error: { message: parse.error.issues[0]?.message ?? "Invalid input." } };
+  }
   try {
     const ctx = await requireAuthContext();
-    const updated = await reserveForOccurrence(ctx, occurrenceId, additionalMinor);
-    revalidateAll();
-    return { ok: true as const, data: updated };
+    const result = await reserveForOccurrenceOutcome(ctx, occurrenceId, additionalMinor);
+    // Revalidation only refreshes caches; a failure here cannot undo the commit.
+    try {
+      revalidateAll();
+    } catch {
+      // best effort
+    }
+    if (result.kind === "confirmed") {
+      return { ok: true as const, outcome: "success_confirmed" as const, data: result.occurrence };
+    }
+    // The write committed; only the refreshed row could not be read.
+    return { ok: true as const, outcome: "success_refresh_pending" as const, reservedTotalMinor: result.reservedTotalMinor };
   } catch (e) {
     // Never surface raw PostgREST/Postgres text to the client. Known domain
     // codes get an actionable message; everything else is logged server-side
-    // (message/code only) and reported generically.
+    // (message/code only) and reported as an unverified outcome.
     const code =
       typeof e === "object" && e !== null && "code" in e ? String((e as { code?: unknown }).code) : undefined;
     const known: Record<string, string> = {
@@ -205,19 +217,23 @@ export async function reserveOccurrenceAction(occurrenceId: string, additionalMi
       P0003: "The commitment and reserve account currencies don't match.",
     };
     if (code !== undefined && known[code] !== undefined) {
-      return { ok: false as const, error: { message: known[code] } };
+      return { ok: false as const, outcome: "failure_confirmed" as const, error: { message: known[code] } };
     }
     if (e instanceof Error && e.message === "occurrence_not_found") {
-      return { ok: false as const, error: { message: "That occurrence no longer exists." } };
+      return { ok: false as const, outcome: "failure_confirmed" as const, error: { message: "That occurrence no longer exists." } };
     }
     if (e instanceof Error && e.message === "Not authenticated.") {
-      return { ok: false as const, error: { message: "Your session expired. Sign in and try again." } };
+      return { ok: false as const, outcome: "failure_confirmed" as const, error: { message: "Your session expired. Sign in and try again." } };
     }
     console.error(
       "[reserveOccurrenceAction] unexpected failure:",
       e instanceof Error ? e.message : code ?? "unknown",
     );
-    return { ok: false as const, error: { message: "Couldn't reserve money right now. Please try again." } };
+    return {
+      ok: false as const,
+      outcome: "outcome_unknown" as const,
+      error: { message: "We couldn't confirm whether the reservation was recorded. Check the protected amount before retrying." },
+    };
   }
 }
 

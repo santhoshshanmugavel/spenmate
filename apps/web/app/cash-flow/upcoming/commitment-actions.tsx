@@ -102,39 +102,47 @@ export function CommitmentActions({ occ, commitment, accounts, categories, maske
       return;
     }
     setLoading(true);
-    let actualMinor = reserveMinor;
-    let errorMessage: string | null = null;
+    let result: Awaited<ReturnType<typeof reserveOccurrenceAction>> | null = null;
     let transportFailed = false;
     try {
-      const result = await reserveOccurrenceAction(occ.id, reserveMinor);
-      if (!result.ok) {
-        errorMessage = result.error.message;
-      } else if (result.data && typeof result.data.reserved_minor === "number") {
-        // The RPC clamps; report what was actually reserved, not what was asked.
-        actualMinor = Math.max(0, result.data.reserved_minor - occ.reserved_minor);
-      }
+      result = await reserveOccurrenceAction(occ.id, reserveMinor);
     } catch {
       transportFailed = true;
     } finally {
       setLoading(false);
     }
 
-    if (transportFailed) {
-      // The transport failed, which does NOT prove the reservation failed: the
-      // server may have committed before the response was lost. Never claim
-      // success or failure, never retry automatically, keep the amount, and
-      // refresh the read-only state so the user can check before retrying.
+    // The write may have committed without a usable response. Never claim
+    // success or failure, never retry automatically, keep the amount, and
+    // refresh the read-only state so the user can check before retrying.
+    const handleUnverified = () => {
       toastError("Could not confirm the reservation. Check the protected amount before retrying.");
       onChanged();
       // Disabling the focused button moves focus to BODY; return it to the
       // amount field so keyboard users keep their place.
       setTimeout(() => document.getElementById("reserve-amt")?.focus(), 0);
+    };
+
+    if (transportFailed) { handleUnverified(); return; }
+    if (!result) { toastError("Couldn't reserve money right now. Please try again."); return; }
+    if (!result.ok) {
+      if (result.outcome === "outcome_unknown") { handleUnverified(); return; }
+      toastError(result.error.message);
       return;
     }
-    if (errorMessage !== null) {
-      toastError(errorMessage);
+    if (result.outcome === "success_refresh_pending") {
+      // The reservation committed; only the refreshed row could not be read.
+      toastConfirmed("Reservation recorded. Refresh to see the updated protected amount.");
+      setReserveOpen(false);
+      setReserveDisplay("");
+      setReserveMinor(null);
+      onChanged();
       return;
     }
+    // The RPC clamps; report what was actually reserved, not what was asked.
+    const actualMinor = typeof result.data?.reserved_minor === "number"
+      ? Math.max(0, result.data.reserved_minor - occ.reserved_minor)
+      : reserveMinor;
     toastConfirmed(masked
       ? `Reserved amount for ${commitment.name}.`
       : `Reserved ${minorUnitsToDisplay(actualMinor, CURRENCY)} for ${commitment.name}.`);

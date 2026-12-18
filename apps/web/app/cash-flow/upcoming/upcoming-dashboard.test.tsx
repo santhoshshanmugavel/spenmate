@@ -25,7 +25,7 @@ vi.mock("./actions", () => ({
   pauseCommitmentAction: vi.fn().mockResolvedValue({ ok: true }),
   resumeCommitmentAction: vi.fn().mockResolvedValue({ ok: true }),
   skipOccurrenceAction: vi.fn().mockResolvedValue({ ok: true }),
-  reserveOccurrenceAction: vi.fn().mockResolvedValue({ ok: true }),
+  reserveOccurrenceAction: vi.fn().mockResolvedValue({ ok: true, outcome: "success_confirmed", data: {} }),
   markOccurrencePaidAction: vi.fn().mockResolvedValue({ ok: true }),
 }));
 
@@ -526,7 +526,7 @@ describe("UpcomingDashboard -- reserve transport failure recovery (AS-05)", () =
   beforeEach(async () => {
     const { reserveOccurrenceAction } = await import("./actions");
     vi.mocked(reserveOccurrenceAction).mockReset();
-    vi.mocked(reserveOccurrenceAction).mockResolvedValue({ ok: true, data: {} } as never);
+    vi.mocked(reserveOccurrenceAction).mockResolvedValue({ ok: true, outcome: "success_confirmed", data: {} } as never);
     const { toastError, toastConfirmed } = await import("@/lib/toast");
     vi.mocked(toastError).mockClear();
     vi.mocked(toastConfirmed).mockClear();
@@ -588,7 +588,7 @@ describe("UpcomingDashboard -- reserve transport failure recovery (AS-05)", () =
     vi.mocked(toastConfirmed).mockClear();
     vi.mocked(reserveOccurrenceAction)
       .mockRejectedValueOnce(new Error("network down"))
-      .mockResolvedValueOnce({ ok: true, data: {} } as never);
+      .mockResolvedValueOnce({ ok: true, outcome: "success_confirmed", data: {} } as never);
     const dialog = await openReserve(user);
 
     await user.click(within(dialog).getByRole("button", { name: /^Protect money$/i }));
@@ -607,6 +607,7 @@ describe("UpcomingDashboard -- reserve transport failure recovery (AS-05)", () =
     vi.mocked(toastError).mockClear();
     vi.mocked(reserveOccurrenceAction).mockResolvedValueOnce({
       ok: false,
+      outcome: "failure_confirmed",
       error: { message: "This reservation would exceed your available balance." },
     } as never);
     const dialog = await openReserve(user);
@@ -618,6 +619,49 @@ describe("UpcomingDashboard -- reserve transport failure recovery (AS-05)", () =
     expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 
+  it("reports a committed reservation whose refresh failed as recorded, not as a retryable failure", async () => {
+    const user = userEvent.setup();
+    const { reserveOccurrenceAction } = await import("./actions");
+    const { toastConfirmed, toastError } = await import("@/lib/toast");
+    vi.mocked(reserveOccurrenceAction).mockResolvedValueOnce({
+      ok: true,
+      outcome: "success_refresh_pending",
+      reservedTotalMinor: 50000,
+    } as never);
+    const dialog = await openReserve(user);
+
+    await user.click(within(dialog).getByRole("button", { name: /^Protect money$/i }));
+
+    await waitFor(() => expect(toastConfirmed).toHaveBeenCalled());
+    const message = vi.mocked(toastConfirmed).mock.calls.at(-1)?.[0] as string;
+    expect(message).toMatch(/reservation recorded/i);
+    expect(message).not.toMatch(/\d/);
+    expect(toastError).not.toHaveBeenCalled();
+    expect(vi.mocked(reserveOccurrenceAction)).toHaveBeenCalledTimes(1);
+    // The committed reservation closes the dialog instead of offering a retry.
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("treats a server-reported unknown outcome like a transport failure: no retry, dialog kept", async () => {
+    const user = userEvent.setup();
+    const { reserveOccurrenceAction } = await import("./actions");
+    const { toastError } = await import("@/lib/toast");
+    vi.mocked(reserveOccurrenceAction).mockResolvedValueOnce({
+      ok: false,
+      outcome: "outcome_unknown",
+      error: { message: "Unknown server error" },
+    } as never);
+    const dialog = await openReserve(user);
+
+    await user.click(within(dialog).getByRole("button", { name: /^Protect money$/i }));
+
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith(expect.stringMatching(/could not confirm/i)));
+    expect(vi.mocked(reserveOccurrenceAction)).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    // Only the unknown branch restores focus to the amount field.
+    await waitFor(() => expect(screen.getByLabelText(/amount to protect now/i)).toHaveFocus());
+  });
+
   it("keeps masked error and success feedback free of amounts", async () => {
     const user = userEvent.setup();
     const { reserveOccurrenceAction } = await import("./actions");
@@ -627,7 +671,7 @@ describe("UpcomingDashboard -- reserve transport failure recovery (AS-05)", () =
     vi.mocked(toastConfirmed).mockClear();
     vi.mocked(reserveOccurrenceAction)
       .mockRejectedValueOnce(new Error("network down"))
-      .mockResolvedValueOnce({ ok: true, data: {} } as never);
+      .mockResolvedValueOnce({ ok: true, outcome: "success_confirmed", data: {} } as never);
     const dialog = await openReserve(user, true);
 
     await user.click(within(dialog).getByRole("button", { name: /^Protect money$/i }));

@@ -476,6 +476,8 @@ export {
   markOccurrencePaidManually,
   skipCommitmentOccurrence,
   reserveForOccurrence,
+  reserveForOccurrenceOutcome,
+  type ReserveOccurrenceOutcome,
   pauseCommitment,
   resumeCommitment,
   getPlannedCommitmentById,

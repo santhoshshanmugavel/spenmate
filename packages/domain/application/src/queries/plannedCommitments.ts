@@ -111,6 +111,41 @@ export async function reserveForOccurrence(
   return updated;
 }
 
+/**
+ * The reservation RPC's commit is authoritative: once it returns, the money is
+ * reserved even if the follow-up read fails. This outcome type keeps that fact
+ * explicit so a read failure is never reported as a failed reservation.
+ */
+export type ReserveOccurrenceOutcome =
+  | { kind: "confirmed"; occurrence: PlannedCommitmentOccurrenceRow }
+  | { kind: "refresh_pending"; reservedTotalMinor: number };
+
+/**
+ * Like reserveForOccurrence, but distinguishes a committed reservation whose
+ * refreshed row could not be read (`refresh_pending`) from a fully confirmed
+ * one. A thrown RPC error still propagates: only a successful commit followed
+ * by a failed read becomes `refresh_pending`.
+ */
+export async function reserveForOccurrenceOutcome(
+  ctx: AuthContext,
+  occurrenceId: string,
+  additionalMinor: number,
+): Promise<ReserveOccurrenceOutcome> {
+  const rpc = await callReserveCommitmentOccurrence(
+    ctx.supabase, ctx.userId, occurrenceId, additionalMinor,
+  );
+  try {
+    const occurrence = await getOccurrence(ctx.supabase, ctx.userId, occurrenceId);
+    if (occurrence) return { kind: "confirmed", occurrence };
+  } catch {
+    // Committed but unreadable -- fall through to refresh_pending.
+  }
+  return {
+    kind: "refresh_pending",
+    reservedTotalMinor: rpc.reserved_minor,
+  };
+}
+
 export async function pauseCommitment(
   ctx: AuthContext,
   commitmentId: string,
