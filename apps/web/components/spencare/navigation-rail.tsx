@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import { BrandMark } from "@/components/brand/brand-mark";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { isNavItemActive } from "@/lib/navigation";
+import { FOCUS_RING } from "@/lib/focus";
 import { signOutAction } from "@/app/(auth)/actions";
 
 /**
@@ -87,7 +88,7 @@ function ProfileButton({ profile }: { profile: NavigationRailUserProfile }) {
               profile.avatarUrl
                 ? "border-2 border-sidebar-border hover:border-sidebar-primary/60"
                 : "bg-sidebar-accent text-sidebar-primary hover:bg-sidebar-accent/80",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              FOCUS_RING,
             )}
           >
             {profile.avatarUrl ? (
@@ -164,7 +165,7 @@ export function NavigationRail({
                     }}
                     className={cn(
                       "flex size-11 items-center justify-center rounded-full transition-colors",
-                      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      FOCUS_RING,
                       active
                         ? "bg-sidebar-primary/20 text-sidebar-primary"
                         : "text-sidebar-foreground/50 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",

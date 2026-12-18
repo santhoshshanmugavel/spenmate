@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { Ellipsis } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { isNavItemActive } from "@/lib/navigation";
+import { FOCUS_RING } from "@/lib/focus";
 import {
   Sheet,
   SheetContent,
@@ -47,11 +48,7 @@ export function BottomNavBar({
   const activeMoreLabel = moreItems.find(
     (item) => item.active ?? isNavItemActive(pathname, item.href),
   )?.label;
-  // A transparent solid outline is invisible normally (the ring is the visible
-  // indicator) but forced-colors mode repaints it as a system color, so focus
-  // stays visible in Windows high contrast without a variant-order dependency.
-  const focusRing =
-    "focus-visible:outline focus-visible:outline-2 focus-visible:outline-transparent focus-visible:ring-2 focus-visible:ring-ring";
+  const focusRing = FOCUS_RING;
 
   return (
     <nav

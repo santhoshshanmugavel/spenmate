@@ -86,6 +86,41 @@ async function measureBox(locator: Locator) {
   throw new Error("element never produced a stable bounding box");
 }
 
+/** Asserts a keyboard-focused control keeps a visible system-color indicator. */
+async function expectForcedFocus(locator: Locator, label: string) {
+  await expect(locator, `${label} is focused`).toBeFocused();
+  const style = await locator.evaluate((el) => {
+    const computed = getComputedStyle(el);
+    return {
+      matchesFocusVisible: el.matches(":focus-visible"),
+      outlineStyle: computed.outlineStyle,
+      outlineWidth: computed.outlineWidth,
+      outlineColor: computed.outlineColor,
+      boxShadow: computed.boxShadow,
+    };
+  });
+  expect(style.matchesFocusVisible, `${label} matches :focus-visible`).toBe(true);
+  expect(style.outlineStyle, `${label} outline style`).not.toBe("none");
+  expect(Number.parseFloat(style.outlineWidth), `${label} outline width`).toBeGreaterThanOrEqual(2);
+  expect(style.outlineColor, `${label} outline color is not transparent`).not.toMatch(
+    /rgba?\(0,\s*0,\s*0,\s*0\)/,
+  );
+  expect(style.boxShadow, `${label} box-shadow ring is suppressed`).toBe("none");
+}
+
+/** Tabs until the focused element's name matches, returning it. */
+async function tabUntil(page: import("@playwright/test").Page, name: RegExp, max = 14) {
+  for (let attempt = 0; attempt < max; attempt += 1) {
+    const label = await page.evaluate(() => {
+      const el = document.activeElement as HTMLElement | null;
+      return (el?.getAttribute("aria-label") ?? el?.textContent ?? "").trim();
+    });
+    if (name.test(label)) return page.locator(":focus");
+    await page.keyboard.press("Tab");
+  }
+  throw new Error(`Tab never reached ${name}`);
+}
+
 test.describe("Spenmate responsive navigation", () => {
   // Viewports are set explicitly, so run one engine at a time:
   // NAV_BROWSER=webkit ... --project=mobile
@@ -363,13 +398,17 @@ test.describe("Spenmate responsive navigation", () => {
       await expect(connectProvider).toBeVisible({ timeout: 20_000 });
       await expect(connectProvider).toHaveAttribute("href", "/settings/ai");
 
-      // Forced-colors (Windows high contrast) where the engine supports the
-      // emulation. Focus visibility is checked after a keyboard dismissal so
-      // :focus-visible applies.
+      // Forced-colors (Windows high contrast), Chromium only: WebKit/Firefox
+      // do not support Playwright's forcedColors emulation.
       if (requiredBrowser === "chromium") {
         await page.setViewportSize({ width: 360, height: 900 });
         await page.goto("/home", { waitUntil: "domcontentloaded" });
         await page.emulateMedia({ forcedColors: "active" });
+        expect(
+          await page.evaluate(() => matchMedia("(forced-colors: active)").matches),
+          "forced-colors media query is active",
+        ).toBe(true);
+
         const bottomNav = page.getByTestId("bottom-nav");
         await expect(bottomNav).toBeVisible();
         await expect(bottomNav.getByRole("link", { name: "Home" })).toHaveAttribute(
@@ -378,22 +417,39 @@ test.describe("Spenmate responsive navigation", () => {
         );
         await page.screenshot({ path: path.join(OUT, "forced-colors-360-bar.png") });
 
+        // Deterministic keyboard focus: land on Goals, then Tab to More.
+        await bottomNav.getByRole("link", { name: "Goals" }).focus();
+        await page.keyboard.press("Tab");
         const moreTrigger = page.getByRole("button", { name: /more destinations/i });
-        await moreTrigger.click();
-        await expect(page.getByRole("dialog")).toBeVisible();
-        await page.screenshot({ path: path.join(OUT, "forced-colors-360-more.png") });
-        await page.keyboard.press("Escape");
-        await expect(page.getByRole("dialog")).toBeHidden();
-        await expect(moreTrigger).toBeFocused();
-        const forcedOutline = await moreTrigger.evaluate((el) => {
-          const style = getComputedStyle(el);
-          return { style: style.outlineStyle, width: style.outlineWidth };
+        await expectForcedFocus(moreTrigger, "bottom-nav More trigger");
+
+        await page.keyboard.press("Enter");
+        const dialog = page.getByRole("dialog");
+        await expect(dialog).toBeVisible();
+        // Wait for the opening animation before asserting/capturing contents.
+        await dialog.evaluate(async (el) => {
+          await Promise.all(
+            el.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => {})),
+          );
         });
-        expect(forcedOutline.style, "forced-colors focus outline").not.toBe("none");
-        expect(
-          Number.parseFloat(forcedOutline.width),
-          "forced-colors focus outline width",
-        ).toBeGreaterThanOrEqual(2);
+        await page.screenshot({ path: path.join(OUT, "forced-colors-360-more.png") });
+
+        await expectForcedFocus(await tabUntil(page, /^Plans$/), "More sheet destination");
+        await expectForcedFocus(await tabUntil(page, /^Close$/), "More sheet close button");
+
+        await page.keyboard.press("Escape");
+        await expect(dialog).toBeHidden();
+        await expect(moreTrigger).toBeFocused();
+
+        // Desktop rail destination, still under forced colors.
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.goto("/home", { waitUntil: "domcontentloaded" });
+        const railLinks = page.getByTestId("navigation-rail").getByRole("link");
+        await railLinks.first().focus();
+        await page.keyboard.press("Tab");
+        await expectForcedFocus(railLinks.nth(1), "desktop rail destination");
+        await page.screenshot({ path: path.join(OUT, "forced-colors-1440-rail.png") });
+
         await page.emulateMedia({ forcedColors: "none" });
       }
     } finally {
