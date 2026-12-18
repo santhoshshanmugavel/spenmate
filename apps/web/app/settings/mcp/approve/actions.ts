@@ -2,9 +2,10 @@
 
 import { redirect } from "next/navigation";
 import {
-  cancelPendingCommand,
-  confirmCommand,
+  cancelMcpProposal,
   executeApprovedMcpTransfer,
+  executeMcpApproval,
+  mintMcpApproval,
   type AuthContext,
 } from "@spencare/domain-application";
 import type { Database } from "@spencare/domain-infra";
@@ -35,8 +36,8 @@ function errorPath(reason: string): string {
   return `${COMPLETE_PATH}?status=error&reason=${encodeURIComponent(safe)}`;
 }
 
-/** Maps approve_mcp_transfer RPC error text onto reasons the complete page can render safely. */
-function transferApprovalReason(message: string | undefined): string {
+/** Maps approval/execution RPC error text onto reasons the complete page can render safely. */
+function approvalReason(message: string | undefined): string {
   const mappings: [needle: string, reason: string][] = [
     ["proposal_changed", "proposal_changed"],
     ["confirmation_expired", "confirmation_expired"],
@@ -49,14 +50,9 @@ function transferApprovalReason(message: string | undefined): string {
   return mappings.find(([needle]) => message?.includes(needle))?.[1] ?? "approval_failed";
 }
 
-/** Stable stringify so a payload round-tripped through a form binding compares exactly. */
-function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  if (value && typeof value === "object") {
-    const record = value as Record<string, unknown>;
-    return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`).join(",")}}`;
-  }
-  return JSON.stringify(value) ?? "null";
+function errorMessage(err: unknown): string | undefined {
+  if (err instanceof Error) return err.message;
+  return typeof err === "string" ? err : undefined;
 }
 
 async function requireSignedInUser() {
@@ -108,7 +104,7 @@ export async function approveMcpTransferAction(
     p_session_id: sessionId,
     p_expected_payload: displayedPayload,
   });
-  if (error) return redirect(errorPath(transferApprovalReason(error.message)));
+  if (error) return redirect(errorPath(approvalReason(error.message)));
 
   const serviceRoleSupabase = createServiceRoleSupabaseClient();
   const ctx = authContext(serviceRoleSupabase, user.id, user.email ?? "", serviceRoleSupabase);
@@ -121,36 +117,19 @@ export async function approveMcpTransferAction(
 }
 
 /**
- * Approval for every non-transfer MCP command. The action is bound to the
- * proposal id AND the payload the page displayed; it re-reads the proposal
- * and refuses unless the stored payload is exactly equal to the displayed
- * one. This is a check-then-act guard, not an atomic guarantee: it narrows,
- * but cannot fully close, the window between display and confirmation.
- * Database-level payload binding is A2b.
+ * Approval for every non-transfer MCP command. The signed-in user mints a
+ * single-use approval bound to the exact payload the page displayed
+ * (`mint_mcp_approval`, authenticated client, re-checked against the stored
+ * proposal by the database), then the approved proposal is executed
+ * server-side through the service-role-only `execute_mcp_approval`. The
+ * service-role key never leaves this server action, and no identity is
+ * accepted from the client -- both RPCs resolve it from the session.
  */
 export async function confirmMcpProposalAction(
   confirmationId: string,
   displayedPayload: Record<string, unknown>,
 ) {
   const { supabase, user } = await requireSignedInUser();
-
-  const { data: proposal, error } = await supabase
-    .from("pending_confirmations")
-    .select("id,user_id,source,command_type,payload,status,expires_at")
-    .eq("id", confirmationId)
-    .eq("user_id", user.id)
-    .maybeSingle();
-  if (error || !proposal) return redirect(errorPath("proposal_unavailable"));
-  if (proposal.source !== "mcp" || proposal.command_type === "transfer") {
-    return redirect(errorPath("not_authorized"));
-  }
-  if (proposal.status !== "pending") return redirect(errorPath("confirmation_not_pending"));
-  if (new Date(proposal.expires_at).getTime() <= Date.now()) {
-    return redirect(errorPath("confirmation_expired"));
-  }
-  if (canonicalJson(proposal.payload) !== canonicalJson(displayedPayload)) {
-    return redirect(errorPath("proposal_changed"));
-  }
 
   const { data: profile, error: profileError } = await supabase
     .from("profiles")
@@ -161,30 +140,29 @@ export async function confirmMcpProposalAction(
   if (profileError || !profile) return redirect(errorPath("proposal_unavailable"));
   if (profile.privacy_mode_enabled) return redirect(errorPath("privacy_mode_enabled"));
 
-  const ctx = userScopedContext(supabase, user.id, user.email ?? "");
-  const result = await confirmCommand(ctx, confirmationId, "web");
-  if (!result.ok) return redirect(errorPath(result.error.code));
+  const userCtx = userScopedContext(supabase, user.id, user.email ?? "");
+  try {
+    await mintMcpApproval(userCtx, confirmationId, displayedPayload);
+  } catch (err) {
+    return redirect(errorPath(approvalReason(errorMessage(err))));
+  }
+
+  const serviceRoleSupabase = createServiceRoleSupabaseClient();
+  const serviceCtx = authContext(serviceRoleSupabase, user.id, user.email ?? "", serviceRoleSupabase);
+  try {
+    await executeMcpApproval(serviceCtx, confirmationId);
+  } catch (err) {
+    return redirect(errorPath(approvalReason(errorMessage(err))));
+  }
   redirect(COMPLETE_PATH);
 }
 
-/** Cancels the signed-in user's own pending proposal. */
+/** Cancels the signed-in user's own pending MCP proposal; the RPC enforces ownership and source. */
 export async function cancelMcpProposalAction(confirmationId: string) {
   const { supabase, user } = await requireSignedInUser();
-
-  const { data: proposal } = await supabase
-    .from("pending_confirmations")
-    .select("id,source,status")
-    .eq("id", confirmationId)
-    .eq("user_id", user.id)
-    .maybeSingle();
-  if (!proposal || proposal.source !== "mcp") return redirect(errorPath("not_authorized"));
-  if (proposal.status !== "pending") {
-    return redirect(errorPath("confirmation_not_pending"));
-  }
-
   const ctx = userScopedContext(supabase, user.id, user.email ?? "");
   try {
-    await cancelPendingCommand(ctx, confirmationId);
+    await cancelMcpProposal(ctx, confirmationId);
   } catch {
     return redirect(errorPath("cancel_failed"));
   }

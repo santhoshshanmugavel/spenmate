@@ -26,6 +26,7 @@ import {
   ProviderInvalidRequestError,
 } from "./provider.js";
 import { SPENSA_SYSTEM_PROMPT } from "./systemPrompt.js";
+import { executeGuardedProviderRequest, ProviderBoundaryBlockedError } from "./providerRequest.js";
 
 /**
  * Rate-limit retry (Spensa Spec v1.0 Correction Pass, Conflict-3;
@@ -58,7 +59,16 @@ async function* chatWithRetry(adapter: AiProviderAdapter, messages: ChatMessage[
     attempt += 1;
     let yieldedAny = false;
     try {
-      for await (const event of adapter.chat(messages, tools, system)) {
+      // SEC-14: every attempt re-enters the guarded provider-request factory
+      // with the CURRENT request -- an unsafe original is never reused, and a
+      // stream is only created after sanitization succeeded. A boundary block
+      // is not a provider error, so it is never retried.
+      const guarded = executeGuardedProviderRequest({
+        adapter,
+        request: { messages, tools, system },
+        operation: "spensa_chat",
+      });
+      for await (const event of guarded) {
         yieldedAny = true;
         yield event;
       }
@@ -148,7 +158,14 @@ export async function* sendMessage(ctx: AuthContext, rawInput: SendMessageInput,
   }
 
   const profile = await getProfile(ctx);
-  const privacyModeEnabled = profile?.privacy_mode_enabled ?? false;
+  // SEC-14 Pass 4: ONE explicit Privacy Mode snapshot per request, resolved
+  // before anything is built. Fail closed -- an unreadable/missing profile is
+  // never treated as "privacy off" (the same rule the MCP approval path and
+  // the mobile transaction routes already use). The snapshot is passed down
+  // to buildAiContext so a profile change between the two reads can never
+  // produce an inconsistent policy (e.g. orchestrator sees ON while context
+  // sees OFF and still sends real amounts).
+  const privacyModeEnabled = profile?.privacy_mode_enabled !== false;
 
   let adapter: AiProviderAdapter;
   try {
@@ -160,7 +177,7 @@ export async function* sendMessage(ctx: AuthContext, rawInput: SendMessageInput,
     return;
   }
 
-  const aiContext = await buildAiContext(ctx, options.uiContext);
+  const aiContext = await buildAiContext(ctx, options.uiContext, privacyModeEnabled);
   const tools = getToolDefinitions();
 
   const history = await listMessages(ctx.supabase, conversationId);
@@ -238,6 +255,10 @@ export async function* sendMessage(ctx: AuthContext, rawInput: SendMessageInput,
       // into the generic fallback, which is now reserved for a truly
       // unrecognized error only.
       const isKnownProviderError =
+        // SEC-14 boundary blocks carry a safe, payload-free message of their
+        // own -- surfaced like a provider error, never retried, never
+        // collapsed into the generic fallback.
+        err instanceof ProviderBoundaryBlockedError ||
         err instanceof ProviderOutageError ||
         err instanceof ProviderRateLimitError ||
         err instanceof MalformedProviderResponseError ||

@@ -7,6 +7,7 @@ import {
   ProviderOutageError,
   ProviderPermissionError,
   ProviderRateLimitError,
+  safeProviderDiagnostic,
 } from "../provider.js";
 import type { AiEvent, AiProviderAdapter, ChatMessage, ToolDefinition } from "../provider.js";
 
@@ -50,11 +51,13 @@ export class AnthropicAdapter implements AiProviderAdapter {
       });
       return { valid: true };
     } catch (err) {
+      // SEC-14 Pass 4: never hand raw SDK text (which may embed the key,
+      // PII or amounts) to the caller/logs -- stable codes plus an HTTP
+      // status only. `providerManagement` classifies these fixed strings.
       if (err instanceof Anthropic.AuthenticationError) {
-        return { valid: false, error: err.message };
+        return { valid: false, error: `authentication_failed (${safeProviderDiagnostic(err) ?? "no status"})` };
       }
-      const detail = err instanceof Error ? err.message : String(err);
-      return { valid: false, error: `provider_error (not a key problem): ${detail}` };
+      return { valid: false, error: `provider_error (not a key problem): ${safeProviderDiagnostic(err) ?? "unknown status"}` };
     }
   }
 
@@ -100,35 +103,93 @@ export class AnthropicAdapter implements AiProviderAdapter {
       }
       yield { type: "message_stop" };
     } catch (err) {
-      // Phase 27 §7: distinguish WHY the provider rejected the request --
-      // never collapse a bad/revoked key, a permission/billing problem, a
-      // missing model, and a genuinely malformed response into one
-      // generic bucket. Anthropic's own SDK already exposes exactly this
-      // status-code taxonomy as distinct classes; this just maps them
-      // onto Spensa's provider-agnostic equivalents (provider.ts) rather
-      // than inventing a new one.
-      if (err instanceof Anthropic.RateLimitError) {
-        throw new ProviderRateLimitError();
-      }
-      if (err instanceof Anthropic.AuthenticationError) {
-        throw new ProviderAuthenticationError(err.message);
-      }
-      if (err instanceof Anthropic.PermissionDeniedError) {
-        throw new ProviderPermissionError(err.message);
-      }
-      if (err instanceof Anthropic.NotFoundError) {
-        throw new ProviderModelNotFoundError(err.message);
-      }
-      if (err instanceof Anthropic.BadRequestError || err instanceof Anthropic.UnprocessableEntityError) {
-        throw new ProviderInvalidRequestError(err.message);
-      }
-      if (err instanceof Anthropic.APIConnectionError || err instanceof Anthropic.InternalServerError) {
-        throw new ProviderOutageError();
-      }
-      if (err instanceof Anthropic.APIError) {
-        throw new MalformedProviderResponseError(err.message);
-      }
-      throw err;
+      rethrowClassifiedAnthropicError(err);
     }
+  }
+}
+
+/**
+ * Phase 27 §7: distinguish WHY the provider rejected the request -- never
+ * collapse a bad/revoked key, a permission/billing problem, a missing model,
+ * and a genuinely malformed response into one generic bucket. Anthropic's own
+ * SDK already exposes exactly this status-code taxonomy as distinct classes;
+ * this maps them onto Spensa's provider-agnostic equivalents (provider.ts).
+ *
+ * SEC-14 Pass 3: every typed error carries a stable class plus at most a
+ * numeric HTTP status (`safeProviderDiagnostic`) -- never the raw SDK message,
+ * which can echo request content, credentials or PII. Unrecognized errors are
+ * re-thrown unchanged, exactly as before.
+ */
+function rethrowClassifiedAnthropicError(err: unknown): never {
+  if (err instanceof Anthropic.RateLimitError) {
+    throw new ProviderRateLimitError();
+  }
+  if (err instanceof Anthropic.AuthenticationError) {
+    throw new ProviderAuthenticationError(safeProviderDiagnostic(err));
+  }
+  if (err instanceof Anthropic.PermissionDeniedError) {
+    throw new ProviderPermissionError(safeProviderDiagnostic(err));
+  }
+  if (err instanceof Anthropic.NotFoundError) {
+    throw new ProviderModelNotFoundError(safeProviderDiagnostic(err));
+  }
+  if (err instanceof Anthropic.BadRequestError || err instanceof Anthropic.UnprocessableEntityError) {
+    throw new ProviderInvalidRequestError(safeProviderDiagnostic(err));
+  }
+  if (err instanceof Anthropic.APIConnectionError || err instanceof Anthropic.InternalServerError) {
+    throw new ProviderOutageError();
+  }
+  if (err instanceof Anthropic.APIError) {
+    throw new MalformedProviderResponseError(safeProviderDiagnostic(err));
+  }
+  throw err;
+}
+
+// ---------------------------------------------------------------------------
+// Document (receipt) extraction
+// ---------------------------------------------------------------------------
+
+export interface AnthropicDocumentRequest {
+  apiKey: string;
+  mimeType: "image/png" | "image/jpeg" | "image/webp" | "image/gif" | "application/pdf";
+  /** Base64-encoded document bytes. */
+  data: string;
+  prompt: string;
+}
+
+/**
+ * Receipt/document extraction is NOT expressible through
+ * `AiProviderAdapter`: its text-only `ChatMessage` content cannot carry an
+ * image/document block. It therefore lives here, in the one layer allowed to
+ * import a provider SDK (ai-architecture.md §1, enforced by
+ * .dependency-cruiser.cjs), instead of leaking an SDK import into
+ * orchestration code. Callers must run the outbound payload through the
+ * guarded provider-request factory before calling this.
+ *
+ * Returns the first text block, or null when the provider returned none.
+ */
+export async function extractDocumentText(request: AnthropicDocumentRequest): Promise<string | null> {
+  const client = new Anthropic({ apiKey: request.apiKey });
+  try {
+    const response = await client.messages.create({
+      model: "claude-haiku-4-5-20251001",
+      max_tokens: 2500,
+      messages: [
+        {
+          role: "user",
+          content: [
+            request.mimeType === "application/pdf"
+              ? { type: "document", source: { type: "base64", media_type: request.mimeType, data: request.data } }
+              : { type: "image", source: { type: "base64", media_type: request.mimeType, data: request.data } },
+            { type: "text", text: request.prompt },
+          ],
+        },
+      ],
+    });
+    const textBlock = response.content.find((block) => block.type === "text");
+    return textBlock && textBlock.type === "text" ? textBlock.text : null;
+  } catch (err) {
+    // Same sanitized taxonomy as chat: no raw SDK message reaches the caller.
+    rethrowClassifiedAnthropicError(err);
   }
 }

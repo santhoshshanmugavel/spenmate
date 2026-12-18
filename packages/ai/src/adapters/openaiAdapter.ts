@@ -7,6 +7,7 @@ import {
   ProviderOutageError,
   ProviderPermissionError,
   ProviderRateLimitError,
+  safeProviderDiagnostic,
 } from "../provider.js";
 import type { AiEvent, AiProviderAdapter, ChatMessage, ToolDefinition } from "../provider.js";
 
@@ -54,11 +55,12 @@ export class OpenAiAdapter implements AiProviderAdapter {
       await client.models.list();
       return { valid: true };
     } catch (err) {
+      // SEC-14 Pass 4: stable codes plus an HTTP status only -- never raw
+      // SDK text, which can embed the key, PII or amounts.
       if (err instanceof OpenAI.AuthenticationError) {
-        return { valid: false, error: err.message };
+        return { valid: false, error: `authentication_failed (${safeProviderDiagnostic(err) ?? "no status"})` };
       }
-      const detail = err instanceof Error ? err.message : String(err);
-      return { valid: false, error: `provider_error (not a key problem): ${detail}` };
+      return { valid: false, error: `provider_error (not a key problem): ${safeProviderDiagnostic(err) ?? "unknown status"}` };
     }
   }
 
@@ -120,22 +122,22 @@ export class OpenAiAdapter implements AiProviderAdapter {
         throw new ProviderRateLimitError();
       }
       if (err instanceof OpenAI.AuthenticationError) {
-        throw new ProviderAuthenticationError(err.message);
+        throw new ProviderAuthenticationError(safeProviderDiagnostic(err));
       }
       if (err instanceof OpenAI.PermissionDeniedError) {
-        throw new ProviderPermissionError(err.message);
+        throw new ProviderPermissionError(safeProviderDiagnostic(err));
       }
       if (err instanceof OpenAI.NotFoundError) {
-        throw new ProviderModelNotFoundError(err.message);
+        throw new ProviderModelNotFoundError(safeProviderDiagnostic(err));
       }
       if (err instanceof OpenAI.BadRequestError || err instanceof OpenAI.UnprocessableEntityError) {
-        throw new ProviderInvalidRequestError(err.message);
+        throw new ProviderInvalidRequestError(safeProviderDiagnostic(err));
       }
       if (err instanceof OpenAI.APIConnectionError || err instanceof OpenAI.InternalServerError) {
         throw new ProviderOutageError();
       }
       if (err instanceof OpenAI.APIError) {
-        throw new MalformedProviderResponseError(err.message);
+        throw new MalformedProviderResponseError(safeProviderDiagnostic(err));
       }
       throw err;
     }

@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AuthContext } from "@spencare/domain-application";
-import { extractReceiptFromImage, normalizeReceiptItems } from "./receiptExtraction.js";
+import {
+  extractReceiptFromImage,
+  normalizeReceiptItems,
+  ReceiptExtractionPrivacyModeError,
+  ReceiptExtractionUnsupportedDocumentError,
+} from "./receiptExtraction.js";
 
 const { createMessage } = vi.hoisted(() => ({ createMessage: vi.fn() }));
 vi.mock("@anthropic-ai/sdk", () => ({
@@ -49,6 +54,76 @@ describe("receipt document extraction", () => {
       ]) })],
     }));
     expect(result.items).toEqual([{ name: "Milk", brand: null, amountMinor: 6000, categorySuggestion: "Groceries" }]);
+  });
+
+  it("rejects an unsupported document type at runtime instead of asserting the union", async () => {
+    createMessage.mockClear();
+    await expect(
+      extractReceiptFromImage(
+        { serviceRoleSupabase: {}, userId: "user" } as AuthContext,
+        "cGRm",
+        "text/plain" as never,
+      ),
+    ).rejects.toBeInstanceOf(ReceiptExtractionUnsupportedDocumentError);
+    expect(createMessage).not.toHaveBeenCalled();
+  });
+
+  it("an empty provider response yields the safe default extraction, never a fabricated result", async () => {
+    createMessage.mockResolvedValue({ content: [] });
+    const result = await extractReceiptFromImage(
+      { serviceRoleSupabase: {}, userId: "user" } as AuthContext,
+      "cGRm",
+      "application/pdf",
+    );
+    expect(result).toMatchObject({ documentKind: "unknown", merchantName: null, amountMinor: null, rawText: null, items: [] });
+  });
+
+  it("9. Privacy Mode refuses document transmission before any provider call", async () => {
+    createMessage.mockClear();
+    await expect(
+      extractReceiptFromImage(
+        { serviceRoleSupabase: {}, userId: "user" } as AuthContext,
+        "cGRm",
+        "application/pdf",
+        { privacyModeEnabled: true },
+      ),
+    ).rejects.toBeInstanceOf(ReceiptExtractionPrivacyModeError);
+    expect(createMessage).not.toHaveBeenCalled();
+  });
+
+  it("10. extraction proceeds when Privacy Mode is off", async () => {
+    createMessage.mockClear();
+    createMessage.mockResolvedValue({
+      content: [{ type: "text", text: JSON.stringify({ merchantName: "Shop", confidence: "high" }) }],
+    });
+    const result = await extractReceiptFromImage(
+      { serviceRoleSupabase: {}, userId: "user" } as AuthContext,
+      "cGRm",
+      "application/pdf",
+      { privacyModeEnabled: false },
+    );
+    expect(createMessage).toHaveBeenCalledTimes(1);
+    expect(result.merchantName).toBe("Shop");
+  });
+
+  it("classifies extracted text before it leaves the extraction boundary", async () => {
+    createMessage.mockResolvedValue({
+      content: [{ type: "text", text: JSON.stringify({
+        documentKind: "receipt",
+        merchantName: "Shop user@example.com",
+        rawText: "card 4111 1111 1111 1111",
+        items: [{ name: "Milk", amountMinor: 6000 }],
+      }) }],
+    });
+    const result = await extractReceiptFromImage(
+      { serviceRoleSupabase: {}, userId: "user" } as AuthContext,
+      "cGRm",
+      "application/pdf",
+    );
+    expect(result.merchantName).not.toContain("user@example.com");
+    expect(result.rawText).not.toContain("4111");
+    // Numeric fields are validated separately and stay usable.
+    expect(result.items[0]!.amountMinor).toBe(6000);
   });
 
   it("never exposes statement entries as purchase items", async () => {

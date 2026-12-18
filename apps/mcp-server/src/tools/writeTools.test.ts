@@ -19,7 +19,7 @@ vi.mock("@spencare/domain-application", () => ({
   getPlan: vi.fn(),
   proposeCommand: vi.fn(),
   confirmCommand: vi.fn(),
-  cancelPendingCommand: vi.fn(),
+  cancelMcpProposal: vi.fn(),
   describeAmountForProvider: vi.fn(() => "INR 500"),
   logMcpScopeDenial: vi.fn(),
 }));
@@ -314,7 +314,7 @@ describe("registerWriteTools — confirmPendingAction never confirms", () => {
     expect(result.data.message).toMatch(/authenticated Spencare interface/i);
     expect(result.data.message).toMatch(/approvalPath/);
     expect(vi.mocked(domainApp.confirmCommand)).not.toHaveBeenCalled();
-    expect(vi.mocked(domainApp.cancelPendingCommand)).not.toHaveBeenCalled();
+    expect(vi.mocked(domainApp.cancelMcpProposal)).not.toHaveBeenCalled();
     expect(vi.mocked(domainApp.proposeCommand)).not.toHaveBeenCalled();
   });
 
@@ -334,7 +334,7 @@ describe("registerWriteTools — confirmPendingAction never confirms", () => {
     expect(result.isError).toBe(true);
     expect(result.data.code).toBe("DOMAIN_ERROR");
     expect(vi.mocked(domainApp.confirmCommand)).not.toHaveBeenCalled();
-    expect(vi.mocked(domainApp.cancelPendingCommand)).not.toHaveBeenCalled();
+    expect(vi.mocked(domainApp.cancelMcpProposal)).not.toHaveBeenCalled();
     expect(vi.mocked(domainApp.proposeCommand)).not.toHaveBeenCalled();
   });
 
@@ -350,7 +350,7 @@ describe("registerWriteTools — confirmPendingAction never confirms", () => {
     expect(result.isError).toBe(true);
     expect(result.data.code).toBe("VALIDATION_FAILED");
     expect(vi.mocked(domainApp.confirmCommand)).not.toHaveBeenCalled();
-    expect(vi.mocked(domainApp.cancelPendingCommand)).not.toHaveBeenCalled();
+    expect(vi.mocked(domainApp.cancelMcpProposal)).not.toHaveBeenCalled();
   });
 });
 
@@ -508,7 +508,7 @@ describe("registerWriteTools — financial Plan propose tools (Gate 11, write-sc
 });
 
 describe("registerWriteTools — cancelPendingAction", () => {
-  it("calls cancelPendingCommand and never touches confirmCommand", async () => {
+  it("rejects deterministically without cancelling or mutating anything", async () => {
     const domainApp = await import("@spencare/domain-application");
     const { registerWriteTools } = await import("./writeTools.js");
     const server = fakeServer();
@@ -516,8 +516,10 @@ describe("registerWriteTools — cancelPendingAction", () => {
 
     const result = await server.call("cancelPendingAction", { confirmationId: "6a0f2b9a-1111-4a11-8b11-000000000001" });
 
-    expect(vi.mocked(domainApp.cancelPendingCommand)).toHaveBeenCalledWith(expect.anything(), "6a0f2b9a-1111-4a11-8b11-000000000001");
+    expect(result.data.code).toBe("DOMAIN_ERROR");
+    expect(result.data.message).toContain("has not been cancelled");
+    expect(result.data.message).toContain("Spencare");
+    expect(vi.mocked(domainApp.cancelMcpProposal)).not.toHaveBeenCalled();
     expect(vi.mocked(domainApp.confirmCommand)).not.toHaveBeenCalled();
-    expect(result.data).toEqual({ cancelled: true });
   });
 });

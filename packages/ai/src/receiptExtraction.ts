@@ -9,10 +9,14 @@
  * error instead of a fabricated result.
  */
 
-import Anthropic from "@anthropic-ai/sdk";
 import { decryptSecret, getActiveEncryptedCredential } from "@spencare/domain-infra";
 import type { AuthContext } from "@spencare/domain-application";
 import { NoProviderConfiguredError } from "./provider.js";
+import { guardProviderRequest, guardProviderValue, ProviderBoundaryBlockedError, PROVIDER_REQUEST_BOUNDARY_POLICY } from "./providerRequest.js";
+// The Anthropic SDK stays in adapters/ (ai-provider-sdk-only-in-adapters):
+// document extraction is not expressible through AiProviderAdapter's
+// text-only ChatMessage contract, so the provider-specific call lives there.
+import { extractDocumentText } from "./adapters/anthropicAdapter.js";
 
 export interface ReceiptExtraction {
   documentKind?: "receipt" | "statement" | "unknown";
@@ -35,11 +39,56 @@ export interface ReceiptItemExtraction {
   categorySuggestion: string | null;
 }
 
+/**
+ * Document types this operation can build a provider content block for.
+ * Validated at runtime (never asserted): the guard hands back a classified
+ * `string`, and the route's own allowlist is not a proof about every caller.
+ */
+const SUPPORTED_DOCUMENT_MIME_TYPES = [
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+  "application/pdf",
+] as const;
+
 export class ReceiptExtractionCapabilityError extends Error {
   constructor(provider: string) {
     super(`Receipt extraction is not yet supported for provider '${provider}'. Connect an Anthropic provider to use this feature.`);
     this.name = "ReceiptExtractionCapabilityError";
   }
+}
+
+/**
+ * The document type isn't one this operation can send. Carries no payload
+ * (not even the rejected MIME string) and is handled as a 415 by the route,
+ * never a generic 500.
+ */
+export class ReceiptExtractionUnsupportedDocumentError extends Error {
+  constructor() {
+    super("This file type isn't supported for receipt extraction. Use a PNG, JPEG, WebP or GIF image, or a PDF.");
+    this.name = "ReceiptExtractionUnsupportedDocumentError";
+  }
+}
+
+/**
+ * PRODUCT DECISION PENDING OWNER CONFIRMATION: Privacy Mode blocks external
+ * document extraction. The existing Privacy Mode semantics already block
+ * agent-driven external actions (MCP proposal approval redirects with
+ * "Turn off Privacy Mode...") and redact every financial value before it
+ * reaches a provider -- a receipt image/PDF cannot be redacted, so sending it
+ * would silently weaken that protection. Conservative default: refuse.
+ */
+export class ReceiptExtractionPrivacyModeError extends Error {
+  constructor() {
+    super("Turn off Privacy Mode to extract a receipt. The document is sent to your AI provider and can't be redacted.");
+    this.name = "ReceiptExtractionPrivacyModeError";
+  }
+}
+
+export interface ReceiptExtractionOptions {
+  /** Resolved Privacy Mode snapshot for this request. Fail-closed at the route. */
+  privacyModeEnabled?: boolean;
 }
 
 const EXTRACTION_PROMPT = `You are a receipt parser. Extract structured information from the provided receipt, invoice, or financial document.
@@ -75,7 +124,11 @@ export async function extractReceiptFromImage(
   ctx: AuthContext,
   imageBase64: string,
   mimeType: "image/png" | "image/jpeg" | "image/webp" | "image/gif" | "application/pdf",
+  options: ReceiptExtractionOptions = {},
 ): Promise<ReceiptExtraction> {
+  // Checked before any credential is read or provider request is built.
+  if (options.privacyModeEnabled === true) throw new ReceiptExtractionPrivacyModeError();
+
   const credential = await getActiveEncryptedCredential(ctx.serviceRoleSupabase, ctx.userId);
   if (!credential) throw new NoProviderConfiguredError();
 
@@ -84,42 +137,55 @@ export async function extractReceiptFromImage(
   }
 
   const apiKey = decryptSecret(credential.encryptedApiKey, process.env.AI_PROVIDER_ENCRYPTION_KEY);
-  const client = new Anthropic({ apiKey });
 
-  const response = await client.messages.create({
-    model: "claude-haiku-4-5-20251001",
-    max_tokens: 2500,
-    messages: [
-      {
-        role: "user",
-        content: [
-          mimeType === "application/pdf"
-            ? { type: "document", source: { type: "base64", media_type: mimeType, data: imageBase64 } }
-            : { type: "image", source: { type: "base64", media_type: mimeType, data: imageBase64 } },
-          {
-            type: "text",
-            text: EXTRACTION_PROMPT,
-          },
-        ],
-      },
-    ],
+  // SEC-14: the outbound payload goes through the same guarded
+  // provider-request factory as chat before the client is called. The
+  // document bytes are opaque binary -- only their metadata (MIME type,
+  // encoded length) can be inspected by the text classifier -- so they are
+  // forwarded unchanged while the metadata is classified. A block throws a
+  // typed ProviderBoundaryBlockedError and the provider is never called.
+  const guarded = guardProviderRequest(
+    { messages: [], attachments: [{ mimeType, data: imageBase64 }] },
+    PROVIDER_REQUEST_BOUNDARY_POLICY,
+    "receipt_extraction",
+  );
+  const attachment = guarded.attachments[0];
+  if (!attachment) {
+    // guardProviderRequest always returns one attachment per input; this is
+    // a defensive shape check, never a silently fabricated request.
+    throw new ProviderBoundaryBlockedError("receipt_extraction", "sanitization_failure");
+  }
+  // Runtime validation instead of a type assertion: an unsupported document
+  // type is a boundary rejection, never silently coerced into an image block.
+  const safeMimeType = SUPPORTED_DOCUMENT_MIME_TYPES.find(
+    (supported) => supported === attachment.mimeType,
+  );
+  if (safeMimeType === undefined) {
+    // A 4xx-safe outcome (415 in the route), not a generic boundary failure.
+    throw new ReceiptExtractionUnsupportedDocumentError();
+  }
+
+  const extractedText = await extractDocumentText({
+    apiKey,
+    mimeType: safeMimeType,
+    data: attachment.data,
+    prompt: EXTRACTION_PROMPT,
   });
 
-  const textBlock = response.content.find((b) => b.type === "text");
-  if (!textBlock || textBlock.type !== "text") {
-    return {
+  if (extractedText === null) {
+    return guardExtractionResult({
       documentKind: "unknown",
       merchantName: null, itemName: null, amountMinor: null, currency: null,
       occurredAt: null, categorySuggestion: null, confidence: "low", rawText: null, items: [],
-    };
+    });
   }
 
   try {
-    const raw = textBlock.text.trim().replace(/^```json\n?/, "").replace(/\n?```$/, "");
+    const raw = extractedText.trim().replace(/^```json\n?/, "").replace(/\n?```$/, "");
     const parsed = JSON.parse(raw) as Partial<ReceiptExtraction>;
     const documentKind = parsed.documentKind === "receipt" || parsed.documentKind === "statement"
       ? parsed.documentKind : "unknown";
-    return {
+    return guardExtractionResult({
       documentKind,
       merchantName: typeof parsed.merchantName === "string" ? parsed.merchantName : null,
       itemName: typeof parsed.itemName === "string" ? parsed.itemName : null,
@@ -131,16 +197,56 @@ export async function extractReceiptFromImage(
         ? (parsed.confidence as "high" | "medium" | "low")
         : "low",
       rawText: typeof parsed.rawText === "string" ? parsed.rawText : null,
-      items: documentKind === "statement" || (mimeType === "application/pdf" && documentKind !== "receipt")
+      items: documentKind === "statement" || (safeMimeType === "application/pdf" && documentKind !== "receipt")
         ? [] : normalizeReceiptItems(parsed.items),
-    };
+    });
   } catch {
-    return {
+    return guardExtractionResult({
       merchantName: null, itemName: null, amountMinor: null, currency: null,
       occurredAt: null, categorySuggestion: null, confidence: "low",
-      rawText: textBlock.text.slice(0, 500), items: [],
-    };
+      rawText: extractedText.slice(0, 500), items: [],
+    });
   }
+}
+
+/**
+ * Attachment content policy: every free-text field produced from the document
+ * passes the shared classifier before it can enter UI, storage or (in a future
+ * flow) conversation/provider context. Numeric fields are separately
+ * validated (`validMinor`) and enum fields are allowlisted; the opaque binary
+ * document itself was never treated as safe just because its metadata passed.
+ * A classifier block throws a typed, payload-free boundary error.
+ */
+function guardExtractionResult(result: ReceiptExtraction): ReceiptExtraction {
+  const guarded = guardProviderValue(
+    {
+      merchantName: result.merchantName,
+      itemName: result.itemName,
+      categorySuggestion: result.categorySuggestion,
+      occurredAt: result.occurredAt,
+      rawText: result.rawText,
+      items: result.items.map((item) => ({ name: item.name, brand: item.brand, categorySuggestion: item.categorySuggestion })),
+    },
+    PROVIDER_REQUEST_BOUNDARY_POLICY,
+    "receipt_extraction_text",
+  ) as {
+    merchantName: string | null;
+    itemName: string | null;
+    categorySuggestion: string | null;
+    occurredAt: string | null;
+    rawText: string | null;
+    items: { name: string | null; brand: string | null; categorySuggestion: string | null }[];
+  };
+
+  return {
+    ...result,
+    merchantName: guarded.merchantName,
+    itemName: guarded.itemName,
+    categorySuggestion: guarded.categorySuggestion,
+    occurredAt: guarded.occurredAt,
+    rawText: guarded.rawText,
+    items: result.items.map((item, index) => ({ ...item, ...guarded.items[index] })),
+  };
 }
 
 function validMinor(value: unknown): number | null {

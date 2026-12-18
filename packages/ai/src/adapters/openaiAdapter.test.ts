@@ -97,13 +97,15 @@ describe("OpenAiAdapter.validateKey — does not conflate a provider/model probl
     listSpy.mockRestore();
   });
 
-  it("reports valid:false with the real message for a genuine AuthenticationError", async () => {
-    const err = new OpenAI.AuthenticationError(401, { type: "authentication_error", message: "invalid api key" }, undefined, FAKE_HEADERS);
+  it("reports valid:false with a stable code for a genuine AuthenticationError", async () => {
+    const err = new OpenAI.AuthenticationError(401, { type: "authentication_error", message: "invalid api key sk-live-SUPER-SECRET user@example.com" }, undefined, FAKE_HEADERS);
     const listSpy = vi.spyOn(OpenAI.Models.prototype, "list").mockRejectedValue(err);
     const { OpenAiAdapter } = await import("./openaiAdapter.js");
     const result = await new OpenAiAdapter("test-key").validateKey("test-key");
     expect(result.valid).toBe(false);
-    expect(result.error).toMatch(/invalid api key/);
+    expect(result.error).toBe("authentication_failed (HTTP 401)");
+    expect(result.error).not.toContain("sk-live-SUPER-SECRET");
+    expect(result.error).not.toContain("user@example.com");
     listSpy.mockRestore();
   });
 

@@ -1,7 +1,14 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
-import { extractReceiptFromImage, ReceiptExtractionCapabilityError } from "@spencare/ai";
+import {
+  extractReceiptFromImage,
+  PROVIDER_ATTACHMENT_MAX_RAW_BYTES,
+  ProviderBoundaryBlockedError,
+  ReceiptExtractionCapabilityError,
+  ReceiptExtractionPrivacyModeError,
+  ReceiptExtractionUnsupportedDocumentError,
+} from "@spencare/ai";
 import { NoProviderConfiguredError } from "@spencare/ai";
 
 const SUPPORTED_DOCUMENT_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif", "application/pdf"]);
@@ -42,6 +49,25 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  // Privacy Mode is resolved ONCE for this request and fails closed: an
+  // unreadable profile is never treated as "privacy off" (same rule as the
+  // MCP approval action). The document can't be redacted, so under Privacy
+  // Mode it is never sent to a provider.
+  const { data: profile, error: profileError } = await supabase
+    .from("profiles")
+    .select("privacy_mode_enabled")
+    .eq("user_id", user.id)
+    .maybeSingle();
+  if (profileError || !profile) {
+    return NextResponse.json({ error: "Couldn't verify your privacy settings. Try again." }, { status: 503 });
+  }
+  if (profile.privacy_mode_enabled) {
+    return NextResponse.json(
+      { error: "Turn off Privacy Mode to extract a receipt. The document is sent to your AI provider and can't be redacted." },
+      { status: 403 },
+    );
+  }
+
   // Mark as processing
   await serviceSupabase
     .from("spensa_attachments" as never)
@@ -61,6 +87,18 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Could not read attachment from storage." }, { status: 500 });
   }
 
+  // Bound the document BEFORE reading and base64-encoding it: the storage
+  // object's declared size is the earliest point the size is available, and
+  // encoding an oversized file would waste memory for a request the provider
+  // boundary would reject anyway.
+  if (fileData.size > PROVIDER_ATTACHMENT_MAX_RAW_BYTES) {
+    await serviceSupabase
+      .from("spensa_attachments" as never)
+      .update({ status: "failed", updated_at: new Date().toISOString() } as never)
+      .eq("id", attachmentId);
+    return NextResponse.json({ error: "This file is too large to extract." }, { status: 413 });
+  }
+
   const imageBuffer = await fileData.arrayBuffer();
   const imageBase64 = Buffer.from(imageBuffer).toString("base64");
 
@@ -77,6 +115,7 @@ export async function POST(request: NextRequest) {
       ctx,
       imageBase64,
       att.mime_type as "image/png" | "image/jpeg" | "image/webp" | "image/gif" | "application/pdf",
+      { privacyModeEnabled: profile.privacy_mode_enabled },
     );
   } catch (err) {
     if (err instanceof NoProviderConfiguredError) {
@@ -92,6 +131,24 @@ export async function POST(request: NextRequest) {
         .update({ status: "failed", updated_at: new Date().toISOString() } as never)
         .eq("id", attachmentId);
       return NextResponse.json({ error: err.message }, { status: 422 });
+    }
+    if (err instanceof ReceiptExtractionUnsupportedDocumentError) {
+      await serviceSupabase
+        .from("spensa_attachments" as never)
+        .update({ status: "failed", updated_at: new Date().toISOString() } as never)
+        .eq("id", attachmentId);
+      return NextResponse.json({ error: err.message }, { status: 415 });
+    }
+    if (err instanceof ReceiptExtractionPrivacyModeError) {
+      return NextResponse.json({ error: err.message }, { status: 403 });
+    }
+    if (err instanceof ProviderBoundaryBlockedError) {
+      // Typed boundary block: never echo its payload-related details.
+      await serviceSupabase
+        .from("spensa_attachments" as never)
+        .update({ status: "failed", updated_at: new Date().toISOString() } as never)
+        .eq("id", attachmentId);
+      return NextResponse.json({ error: "The document couldn't be processed safely." }, { status: 422 });
     }
     await serviceSupabase
       .from("spensa_attachments" as never)

@@ -11,8 +11,27 @@ export {
   ProviderInvalidRequestError,
 } from "./provider.js";
 
-export { AnthropicAdapter } from "./adapters/anthropicAdapter.js";
+// Concrete provider adapters are intentionally NOT exported from the package
+// index (SEC-14): the guarded factory below is the only sanctioned execution
+// path. This is a friction layer, not a sandbox -- in-process code can still
+// import an adapter module directly, as providerRequest.test.ts documents.
 export { FakeAiProviderAdapter, type FakeScenario } from "./adapters/fakeAdapter.js";
+
+export {
+  executeGuardedProviderRequest,
+  guardProviderRequest,
+  guardProviderValue,
+  ProviderBoundaryBlockedError,
+  ProviderRequestFailureError,
+  PROVIDER_REQUEST_BOUNDARY_POLICY,
+  PROVIDER_ATTACHMENT_MAX_ENCODED_LENGTH,
+  PROVIDER_ATTACHMENT_MAX_RAW_BYTES,
+  type GuardedProviderRequestOptions,
+  type ProviderAttachment,
+  type ProviderBoundaryBlockCode,
+  type ProviderRequest,
+  type SafeProviderRequest,
+} from "./providerRequest.js";
 
 export { resolveProviderAdapter, buildAdapterForProvider, isProviderImplemented, IMPLEMENTED_PROVIDERS } from "./resolver.js";
 export { buildAiContext, type AiContext, type AiCreditCardSummary } from "./context.js";
@@ -40,7 +59,14 @@ export type { ToolHandlerContext } from "./tools/readTools.js";
 export { buildPlanContext, type PlanContext, type PlanAmount, type PlanAmountSource, type PlanContextItem, type PlanContextLink, type PlanContextTransaction } from "./planContext.js";
 
 export { sendMessage, type OrchestratorEvent, type SendMessageOptions, RATE_LIMIT_RETRY_BACKOFF_MS } from "./orchestrator.js";
-export { extractReceiptFromImage, ReceiptExtractionCapabilityError, type ReceiptExtraction } from "./receiptExtraction.js";
+export {
+  extractReceiptFromImage,
+  ReceiptExtractionCapabilityError,
+  ReceiptExtractionUnsupportedDocumentError,
+  ReceiptExtractionPrivacyModeError,
+  type ReceiptExtraction,
+  type ReceiptExtractionOptions,
+} from "./receiptExtraction.js";
 export { SPENSA_SYSTEM_PROMPT } from "./systemPrompt.js";
 export { getConversation, listConversations, getConversationMessages, deleteConversation, regenerateReply } from "./conversations.js";
 

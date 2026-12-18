@@ -101,9 +101,24 @@ describe("AnthropicAdapter.chat -- error classification (Phase 27 §7)", () => {
     await expect(drainChat(mockStreamThrows(err))).rejects.toThrow(TypeError);
   });
 
-  it("preserves Anthropic's own error message on the categorized error, never a generic placeholder", async () => {
-    const err = new Anthropic.AuthenticationError(401, { type: "authentication_error", message: "invalid x-api-key provided" }, undefined, FAKE_HEADERS);
-    await expect(drainChat(mockStreamThrows(err))).rejects.toThrow("invalid x-api-key provided");
+  it("SEC-14: sanitizes the raw SDK error text into a stable typed error with a safe status diagnostic only", async () => {
+    const sensitive =
+      "invalid x-api-key sk-live-SUPER-SECRET for user@example.com, balance ₹99,999, card 4111 1111 1111 1111";
+    const err = new Anthropic.AuthenticationError(401, { type: "authentication_error", message: sensitive }, undefined, FAKE_HEADERS);
+
+    let thrown: Error | undefined;
+    try {
+      await drainChat(mockStreamThrows(err));
+    } catch (caught) {
+      thrown = caught as Error;
+    }
+
+    expect(thrown).toBeInstanceOf(ProviderAuthenticationError);
+    expect(thrown?.message).toContain("HTTP 401");
+    for (const fragment of ["sk-live-SUPER-SECRET", "user@example.com", "99,999", "4111", "invalid x-api-key"]) {
+      expect(thrown?.message).not.toContain(fragment);
+      expect(thrown?.stack ?? "").not.toContain(fragment);
+    }
   });
 });
 
@@ -120,6 +135,30 @@ describe("AnthropicAdapter.chat -- error classification (Phase 27 §7)", () => {
  * problem; every other error type is tagged so it can never collide with
  * that check.
  */
+describe("extractDocumentText -- sanitized document-extraction failures", () => {
+  it("SEC-14: maps an SDK failure onto the sanitized taxonomy, never the raw message", async () => {
+    const sensitive = "invalid x-api-key sk-live-SUPER-SECRET for user@example.com, balance ₹99,999";
+    const err = new Anthropic.AuthenticationError(401, { type: "authentication_error", message: sensitive }, undefined, FAKE_HEADERS);
+    const createSpy = vi.spyOn(Anthropic.Messages.prototype, "create").mockRejectedValue(err);
+
+    const { extractDocumentText } = await import("./anthropicAdapter.js");
+    let thrown: Error | undefined;
+    try {
+      await extractDocumentText({ apiKey: "test-key", mimeType: "application/pdf", data: "cGRm", prompt: "extract" });
+    } catch (caught) {
+      thrown = caught as Error;
+    }
+
+    expect(thrown).toBeInstanceOf(ProviderAuthenticationError);
+    expect(thrown?.message).toContain("HTTP 401");
+    for (const fragment of ["sk-live-SUPER-SECRET", "user@example.com", "99,999", "invalid x-api-key"]) {
+      expect(thrown?.message).not.toContain(fragment);
+      expect(thrown?.stack ?? "").not.toContain(fragment);
+    }
+    createSpy.mockRestore();
+  });
+});
+
 describe("AnthropicAdapter.validateKey -- does not conflate a provider/model problem with an invalid key", () => {
   it("reports valid:true on a successful ping", async () => {
     const createSpy = vi.spyOn(Anthropic.Messages.prototype, "create").mockResolvedValue({} as never);
@@ -129,13 +168,26 @@ describe("AnthropicAdapter.validateKey -- does not conflate a provider/model pro
     createSpy.mockRestore();
   });
 
-  it("reports valid:false with the real message for a genuine AuthenticationError", async () => {
+  it("reports valid:false with a stable code for a genuine AuthenticationError", async () => {
     const err = new Anthropic.AuthenticationError(401, { type: "authentication_error", message: "invalid x-api-key" }, undefined, FAKE_HEADERS);
     const createSpy = vi.spyOn(Anthropic.Messages.prototype, "create").mockRejectedValue(err);
     const { AnthropicAdapter } = await import("./anthropicAdapter.js");
     const result = await new AnthropicAdapter("test-key").validateKey("test-key");
     expect(result.valid).toBe(false);
-    expect(result.error).toMatch(/invalid x-api-key/);
+    expect(result.error).toMatch(/authentication_failed \(HTTP 401\)/);
+    createSpy.mockRestore();
+  });
+
+  it("SEC-14: validateKey never returns raw SDK text (credentials/PII/amounts)", async () => {
+    const sensitive = "invalid x-api-key sk-live-SUPER-SECRET user@example.com balance ₹99,999 card 4111 1111 1111 1111";
+    const err = new Anthropic.AuthenticationError(401, { type: "authentication_error", message: sensitive }, undefined, FAKE_HEADERS);
+    const createSpy = vi.spyOn(Anthropic.Messages.prototype, "create").mockRejectedValue(err);
+    const { AnthropicAdapter } = await import("./anthropicAdapter.js");
+    const result = await new AnthropicAdapter("test-key").validateKey("test-key");
+    expect(result.valid).toBe(false);
+    for (const fragment of ["sk-live-SUPER-SECRET", "user@example.com", "99,999", "4111", "invalid x-api-key"]) {
+      expect(result.error ?? "").not.toContain(fragment);
+    }
     createSpy.mockRestore();
   });
 

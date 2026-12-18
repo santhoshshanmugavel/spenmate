@@ -392,3 +392,19 @@ export {
   type RefundValidationResult,
   type TransactionRefundStatus,
 } from "./refunds.js";
+
+export {
+  classifyAndSanitize,
+  PROVIDER_BOUNDARY_DEFAULTS,
+  MASKED_AMOUNT,
+  MASKED_PII,
+  MASKED_VALUE,
+  MASKED_UNSUPPORTED_TYPE,
+  MASKED_CIRCULAR_REFERENCE,
+  type BoundaryAction,
+  type BoundaryCategory,
+  type BoundaryFinding,
+  type ProviderBoundaryPolicy,
+  type ProviderBoundaryReason,
+  type ProviderBoundaryResult,
+} from "./providerBoundary.js";

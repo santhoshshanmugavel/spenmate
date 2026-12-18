@@ -26,6 +26,9 @@ vi.mock("@spencare/domain-infra", () => ({
   callConfirmCommand: vi.fn(),
   callConfirmApprovedMcpTransfer: vi.fn(),
   cancelConfirmation: vi.fn(),
+  mintMcpApproval: vi.fn(),
+  executeMcpApproval: vi.fn(),
+  cancelMcpProposal: vi.fn(),
   getPendingConfirmation: vi.fn(),
   getPlannedCommitment: vi.fn(),
   getMerchant: vi.fn(),
@@ -128,6 +131,32 @@ describe("proposeCommand — canonical confirmation cascade (Phase 18: relocated
     await proposeCommand(ctx, "mcp", "createTransaction", { accountId: "a1" }, { summary: "Record an expense", fields: [] });
 
     expect(vi.mocked(proposeConfirmation)).toHaveBeenCalledWith(ctx.supabase, "u1", expect.objectContaining({ source: "mcp" }));
+  });
+
+  it("records the token-resolved MCP session on an MCP proposal", async () => {
+    const { proposeConfirmation } = await import("@spencare/domain-infra");
+    vi.mocked(proposeConfirmation).mockResolvedValue({ id: "proposal", expires_at: "" } as never);
+    const { proposeCommand } = await import("./confirmation.js");
+    const mcpCtx = { ...ctx, mcpSessionId: "trusted-session" };
+
+    await proposeCommand(mcpCtx, "mcp", "createTransaction", { accountId: "a1" }, { summary: "Record", fields: [] });
+
+    expect(vi.mocked(proposeConfirmation)).toHaveBeenCalledWith(
+      ctx.supabase,
+      "u1",
+      expect.objectContaining({ source: "mcp", sessionId: "trusted-session" }),
+    );
+  });
+
+  it("records no session for a non-MCP proposal", async () => {
+    const { proposeConfirmation } = await import("@spencare/domain-infra");
+    vi.mocked(proposeConfirmation).mockResolvedValue({ id: "proposal", expires_at: "" } as never);
+    const { proposeCommand } = await import("./confirmation.js");
+
+    await proposeCommand(ctx, "spensa", "createTransaction", { accountId: "a1" }, { summary: "Record", fields: [] });
+
+    const written = vi.mocked(proposeConfirmation).mock.calls[0]![2];
+    expect(written.sessionId).toBeUndefined();
   });
 
   it("rejects generic createBudget proposals so raw model amounts cannot bypass the recommendation builder", async () => {
@@ -508,6 +537,48 @@ describe("executeApprovedMcpTransfer", () => {
     await expect(executeApprovedMcpTransfer(ctx, "conf-transfer", "session-1")).rejects.toThrow(
       "human_approval_expired",
     );
+  });
+});
+
+describe("MCP approval wrappers", () => {
+  it("mints an approval through the caller's own client with the exact payload", async () => {
+    const infra = await import("@spencare/domain-infra");
+    vi.mocked(infra.mintMcpApproval).mockResolvedValue("2026-12-17T00:00:00Z");
+    const { mintMcpApproval } = await import("./confirmation.js");
+
+    const result = await mintMcpApproval(ctx, "conf-1", { amountMinor: 100 });
+
+    expect(result).toBe("2026-12-17T00:00:00Z");
+    expect(infra.mintMcpApproval).toHaveBeenCalledWith(ctx.supabase, "conf-1", { amountMinor: 100 });
+  });
+
+  it("executes an approval through ctx.supabase and returns the RPC result", async () => {
+    const infra = await import("@spencare/domain-infra");
+    vi.mocked(infra.executeMcpApproval).mockResolvedValue({ id: "txn-1" });
+    const { executeMcpApproval } = await import("./confirmation.js");
+
+    const result = await executeMcpApproval(ctx, "conf-1");
+
+    expect(result).toEqual({ id: "txn-1" });
+    expect(infra.executeMcpApproval).toHaveBeenCalledWith(ctx.supabase, "conf-1");
+  });
+
+  it("propagates execution errors instead of reporting success", async () => {
+    const infra = await import("@spencare/domain-infra");
+    vi.mocked(infra.executeMcpApproval).mockRejectedValue(new Error("human_approval_expired"));
+    const { executeMcpApproval } = await import("./confirmation.js");
+
+    await expect(executeMcpApproval(ctx, "conf-1")).rejects.toThrow("human_approval_expired");
+  });
+
+  it("cancels a proposal through ctx.supabase", async () => {
+    const infra = await import("@spencare/domain-infra");
+    vi.mocked(infra.cancelMcpProposal).mockResolvedValue(undefined);
+    const { cancelMcpProposal } = await import("./confirmation.js");
+
+    await cancelMcpProposal(ctx, "conf-1");
+
+    expect(infra.cancelMcpProposal).toHaveBeenCalledWith(ctx.supabase, "conf-1");
   });
 });
 

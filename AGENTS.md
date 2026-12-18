@@ -310,7 +310,10 @@ Two separate MCP deployments:
 
 ### 2. stdio MCP server (`apps/mcp-server/`)
 - Standalone Node.js process for local Codex Desktop integration
-- Uses its own env vars: `SPENCARE_SUPABASE_URL`, `SPENCARE_SERVICE_ROLE_KEY`, `SPENCARE_MCP_TOKEN`
+- Thin client of the authenticated `/api/mcp` HTTP endpoint (A2b2): it holds no database credentials
+- Uses its own env vars: `SPENCARE_API_URL`, `SPENCARE_MCP_TOKEN`
+- Must never receive Supabase service-role credentials or initialize a privileged Supabase client
+- The MCP token is an API credential, not proof of user approval: consequential actions still require explicit authenticated user approval in Spencare
 - Separate from the web app (different deployment)
 
 ### `.mcp.json` (repo root)

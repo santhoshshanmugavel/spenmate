@@ -59,7 +59,6 @@ import {
   getGoal,
 
   proposeCommand as proposeCommandBase,
-  cancelPendingCommand,
   describeAmountForProvider,
   getGoalContributionPlanById,
   calculateNextOccurrence,
@@ -1267,12 +1266,18 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
 
   server.registerTool(
     "cancelPendingAction",
-    { description: "Cancel a previously-proposed action without confirming it. The proposal is discarded; nothing was ever mutated.", inputSchema: { confirmationId: z.string() } },
-    async (rawInput: { confirmationId: string }) =>
+    {
+      description:
+        "Cancellation is not available through MCP. This tool does NOT cancel anything; the user must cancel the pending action in the authenticated Spencare interface.",
+      inputSchema: { confirmationId: z.string() },
+    },
+    async (rawInput: unknown) =>
       runScopedTool(ctx, "cancelPendingAction", "write", async () => {
-        const input = cancelCommandSchema.parse(rawInput);
-        await cancelPendingCommand(ctx, input.confirmationId);
-        return { cancelled: true };
+        cancelCommandSchema.parse(rawInput);
+        throw new McpToolError(
+          "DOMAIN_ERROR",
+          "Cancellation isn't available through MCP right now. Your pending action has not been cancelled. Open Spencare, go to your pending approvals, and cancel it there.",
+        );
       }),
   );
 }

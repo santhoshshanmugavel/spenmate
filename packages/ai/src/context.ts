@@ -126,7 +126,16 @@ export interface AiContext {
  * of `getSafeToSpend`, no shared state, per the override's explicit "these
  * are different concepts" instruction.
  */
-export async function buildAiContext(ctx: AuthContext, uiContext?: AiContext["uiContext"]): Promise<AiContext> {
+export async function buildAiContext(
+  ctx: AuthContext,
+  uiContext?: AiContext["uiContext"],
+  /**
+   * The caller's already-resolved Privacy Mode snapshot (orchestrator reads it
+   * once per request). When omitted, this function resolves it itself, failing
+   * closed: an unreadable profile is never treated as "privacy off".
+   */
+  privacyModeEnabledOverride?: boolean,
+): Promise<AiContext> {
   const [profile, safeToSpendResult, netWorthResult, accounts, budgetUsages, categories, goals, upcomingBills] = await Promise.all([
     getProfile(ctx),
     getSafeToSpend(ctx),
@@ -140,7 +149,7 @@ export async function buildAiContext(ctx: AuthContext, uiContext?: AiContext["ui
   const todayIso = new Date().toISOString().slice(0, 10);
   const categoryNameById = new Map(categories.map((c) => [c.id, c.name]));
 
-  const privacyModeEnabled = profile?.privacy_mode_enabled ?? false;
+  const privacyModeEnabled = privacyModeEnabledOverride ?? (profile?.privacy_mode_enabled !== false);
   const periodStart = currentPeriodStart();
   const periodEnd = lastDayOfMonth(periodStart);
   const cashFlowTotals = await getCashFlowOverview(ctx, { periodStart, periodEnd });

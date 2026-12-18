@@ -8,6 +8,7 @@ import {
   ProviderOutageError,
   ProviderPermissionError,
   ProviderRateLimitError,
+  safeProviderDiagnostic,
 } from "../provider.js";
 import type { AiEvent, AiProviderAdapter, ChatMessage, ToolDefinition } from "../provider.js";
 
@@ -61,13 +62,13 @@ function resolveModel(): string {
 /** Gemini's API-level error only carries an HTTP status, not a typed subclass hierarchy the way Anthropic/OpenAI's SDKs do -- classified by status code onto the same provider-agnostic taxonomy every adapter maps onto. */
 function classifyApiError(err: ApiError): Error {
   const status = err.status;
-  if (status === 401) return new ProviderAuthenticationError(err.message);
-  if (status === 403) return new ProviderPermissionError(err.message);
-  if (status === 404) return new ProviderModelNotFoundError(err.message);
+  if (status === 401) return new ProviderAuthenticationError(safeProviderDiagnostic(err));
+  if (status === 403) return new ProviderPermissionError(safeProviderDiagnostic(err));
+  if (status === 404) return new ProviderModelNotFoundError(safeProviderDiagnostic(err));
   if (status === 429) return new ProviderRateLimitError();
-  if (status === 400 || status === 422) return new ProviderInvalidRequestError(err.message);
+  if (status === 400 || status === 422) return new ProviderInvalidRequestError(safeProviderDiagnostic(err));
   if (status !== undefined && status >= 500) return new ProviderOutageError();
-  return new MalformedProviderResponseError(err.message);
+  return new MalformedProviderResponseError(safeProviderDiagnostic(err));
 }
 
 export class GeminiAdapter implements AiProviderAdapter {
@@ -85,17 +86,19 @@ export class GeminiAdapter implements AiProviderAdapter {
       return { valid: true };
     } catch (err) {
       if (err instanceof ApiError) {
-        const { status, message } = err;
+        const { status } = err;
         // 401 = invalid key; 403 = key restricted/blocked; 400 = unrestricted
         // standard key rejected (Gemini stopped accepting them Sep 2026 --
         // users need an auth key from aistudio.google.com/api-keys).
         // All three mean "this key will not work" -- never tag as provider_error.
         if (status === 401 || status === 403 || status === 400) {
-          return { valid: false, error: message };
+          // SEC-14 Pass 4: fixed code, never the raw SDK text (which can
+          // embed the key, PII or amounts). Keeps the Auth-vs-Standard key
+          // guidance branch in providerManagement working.
+          return { valid: false, error: `api key not valid (HTTP ${status})` };
         }
       }
-      const detail = err instanceof Error ? err.message : String(err);
-      return { valid: false, error: `provider_error (not a key problem): ${detail}` };
+      return { valid: false, error: `provider_error (not a key problem): ${safeProviderDiagnostic(err) ?? "unknown status"}` };
     }
   }
 

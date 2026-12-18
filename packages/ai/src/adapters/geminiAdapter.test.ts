@@ -135,12 +135,12 @@ describe("GeminiAdapter.validateKey — does not conflate a provider/model probl
     expect(result).toEqual({ valid: true });
   });
 
-  it("reports valid:false with the real message for a genuine 401", async () => {
+  it("reports valid:false with a stable code for a genuine 401 (SEC-14: never the raw SDK text)", async () => {
     const result = await validate(async () => {
-      throw apiError(401, "bad key");
+      throw apiError(401, "bad key sk-live-SUPER-SECRET user@example.com");
     });
     expect(result.valid).toBe(false);
-    expect(result.error).toBe("bad key");
+    expect(result.error).toBe("api key not valid (HTTP 401)");
   });
 
   it("a non-auth failure is tagged as NOT a key problem, never misreported as an invalid key", async () => {

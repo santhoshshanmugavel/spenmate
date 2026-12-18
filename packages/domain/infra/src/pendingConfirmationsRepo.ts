@@ -24,6 +24,8 @@ export interface PendingConfirmationRow {
   expires_at: string;
   confirmed_at: string | null;
   cancelled_at: string | null;
+  /** The MCP session that proposed this action, when source is 'mcp'. */
+  session_id?: string | null;
 }
 
 export interface ProposeConfirmationInput {
@@ -32,6 +34,12 @@ export interface ProposeConfirmationInput {
   payload: Record<string, unknown>;
   preview: Record<string, unknown>;
   expiresInMs: number;
+  /**
+   * The token-resolved MCP session for an MCP-originated proposal. Supplied by
+   * the application layer from ctx.mcpSessionId -- never from client input --
+   * so the proposal itself records which session is accountable for it.
+   */
+  sessionId?: string;
 }
 
 export async function proposeConfirmation(
@@ -40,16 +48,21 @@ export async function proposeConfirmation(
   input: ProposeConfirmationInput,
 ): Promise<PendingConfirmationRow> {
   const expiresAt = new Date(Date.now() + input.expiresInMs).toISOString();
+  const insertPayload: Record<string, unknown> = {
+    user_id: userId,
+    source: input.source,
+    command_type: input.commandType,
+    payload: input.payload as NonNullable<Json>,
+    preview: input.preview as NonNullable<Json>,
+    expires_at: expiresAt,
+    // session_id is added by a later migration than the generated types know
+    // about, so the insert payload is passed through untyped (same pattern as
+    // the RPCs below). Omitted entirely for non-MCP proposals.
+    ...(input.sessionId ? { session_id: input.sessionId } : {}),
+  };
   const { data, error } = await client
     .from("pending_confirmations")
-    .insert({
-      user_id: userId,
-      source: input.source,
-      command_type: input.commandType,
-      payload: input.payload as NonNullable<Json>,
-      preview: input.preview as NonNullable<Json>,
-      expires_at: expiresAt,
-    })
+    .insert(insertPayload as never)
     .select()
     .single();
   if (error) throw error;
@@ -158,4 +171,50 @@ export async function callConfirmApprovedMcpTransfer(
     throw new Error(result.error);
   }
   return result;
+}
+
+/**
+ * Mints a single-use, expiring approval for an MCP proposal after comparing
+ * the exact payload the user was shown against the stored one. Authenticated
+ * caller only -- the RPC resolves the user from auth.uid(), so userId is never
+ * passed from the application.
+ */
+export async function mintMcpApproval(
+  client: TypedSupabaseClient,
+  confirmationId: string,
+  expectedPayload: Record<string, unknown>,
+): Promise<string> {
+  const { data, error } = await client.rpc("mint_mcp_approval" as never, {
+    p_confirmation_id: confirmationId,
+    p_expected_payload: expectedPayload,
+  } as never);
+  if (error) throw error;
+  return data as unknown as string;
+}
+
+/** Executes an approved MCP proposal. Service-role caller only; the RPC re-verifies the approval. */
+export async function executeMcpApproval(
+  client: TypedSupabaseClient,
+  confirmationId: string,
+): Promise<Record<string, unknown>> {
+  const { data, error } = await client.rpc("execute_mcp_approval" as never, {
+    p_confirmation_id: confirmationId,
+  } as never);
+  if (error) throw error;
+  const result = data as Record<string, unknown>;
+  if (result && typeof result === "object" && typeof result.error === "string") {
+    throw new Error(result.error);
+  }
+  return result;
+}
+
+/** Cancels the authenticated user's own pending MCP proposal. */
+export async function cancelMcpProposal(
+  client: TypedSupabaseClient,
+  confirmationId: string,
+): Promise<void> {
+  const { error } = await client.rpc("cancel_mcp_proposal" as never, {
+    p_confirmation_id: confirmationId,
+  } as never);
+  if (error) throw error;
 }

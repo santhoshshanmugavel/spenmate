@@ -2,7 +2,10 @@ import {
   callConfirmCommand,
   callConfirmApprovedMcpTransfer,
   cancelConfirmation,
+  cancelMcpProposal as cancelMcpProposalRpc,
+  executeMcpApproval as executeMcpApprovalRpc,
   getPendingConfirmation,
+  mintMcpApproval as mintMcpApprovalRpc,
   proposeConfirmation,
   getPlannedCommitment,
   getMerchant,
@@ -187,12 +190,18 @@ async function persistProposal(
   payload: Record<string, unknown>,
   preview: { summary: string; fields: ProposalPreviewField[] },
 ): Promise<ProposalResult> {
+  // MCP contexts carry the token-resolved session; it is recorded on the
+  // proposal so approval and execution can bind to the same session. Never
+  // read from client input -- only from the server-built AuthContext.
+  const sessionId =
+    "mcpSessionId" in ctx && typeof ctx.mcpSessionId === "string" ? ctx.mcpSessionId : undefined;
   const row = await proposeConfirmation(ctx.supabase, ctx.userId, {
     source,
     commandType,
     payload,
     preview: preview as unknown as Record<string, unknown>,
     expiresInMs: CONFIRMATION_EXPIRY_MS,
+    sessionId,
   });
   return {
     confirmationId: row.id,
@@ -287,6 +296,32 @@ export async function executeApprovedMcpTransfer(
   sessionId: string,
 ): Promise<Record<string, unknown>> {
   return callConfirmApprovedMcpTransfer(ctx.supabase, confirmationId, sessionId);
+}
+
+/**
+ * Records the signed-in user's approval of the exact MCP payload they were
+ * shown. The RPC resolves the user from the session and re-checks the stored
+ * proposal; no identity is ever passed from the caller.
+ */
+export async function mintMcpApproval(
+  ctx: AuthContext,
+  confirmationId: string,
+  expectedPayload: Record<string, unknown>,
+): Promise<string> {
+  return mintMcpApprovalRpc(ctx.supabase, confirmationId, expectedPayload);
+}
+
+/** Executes a minted MCP approval. Callers must supply the service-role client in ctx.supabase. */
+export async function executeMcpApproval(
+  ctx: AuthContext,
+  confirmationId: string,
+): Promise<Record<string, unknown>> {
+  return executeMcpApprovalRpc(ctx.supabase, confirmationId);
+}
+
+/** Cancels the signed-in user's own pending MCP proposal. */
+export async function cancelMcpProposal(ctx: AuthContext, confirmationId: string): Promise<void> {
+  return cancelMcpProposalRpc(ctx.supabase, confirmationId);
 }
 
 export async function cancelPendingCommand(ctx: AuthContext, confirmationId: string): Promise<void> {

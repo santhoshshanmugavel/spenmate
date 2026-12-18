@@ -45,23 +45,42 @@ export interface AiProviderAdapter {
   validateKey(key: string): Promise<{ valid: boolean; error?: string }>;
 }
 
+/**
+ * SEC-14 Pass 3: raw provider SDK error text can echo request content --
+ * prompts, model ids, and sometimes credentials, PII or amounts. Typed
+ * provider errors therefore carry a stable class/code plus, at most, a
+ * numeric HTTP status as a safe diagnostic; the raw SDK message is never
+ * propagated into an error (or into anything a caller can display).
+ */
+export function safeProviderDiagnostic(err: unknown): string | undefined {
+  if (err === null || typeof err !== "object") return undefined;
+  const status = (err as { status?: unknown }).status ?? (err as { statusCode?: unknown }).statusCode;
+  return typeof status === "number" && Number.isInteger(status) && status >= 100 && status <= 599
+    ? `HTTP ${status}`
+    : undefined;
+}
+
+function withProviderDiagnostic(message: string, diagnostic?: string): string {
+  return diagnostic === undefined ? message : `${message} (${diagnostic})`;
+}
+
 export class ProviderOutageError extends Error {
-  constructor(message = "Spensa is unavailable right now.") {
-    super(message);
+  constructor(diagnostic?: string) {
+    super(withProviderDiagnostic("Spensa is unavailable right now.", diagnostic));
     this.name = "ProviderOutageError";
   }
 }
 
 export class ProviderRateLimitError extends Error {
-  constructor(message = "Spensa is receiving a lot of requests right now. Please wait a moment and try again.") {
-    super(message);
+  constructor(diagnostic?: string) {
+    super(withProviderDiagnostic("Spensa is receiving a lot of requests right now. Please wait a moment and try again.", diagnostic));
     this.name = "ProviderRateLimitError";
   }
 }
 
 export class MalformedProviderResponseError extends Error {
-  constructor(message = "Spensa received an unexpected response and could not continue.") {
-    super(message);
+  constructor(diagnostic?: string) {
+    super(withProviderDiagnostic("Spensa received an unexpected response and could not continue.", diagnostic));
     this.name = "MalformedProviderResponseError";
   }
 }
@@ -77,29 +96,29 @@ export class MalformedProviderResponseError extends Error {
  * classes, not invent new ones per provider.
  */
 export class ProviderAuthenticationError extends Error {
-  constructor(message = "Your AI provider credential is invalid or has been revoked. Reconnect it in Settings.") {
-    super(message);
+  constructor(diagnostic?: string) {
+    super(withProviderDiagnostic("Your AI provider credential is invalid or has been revoked. Reconnect it in Settings.", diagnostic));
     this.name = "ProviderAuthenticationError";
   }
 }
 
 export class ProviderPermissionError extends Error {
-  constructor(message = "Your AI provider account doesn't have permission for this -- check your plan, billing, or model access.") {
-    super(message);
+  constructor(diagnostic?: string) {
+    super(withProviderDiagnostic("Your AI provider account doesn't have permission for this -- check your plan, billing, or model access.", diagnostic));
     this.name = "ProviderPermissionError";
   }
 }
 
 export class ProviderModelNotFoundError extends Error {
-  constructor(message = "The configured AI model isn't available on this account.") {
-    super(message);
+  constructor(diagnostic?: string) {
+    super(withProviderDiagnostic("The configured AI model isn't available on this account.", diagnostic));
     this.name = "ProviderModelNotFoundError";
   }
 }
 
 export class ProviderInvalidRequestError extends Error {
-  constructor(message = "Spensa sent an invalid request to the AI provider.") {
-    super(message);
+  constructor(diagnostic?: string) {
+    super(withProviderDiagnostic("Spensa sent an invalid request to the AI provider.", diagnostic));
     this.name = "ProviderInvalidRequestError";
   }
 }
