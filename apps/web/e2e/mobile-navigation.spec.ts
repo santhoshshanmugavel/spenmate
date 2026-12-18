@@ -23,7 +23,10 @@ import {
  */
 
 const OUT = process.env.NAV_QA_OUT ?? path.join(process.cwd(), "test-results", "mobile-navigation");
-const MOBILE_WIDTHS = [320, 360, 375, 390, 430];
+// 640px is the 200%-browser-zoom equivalent of a 1280px window, and 320px the
+// 400% equivalent; headless engines expose no browser-chrome zoom control, so
+// these reflow widths are the standards-equivalent test.
+const MOBILE_WIDTHS = [320, 360, 375, 390, 430, 640];
 const ALL_WIDTHS = [...MOBILE_WIDTHS, 768, 1024, 1440];
 const THEMES = ["light", "dark"] as const;
 type Theme = (typeof THEMES)[number];
@@ -359,6 +362,40 @@ test.describe("Spenmate responsive navigation", () => {
       const connectProvider = page.getByRole("link", { name: "Connect a provider" });
       await expect(connectProvider).toBeVisible({ timeout: 20_000 });
       await expect(connectProvider).toHaveAttribute("href", "/settings/ai");
+
+      // Forced-colors (Windows high contrast) where the engine supports the
+      // emulation. Focus visibility is checked after a keyboard dismissal so
+      // :focus-visible applies.
+      if (requiredBrowser === "chromium") {
+        await page.setViewportSize({ width: 360, height: 900 });
+        await page.goto("/home", { waitUntil: "domcontentloaded" });
+        await page.emulateMedia({ forcedColors: "active" });
+        const bottomNav = page.getByTestId("bottom-nav");
+        await expect(bottomNav).toBeVisible();
+        await expect(bottomNav.getByRole("link", { name: "Home" })).toHaveAttribute(
+          "aria-current",
+          "page",
+        );
+        await page.screenshot({ path: path.join(OUT, "forced-colors-360-bar.png") });
+
+        const moreTrigger = page.getByRole("button", { name: /more destinations/i });
+        await moreTrigger.click();
+        await expect(page.getByRole("dialog")).toBeVisible();
+        await page.screenshot({ path: path.join(OUT, "forced-colors-360-more.png") });
+        await page.keyboard.press("Escape");
+        await expect(page.getByRole("dialog")).toBeHidden();
+        await expect(moreTrigger).toBeFocused();
+        const forcedOutline = await moreTrigger.evaluate((el) => {
+          const style = getComputedStyle(el);
+          return { style: style.outlineStyle, width: style.outlineWidth };
+        });
+        expect(forcedOutline.style, "forced-colors focus outline").not.toBe("none");
+        expect(
+          Number.parseFloat(forcedOutline.width),
+          "forced-colors focus outline width",
+        ).toBeGreaterThanOrEqual(2);
+        await page.emulateMedia({ forcedColors: "none" });
+      }
     } finally {
       await deleteQAUser(userId);
     }

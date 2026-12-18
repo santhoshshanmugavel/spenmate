@@ -47,8 +47,11 @@ export function BottomNavBar({
   const activeMoreLabel = moreItems.find(
     (item) => item.active ?? isNavItemActive(pathname, item.href),
   )?.label;
+  // A transparent solid outline is invisible normally (the ring is the visible
+  // indicator) but forced-colors mode repaints it as a system color, so focus
+  // stays visible in Windows high contrast without a variant-order dependency.
   const focusRing =
-    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-2";
+    "focus-visible:outline focus-visible:outline-2 focus-visible:outline-transparent focus-visible:ring-2 focus-visible:ring-ring";
 
   return (
     <nav
