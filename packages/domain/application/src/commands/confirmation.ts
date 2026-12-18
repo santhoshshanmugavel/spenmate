@@ -250,11 +250,13 @@ const CONFIRM_ERROR_MESSAGES: Record<string, string> = {
  */
 export async function confirmCommand(ctx: AuthContext, confirmationId: string, actor: ConfirmationSource): Promise<ConfirmResult | ConfirmError> {
   try {
-    if (actor === "mcp") {
+    const mcpSessionId = (ctx as AuthContext & { mcpSessionId?: string }).mcpSessionId;
+    if (actor === "mcp" || mcpSessionId) {
       // MCP clients are not a server-verifiable human-approval channel. The
       // authenticated Spenmate web UI is the only financial confirmation route.
       // Enforced here in the domain layer -- not only by MCP tool registration --
-      // so re-adding a transport tool cannot re-open the boundary.
+      // and keyed on the MCP session identity as well as the actor string, so a
+      // future MCP tool cannot bypass it by passing a different actor.
       return {
         ok: false,
         error: {
@@ -268,7 +270,7 @@ export async function confirmCommand(ctx: AuthContext, confirmationId: string, a
   } catch (err) {
     const code = extractErrorCode(err);
     const message = CONFIRM_ERROR_MESSAGES[code]
-      ?? (actor === "mcp" ? "Could not confirm that action." : rawErrorMessage(err) ?? "Could not confirm that action.");
+      ?? rawErrorMessage(err) ?? "Could not confirm that action.";
     return { ok: false, error: { code, message } };
   }
 }

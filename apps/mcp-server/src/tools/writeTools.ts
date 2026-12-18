@@ -1186,8 +1186,8 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   // ── cancelPendingAction (non-executing) ──
   // Financial confirmation deliberately has NO MCP tool: the authenticated
   // Spenmate web UI is the only confirmation route. confirmCommand also
-  // rejects actor "mcp" in the domain layer, so this cannot be bypassed by
-  // re-registering a tool later.
+  // rejects any caller carrying an MCP session identity, so this cannot be
+  // bypassed by re-registering a tool later.
 
   server.registerTool(
     "cancelPendingAction",

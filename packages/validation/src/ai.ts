@@ -5,7 +5,7 @@ import { markPaidSchema, createBillSchema, updateBillSchema } from "./bills.js";
 import { createBudgetSchema, updateBudgetSchema } from "./budgets.js";
 import { updateAccountSchema } from "./accounts.js";
 import { createCategorySchema } from "./categories.js";
-import { profileUpdateSchema, updatePrivacyModeSchema } from "./auth.js";
+import { profileUpdateSchema } from "./auth.js";
 
 /**
  * Phase 16 -- AI tool input schemas. Every write tool's input schema is
@@ -149,14 +149,6 @@ export type ProposeDeleteBudgetAndUpcomingInput = z.infer<typeof proposeDeleteBu
 
 export const proposeUpdateProfileSchema = profileUpdateSchema;
 export type ProposeUpdateProfileInput = z.infer<typeof proposeUpdateProfileSchema>;
-
-export const proposeUpdatePrivacyModeSchema = updatePrivacyModeSchema;
-export type ProposeUpdatePrivacyModeInput = z.infer<typeof proposeUpdatePrivacyModeSchema>;
-
-export const proposeRevokeMcpSessionSchema = z.object({
-  sessionId: z.string().uuid(),
-});
-export type ProposeRevokeMcpSessionInput = z.infer<typeof proposeRevokeMcpSessionSchema>;
 
 // ── Commitment propose schemas ─────────────────────────────────────────────
 import { createCommitmentSchema, updateCommitmentSchema, reserveCommitmentSchema, skipOccurrenceSchema, markCommitmentPaidSchema } from "./commitments.js";
