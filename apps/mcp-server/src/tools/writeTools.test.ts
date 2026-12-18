@@ -62,16 +62,15 @@ describe("registerWriteTools — scope enforcement", () => {
     expect(vi.mocked(domainApp.proposeCommand)).not.toHaveBeenCalled();
   });
 
-  it("a read-only session cannot call confirmPendingAction either", async () => {
+  it("confirmPendingAction is not available to any session, read-only included", async () => {
     const domainApp = await import("@spencare/domain-application");
     const { registerWriteTools } = await import("./writeTools.js");
     const server = fakeServer();
     registerWriteTools(server as never, ctxWithScopes(["read"]));
 
-    const result = await server.call("confirmPendingAction", { confirmationId: "6a0f2b9a-1111-4a11-8b11-000000000001" });
-
-    expect(result.isError).toBe(true);
-    expect(result.data.code).toBe("INSUFFICIENT_SCOPE");
+    await expect(
+      server.call("confirmPendingAction", { confirmationId: "6a0f2b9a-1111-4a11-8b11-000000000001" }),
+    ).rejects.toThrow(/not registered/);
     expect(vi.mocked(domainApp.confirmCommand)).not.toHaveBeenCalled();
   });
 });
@@ -300,7 +299,7 @@ describe("registerWriteTools — refund-event deletion", () => {
   });
 });
 
-describe("registerWriteTools — confirmPendingAction", () => {
+describe("registerWriteTools - financial confirmation is web-only", () => {
   it("returns an approval path bound to the authenticated MCP session for a proposed transfer", async () => {
     const domainApp = await import("@spencare/domain-application");
     vi.mocked(domainApp.listAccounts).mockResolvedValue([
@@ -325,74 +324,60 @@ describe("registerWriteTools — confirmPendingAction", () => {
     );
   });
 
-  it("calls confirmCommand with actor='mcp' and returns the mutation result on success", async () => {
-    const domainApp = await import("@spencare/domain-application");
-    vi.mocked(domainApp.confirmCommand).mockResolvedValue({ ok: true, result: { id: "txn-1" } });
-
-    const { registerWriteTools } = await import("./writeTools.js");
-    const server = fakeServer();
-    registerWriteTools(server as never, ctxWithScopes(["write"]));
-
-    const result = await server.call("confirmPendingAction", { confirmationId: "6a0f2b9a-1111-4a11-8b11-000000000001" });
-
-    expect(vi.mocked(domainApp.confirmCommand)).toHaveBeenCalledWith(expect.anything(), "6a0f2b9a-1111-4a11-8b11-000000000001", "mcp");
-    expect(result.data).toEqual({ id: "txn-1" });
-  });
-
-  it("surfaces a confirmation_expired rejection as a structured CONFIRMATION_EXPIRED error, never a raw exception", async () => {
-    const domainApp = await import("@spencare/domain-application");
-    vi.mocked(domainApp.confirmCommand).mockResolvedValue({ ok: false, error: { code: "confirmation_expired", message: "That proposal has expired." } });
-
-    const { registerWriteTools } = await import("./writeTools.js");
-    const server = fakeServer();
-    registerWriteTools(server as never, ctxWithScopes(["write"]));
-
-    const result = await server.call("confirmPendingAction", { confirmationId: "6a0f2b9a-1111-4a11-8b11-000000000001" });
-
-    expect(result.isError).toBe(true);
-    expect(result.data.code).toBe("CONFIRMATION_EXPIRED");
-  });
-
-  it("natural language in an argument is never treated as confirmation -- only an explicit confirmPendingAction call with a real confirmationId reaches confirmCommand", async () => {
+  it("does not register an MCP tool that can confirm or execute a proposal", async () => {
     const domainApp = await import("@spencare/domain-application");
     const { registerWriteTools } = await import("./writeTools.js");
     const server = fakeServer();
     registerWriteTools(server as never, ctxWithScopes(["write"]));
 
-    // No confirmationId at all -- e.g. a malformed/injected call -- must fail validation, never fall through to confirmCommand.
-    const result = await server.call("confirmPendingAction", { confirmationId: undefined });
-    expect(result.isError).toBe(true);
+    await expect(
+      server.call("confirmPendingAction", { confirmationId: "6a0f2b9a-1111-4a11-8b11-000000000001" }),
+    ).rejects.toThrow(/not registered/);
     expect(vi.mocked(domainApp.confirmCommand)).not.toHaveBeenCalled();
   });
 
-  it("passes no model-supplied approval metadata and surfaces the server's budget-confirmation denial", async () => {
+  it("does not expose Privacy Mode or session-revocation mutations to ordinary write scope", async () => {
+    const { registerWriteTools } = await import("./writeTools.js");
+    const server = fakeServer();
+    registerWriteTools(server as never, ctxWithScopes(["write"]));
+
+    await expect(server.call("proposeUpdatePrivacyMode", { enabled: false })).rejects.toThrow(
+      /not registered/,
+    );
+    await expect(server.call("proposeRevokeMcpSession", { sessionId: "s2" })).rejects.toThrow(
+      /not registered/,
+    );
+  });
+
+  it("keeps profile updates to non-security fields, so no privacy mutation can ride along", async () => {
     const domainApp = await import("@spencare/domain-application");
-    vi.mocked(domainApp.confirmCommand).mockResolvedValue({
-      ok: false,
-      error: {
-        code: "mcp_budget_confirmation_disabled",
-        message: "MCP cannot confirm budget actions. Use the authenticated Spenmate Budgets interface.",
-      },
+    vi.mocked(domainApp.proposeCommand).mockResolvedValue({
+      confirmationId: "conf-1",
+      summary: "Update profile",
+      fields: [],
+      expiresAt: "",
     });
     const { registerWriteTools } = await import("./writeTools.js");
     const server = fakeServer();
     registerWriteTools(server as never, ctxWithScopes(["write"]));
 
-    const result = await server.call("confirmPendingAction", {
-      confirmationId: "6a0f2b9a-1111-4a11-8b11-000000000001",
-      approved: true,
-      source: "web",
-      amountMinor: 1,
+    const result = await server.call("proposeUpdateProfile", {
+      displayName: "A",
+      preferredCurrency: "INR",
+      timezone: "Asia/Kolkata",
+      enabled: false,
+      privacyModeEnabled: true,
     });
 
-    expect(vi.mocked(domainApp.confirmCommand)).toHaveBeenCalledWith(
-      expect.anything(),
-      "6a0f2b9a-1111-4a11-8b11-000000000001",
-      "mcp",
-    );
-    expect(result.isError).toBe(true);
-    expect(result.data.message).toMatch(/cannot confirm budget actions/i);
+    expect(result.isError).toBeUndefined();
+    const payload = vi.mocked(domainApp.proposeCommand).mock.calls.at(-1)?.[3] as Record<
+      string,
+      unknown
+    >;
+    expect(payload).not.toHaveProperty("enabled");
+    expect(payload).not.toHaveProperty("privacyModeEnabled");
   });
+
 });
 
 describe("registerWriteTools — financial Plan propose tools (Gate 11, write-scoped session)", () => {

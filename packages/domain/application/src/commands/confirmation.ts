@@ -1,6 +1,5 @@
 import {
   callConfirmCommand,
-  callConfirmApprovedMcpTransfer,
   cancelConfirmation,
   getPendingConfirmation,
   proposeConfirmation,
@@ -252,46 +251,17 @@ const CONFIRM_ERROR_MESSAGES: Record<string, string> = {
 export async function confirmCommand(ctx: AuthContext, confirmationId: string, actor: ConfirmationSource): Promise<ConfirmResult | ConfirmError> {
   try {
     if (actor === "mcp") {
-      // MCP sessions do not carry a server-verifiable human-approval signal.
-      // Inspect the user-scoped stored command, not model-supplied source or
-      // payload metadata, and fail closed for every budget mutation.
-      const pending = await getPendingConfirmation(ctx.supabase, ctx.userId, confirmationId);
-      if (pending && pending.user_id !== ctx.userId) {
-        return {
-          ok: false,
-          error: { code: "confirmation_not_found", message: CONFIRM_ERROR_MESSAGES.confirmation_not_found! },
-        };
-      }
-      if (
-        pending &&
-        (pending.command_type === "createBudget" ||
-          pending.command_type === "updateBudget" ||
-          pending.command_type === "deleteBudget" ||
-          pending.command_type === "deleteBudgetAndUpcoming")
-      ) {
-        const message =
-          pending.command_type === "createBudget"
-            ? "MCP cannot confirm budget proposals. Open the authenticated Spenmate web Spensa conversation containing this proposal and confirm it there."
-            : "MCP cannot confirm budget edits or deletions. Review or make those changes in the authenticated Spenmate Budgets interface.";
-        return {
-          ok: false,
-          error: {
-            code: "mcp_budget_confirmation_disabled",
-            message,
-          },
-        };
-      }
-      if (pending?.command_type === "transfer") {
-        // The session id comes from the verified MCP bearer-token lookup, not
-        // tool arguments. The dedicated RPC verifies the session and the
-        // exact user-approved proposal again inside the payment transaction.
-        const sessionId = "mcpSessionId" in ctx ? ctx.mcpSessionId : undefined;
-        if (typeof sessionId !== "string" || !sessionId) {
-          return { ok: false, error: { code: "not_authorized", message: CONFIRM_ERROR_MESSAGES.not_authorized! } };
-        }
-        const result = await callConfirmApprovedMcpTransfer(ctx.supabase, confirmationId, sessionId);
-        return { ok: true, result };
-      }
+      // MCP clients are not a server-verifiable human-approval channel. The
+      // authenticated Spenmate web UI is the only financial confirmation route.
+      // Enforced here in the domain layer -- not only by MCP tool registration --
+      // so re-adding a transport tool cannot re-open the boundary.
+      return {
+        ok: false,
+        error: {
+          code: "mcp_confirmation_forbidden",
+          message: "Financial confirmation is only available in the authenticated Spenmate web UI.",
+        },
+      };
     }
     const result = await callConfirmCommand(ctx.supabase, ctx.userId, confirmationId, actor);
     return { ok: true, result };
