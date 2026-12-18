@@ -26,6 +26,14 @@ export async function runScopedTool<T>(ctx: McpAuthContext, toolName: string, re
 
 /** Every read/write tool needs this to decide whether to redact monetary figures -- fetched fresh per call, never cached, matching Spensa's own "never reuse a stale privacy setting" discipline. */
 export async function isPrivacyModeEnabled(ctx: McpAuthContext): Promise<boolean> {
-  const profile = await getProfile(ctx);
-  return profile?.privacy_mode_enabled ?? false;
+  // Fail closed: only an explicit boolean false (a valid profile that chose
+  // OFF) disables optional masking. Missing/null/malformed profile data or a
+  // lookup error must never silently turn Privacy Mode off.
+  try {
+    const profile = await getProfile(ctx);
+    const value = profile?.privacy_mode_enabled;
+    return typeof value === "boolean" ? value : true;
+  } catch {
+    return true;
+  }
 }

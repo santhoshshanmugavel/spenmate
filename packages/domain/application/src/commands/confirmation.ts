@@ -281,6 +281,17 @@ export async function confirmCommand(ctx: AuthContext, confirmationId: string, a
           },
         };
       }
+      if (pending?.command_type === "updatePrivacyMode" || pending?.command_type === "updateProfile") {
+        // Privacy Mode (and profile privacy fields) are user-controlled only.
+        // MCP/AI must never change them, directly or through confirmation.
+        return {
+          ok: false,
+          error: {
+            code: "mcp_privacy_confirmation_disabled",
+            message: "MCP cannot change Privacy Mode or privacy settings. Use the authenticated Spencare settings.",
+          },
+        };
+      }
       if (pending?.command_type === "transfer") {
         // The session id comes from the verified MCP bearer-token lookup, not
         // tool arguments. The dedicated RPC verifies the session and the
