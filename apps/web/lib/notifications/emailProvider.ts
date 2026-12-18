@@ -1,3 +1,4 @@
+import { appBaseUrl } from "@/lib/app-url";
 import { Resend } from "resend";
 
 let _resend: Resend | null = null;
@@ -58,10 +59,7 @@ export async function sendRawEmail(opts: SendEmailOptions): Promise<EmailDeliver
   const fromName = process.env.NOTIFICATION_FROM_NAME ?? "Spenmate";
   const fromEmail =
     process.env.NOTIFICATION_FROM_EMAIL ?? "notifications@spencare.santhoshdesign.com";
-  const appUrl = (process.env.NEXT_PUBLIC_APP_URL ?? "https://spencare.vercel.app").replace(
-    /\/$/,
-    "",
-  );
+  const appUrl = appBaseUrl();
 
   try {
     const resend = getResend();

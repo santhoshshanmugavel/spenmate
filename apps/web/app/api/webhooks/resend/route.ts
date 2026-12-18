@@ -15,7 +15,7 @@
  *
  * Setup:
  *   1. In the Resend dashboard → Webhooks → Add endpoint
- *   2. URL: https://spencare.vercel.app/api/webhooks/resend
+ *   2. URL: <your app base URL>/api/webhooks/resend
  *   3. Select the events above
  *   4. Copy the Signing Secret → set RESEND_WEBHOOK_SECRET env var
  */

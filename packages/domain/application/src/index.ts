@@ -1,5 +1,6 @@
 export type { AuthContext, Command, Result, DomainError } from "./types.js";
 export { ok, err } from "./types.js";
+export { appBaseUrl } from "./appUrl.js";
 
 export { updateProfile, updatePrivacyMode } from "./commands/updateProfile.js";
 export { updateAvatar, removeAvatar, type UpdateAvatarInput, type UpdateAvatarOutput } from "./commands/updateAvatar.js";

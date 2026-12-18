@@ -10,11 +10,12 @@
  *
  * To configure:
  *  1. In the Slack app settings → Event Subscriptions → enable
- *  2. Set Request URL to: https://spencare.vercel.app/api/slack/events
+ *  2. Set Request URL to: <your app base URL>/api/slack/events
  *  3. Add required bot event subscriptions (see CLAUDE.md §Slack)
  *  4. Set SLACK_SIGNING_SECRET env var from the app's Basic Information page
  */
 
+import { appBaseUrl } from "@/lib/app-url";
 import { NextResponse, type NextRequest } from "next/server";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 import { sendSlackChannel, buildAlertBlocks, SLACK_CHANNELS } from "@/lib/notifications/slackProvider";
@@ -157,11 +158,11 @@ async function handleMention(event: NonNullable<SlackEventWrapper["event"]>): Pr
   const text = (event.text ?? "").toLowerCase();
 
   // Determine intent from mention text
-  let replyText = "👋 I'm the Spenmate bot. I post operational alerts here.\n\nFor account management, visit https://spencare.vercel.app";
+  let replyText = "👋 I'm the Spenmate bot. I post operational alerts here.\n\nFor account management, visit " + appBaseUrl();
 
   if (text.includes("help")) {
     replyText =
-      "📋 *Spenmate Bot Help*\n\nI post alerts in:\n• `#spencare-alerts` — critical incidents\n• `#spencare-dev` — deployments & build results\n• `#spencare-notifications` — product updates\n\nFor your account: https://spencare.vercel.app/settings";
+      "📋 *Spenmate Bot Help*\n\nI post alerts in:\n• `#spencare-alerts` — critical incidents\n• `#spencare-dev` — deployments & build results\n• `#spencare-notifications` — product updates\n\nFor your account: " + appBaseUrl() + "/settings";
   } else if (text.includes("status") || text.includes("health")) {
     replyText = await getHealthStatus();
   }
@@ -182,11 +183,11 @@ async function handleDirectMessage(event: NonNullable<SlackEventWrapper["event"]
   const text = (event.text ?? "").toLowerCase();
 
   let replyText =
-    "Hi there! I'm the Spenmate notification bot. I can't access financial data directly — visit https://spencare.vercel.app to manage your account.";
+    "Hi there! I'm the Spenmate notification bot. I can't access financial data directly — visit " + appBaseUrl() + " to manage your account.";
 
   if (text.includes("help")) {
     replyText =
-      "I send operational alerts to Spenmate's internal channels. For your account, visit:\nhttps://spencare.vercel.app/settings";
+      "I send operational alerts to Spenmate's internal channels. For your account, visit:\n" + appBaseUrl() + "/settings";
   }
 
   await sendSlackChannel(channel, {
@@ -198,6 +199,6 @@ async function handleDirectMessage(event: NonNullable<SlackEventWrapper["event"]
 // ── Health status ─────────────────────────────────────────────────────────────
 
 async function getHealthStatus(): Promise<string> {
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "https://spencare.vercel.app";
+  const appUrl = appBaseUrl();
   return `✅ *Spenmate Status*\n\nApp: ${appUrl}\nNotifications: operational\n\nCheck the app for detailed status.`;
 }

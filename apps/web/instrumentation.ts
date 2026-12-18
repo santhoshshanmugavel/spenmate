@@ -1,3 +1,5 @@
+import { appBaseUrl } from "@/lib/app-url";
+
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
     // pdfjs-dist (pulled in by pdf-parse → @spencare/domain-infra) calls
@@ -42,7 +44,7 @@ export async function register() {
     if (botToken) {
       void (async () => {
         try {
-          const TARGET_URL = "https://spencare.vercel.app/api/telegram/webhook";
+          const TARGET_URL = `${appBaseUrl()}/api/telegram/webhook`;
 
           // Register webhook only when the URL has changed
           const infoRes = await fetch(`https://api.telegram.org/bot${botToken}/getWebhookInfo`);

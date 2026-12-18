@@ -1,3 +1,4 @@
+import { appBaseUrl } from "@/lib/app-url";
 import { NextResponse, type NextRequest } from "next/server";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 import {
@@ -150,7 +151,7 @@ async function handleStart({
 
     await reply(
       chatId,
-      `\u{1F44B} Welcome to Spenmate, ${firstName}!\n\nYour Telegram account is now connected. Spensa will send you important updates about your spending, budgets, goals, bills, and accounts here.\n\nManage your notification preferences anytime in <a href="https://spencare.vercel.app/settings/notifications">Spenmate Settings</a>.`,
+      `\u{1F44B} Welcome to Spenmate, ${firstName}!\n\nYour Telegram account is now connected. Spensa will send you important updates about your spending, budgets, goals, bills, and accounts here.\n\nManage your notification preferences anytime in <a href="${appBaseUrl()}/settings/notifications">Spenmate Settings</a>.`,
     );
   } catch {
     // Token was already consumed — send a safe error so the user knows to retry
@@ -168,7 +169,7 @@ async function handleStart({
 async function handleHelp(chatId: string) {
   await reply(
     chatId,
-    `Spensa can keep you updated about:\n\n• Important transactions\n• Budget limits\n• Account balance warnings\n• Upcoming and overdue bills\n• Goal milestones\n• Weekly and monthly summaries\n\nManage your preferences in <a href="https://spencare.vercel.app/settings/notifications">Spenmate Settings</a>.`,
+    `Spensa can keep you updated about:\n\n• Important transactions\n• Budget limits\n• Account balance warnings\n• Upcoming and overdue bills\n• Goal milestones\n• Weekly and monthly summaries\n\nManage your preferences in <a href="${appBaseUrl()}/settings/notifications">Spenmate Settings</a>.`,
   );
 }
 
@@ -177,7 +178,7 @@ async function handleHelp(chatId: string) {
 async function handleSettings(chatId: string) {
   await reply(
     chatId,
-    `Manage your Spenmate notification preferences here:\n\nhttps://spencare.vercel.app/settings/notifications`,
+    `Manage your Spenmate notification preferences here:\n\n${appBaseUrl()}/settings/notifications`,
   );
 }
 

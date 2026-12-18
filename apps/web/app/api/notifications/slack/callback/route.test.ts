@@ -18,7 +18,8 @@ vi.mock("@/lib/supabase/service", () => ({
   createServiceRoleSupabaseClient: vi.fn(() => ({})),
 }));
 
-vi.mock("@spencare/domain-infra", () => ({
+vi.mock("@spencare/domain-infra", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@spencare/domain-infra")>()),
   saveChannelConnection: mockSaveChannelConnection,
 }));
 

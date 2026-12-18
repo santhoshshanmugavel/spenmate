@@ -1,3 +1,4 @@
+import { appBaseUrl } from "@/lib/app-url";
 import { createClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { checkRateLimit, RATE_LIMITS } from "@spencare/domain-application";
@@ -35,7 +36,7 @@ export async function POST(request: Request): Promise<Response> {
   );
 
   await anonClient.auth.resetPasswordForEmail(parsed.data.email, {
-    redirectTo: "https://spencare.vercel.app/auth/callback?next=/reset-password",
+    redirectTo: `${appBaseUrl()}/auth/callback?next=/reset-password`,
   });
 
   // Always return success — enumeration avoidance.

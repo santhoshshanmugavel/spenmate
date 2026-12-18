@@ -25,6 +25,7 @@ describe("sendNotificationEmail", () => {
     vi.stubEnv("RESEND_API_KEY", "re_test_123");
     vi.stubEnv("NOTIFICATION_FROM_EMAIL", "notifications@spencare.santhoshdesign.com");
     vi.stubEnv("NOTIFICATION_FROM_NAME", "Spenmate");
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://app.example.test");
     mockSend.mockReset();
   });
 
@@ -41,7 +42,7 @@ describe("sendNotificationEmail", () => {
       to: "user@example.com",
       title: "Budget alert",
       body: "You've used 80% of your Food budget.",
-      actionUrl: "https://spencare.vercel.app/cash-flow/budgets",
+      actionUrl: "https://app.example.test/cash-flow/budgets",
     });
 
     expect(result.ok).toBe(true);
@@ -59,7 +60,7 @@ describe("sendNotificationEmail", () => {
     expect(callArg.to).toBe("user@example.com");
     expect(callArg.subject).toBe("Budget alert");
     expect(callArg.html).toContain("Budget alert");
-    expect(callArg.html).toContain("https://spencare.vercel.app/cash-flow/budgets");
+    expect(callArg.html).toContain("https://app.example.test/cash-flow/budgets");
     expect(callArg.text).toContain("Budget alert");
     expect(callArg.text).toContain("You've used 80% of your Food budget.");
   });
@@ -98,11 +99,11 @@ describe("sendNotificationEmail", () => {
       to: "user@example.com",
       title: "Test",
       body: "Body",
-      actionUrl: "https://spencare.vercel.app/home",
+      actionUrl: "https://app.example.test/home",
     });
 
     const html = (mockSend.mock.calls[0][0] as { html: string }).html;
     expect(html).not.toContain('href="javascript:');
-    expect(html).toContain("https://spencare.vercel.app/home");
+    expect(html).toContain("https://app.example.test/home");
   });
 });

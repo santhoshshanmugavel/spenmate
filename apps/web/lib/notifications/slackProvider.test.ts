@@ -162,7 +162,7 @@ describe("buildAlertBlocks", () => {
       emoji: "🚨",
       title: "Alert",
       body: "Something happened",
-      url: "https://spencare.vercel.app/home",
+      url: "https://app.example.test/home",
       urlLabel: "View",
     });
     expect(blocks).toHaveLength(3);

@@ -1,3 +1,4 @@
+import { appBaseUrl } from "@/lib/app-url";
 import { NextResponse, type NextRequest } from "next/server";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
@@ -50,7 +51,7 @@ interface SlackOAuthResponse {
 }
 
 export async function GET(request: NextRequest) {
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "https://spencare.vercel.app";
+  const appUrl = appBaseUrl();
   const encKey = process.env.CHANNEL_ENCRYPTION_KEY;
   const clientId = process.env.SLACK_CLIENT_ID;
   const clientSecret = process.env.SLACK_CLIENT_SECRET;

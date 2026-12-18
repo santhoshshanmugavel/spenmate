@@ -8,6 +8,7 @@
  * interrupt the calling process.
  */
 
+import { appBaseUrl } from "@/lib/app-url";
 import {
   sendSlackChannel,
   buildAlertBlocks,
@@ -16,7 +17,7 @@ import {
   SLACK_CHANNELS,
 } from "./slackProvider";
 
-const APP_URL = process.env.NEXT_PUBLIC_APP_URL ?? "https://spencare.vercel.app";
+const APP_URL = appBaseUrl();
 
 // ── Shared guard ──────────────────────────────────────────────────────────────
 

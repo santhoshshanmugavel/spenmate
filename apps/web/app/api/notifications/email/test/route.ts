@@ -1,3 +1,4 @@
+import { appBaseUrl } from "@/lib/app-url";
 import { NextResponse } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { sendNotificationEmail } from "@/lib/notifications/emailProvider";
@@ -26,7 +27,7 @@ export async function POST() {
     to: email,
     title: "Spenmate email notifications are working",
     body: "This is a test from Spenmate. You'll receive important financial updates here when something needs your attention.",
-    actionUrl: "https://spencare.vercel.app/settings/notifications",
+    actionUrl: `${appBaseUrl()}/settings/notifications`,
   });
 
   if (!result.ok) {
