@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Terms of Service — Spencare",
+  title: "Terms of Service — Spenmate",
 };
 
 export default function TermsPage() {
@@ -11,25 +11,25 @@ export default function TermsPage() {
       <p className="text-muted-foreground">Last updated: December 2026</p>
 
       <p>
-        By creating an account or using Spencare, you agree to these Terms of Service
+        By creating an account or using Spenmate, you agree to these Terms of Service
         (&ldquo;Terms&rdquo;). Please read them carefully.
       </p>
 
       <h2>1. The Service</h2>
       <p>
-        Spencare is a personal finance management application that helps you track spending,
+        Spenmate is a personal finance management application that helps you track spending,
         manage accounts, plan budgets, and work toward savings goals. All financial data is
-        entered or imported manually — Spencare does not connect to any bank or financial
+        entered or imported manually — Spenmate does not connect to any bank or financial
         institution on your behalf.
       </p>
       <p>
-        Spencare is a single-tenant application. Each account holds one user&rsquo;s data.
+        Spenmate is a single-tenant application. Each account holds one user&rsquo;s data.
         There is no shared ledger and no multi-user access.
       </p>
 
       <h2>2. Eligibility</h2>
       <p>
-        You must be at least 13 years old to use Spencare. By creating an account you
+        You must be at least 13 years old to use Spenmate. By creating an account you
         represent that you are at least 13 and that you have the authority to enter into
         these Terms.
       </p>
@@ -48,7 +48,7 @@ export default function TermsPage() {
       <h2>4. Acceptable Use</h2>
       <p>You agree not to:</p>
       <ul>
-        <li>Use Spencare for any unlawful purpose or in violation of any applicable law.</li>
+        <li>Use Spenmate for any unlawful purpose or in violation of any applicable law.</li>
         <li>Attempt to access another user&rsquo;s data.</li>
         <li>Reverse-engineer, decompile, or disassemble any part of the service.</li>
         <li>
@@ -61,13 +61,13 @@ export default function TermsPage() {
 
       <h2>5. Your Data</h2>
       <p>
-        You own all financial data you enter into Spencare. We do not claim any ownership
+        You own all financial data you enter into Spenmate. We do not claim any ownership
         over it. You can export all your data at any time from Settings &rarr; Data &amp;
         Backup, and you can permanently delete your account and all associated data from
         the same screen.
       </p>
       <p>
-        By using Spencare you grant us a limited licence to store and process your data
+        By using Spenmate you grant us a limited licence to store and process your data
         solely to operate the service as described in our Privacy Policy.
       </p>
 
@@ -81,11 +81,11 @@ export default function TermsPage() {
       <p>
         Spensa uses the AI provider API key you supply in Settings &rarr; AI. You are
         responsible for complying with your AI provider&rsquo;s terms when using that key
-        through Spencare. Spensa&rsquo;s responses are for informational purposes only and
+        through Spenmate. Spensa&rsquo;s responses are for informational purposes only and
         do not constitute financial advice.
       </p>
       <p>
-        <strong>Spencare is not a licensed financial adviser.</strong> Nothing in the
+        <strong>Spenmate is not a licensed financial adviser.</strong> Nothing in the
         application, including Spensa&rsquo;s responses, should be treated as personalised
         financial, investment, tax, or legal advice.
       </p>
@@ -93,7 +93,7 @@ export default function TermsPage() {
       <h2>7. Notification Access (Android) — Retired</h2>
       <p>
         The Spencare Android app and notification-capture feature were retired in December 2026
-        and are no longer available. No new notification data is collected by Spencare.
+        and are no longer available. No new notification data is collected by us.
       </p>
       <p>
         Removing the server-side capture code does not automatically revoke the
@@ -113,13 +113,13 @@ export default function TermsPage() {
         Settings &rarr; Gmail no longer exists in the application.
       </p>
       <p>
-        If you previously connected Gmail, your OAuth authorisation to Spencare may remain
+        If you previously connected Gmail, your OAuth authorisation from the earlier integration may remain
         active at Google unless you revoke it. To revoke it, visit your Google Account at{" "}
         <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">
           myaccount.google.com/permissions
         </a>{" "}
-        and remove Spencare&rsquo;s access. Revoking access at Google does not delete records
-        already stored in Spencare&rsquo;s database. If you delete your Spencare account
+        and remove that app&rsquo;s access. Revoking access at Google does not delete records
+        already stored in our database. If you delete your Spenmate account
         (Settings &rarr; Data &amp; Backup), all associated Gmail-derived records are
         permanently removed. To request earlier deletion, contact{" "}
         <strong>hello@spencare.app</strong>.
@@ -127,7 +127,7 @@ export default function TermsPage() {
 
       <h2>9. No Warranties</h2>
       <p>
-        Spencare is provided &ldquo;as is&rdquo; and &ldquo;as available&rdquo; without
+        Spenmate is provided &ldquo;as is&rdquo; and &ldquo;as available&rdquo; without
         warranties of any kind, express or implied, including but not limited to warranties
         of merchantability, fitness for a particular purpose, or non-infringement. We do
         not guarantee that the service will be uninterrupted, error-free, or that financial
@@ -135,13 +135,13 @@ export default function TermsPage() {
       </p>
       <p>
         You are solely responsible for verifying the accuracy of data you enter and
-        calculations displayed. Spencare is a tool to help you track your finances — it
+        calculations displayed. Spenmate is a tool to help you track your finances — it
         does not replace professional financial advice or accounting.
       </p>
 
       <h2>10. Limitation of Liability</h2>
       <p>
-        To the fullest extent permitted by applicable law, Spencare and its operators shall
+        To the fullest extent permitted by applicable law, Spenmate and its operators shall
         not be liable for any indirect, incidental, special, consequential, or exemplary
         damages, including loss of data, revenue, or financial losses, arising from your
         use of or inability to use the service.
@@ -164,7 +164,7 @@ export default function TermsPage() {
 
       <h2>13. Termination</h2>
       <p>
-        You may stop using Spencare at any time. You can permanently delete your account
+        You may stop using Spenmate at any time. You can permanently delete your account
         and all data in Settings &rarr; Data &amp; Backup. We reserve the right to suspend
         or terminate accounts that violate these Terms.
       </p>

@@ -1,9 +1,9 @@
 ---
 name: spencare-financial-integrity
-description: Preserve Spencare's financial-domain invariants, precise money arithmetic, transaction semantics, Safe-to-Spend, and Net Worth calculations.
+description: Preserve Spenmate's financial-domain invariants, precise money arithmetic, transaction semantics, Safe-to-Spend, and Net Worth calculations.
 ---
 
-# Spencare Financial Integrity
+# Spenmate Financial Integrity
 
 ## Non-negotiable rule
 Financial truth belongs to the domain/application layer. AI and UI explain calculated results; they must not independently recalculate or fabricate financial truth.

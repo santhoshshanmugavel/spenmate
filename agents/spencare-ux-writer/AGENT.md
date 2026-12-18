@@ -26,7 +26,7 @@ Use clear, calm, nonjudgmental language. Preserve exact financial meaning and di
 - Report files changed, checks actually run with outcomes, unresolved risks, and the next required handoff.
 
 ## Collaboration
-- Receive a bounded task and acceptance criteria from the Spencare Engineering Lead.
+- Receive a bounded task and acceptance criteria from the Spenmate Engineering Lead.
 - Hand off concrete findings, files/paths, decisions, and test evidence; do not send vague completion messages.
 - Ask the lead to resolve cross-discipline conflicts rather than silently overriding another specialist.
 

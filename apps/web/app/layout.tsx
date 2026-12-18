@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Google_Sans_Flex, Geist_Mono } from "next/font/google";
 import { ClarityLoader } from "@/components/clarity-loader";
+import { BRAND_APPLE_ICON_SRC, BRAND_ICON_192_SRC, BRAND_MARK_SRC, PRODUCT_NAME } from "@/lib/brand";
 import { Providers } from "./providers";
 import "./globals.css";
 
@@ -37,15 +38,16 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Spencare",
-  description: "Spend smarter with Spencare",
+  title: PRODUCT_NAME,
+  description: `Spend smarter with ${PRODUCT_NAME}`,
+  applicationName: PRODUCT_NAME,
   icons: {
     icon: [
-      { url: "/favicon.svg", type: "image/svg+xml" },
-      { url: "/favicon.png", type: "image/png", sizes: "220x220" },
+      { url: BRAND_ICON_192_SRC, type: "image/png", sizes: "192x192" },
+      { url: BRAND_MARK_SRC, type: "image/svg+xml" },
     ],
-    shortcut: "/favicon.png",
-    apple: "/favicon.png",
+    shortcut: BRAND_ICON_192_SRC,
+    apple: BRAND_APPLE_ICON_SRC,
   },
 };
 

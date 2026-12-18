@@ -15,7 +15,7 @@ export function OPTIONS(): Response {
 
 /**
  * Dynamic Client Registration (RFC 7591) -- the one OAuth endpoint that
- * runs with NO Spencare user involved at all: a machine (Claude/ChatGPT/
+ * runs with NO Spenmate user involved at all: a machine (Claude/ChatGPT/
  * any MCP client) calls this once, ahead of ever redirecting a real user
  * anywhere, to register itself and get back a `client_id` it will present
  * at `/oauth/authorize` and `/oauth/token`. No client_secret is ever

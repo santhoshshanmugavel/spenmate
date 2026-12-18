@@ -43,6 +43,15 @@ describe("<NavigationRail>", () => {
     expect(screen.getByRole("navigation", { name: "Primary" })).toBeInTheDocument();
   });
 
+  it("defaults to the shared Spenmate brand mark when no brand is provided", () => {
+    render(
+      <TooltipProvider>
+        <NavigationRail items={items} />
+      </TooltipProvider>,
+    );
+    expect(screen.getByRole("img", { name: "Spenmate" })).toBeInTheDocument();
+  });
+
   it("renders all 4 confirmed destinations in order", () => {
     renderRail();
     const links = screen.getAllByRole("link");

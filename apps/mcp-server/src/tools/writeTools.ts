@@ -237,7 +237,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
     "proposeRecommendedBudget",
     {
       description:
-        "Disabled for MCP because budget proposals cannot be confirmed with server-verifiable human approval. Use getBudgetRecommendations for read-only suggestions, then use the authenticated Spencare web Spensa interface to create and confirm a history-based proposal. For custom amounts, create or edit the budget directly in Budgets.",
+        "Disabled for MCP because budget proposals cannot be confirmed with server-verifiable human approval. Use getBudgetRecommendations for read-only suggestions, then use the authenticated Spenmate web Spensa interface to create and confirm a history-based proposal. For custom amounts, create or edit the budget directly in Budgets.",
       inputSchema: proposeRecommendedBudgetSchema.shape,
     },
     async () =>
@@ -399,7 +399,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeTransfer",
     {
-      description: "Propose a transfer without moving money. The user must review and approve the exact transfer in Spencare at the returned approvalPath; only then may this session call confirmPendingAction. occurredAt may be a full ISO timestamp or YYYY-MM-DD.",
+      description: "Propose a transfer without moving money. The user must review and approve the exact transfer in Spenmate at the returned approvalPath; only then may this session call confirmPendingAction. occurredAt may be a full ISO timestamp or YYYY-MM-DD.",
       inputSchema: proposeTransferSchema.shape,
     },
     async (rawInput: unknown) =>
@@ -637,14 +637,14 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
     "proposeUpdateBudget",
     {
       description:
-        "Disabled for MCP. A model-supplied amount is not proof of user intent. Enter a custom budget amount directly in the authenticated Spencare Budgets interface.",
+        "Disabled for MCP. A model-supplied amount is not proof of user intent. Enter a custom budget amount directly in the authenticated Spenmate Budgets interface.",
       inputSchema: {},
     },
     async () =>
       runScopedTool(ctx, "proposeUpdateBudget", "write", async () => {
         throw new McpToolError(
           "DOMAIN_ERROR",
-          "Custom budget amounts cannot be proposed through MCP because MCP cannot verify that the amount came from you. Create or edit the budget directly in the authenticated Spencare Budgets interface.",
+          "Custom budget amounts cannot be proposed through MCP because MCP cannot verify that the amount came from you. Create or edit the budget directly in the authenticated Spenmate Budgets interface.",
         );
       }),
   );
@@ -652,14 +652,14 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeDeleteBudget",
     {
-      description: "Disabled for MCP because budget actions cannot be confirmed with server-verifiable human approval. Use the authenticated Spencare Budgets interface.",
+      description: "Disabled for MCP because budget actions cannot be confirmed with server-verifiable human approval. Use the authenticated Spenmate Budgets interface.",
       inputSchema: { budgetId: z.string().uuid() },
     },
     async () =>
       runScopedTool(ctx, "proposeDeleteBudget", "write", async () => {
         throw new McpToolError(
           "DOMAIN_ERROR",
-          "Budget deletion cannot be proposed through MCP because MCP cannot verify human approval. Use the authenticated Spencare Budgets interface.",
+          "Budget deletion cannot be proposed through MCP because MCP cannot verify human approval. Use the authenticated Spenmate Budgets interface.",
         );
       }),
   );
@@ -1235,7 +1235,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "confirmPendingAction",
     {
-      description: "Confirm a previously-proposed non-budget action. Transfers require prior human approval in authenticated Spencare for this session and exact proposal. Budget actions cannot be confirmed through MCP.",
+      description: "Confirm a previously-proposed non-budget action. Transfers require prior human approval in authenticated Spenmate for this session and exact proposal. Budget actions cannot be confirmed through MCP.",
       inputSchema: { confirmationId: z.string() },
     },
     async (rawInput: { confirmationId: string }) =>

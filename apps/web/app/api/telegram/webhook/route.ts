@@ -85,14 +85,14 @@ async function handleStart({
   if (text === "/start") {
     await reply(
       chatId,
-      `👋 Hi ${firstName}! To connect your Spencare account, go to Settings → Notifications in the app and tap <b>Connect Telegram</b>.`,
+      `👋 Hi ${firstName}! To connect your Spenmate account, go to Settings → Notifications in the app and tap <b>Connect Telegram</b>.`,
     );
     return;
   }
 
   const token = text.slice("/start ".length).trim();
   if (!token) {
-    await reply(chatId, "That link looks incomplete. Please generate a fresh connection link from Spencare.");
+    await reply(chatId, "That link looks incomplete. Please generate a fresh connection link from Spenmate.");
     return;
   }
 
@@ -102,7 +102,7 @@ async function handleStart({
   if (!userId) {
     await reply(
       chatId,
-      "That link has expired or has already been used. Please tap <b>Connect Telegram</b> in Spencare to get a fresh one.",
+      "That link has expired or has already been used. Please tap <b>Connect Telegram</b> in Spenmate to get a fresh one.",
     );
     return;
   }
@@ -117,7 +117,7 @@ async function handleStart({
     if (existingOwner) {
       await reply(
         chatId,
-        "This Telegram account is already connected to a different Spencare account. Please disconnect from that account first.",
+        "This Telegram account is already connected to a different Spenmate account. Please disconnect from that account first.",
       );
       return;
     }
@@ -125,7 +125,7 @@ async function handleStart({
     // Same user already connected — idempotent reconnect
     const alreadyConnected = allConnections.find((c) => c.chatId === chatId && c.userId === userId);
     if (alreadyConnected) {
-      await reply(chatId, "You're already connected to Spencare. You're all set.");
+      await reply(chatId, "You're already connected to Spenmate. You're all set.");
       return;
     }
 
@@ -150,7 +150,7 @@ async function handleStart({
 
     await reply(
       chatId,
-      `\u{1F44B} Welcome to Spencare, ${firstName}!\n\nYour Telegram account is now connected. Spensa will send you important updates about your spending, budgets, goals, bills, and accounts here.\n\nManage your notification preferences anytime in <a href="https://spencare.vercel.app/settings/notifications">Spencare Settings</a>.`,
+      `\u{1F44B} Welcome to Spenmate, ${firstName}!\n\nYour Telegram account is now connected. Spensa will send you important updates about your spending, budgets, goals, bills, and accounts here.\n\nManage your notification preferences anytime in <a href="https://spencare.vercel.app/settings/notifications">Spenmate Settings</a>.`,
     );
   } catch {
     // Token was already consumed — send a safe error so the user knows to retry
@@ -158,7 +158,7 @@ async function handleStart({
     // and does not retry this update, which would only see the consumed token.
     await reply(
       chatId,
-      "We couldn't complete the connection right now. Please go back to Spencare and tap <b>Connect Telegram</b> again.",
+      "We couldn't complete the connection right now. Please go back to Spenmate and tap <b>Connect Telegram</b> again.",
     );
   }
 }
@@ -168,7 +168,7 @@ async function handleStart({
 async function handleHelp(chatId: string) {
   await reply(
     chatId,
-    `Spensa can keep you updated about:\n\n• Important transactions\n• Budget limits\n• Account balance warnings\n• Upcoming and overdue bills\n• Goal milestones\n• Weekly and monthly summaries\n\nManage your preferences in <a href="https://spencare.vercel.app/settings/notifications">Spencare Settings</a>.`,
+    `Spensa can keep you updated about:\n\n• Important transactions\n• Budget limits\n• Account balance warnings\n• Upcoming and overdue bills\n• Goal milestones\n• Weekly and monthly summaries\n\nManage your preferences in <a href="https://spencare.vercel.app/settings/notifications">Spenmate Settings</a>.`,
   );
 }
 
@@ -177,7 +177,7 @@ async function handleHelp(chatId: string) {
 async function handleSettings(chatId: string) {
   await reply(
     chatId,
-    `Manage your Spencare notification preferences here:\n\nhttps://spencare.vercel.app/settings/notifications`,
+    `Manage your Spenmate notification preferences here:\n\nhttps://spencare.vercel.app/settings/notifications`,
   );
 }
 
@@ -193,13 +193,13 @@ async function handleDisconnect(chatId: string) {
   const serviceRoleSupabase = createServiceRoleSupabaseClient();
   const allConnections = await getAllTelegramConnections(serviceRoleSupabase, encryptionKey);
 
-  // Find the Spencare user who owns this chat_id — completely server-side
+  // Find the Spenmate user who owns this chat_id — completely server-side
   const connection = allConnections.find((c) => c.chatId === chatId);
 
   if (!connection) {
     await reply(
       chatId,
-      "This Telegram account isn't connected to any Spencare account. Nothing to disconnect.",
+      "This Telegram account isn't connected to any Spenmate account. Nothing to disconnect.",
     );
     return;
   }
@@ -209,7 +209,7 @@ async function handleDisconnect(chatId: string) {
 
   await reply(
     chatId,
-    "Your Telegram connection has been removed from Spencare.\n\nYou won't receive Spencare notifications here anymore. You can reconnect anytime from Spencare → Settings → Notifications.",
+    "Your Telegram connection has been removed from Spenmate.\n\nYou won't receive Spenmate notifications here anymore. You can reconnect anytime from Spenmate → Settings → Notifications.",
   );
 }
 
@@ -218,7 +218,7 @@ async function handleDisconnect(chatId: string) {
 async function handleUnknown(chatId: string) {
   await reply(
     chatId,
-    "I'm here to send you important Spencare updates.\n\nTry /help to see what I can do, or manage your notification preferences in Spencare.",
+    "I'm here to send you important Spenmate updates.\n\nTry /help to see what I can do, or manage your notification preferences in Spenmate.",
   );
 }
 

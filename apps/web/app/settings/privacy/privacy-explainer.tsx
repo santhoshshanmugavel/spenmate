@@ -23,7 +23,7 @@ export function PrivacyExplainer({ initialEnabled }: { initialEnabled: boolean }
           <div>
             <h2 className="font-medium text-foreground">Privacy Mode</h2>
             <p className="text-sm text-muted-foreground">
-              Privacy Mode hides financial amounts while you&apos;re using Spencare, so people nearby can&apos;t
+              Privacy Mode hides financial amounts while you&apos;re using Spenmate, so people nearby can&apos;t
               easily see sensitive numbers.
             </p>
           </div>

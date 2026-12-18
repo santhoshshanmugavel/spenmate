@@ -111,7 +111,7 @@ export function AddBillSheet({
       <SheetContent>
         <SheetHeader>
           <SheetTitle>Add bill</SheetTitle>
-          <SheetDescription>Track a recurring bill so Spencare can remind you when it&rsquo;s due.</SheetDescription>
+          <SheetDescription>Track a recurring bill so Spenmate can remind you when it&rsquo;s due.</SheetDescription>
         </SheetHeader>
         <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4 px-4">
           <FormField id="bill-merchant" label="Bill name" error={errors.merchantPattern?.message}>

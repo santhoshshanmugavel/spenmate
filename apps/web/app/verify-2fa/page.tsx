@@ -1,4 +1,5 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { BrandWordmark } from "@/components/brand/brand-wordmark";
 import { VerifyTwoFactorForm } from "./verify-2fa-form";
 
 export default async function VerifyTwoFactorPage(props: PageProps<"/verify-2fa">) {
@@ -9,9 +10,7 @@ export default async function VerifyTwoFactorPage(props: PageProps<"/verify-2fa"
     <div className="flex min-h-dvh w-full items-center justify-center bg-background px-4 py-12 sm:px-6">
       <div className="w-full max-w-md space-y-8">
         <div className="text-center">
-          <span className="text-2xl font-bold text-primary">
-            Spencare
-          </span>
+          <BrandWordmark className="h-7" />
         </div>
         <Card>
           <CardHeader>

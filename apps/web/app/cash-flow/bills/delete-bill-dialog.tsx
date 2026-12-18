@@ -15,7 +15,7 @@ import { deleteBillAction, restoreBillAction } from "./actions";
  * deleteBill is NOT consequential (api-architecture.md §2's list doesn't
  * name it -- it never touches money) but still uses the same
  * ConsequentialActionPreview confirm shape as archiveGoal/deleteGoal,
- * which are also non-consequential -- this component is Spencare's one
+ * which are also non-consequential -- this component is Spenmate's one
  * canonical "confirm before this happens" UI regardless of a command's
  * consequential classification, not exclusively for money-moving ops.
  *

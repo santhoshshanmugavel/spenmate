@@ -6,7 +6,7 @@ import type { Database } from "@spencare/domain-infra";
  * Machine-to-machine API routes that authenticate themselves independently
  * (an `Authorization: Bearer <token>` MCP session token; a `CRON_SECRET`
  * bearer token) and never carry a browser session cookie at all -- a real
- * caller (Vercel Cron, a remote MCP client) has no Spencare login session
+ * caller (Vercel Cron, a remote MCP client) has no Spenmate login session
  * to present. Phase 22 forensic finding: scheduled `/api/cron/*` routes
  * and `/api/mcp` (built in Phase 22) were BOTH silently broken
  * by this middleware's default "redirect to /login when there's no user"

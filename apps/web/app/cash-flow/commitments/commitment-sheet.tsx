@@ -528,7 +528,7 @@ export function CommitmentSheet({ open, onOpenChange, onSaved, accounts, categor
                 <FormField
                   id="c-day-rule"
                   label="Which day is it due?"
-                  hint="Spencare will schedule future payments on this day each month."
+                  hint="Spenmate will schedule future payments on this day each month."
                   error={msg(errors.paymentDayRule)}
                 >
                   <Select
@@ -563,7 +563,7 @@ export function CommitmentSheet({ open, onOpenChange, onSaved, accounts, categor
                 <FormField
                   id="c-payment-weekday"
                   label="Which day is it due?"
-                  hint="Spencare will schedule future payments on this day each week."
+                  hint="Spenmate will schedule future payments on this day each week."
                   error={msg(errors.paymentDayRule)}
                 >
                   <Select
@@ -598,7 +598,7 @@ export function CommitmentSheet({ open, onOpenChange, onSaved, accounts, categor
                 <FormField
                   id="c-next-pay"
                   label="When is the next payment due?"
-                  hint="This sets the anchor date. Spencare projects future payments from here."
+                  hint="This sets the anchor date. Spenmate projects future payments from here."
                   error={msg(errors.nextPaymentDate)}
                 >
                   <Input
@@ -716,7 +716,7 @@ export function CommitmentSheet({ open, onOpenChange, onSaved, accounts, categor
                       <FormField
                         id="c-saving-day-month"
                         label="When should you set it aside?"
-                        hint="Spencare will remind you on this day each month."
+                        hint="Spenmate will remind you on this day each month."
                         error={msg(errors.firstSavingDate)}
                       >
                         <Select
@@ -741,7 +741,7 @@ export function CommitmentSheet({ open, onOpenChange, onSaved, accounts, categor
                       <FormField
                         id="c-saving-day-week"
                         label="When should you set it aside?"
-                        hint="Spencare will remind you on this day each week."
+                        hint="Spenmate will remind you on this day each week."
                         error={msg(errors.firstSavingDate)}
                       >
                         <Select
@@ -783,7 +783,7 @@ export function CommitmentSheet({ open, onOpenChange, onSaved, accounts, categor
                   render={({ field }) => (
                     <FormField
                       id="c-reserve-account"
-                      label="Where should Spencare track the money you are protecting?"
+                      label="Where should Spenmate track the money you are protecting?"
                       hint="Choose a bank or cash account. You move the money there yourself. Credit cards are not allowed."
                       error={msg(errors.reserveAccountId)}
                     >
@@ -906,7 +906,7 @@ export function CommitmentSheet({ open, onOpenChange, onSaved, accounts, categor
               <div>
                 <Label htmlFor="c-autopay" className="text-sm font-medium">Automatically record payments</Label>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  Spencare will record this payment as a transaction on the due date. It will never initiate a real bank transfer.
+                  Spenmate will record this payment as a transaction on the due date. It will never initiate a real bank transfer.
                 </p>
               </div>
             </div>
@@ -960,7 +960,7 @@ export function CommitmentSheet({ open, onOpenChange, onSaved, accounts, categor
                 <div>
                   <Label htmlFor="c-autoprotect" className="text-sm font-medium">Remind me to set money aside on schedule</Label>
                   <p className="text-xs text-muted-foreground mt-0.5">
-                    Spencare will remind you on the scheduled date to set this amount aside. You move the money yourself and confirm each installment. No bank transfer is made.
+                    Spenmate will remind you on the scheduled date to set this amount aside. You move the money yourself and confirm each installment. No bank transfer is made.
                   </p>
                 </div>
               </div>

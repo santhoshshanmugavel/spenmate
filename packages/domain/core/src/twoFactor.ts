@@ -12,7 +12,7 @@ import bcrypt from "bcryptjs";
  * cryptographically secure.
  */
 
-const ISSUER = "Spencare";
+const ISSUER = "Spenmate";
 const BACKUP_CODE_COUNT = 10;
 const BACKUP_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O/1/I ambiguity
 

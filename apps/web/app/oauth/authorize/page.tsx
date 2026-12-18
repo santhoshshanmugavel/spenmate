@@ -8,7 +8,7 @@ import { allowAuthorizationAction, denyAuthorizationAction } from "./actions";
 
 /**
  * The MCP OAuth consent screen (Phase 27 §30) -- the one page a real
- * customer sees when connecting Spencare to Claude/ChatGPT/any other MCP
+ * customer sees when connecting Spenmate to Claude/ChatGPT/any other MCP
  * client. Reached only through the normal session gate (middleware.ts
  * deliberately does NOT list `/oauth/authorize` as self-authenticating),
  * so an unauthenticated visitor is already sent to
@@ -71,7 +71,7 @@ export default async function OAuthAuthorizePage(props: PageProps<"/oauth/author
           <CardTitle className="text-xl">Unknown app</CardTitle>
         </CardHeader>
         <CardContent className="text-sm text-muted-foreground">
-          This app isn&apos;t registered with Spencare. Nothing was shared -- try connecting again from the app you were
+          This app isn&apos;t registered with Spenmate. Nothing was shared -- try connecting again from the app you were
           setting up.
         </CardContent>
       </Card>
@@ -84,7 +84,7 @@ export default async function OAuthAuthorizePage(props: PageProps<"/oauth/author
           <CardTitle className="text-xl">Can&apos;t verify this app</CardTitle>
         </CardHeader>
         <CardContent className="text-sm text-muted-foreground">
-          This app&apos;s redirect address doesn&apos;t match what&apos;s registered with Spencare. Nothing was shared
+          This app&apos;s redirect address doesn&apos;t match what&apos;s registered with Spenmate. Nothing was shared
           -- try connecting again from the app you were setting up.
         </CardContent>
       </Card>
@@ -99,12 +99,12 @@ export default async function OAuthAuthorizePage(props: PageProps<"/oauth/author
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-xl">Connect Spencare to {clientInfo.clientName}</CardTitle>
+        <CardTitle className="text-xl">Connect Spenmate to {clientInfo.clientName}</CardTitle>
       </CardHeader>
       <CardContent className="space-y-6">
         <p className="text-sm text-muted-foreground">
           You&apos;re signed in as <span className="font-medium text-foreground">{user.email}</span>. Allowing this
-          connection lets {clientInfo.clientName} do the following with your Spencare account:
+          connection lets {clientInfo.clientName} do the following with your Spenmate account:
         </p>
 
         <dl className="space-y-4">

@@ -5,6 +5,7 @@ import { useState, useRef, useEffect } from "react";
 import { usePathname } from "next/navigation";
 import { LogOut } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { BrandMark } from "@/components/brand/brand-mark";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { isNavItemActive } from "@/lib/navigation";
 import { signOutAction } from "@/app/(auth)/actions";
@@ -43,7 +44,8 @@ export interface NavigationRailUserProfile {
 }
 
 export interface NavigationRailProps {
-  brand: ReactNode;
+  /** Optional override; defaults to the shared Spenmate brand mark. */
+  brand?: ReactNode;
   items: NavigationRailItem[];
   avatar?: ReactNode;
   /** Renders above the avatar -- the privacy/hide-balances toggle observed in some screens (CF-D03, not yet approved -- see design-decisions.md CF-04). */
@@ -141,7 +143,7 @@ export function NavigationRail({
         className,
       )}
     >
-      <div className="mb-4">{brand}</div>
+      <div className="mb-4">{brand ?? <BrandMark />}</div>
 
       <ul className="flex flex-1 flex-col items-center gap-1">
         {items.map((item) => {

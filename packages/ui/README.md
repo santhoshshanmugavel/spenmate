@@ -2,7 +2,7 @@
 
 `system-architecture.md §4` designates this package as the home for shared
 design-system primitives. During Phase 4A Foundation implementation, all
-shadcn/ui primitives and Spencare's composed components (`<Money>`,
+shadcn/ui primitives and Spenmate's composed components (`<Money>`,
 `<ListRow>`, `<ConsequentialActionPreview>`, the PIN/OTP composite,
 `AppShell`, `NavigationRail`) were built directly inside `apps/web/components`
 instead, for a concrete, bounded reason:

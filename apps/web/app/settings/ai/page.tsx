@@ -45,7 +45,6 @@ export default async function AiProviderSettingsPage() {
     <AppShell
       rail={
         <NavigationRail
-          brand={<img src="/spencare-icon.svg" alt="Spencare" width={24} height={24} className="shrink-0" />}
           items={PRIMARY_NAV_ITEMS}
           extraFooterSlot={<><PrivacyModeToggle initialEnabled={profile?.privacy_mode_enabled ?? false} /><NotificationBell /></>}
           userProfile={{ name: profile?.display_name ?? null, email: user.email ?? "", avatarUrl: navAvatarUrl }}

@@ -24,7 +24,7 @@ describe("sendNotificationEmail", () => {
   beforeEach(() => {
     vi.stubEnv("RESEND_API_KEY", "re_test_123");
     vi.stubEnv("NOTIFICATION_FROM_EMAIL", "notifications@spencare.santhoshdesign.com");
-    vi.stubEnv("NOTIFICATION_FROM_NAME", "Spencare");
+    vi.stubEnv("NOTIFICATION_FROM_NAME", "Spenmate");
     mockSend.mockReset();
   });
 
@@ -54,7 +54,7 @@ describe("sendNotificationEmail", () => {
       html: string;
       text: string;
     };
-    expect(callArg.from).toContain("Spencare");
+    expect(callArg.from).toContain("Spenmate");
     expect(callArg.from).toContain("notifications@spencare.santhoshdesign.com");
     expect(callArg.to).toBe("user@example.com");
     expect(callArg.subject).toBe("Budget alert");

@@ -104,7 +104,7 @@ const NEVER_MASKED_EVENTS: ReadonlySet<NotificationEventType> = new Set([
   "MCP_CONNECTED",
   "MCP_REVOKED",
   // Summaries aggregate data the user has already seen; they must always
-  // include real financial data to be useful. Generic "ready in Spencare"
+  // include real financial data to be useful. Generic "ready in Spenmate"
   // text is worse than useless when the user has actual transactions.
   "DAILY_SUMMARY",
   "WEEKLY_SUMMARY",
@@ -165,7 +165,7 @@ export function composeNotificationMessage(
  *
  * These are not just the detailed messages minus the numbers -- they are
  * deliberately short, so the recipient knows a thing happened and can
- * open Spencare to read details, but no sensitive financial content is
+ * open Spenmate to read details, but no sensitive financial content is
  * exposed in a notification shade or Telegram chat preview.
  *
  * `telegramBody` is intentionally identical to `body` here -- there is
@@ -207,7 +207,7 @@ function composePrivateMessage(eventType: NotificationEventType, context: Record
     case "GOAL_90": {
       const gName = context.goalName as string | undefined;
       return gName
-        ? { title: `${gName} progress`, body: `${gName} made progress. Open Spencare to see how far you've come.` }
+        ? { title: `${gName} progress`, body: `${gName} made progress. Open Spenmate to see how far you've come.` }
         : { title: "Goal progress", body: "One of your goals made progress." };
     }
     case "GOAL_COMPLETED": {
@@ -237,7 +237,7 @@ function composePrivateMessage(eventType: NotificationEventType, context: Record
     case "BILL_DUE_TODAY": {
       const bName = context.billName as string | undefined;
       return bName
-        ? { title: `${bName} coming up`, body: `${bName} is due soon. Open Spencare to record the payment.` }
+        ? { title: `${bName} coming up`, body: `${bName} is due soon. Open Spenmate to record the payment.` }
         : { title: "Bill reminder", body: "An upcoming bill is on the way." };
     }
     case "BILL_OVERDUE": {
@@ -260,19 +260,19 @@ function composePrivateMessage(eventType: NotificationEventType, context: Record
     case "COMMITMENT_DUE_TODAY": {
       const cName = context.commitmentName as string | undefined;
       return cName
-        ? { title: `${cName} coming up`, body: `${cName} is due soon. Open Spencare for details.` }
+        ? { title: `${cName} coming up`, body: `${cName} is due soon. Open Spenmate for details.` }
         : { title: "Commitment reminder", body: "An upcoming commitment is on the way." };
     }
     case "COMMITMENT_OVERDUE": {
       const cName = context.commitmentName as string | undefined;
       return cName
-        ? { title: `${cName} is overdue`, body: `${cName} is overdue. Open Spencare to record it.` }
+        ? { title: `${cName} is overdue`, body: `${cName} is overdue. Open Spenmate to record it.` }
         : { title: "Commitment overdue", body: "A commitment is overdue." };
     }
     case "COMMITMENT_SHORTFALL": {
       const cName = context.commitmentName as string | undefined;
       return cName
-        ? { title: `${cName} needs more saved`, body: `${cName} still needs funding. Open Spencare to review.` }
+        ? { title: `${cName} needs more saved`, body: `${cName} still needs funding. Open Spenmate to review.` }
         : { title: "Commitment needs more saved", body: "A commitment still needs funding." };
     }
     case "COMMITMENT_AUTO_PAID": {
@@ -291,7 +291,7 @@ function composePrivateMessage(eventType: NotificationEventType, context: Record
       const cName = context.commitmentName as string | undefined;
       return cName
         ? { title: `${cName} funds protected`, body: `Funds were automatically protected for ${cName}.` }
-        : { title: "Commitment funds protected", body: "Spencare automatically protected funds for a commitment." };
+        : { title: "Commitment funds protected", body: "Spenmate automatically protected funds for a commitment." };
     }
     case "COMMITMENT_PREPARATION": {
       const cName = context.commitmentName as string | undefined;
@@ -356,18 +356,18 @@ function composePrivateMessage(eventType: NotificationEventType, context: Record
 
     // ---- Summaries ----
     case "DAILY_SUMMARY":
-      return { title: "Your daily summary", body: "Your daily summary is ready in Spencare." };
+      return { title: "Your daily summary", body: "Your daily summary is ready in Spenmate." };
     case "WEEKLY_SUMMARY":
-      return { title: "Your weekly summary", body: "Your weekly summary is ready in Spencare." };
+      return { title: "Your weekly summary", body: "Your weekly summary is ready in Spenmate." };
     case "MONTHLY_SUMMARY":
-      return { title: "Your monthly summary", body: "Your monthly summary is ready in Spencare." };
+      return { title: "Your monthly summary", body: "Your monthly summary is ready in Spenmate." };
 
     // ---- Security / integration events: never reach here (bypassed by
     // ---- isFinanciallySensitiveEvent). Fall through to a safe default
     // ---- so a future financial event forgetting its branch degrades
     // ---- safely instead of leaking context.
     default:
-      return { title: "Spencare update", body: "Something worth knowing happened in your account." };
+      return { title: "Spenmate update", body: "Something worth knowing happened in your account." };
   }
 }
 
@@ -772,7 +772,7 @@ function composeCore(
       };
       return {
         title: `${fmt(protectedMinor, currency)} protected for ${commitmentName}`,
-        body: `Spencare automatically protected ${fmt(protectedMinor, currency)} for ${commitmentName}. Total protected: ${fmt(Math.min(totalMinor, protectedMinor), currency)} of ${fmt(totalMinor, currency)}.`,
+        body: `Spenmate automatically protected ${fmt(protectedMinor, currency)} for ${commitmentName}. Total protected: ${fmt(Math.min(totalMinor, protectedMinor), currency)} of ${fmt(totalMinor, currency)}.`,
         telegramBody: `🔔 <b>Funds protected for ${escapeHtml(commitmentName)}</b>\n\nProtected: ${fmt(protectedMinor, currency)}\nTotal: ${fmt(totalMinor, currency)}\n\n<a href="https://spencare.vercel.app/cash-flow/upcoming">View commitments</a>`,
       };
     }
@@ -966,18 +966,18 @@ function composeCore(
     case "SECURITY_PASSWORD_CHANGED": {
       return {
         title: "Password changed",
-        body: "Your Spencare password was changed. If this wasn't you, contact support immediately.",
-        emailSubject: "Your Spencare password was changed",
-        telegramBody: `🔒 <b>Password changed</b>\n\nYour Spencare password was changed. If this wasn't you, secure your account immediately.\n\n<a href="https://spencare.vercel.app/settings/security">Review security settings</a>`,
+        body: "Your Spenmate password was changed. If this wasn't you, contact support immediately.",
+        emailSubject: "Your Spenmate password was changed",
+        telegramBody: `🔒 <b>Password changed</b>\n\nYour Spenmate password was changed. If this wasn't you, secure your account immediately.\n\n<a href="https://spencare.vercel.app/settings/security">Review security settings</a>`,
       };
     }
     case "SECURITY_NEW_LOGIN": {
       const { location } = c as { location?: string };
       return {
-        title: "New sign-in to Spencare",
+        title: "New sign-in to Spenmate",
         body: `Someone signed in to your account${location ? ` from ${location}` : ""}. If this wasn't you, secure your account now.`,
-        emailSubject: "New sign-in to your Spencare account",
-        telegramBody: `🔒 <b>New sign-in to Spencare</b>\n\n${location ? `Location: ${escapeHtml(location)}\n\n` : ""}If this wasn't you, secure your account now.\n\n<a href="https://spencare.vercel.app/settings/security">Review security settings</a>`,
+        emailSubject: "New sign-in to your Spenmate account",
+        telegramBody: `🔒 <b>New sign-in to Spenmate</b>\n\n${location ? `Location: ${escapeHtml(location)}\n\n` : ""}If this wasn't you, secure your account now.\n\n<a href="https://spencare.vercel.app/settings/security">Review security settings</a>`,
       };
     }
     case "SECURITY_2FA_CHANGED": {
@@ -993,8 +993,8 @@ function composeCore(
     case "GMAIL_CONNECTED": {
       return {
         title: "Gmail connected",
-        body: "Spencare will now check your Gmail for financial emails and add them to your review queue.",
-        telegramBody: `📧 <b>Gmail connected</b>\n\nSpencare will now check your Gmail for financial emails and add them to your review queue.\n\n<a href="https://spencare.vercel.app/settings">View Gmail settings</a>`,
+        body: "Spenmate will now check your Gmail for financial emails and add them to your review queue.",
+        telegramBody: `📧 <b>Gmail connected</b>\n\nSpenmate will now check your Gmail for financial emails and add them to your review queue.\n\n<a href="https://spencare.vercel.app/settings">View Gmail settings</a>`,
       };
     }
     case "GMAIL_CONNECTION_ERROR": {
@@ -1008,16 +1008,16 @@ function composeCore(
       const { clientName } = c as { clientName: string };
       return {
         title: `MCP session connected`,
-        body: `${clientName} connected to your Spencare account. Revoke it in Settings if this wasn't you.`,
-        telegramBody: `🔗 <b>MCP session connected</b>\n\n${escapeHtml(clientName)} connected to your Spencare account. Revoke it in Settings if this wasn't you.\n\n<a href="https://spencare.vercel.app/settings">Review MCP sessions</a>`,
+        body: `${clientName} connected to your Spenmate account. Revoke it in Settings if this wasn't you.`,
+        telegramBody: `🔗 <b>MCP session connected</b>\n\n${escapeHtml(clientName)} connected to your Spenmate account. Revoke it in Settings if this wasn't you.\n\n<a href="https://spencare.vercel.app/settings">Review MCP sessions</a>`,
       };
     }
     case "MCP_REVOKED": {
       const { clientName } = c as { clientName: string };
       return {
         title: `MCP session revoked`,
-        body: `${clientName} has been disconnected from your Spencare account.`,
-        telegramBody: `🔗 <b>MCP session revoked</b>\n\n${escapeHtml(clientName)} has been disconnected from your Spencare account.\n\n<a href="https://spencare.vercel.app/settings">View MCP settings</a>`,
+        body: `${clientName} has been disconnected from your Spenmate account.`,
+        telegramBody: `🔗 <b>MCP session revoked</b>\n\n${escapeHtml(clientName)} has been disconnected from your Spenmate account.\n\n<a href="https://spencare.vercel.app/settings">View MCP settings</a>`,
       };
     }
 
@@ -1045,7 +1045,7 @@ function composeCore(
         slackBody: spentMinor === 0 && incomeMinor > 0
           ? `*Received:* ${fmt(incomeMinor, currency)}\n*Expenses:* None recorded${typeof netMinor === "number" ? `\n*Net:* +${fmt(netMinor, currency)}` : ""}${topCategoryName ? `\n*Top category:* ${topCategoryName}` : ""}`
           : `*Spent:* ${fmt(spentMinor, currency)}\n*Received:* ${fmt(incomeMinor, currency)}${typeof netMinor === "number" ? `\n*Net:* ${netMinor >= 0 ? "+" : ""}${fmt(Math.abs(netMinor), currency)}` : ""}${topCategoryName ? `\n*Top category:* ${topCategoryName}` : ""}`,
-        telegramBody: `📈 <b>Your weekly summary</b>\n\n${tgSpentLine}\n• Received: ${fmt(incomeMinor, currency)}${tgNet}${tgCount}${tgTopCat}\n\n<a href="https://spencare.vercel.app">Open Spencare</a>`,
+        telegramBody: `📈 <b>Your weekly summary</b>\n\n${tgSpentLine}\n• Received: ${fmt(incomeMinor, currency)}${tgNet}${tgCount}${tgTopCat}\n\n<a href="https://spencare.vercel.app">Open Spenmate</a>`,
       };
     }
     case "MONTHLY_SUMMARY": {
@@ -1069,7 +1069,7 @@ function composeCore(
         slackBody: spentMinor === 0 && incomeMinor > 0
           ? `*Month:* ${monthName}\n*Received:* ${fmt(incomeMinor, currency)}\n*Expenses:* None recorded${savingsRatePct !== null ? `\n*Savings rate:* ${savingsRatePct}%` : ""}`
           : `*Month:* ${monthName}\n*Spent:* ${fmt(spentMinor, currency)}\n*Received:* ${fmt(incomeMinor, currency)}${savingsRatePct !== null ? `\n*Savings rate:* ${savingsRatePct}%` : ""}`,
-        telegramBody: `📈 <b>${escapeHtml(monthName)} summary</b>\n\n${tgSpentLine}\n• Received: ${fmt(incomeMinor, currency)}${tgSavings}${tgCount}\n\n<a href="https://spencare.vercel.app">Open Spencare</a>`,
+        telegramBody: `📈 <b>${escapeHtml(monthName)} summary</b>\n\n${tgSpentLine}\n• Received: ${fmt(incomeMinor, currency)}${tgSavings}${tgCount}\n\n<a href="https://spencare.vercel.app">Open Spenmate</a>`,
       };
     }
 
@@ -1094,7 +1094,7 @@ function composeCore(
           title: "Your daily summary",
           body: quietBody,
           emailSubject: formattedDate ? `No activity today — ${formattedDate}` : "Your daily summary",
-          telegramBody: `No spending or income recorded today.\n\nYour financial picture is steady.\n\n<a href="https://spencare.vercel.app">Open Spencare</a>`,
+          telegramBody: `No spending or income recorded today.\n\nYour financial picture is steady.\n\n<a href="https://spencare.vercel.app">Open Spenmate</a>`,
         };
       }
 
@@ -1131,7 +1131,7 @@ function composeCore(
       if (insight) {
         lines.push("", `<i>${escapeHtml(insight)}</i>`);
       }
-      lines.push("", `<a href="https://spencare.vercel.app">Open Spencare</a>`);
+      lines.push("", `<a href="https://spencare.vercel.app">Open Spenmate</a>`);
 
       const formattedDate = c.formattedDate as string | undefined;
       return {
@@ -1151,7 +1151,7 @@ function composeCore(
       return {
         title: `${serviceTitle} due`,
         body: `${serviceTitle} is due${when} for ${vehicleName}.`,
-        telegramBody: `🔧 <b>Maintenance due for ${escapeHtml(vehicleName)}</b>\n\n${escapeHtml(serviceTitle)} is scheduled${when}.\n\n<a href="https://spencare.vercel.app/vehicles">Open Spencare</a>`,
+        telegramBody: `🔧 <b>Maintenance due for ${escapeHtml(vehicleName)}</b>\n\n${escapeHtml(serviceTitle)} is scheduled${when}.\n\n<a href="https://spencare.vercel.app/vehicles">Open Spenmate</a>`,
       };
     }
     case "VEHICLE_MAINTENANCE_OVERDUE": {
@@ -1159,7 +1159,7 @@ function composeCore(
       return {
         title: `${serviceTitle} overdue`,
         body: `${serviceTitle} is overdue on ${vehicleName}.`,
-        telegramBody: `⚠️ <b>Maintenance overdue for ${escapeHtml(vehicleName)}</b>\n\n${escapeHtml(serviceTitle)} is past due.\n\n<a href="https://spencare.vercel.app/vehicles">Open Spencare</a>`,
+        telegramBody: `⚠️ <b>Maintenance overdue for ${escapeHtml(vehicleName)}</b>\n\n${escapeHtml(serviceTitle)} is past due.\n\n<a href="https://spencare.vercel.app/vehicles">Open Spenmate</a>`,
       };
     }
     case "VEHICLE_ODOMETER_DUE": {
@@ -1169,7 +1169,7 @@ function composeCore(
       return {
         title: `${serviceTitle} due in ${kmRemaining} km`,
         body: `${serviceTitle} is due in ${kmRemaining} km for ${vehicleName}.`,
-        telegramBody: `🔧 <b>Service due for ${escapeHtml(vehicleName)}</b>\n\n${escapeHtml(serviceTitle)} is scheduled in ${kmRemaining} km.\n\n<a href="https://spencare.vercel.app/vehicles">Open Spencare</a>`,
+        telegramBody: `🔧 <b>Service due for ${escapeHtml(vehicleName)}</b>\n\n${escapeHtml(serviceTitle)} is scheduled in ${kmRemaining} km.\n\n<a href="https://spencare.vercel.app/vehicles">Open Spenmate</a>`,
       };
     }
     case "VEHICLE_ODOMETER_OVERDUE": {
@@ -1180,7 +1180,7 @@ function composeCore(
       return {
         title: `${serviceTitle} overdue by ${overdue} km`,
         body: `${serviceTitle} on ${vehicleName} is ${overdue} km overdue.`,
-        telegramBody: `⚠️ <b>Service overdue for ${escapeHtml(vehicleName)}</b>\n\n${escapeHtml(serviceTitle)} is ${overdue} km past its service interval.\n\n<a href="https://spencare.vercel.app/vehicles">Open Spencare</a>`,
+        telegramBody: `⚠️ <b>Service overdue for ${escapeHtml(vehicleName)}</b>\n\n${escapeHtml(serviceTitle)} is ${overdue} km past its service interval.\n\n<a href="https://spencare.vercel.app/vehicles">Open Spenmate</a>`,
       };
     }
     case "VEHICLE_DOCUMENT_EXPIRING_30": {
@@ -1190,7 +1190,7 @@ function composeCore(
       return {
         title: `${documentTitle} expiring in 30 days`,
         body: `${documentTitle} for ${vehicleName} expires on ${expiryDate}.`,
-        telegramBody: `📄 <b>${escapeHtml(documentTitle)} expiring soon</b>\n\nVehicle: ${escapeHtml(vehicleName)}\nExpiry: ${expiryDate}\n\n<a href="https://spencare.vercel.app/vehicles">Open Spencare</a>`,
+        telegramBody: `📄 <b>${escapeHtml(documentTitle)} expiring soon</b>\n\nVehicle: ${escapeHtml(vehicleName)}\nExpiry: ${expiryDate}\n\n<a href="https://spencare.vercel.app/vehicles">Open Spenmate</a>`,
       };
     }
     case "VEHICLE_DOCUMENT_EXPIRING_7": {
@@ -1200,7 +1200,7 @@ function composeCore(
       return {
         title: `${documentTitle} expiring in 7 days`,
         body: `${documentTitle} for ${vehicleName} expires on ${expiryDate}.`,
-        telegramBody: `📄 <b>${escapeHtml(documentTitle)} expiring in 7 days</b>\n\nVehicle: ${escapeHtml(vehicleName)}\nExpiry: ${expiryDate}\n\n<a href="https://spencare.vercel.app/vehicles">Open Spencare</a>`,
+        telegramBody: `📄 <b>${escapeHtml(documentTitle)} expiring in 7 days</b>\n\nVehicle: ${escapeHtml(vehicleName)}\nExpiry: ${expiryDate}\n\n<a href="https://spencare.vercel.app/vehicles">Open Spenmate</a>`,
       };
     }
     case "VEHICLE_DOCUMENT_EXPIRING_1": {
@@ -1210,7 +1210,7 @@ function composeCore(
       return {
         title: `${documentTitle} expires tomorrow`,
         body: `${documentTitle} for ${vehicleName} expires tomorrow (${expiryDate}).`,
-        telegramBody: `🚨 <b>${escapeHtml(documentTitle)} expires tomorrow</b>\n\nVehicle: ${escapeHtml(vehicleName)}\nExpiry: ${expiryDate}\n\n<a href="https://spencare.vercel.app/vehicles">Open Spencare</a>`,
+        telegramBody: `🚨 <b>${escapeHtml(documentTitle)} expires tomorrow</b>\n\nVehicle: ${escapeHtml(vehicleName)}\nExpiry: ${expiryDate}\n\n<a href="https://spencare.vercel.app/vehicles">Open Spenmate</a>`,
       };
     }
     case "VEHICLE_DOCUMENT_EXPIRED": {
@@ -1218,7 +1218,7 @@ function composeCore(
       return {
         title: `${documentTitle} expired`,
         body: `${documentTitle} for ${vehicleName} has expired. Renew it now.`,
-        telegramBody: `🚨 <b>${escapeHtml(documentTitle)} expired</b>\n\nVehicle: ${escapeHtml(vehicleName)}\nPlease renew immediately.\n\n<a href="https://spencare.vercel.app/vehicles">Open Spencare</a>`,
+        telegramBody: `🚨 <b>${escapeHtml(documentTitle)} expired</b>\n\nVehicle: ${escapeHtml(vehicleName)}\nPlease renew immediately.\n\n<a href="https://spencare.vercel.app/vehicles">Open Spenmate</a>`,
       };
     }
     case "VEHICLE_FUEL_LOGGED": {
@@ -1229,13 +1229,13 @@ function composeCore(
       return {
         title: "Fuel logged",
         body: `${fuelLitres.toFixed(2)} L added to ${vehicleName}${costPart}.`,
-        telegramBody: `⛽ <b>Fuel logged for ${escapeHtml(vehicleName)}</b>\n\n${fuelLitres.toFixed(2)} L${costPart}\n\n<a href="https://spencare.vercel.app/vehicles">Open Spencare</a>`,
+        telegramBody: `⛽ <b>Fuel logged for ${escapeHtml(vehicleName)}</b>\n\n${fuelLitres.toFixed(2)} L${costPart}\n\n<a href="https://spencare.vercel.app/vehicles">Open Spenmate</a>`,
       };
     }
 
     default: {
       return {
-        title: "Spencare update",
+        title: "Spenmate update",
         body: "Something worth knowing happened in your account.",
       };
     }

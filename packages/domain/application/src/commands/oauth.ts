@@ -22,9 +22,9 @@ import { err, ok, type AuthContext, type Result } from "../types.js";
  * MCP OAuth 2.1 authorization-code + PKCE flow (Phase 27 §9-14). None of
  * these three operations fit the `Command<Input, Output>` shape the rest
  * of this file's siblings use, because that shape assumes an already-
- * authenticated Spencare user throughout -- registration happens before
+ * authenticated Spenmate user throughout -- registration happens before
  * any user is involved at all, and token exchange is a server-to-server
- * call carrying no Spencare session of its own (the user authenticated
+ * call carrying no Spenmate session of its own (the user authenticated
  * once already, at the authorize step, via their normal Supabase login).
  * Only `createAuthorizationCode` (the actual "user consents" step) takes
  * a real `AuthContext`, matching `resolveMcpAuthContext`'s own precedent
@@ -97,7 +97,7 @@ export interface CreateAuthorizationCodeOutput {
 }
 
 /**
- * Issued only after the real Spencare user has authenticated (via their
+ * Issued only after the real Spenmate user has authenticated (via their
  * normal login) AND explicitly consented on the authorize screen -- `ctx`
  * here is that already-verified session, never anything the OAuth client
  * supplies. `redirect_uri` must be an EXACT match against the client's

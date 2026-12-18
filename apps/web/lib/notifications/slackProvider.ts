@@ -83,7 +83,7 @@ async function post(opts: ChatPostMessageArguments): Promise<SlackDeliveryResult
 // ── Public API ─────────────────────────────────────────────────────────────────
 
 /**
- * Post a message to an internal Spencare Slack channel.
+ * Post a message to an internal Spenmate Slack channel.
  * Use this for operational alerts, deployment notifications, etc.
  */
 export async function sendSlackChannel(
@@ -179,7 +179,7 @@ export function buildAlertBlocks(opts: {
       elements: [
         {
           type: "button",
-          text: { type: "plain_text", text: opts.urlLabel ?? "Open in Spencare", emoji: true },
+          text: { type: "plain_text", text: opts.urlLabel ?? "Open in Spenmate", emoji: true },
           url: opts.url,
           action_id: "open_spencare",
         },

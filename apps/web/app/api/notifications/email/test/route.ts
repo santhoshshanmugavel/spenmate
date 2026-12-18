@@ -24,8 +24,8 @@ export async function POST() {
 
   const result = await sendNotificationEmail({
     to: email,
-    title: "Spencare email notifications are working",
-    body: "This is a test from Spencare. You'll receive important financial updates here when something needs your attention.",
+    title: "Spenmate email notifications are working",
+    body: "This is a test from Spenmate. You'll receive important financial updates here when something needs your attention.",
     actionUrl: "https://spencare.vercel.app/settings/notifications",
   });
 

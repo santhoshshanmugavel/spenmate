@@ -157,11 +157,11 @@ async function handleMention(event: NonNullable<SlackEventWrapper["event"]>): Pr
   const text = (event.text ?? "").toLowerCase();
 
   // Determine intent from mention text
-  let replyText = "👋 I'm the Spencare bot. I post operational alerts here.\n\nFor account management, visit https://spencare.vercel.app";
+  let replyText = "👋 I'm the Spenmate bot. I post operational alerts here.\n\nFor account management, visit https://spencare.vercel.app";
 
   if (text.includes("help")) {
     replyText =
-      "📋 *Spencare Bot Help*\n\nI post alerts in:\n• `#spencare-alerts` — critical incidents\n• `#spencare-dev` — deployments & build results\n• `#spencare-notifications` — product updates\n\nFor your account: https://spencare.vercel.app/settings";
+      "📋 *Spenmate Bot Help*\n\nI post alerts in:\n• `#spencare-alerts` — critical incidents\n• `#spencare-dev` — deployments & build results\n• `#spencare-notifications` — product updates\n\nFor your account: https://spencare.vercel.app/settings";
   } else if (text.includes("status") || text.includes("health")) {
     replyText = await getHealthStatus();
   }
@@ -182,11 +182,11 @@ async function handleDirectMessage(event: NonNullable<SlackEventWrapper["event"]
   const text = (event.text ?? "").toLowerCase();
 
   let replyText =
-    "Hi there! I'm the Spencare notification bot. I can't access financial data directly — visit https://spencare.vercel.app to manage your account.";
+    "Hi there! I'm the Spenmate notification bot. I can't access financial data directly — visit https://spencare.vercel.app to manage your account.";
 
   if (text.includes("help")) {
     replyText =
-      "I send operational alerts to Spencare's internal channels. For your account, visit:\nhttps://spencare.vercel.app/settings";
+      "I send operational alerts to Spenmate's internal channels. For your account, visit:\nhttps://spencare.vercel.app/settings";
   }
 
   await sendSlackChannel(channel, {
@@ -199,5 +199,5 @@ async function handleDirectMessage(event: NonNullable<SlackEventWrapper["event"]
 
 async function getHealthStatus(): Promise<string> {
   const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "https://spencare.vercel.app";
-  return `✅ *Spencare Status*\n\nApp: ${appUrl}\nNotifications: operational\n\nCheck the app for detailed status.`;
+  return `✅ *Spenmate Status*\n\nApp: ${appUrl}\nNotifications: operational\n\nCheck the app for detailed status.`;
 }

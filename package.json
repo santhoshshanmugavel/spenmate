@@ -12,7 +12,8 @@
     "test": "turbo run test",
     "typecheck": "turbo run typecheck",
     "lint": "turbo run lint",
-    "conformance": "depcruise --config .dependency-cruiser.cjs apps packages"
+    "conformance": "depcruise --config .dependency-cruiser.cjs apps packages",
+    "brand:check": "node tools/check-brand-references.mjs"
   },
   "devDependencies": {
     "turbo": "^2.1.3",

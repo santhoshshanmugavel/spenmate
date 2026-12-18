@@ -29,7 +29,7 @@ import { ensureCreditCardAccounting, listAccounts, requireCreditCardAccounting }
  * PHASE 29 REVERSAL of the short-lived Phase 28 override: Credit Card is
  * EXCLUDED from Safe-to-Spend again. The Phase 28 override had made this
  * function include each credit card's available credit in the spending-
- * capacity input; Phase 29's own authoritative sources (Spencare MVP /
+ * capacity input; Phase 29's own authoritative sources (Spenmate MVP /
  * Spensa AI specs) are explicit that "Credit must NOT be treated as owned
  * cash" and that combining owned cash with borrowed capacity into one
  * number is a "dangerous financial UX." `calculateSafeToSpend` itself

@@ -27,7 +27,7 @@ export async function POST() {
 
   const result = await sendTelegramMessage(
     meta.chat_id,
-    "✓ Spencare Telegram connection is working.\n\nYou'll receive important notifications here when something needs your attention.",
+    "✓ Spenmate Telegram connection is working.\n\nYou'll receive important notifications here when something needs your attention.",
   );
 
   if (!result.ok) {

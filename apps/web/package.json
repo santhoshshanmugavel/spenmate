@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
+    "brand:favicon": "node scripts/build-favicon.mjs",
     "test": "vitest run",
     "test:e2e": "playwright test",
     "test:smoke": "playwright test e2e/auth.smoke.spec.ts",

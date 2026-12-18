@@ -75,7 +75,7 @@
 }
 
 :root {
-  /* Spencare design tokens — white canvas, near-black ink, violet accent (#7C3AED) */
+  /* Spenmate design tokens — white canvas, near-black ink, violet accent (#7C3AED) */
   --background: oklch(1 0 0);
   --foreground: oklch(0.17 0 0);
   --card: oklch(1 0 0);
@@ -209,7 +209,7 @@
   }
 }
 
-/* ── Spencare utility layer ─────────────────────────────────────────── */
+/* ── Spenmate utility layer ─────────────────────────────────────────── */
 @layer utilities {
   .finance-income { color: var(--income); }
   .finance-expense { color: var(--expense); }

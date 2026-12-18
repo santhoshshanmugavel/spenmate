@@ -1,9 +1,9 @@
 ---
 name: spencare-architecture
-description: Apply Spencare's verified monorepo architecture, package boundaries, implementation conventions, and safe engineering workflow.
+description: Apply Spenmate's verified monorepo architecture, package boundaries, implementation conventions, and safe engineering workflow.
 ---
 
-# Spencare Architecture
+# Spenmate Architecture
 
 ## Source of truth
 Read `AGENTS.md` first. Inspect package manifests and the current implementation before relying on this summary. Do not assume paths or dependencies remain unchanged.

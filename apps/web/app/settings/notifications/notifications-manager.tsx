@@ -259,7 +259,7 @@ export function NotificationsManager({
       <section>
         <h2 className="text-base font-semibold text-foreground mb-1">Channels</h2>
         <p className="text-sm text-muted-foreground mb-4">
-          Choose how Spencare reaches you when something matters.
+          Choose how Spenmate reaches you when something matters.
         </p>
 
         <div className="divide-y divide-border rounded-xl border border-border bg-card px-4">

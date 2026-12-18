@@ -194,7 +194,7 @@ export function BillsDashboard({
           <CardContent className="p-0">
             <EmptyState
               title="No bills yet"
-              description="Add a recurring bill so Spencare can predict when it's due."
+              description="Add a recurring bill so Spenmate can predict when it's due."
               action={{ label: "+ Add bill", onClick: () => setAddOpen(true) }}
             />
           </CardContent>

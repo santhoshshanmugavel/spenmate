@@ -2,7 +2,7 @@
  * Operational alert helpers for Slack.
  *
  * These are fire-and-forget helpers called from cron routes and event handlers
- * to post structured alerts to Spencare's internal Slack channels.
+ * to post structured alerts to Spenmate's internal Slack channels.
  *
  * All helpers return void and swallow errors — a Slack outage must not
  * interrupt the calling process.

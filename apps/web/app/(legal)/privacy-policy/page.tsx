@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Privacy Policy — Spencare",
+  title: "Privacy Policy — Spenmate",
 };
 
 export default function PrivacyPolicyPage() {
@@ -11,9 +11,9 @@ export default function PrivacyPolicyPage() {
       <p className="text-muted-foreground">Last updated: December 2026</p>
 
       <p>
-        Spencare (&ldquo;we&rdquo;, &ldquo;us&rdquo;, &ldquo;our&rdquo;) is a personal finance
+        Spenmate (&ldquo;we&rdquo;, &ldquo;us&rdquo;, &ldquo;our&rdquo;) is a personal finance
         management application. This policy describes what data we collect, how we use it, and
-        your rights over it. Spencare is a single-tenant app: your financial data is yours and
+        your rights over it. Spenmate is a single-tenant app: your financial data is yours and
         is never shared with other users.
       </p>
 
@@ -83,7 +83,7 @@ export default function PrivacyPolicyPage() {
 
       <h2>2. How We Use Your Data</h2>
       <ul>
-        <li>To provide and operate the Spencare service.</li>
+        <li>To provide and operate the Spenmate service.</li>
         <li>To deliver in-app, Telegram, and email notifications you opt into.</li>
         <li>
           To send a daily financial summary at your configured local time (you can disable
@@ -162,7 +162,7 @@ export default function PrivacyPolicyPage() {
           myaccount.google.com/permissions
         </a>
         ) invalidates your OAuth token at Google&rsquo;s end but does not delete records stored
-        in Spencare&rsquo;s database. To request earlier deletion, contact{" "}
+        in our database. To request earlier deletion, contact{" "}
         <strong>hello@spencare.app</strong>.
       </p>
       <p>
@@ -198,8 +198,8 @@ export default function PrivacyPolicyPage() {
           <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">
             myaccount.google.com/permissions
           </a>{" "}
-          and remove Spencare. Note: revoking OAuth access does not delete records already
-          stored in Spencare&rsquo;s database. To request deletion of stored data, contact{" "}
+          and remove that app&rsquo;s access. Note: revoking OAuth access does not delete records already
+          stored in our database. To request deletion of stored data, contact{" "}
           <strong>hello@spencare.app</strong>.
         </li>
         <li>
@@ -231,7 +231,7 @@ export default function PrivacyPolicyPage() {
 
       <h2>8. Children</h2>
       <p>
-        Spencare is not directed at children under 13. We do not knowingly collect data from
+        Spenmate is not directed at children under 13. We do not knowingly collect data from
         children. If you believe a child has provided us with personal data, please contact us.
       </p>
 

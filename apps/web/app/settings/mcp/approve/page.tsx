@@ -44,7 +44,7 @@ export default async function ApproveMcpTransferPage({
     return <p>This transfer or MCP session is unavailable. Ask your assistant for a new proposal.</p>;
   }
   if (profileResult.data.privacy_mode_enabled) {
-    return <p>Turn off Privacy Mode in Spencare before reviewing a transfer approval.</p>;
+    return <p>Turn off Privacy Mode in Spenmate before reviewing a transfer approval.</p>;
   }
 
   const { data: accounts, error: accountsError } = await supabase.from("accounts")

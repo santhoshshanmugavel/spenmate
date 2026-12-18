@@ -159,7 +159,9 @@ describe("UpcomingDashboard -- Manage merchant logos", () => {
           logo_url: "https://example.com/star-health.png",
         },
       }} />);
-    await user.click(screen.getByRole("tab", { name: /manage/i }));
+    // Upcoming|Manage is a pair of view-toggle buttons; the month selector is
+    // the only tablist in this component (see upcoming-dashboard.tsx).
+    await user.click(screen.getByRole("button", { name: /manage/i }));
     expect(screen.getByAltText("Star Health")).toHaveAttribute("src", "https://example.com/star-health.png");
     expect(screen.getByText("Family insurance")).toBeInTheDocument();
   });

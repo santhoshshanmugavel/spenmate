@@ -217,9 +217,9 @@ const CONFIRM_ERROR_MESSAGES: Record<string, string> = {
   confirmation_not_pending: "That proposal was already confirmed, cancelled, or has expired.",
   confirmation_expired: "That proposal has expired. Ask again to propose a new one.",
   not_authorized: "You're not authorized to confirm that proposal.",
-  human_approval_required: "Review and approve this transfer in the authenticated Spencare MCP settings before confirming it.",
-  human_approval_expired: "The transfer approval expired. Review it again in Spencare.",
-  proposal_changed: "The proposed transfer changed after approval. Review it again in Spencare.",
+  human_approval_required: "Review and approve this transfer in the authenticated Spenmate MCP settings before confirming it.",
+  human_approval_expired: "The transfer approval expired. Review it again in Spenmate.",
+  proposal_changed: "The proposed transfer changed after approval. Review it again in Spenmate.",
   mcp_session_not_authorized: "This MCP session is no longer authorized to confirm the transfer.",
   // create_transaction / mark_bill_paid / transfer
   account_not_eligible: "That account can't be used for this transaction — it may be archived or the wrong type.",
@@ -271,8 +271,8 @@ export async function confirmCommand(ctx: AuthContext, confirmationId: string, a
       ) {
         const message =
           pending.command_type === "createBudget"
-            ? "MCP cannot confirm budget proposals. Open the authenticated Spencare web Spensa conversation containing this proposal and confirm it there."
-            : "MCP cannot confirm budget edits or deletions. Review or make those changes in the authenticated Spencare Budgets interface.";
+            ? "MCP cannot confirm budget proposals. Open the authenticated Spenmate web Spensa conversation containing this proposal and confirm it there."
+            : "MCP cannot confirm budget edits or deletions. Review or make those changes in the authenticated Spenmate Budgets interface.";
         return {
           ok: false,
           error: {

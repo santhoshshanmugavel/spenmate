@@ -211,7 +211,7 @@ const proposeRecommendedBudgetTool: WriteToolHandler = {
   definition: {
     name: "proposeRecommendedBudget",
     description:
-      "Propose a category budget using Spencare's deterministic recommendation from the three completed months before the target period. You provide no amount: the server/application recomputes and validates the amount from recorded expenses and linked refunds, excludes transfers, and refuses incomplete history. For a custom limit, direct the user to the Budgets form; no model-supplied custom amount is accepted. This creates only a pending proposal that requires explicit UI confirmation.",
+      "Propose a category budget using Spenmate's deterministic recommendation from the three completed months before the target period. You provide no amount: the server/application recomputes and validates the amount from recorded expenses and linked refunds, excludes transfers, and refuses incomplete history. For a custom limit, direct the user to the Budgets form; no model-supplied custom amount is accepted. This creates only a pending proposal that requires explicit UI confirmation.",
     inputSchema: {
       type: "object",
       properties: {

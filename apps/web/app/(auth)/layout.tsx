@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
+import { BrandWordmark } from "@/components/brand/brand-wordmark";
 
 /**
  * Centered auth column (~500-560px, design-system-specification.md §1 /
@@ -13,7 +14,7 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
     <div className="flex min-h-dvh w-full items-center justify-center bg-background px-4 py-12 sm:px-6">
       <div className="w-full max-w-md space-y-8">
         <div className="flex justify-center">
-          <span className="text-2xl font-bold tracking-tight text-primary">Spencare</span>
+          <BrandWordmark className="h-7" />
         </div>
         {children}
         <p className="text-center text-xs text-muted-foreground">

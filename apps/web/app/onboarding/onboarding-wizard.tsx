@@ -18,6 +18,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Progress } from "@/components/ui/progress";
 import { FormField, errorId } from "@/components/spencare/form-field";
+import { BrandWordmark } from "@/components/brand/brand-wordmark";
 import { toastError } from "@/lib/toast";
 import { parseMoneyInput } from "@/lib/money-input";
 import { signOutAction } from "../(auth)/actions";
@@ -195,7 +196,7 @@ export function OnboardingWizard({ initial }: { initial: OnboardingInitialValues
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center gap-6 px-4 py-12">
       <div className="flex items-center justify-between">
-        <span className="text-sm font-semibold text-primary">Spencare</span>
+        <BrandWordmark className="h-5" />
         <form action={signOutAction}>
           <Button type="submit" variant="ghost" size="sm">
             Sign out
@@ -215,7 +216,7 @@ export function OnboardingWizard({ initial }: { initial: OnboardingInitialValues
           {step === 0 ? (
             <>
               <CardHeader>
-                <CardTitle className="text-xl">Welcome to Spencare</CardTitle>
+                <CardTitle className="text-xl">Welcome to Spenmate</CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
                 <FormField id="displayName" label="What should we call you?" error={errors.displayName?.message}>
@@ -258,7 +259,7 @@ export function OnboardingWizard({ initial }: { initial: OnboardingInitialValues
               </CardHeader>
               <CardContent className="space-y-4">
                 <p className="text-sm text-muted-foreground">
-                  This helps personalize Spencare. It&apos;s just a starting signal, not tracked
+                  This helps personalize Spenmate. It&apos;s just a starting signal, not tracked
                   as a transaction, and you can skip this.
                 </p>
                 <FormField id="incomeAmountMinor" label="Approximate income" error={errors.incomeAmountMinor?.message}>

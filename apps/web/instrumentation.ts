@@ -64,10 +64,10 @@ export async function register() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               commands: [
-                { command: "start", description: "Connect your Spencare account" },
+                { command: "start", description: "Connect your Spenmate account" },
                 { command: "help", description: "See what Spensa can help with" },
                 { command: "settings", description: "Manage notification preferences" },
-                { command: "disconnect", description: "Disconnect Telegram from Spencare" },
+                { command: "disconnect", description: "Disconnect Telegram from Spenmate" },
               ],
             }),
           });

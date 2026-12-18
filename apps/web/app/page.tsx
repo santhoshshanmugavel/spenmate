@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { landingContent } from "@/lib/landing-content";
+import { BRAND_APPLE_ICON_SRC, BRAND_ICON_192_SRC, BRAND_MARK_SRC } from "@/lib/brand";
 import { SpenmateLandingPage } from "@/components/landing/spenmate-landing-page";
 
 export const metadata: Metadata = {
@@ -29,11 +30,11 @@ export const metadata: Metadata = {
   },
   icons: {
     icon: [
-      { url: "/images/brand/spenmate-icon-bg.png", sizes: "55x55", type: "image/png" },
-      { url: "/favicon.svg", type: "image/svg+xml" },
+      { url: BRAND_ICON_192_SRC, sizes: "192x192", type: "image/png" },
+      { url: BRAND_MARK_SRC, type: "image/svg+xml" },
     ],
-    apple: [{ url: "/images/brand/spenmate-icon-bg.png" }],
-    shortcut: ["/favicon.png"],
+    apple: [{ url: BRAND_APPLE_ICON_SRC }],
+    shortcut: [BRAND_ICON_192_SRC],
   },
   openGraph: {
     type: "website",

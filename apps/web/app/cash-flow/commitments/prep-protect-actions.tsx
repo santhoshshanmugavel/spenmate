@@ -110,7 +110,7 @@ export function PrepProtectActions({
               Protect {minorUnitsToDisplay(protectAmount, CURRENCY)} for {commitment.name}?
             </DialogTitle>
             <DialogDescription>
-              This tells Spencare that this money is already available for this payment. It does not move money or create a transaction.
+              This tells Spenmate that this money is already available for this payment. It does not move money or create a transaction.
             </DialogDescription>
           </DialogHeader>
 

@@ -6,7 +6,7 @@ import { registerReadTools } from "./tools/readTools.js";
 import { registerWriteTools } from "./tools/writeTools.js";
 
 /**
- * Spencare MCP server entrypoint (Phase 18).
+ * Spenmate MCP server entrypoint (Phase 18).
  *
  * TRANSPORT: stdio. No source document specifies a transport
  * (reconnaissance flagged this explicitly). Chosen because: (1) it is
@@ -39,11 +39,11 @@ async function main() {
   // stdout is owned entirely by the MCP transport from this point on --
   // never console.log anything else. Diagnostic output only ever goes to
   // stderr, and never includes the token or its hash.
-  console.error(`Spencare MCP server ready (client=${ctx.mcpClientName}, scopes=${ctx.mcpScopes.join(",")}).`);
+  console.error(`Spenmate MCP server ready (client=${ctx.mcpClientName}, scopes=${ctx.mcpScopes.join(",")}).`);
 }
 
 main().catch((err) => {
   const message = err instanceof Error ? err.message : "Unknown startup error.";
-  console.error(`Spencare MCP server failed to start: ${message}`);
+  console.error(`Spenmate MCP server failed to start: ${message}`);
   process.exit(1);
 });

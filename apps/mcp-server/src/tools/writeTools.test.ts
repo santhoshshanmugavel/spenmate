@@ -371,7 +371,7 @@ describe("registerWriteTools — confirmPendingAction", () => {
       ok: false,
       error: {
         code: "mcp_budget_confirmation_disabled",
-        message: "MCP cannot confirm budget actions. Use the authenticated Spencare Budgets interface.",
+        message: "MCP cannot confirm budget actions. Use the authenticated Spenmate Budgets interface.",
       },
     });
     const { registerWriteTools } = await import("./writeTools.js");

@@ -241,7 +241,7 @@ describe("composeNotificationMessage — privacy ON does NOT mask security/integ
       { location: "Bengaluru" },
       { privacyMode: true },
     );
-    expect(m.title).toBe("New sign-in to Spencare");
+    expect(m.title).toBe("New sign-in to Spenmate");
     expect(m.body).toContain("Bengaluru");
   });
 
@@ -466,12 +466,12 @@ describe("composeNotificationMessage — email subjects", () => {
 
   it("SECURITY_PASSWORD_CHANGED has emailSubject", () => {
     const m = composeNotificationMessage("SECURITY_PASSWORD_CHANGED", {});
-    expect(m.emailSubject).toBe("Your Spencare password was changed");
+    expect(m.emailSubject).toBe("Your Spenmate password was changed");
   });
 
   it("SECURITY_NEW_LOGIN has emailSubject", () => {
     const m = composeNotificationMessage("SECURITY_NEW_LOGIN", { location: "Bengaluru" });
-    expect(m.emailSubject).toBe("New sign-in to your Spencare account");
+    expect(m.emailSubject).toBe("New sign-in to your Spenmate account");
   });
 
   it("SECURITY_2FA_CHANGED has emailSubject", () => {
@@ -637,7 +637,7 @@ describe("composeNotificationMessage — slackBody income-only (WEEKLY and MONTH
 /**
  * Sweep: every financial-event type (that is, every event type NOT in
  * NEVER_MASKED_EVENTS) must render through a non-default private
- * template. The default fallback ("Spencare update / Something worth
+ * template. The default fallback ("Spenmate update / Something worth
  * knowing happened in your account.") is a safety net, not an answer.
  * This test fires on every new financial event we add.
  */
@@ -665,7 +665,7 @@ describe("composeNotificationMessage — sweep: no financial event falls through
     "VEHICLE_FUEL_LOGGED",
   ];
 
-  const DEFAULT_FALLBACK_TITLE = "Spencare update";
+  const DEFAULT_FALLBACK_TITLE = "Spenmate update";
 
   for (const event of ALL_EVENTS) {
     if (!isFinanciallySensitiveEvent(event)) continue;

@@ -13,7 +13,7 @@
   "agents": [
     {
       "slug": "spencare-lead",
-      "name": "Spencare Engineering Lead",
+      "name": "Spenmate Engineering Lead",
       "description": "Coordinates delivery, delegates bounded work, resolves cross-discipline conflicts, and owns the final implementation plan.",
       "definition": "agents/spencare-lead/AGENT.md",
       "skills": [

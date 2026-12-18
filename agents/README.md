@@ -1,6 +1,8 @@
-# Spencare Agent Registry
+# Spenmate Agent Registry
 
-This directory is the version-controlled source of truth for the Spencare specialist-agent definitions. It contains portable role instructions, not executable OpenChamber configuration.
+This directory is the version-controlled source of truth for the Spenmate specialist-agent definitions. It contains portable role instructions, not executable OpenChamber configuration.
+
+Agent slugs and shared skill IDs keep the `spencare-` prefix as technical identifiers during the rebrand; `repository` in `registry.json` still points at the `spencare` GitHub repository.
 
 ## Use
 1. Open an agent definition and copy its role prompt into the matching OpenChamber agent.
