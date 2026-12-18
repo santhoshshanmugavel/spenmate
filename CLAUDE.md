@@ -329,6 +329,7 @@ Two separate MCP deployments:
 - Authenticated via per-user Bearer token (from Settings → MCP)
 - OAuth 2.1 PKCE flow for external clients (Claude Desktop, etc.)
 - Token stored in `mcp_sessions` table
+- Proposal scope is minimal: MCP exposes `proposeTransfer` only (the one proposal type with an authenticated web confirmation lifecycle), plus the non-executing `cancelPendingAction`. MCP clients can never confirm or execute a proposal.
 - Exposes all Spenmate tools to Claude Desktop / Claude Code
 
 ### 2. stdio MCP server (`apps/mcp-server/`)
