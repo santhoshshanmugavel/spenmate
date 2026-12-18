@@ -138,6 +138,7 @@ export function NavigationRail({
   return (
     <nav
       aria-label="Primary"
+      data-testid="navigation-rail"
       className={cn(
         "flex h-full w-16 shrink-0 flex-col items-center gap-1 border-r border-sidebar-border bg-sidebar py-4",
         className,

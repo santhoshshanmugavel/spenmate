@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { BottomNavBar } from "./bottom-nav-bar";
-import { PRIMARY_NAV_ITEMS } from "@/lib/nav-items";
+import { MOBILE_PRIMARY_NAV_ITEMS, MOBILE_SECONDARY_NAV_ITEMS } from "@/lib/nav-items";
 
 /**
  * <AppShell> -- the global page composition every feature screen
@@ -68,7 +68,7 @@ export function AppShell({ rail, header, children, panel, className }: AppShellP
         </div>
       </div>
       {/* Mobile-only bottom navigation; hidden at `md:` and up where the left rail returns. */}
-      <BottomNavBar items={PRIMARY_NAV_ITEMS} />
+      <BottomNavBar items={MOBILE_PRIMARY_NAV_ITEMS} moreItems={MOBILE_SECONDARY_NAV_ITEMS} />
     </div>
   );
 }

@@ -1,70 +1,174 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { Ellipsis } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { isNavItemActive } from "@/lib/navigation";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from "@/components/ui/sheet";
 import type { NavigationRailItem } from "./navigation-rail";
 
 /**
- * Mobile bottom navigation. Renders the SAME primary destinations as
- * NavigationRail so a user's mental model carries across viewports;
- * fixed to the bottom of the viewport, safe-area aware, and composed
- * of touch-sized tap targets (min 44px). Below the `md:` breakpoint
- * the left rail is hidden and this bar takes over; from `md:` and up
- * the bar hides and the rail returns. The two never render at the
- * same time, so no duplicate navigation controls exist on any screen
- * width.
+ * Mobile bottom navigation.
  *
- * Deliberately NOT reactive to item.active -- same convention as the
- * rail: the current pathname drives the active state so no page has
- * to hardcode it or risk the badge drifting from the actual route.
+ * The bar carries the four highest-frequency destinations; every remaining
+ * destination lives in a labeled "More" bottom sheet. This replaces the
+ * previous eight-in-one-row layout, which clipped labels and pushed the last
+ * destinations off-screen at 360px. Desktop/tablet navigation is the separate
+ * NavigationRail and is unchanged.
+ *
+ * The bar is safe-area aware and every target is at least 44px tall. Active
+ * state is derived from the pathname (never hardcoded per page) and is
+ * communicated with aria-current plus a shape/font change, not colour alone.
  */
 export function BottomNavBar({
   items,
+  moreItems = [],
   className,
 }: {
   items: NavigationRailItem[];
+  /** Destinations shown in the More sheet. */
+  moreItems?: NavigationRailItem[];
   className?: string;
 }) {
   const pathname = usePathname() ?? "";
+  const [moreOpen, setMoreOpen] = useState(false);
+  const activeMoreLabel = moreItems.find(
+    (item) => item.active ?? isNavItemActive(pathname, item.href),
+  )?.label;
+  const focusRing = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
   return (
     <nav
       aria-label="Primary"
+      data-testid="bottom-nav"
       className={cn(
         "fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background md:hidden",
-        // Honor the iPhone home-indicator / Android gesture area so the
-        // bottom row of icons never sits under the system handle.
+        // Honor the iPhone home-indicator / Android gesture area.
         "pb-[env(safe-area-inset-bottom)]",
         className,
       )}
     >
-      <ul className="mx-auto flex max-w-screen-sm items-stretch justify-around">
+      <ul className="mx-auto flex max-w-screen-sm items-stretch">
         {items.map((item) => {
           const active = item.active ?? isNavItemActive(pathname, item.href);
           return (
-            <li key={item.key} className="flex-1">
+            <li key={item.key} className="min-w-0 flex-1">
               <Link
                 href={item.href}
-                aria-label={item.label}
                 aria-current={active ? "page" : undefined}
-                // 44px minimum tap area (height is enforced by py + icon size;
-                // the min-h-11 fallback keeps the row above the 44px floor
-                // even when the icon is unusually small).
                 className={cn(
-                  "flex min-h-11 flex-col items-center justify-center gap-0.5 px-2 py-2 text-xs",
+                  focusRing,
+                  "flex min-h-11 flex-col items-center justify-center gap-0.5 px-1 py-2",
                   active ? "text-primary" : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                <span aria-hidden="true" className="flex items-center justify-center">
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "flex h-7 w-10 items-center justify-center rounded-full transition-colors",
+                    active && "bg-primary/15",
+                  )}
+                >
                   {item.icon}
                 </span>
-                <span className="truncate text-[11px] leading-tight">{item.label}</span>
+                <span
+                  className={cn(
+                    "w-full truncate text-center text-[11px] leading-tight",
+                    active && "font-medium",
+                  )}
+                >
+                  {item.label}
+                </span>
               </Link>
             </li>
           );
         })}
+
+        {moreItems.length > 0 ? (
+          <li className="min-w-0 flex-1">
+            <Sheet open={moreOpen} onOpenChange={setMoreOpen}>
+              <SheetTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={
+                    activeMoreLabel
+                      ? `More destinations, current section: ${activeMoreLabel}`
+                      : "More destinations"
+                  }
+                  className={cn(
+                    focusRing,
+                    "flex min-h-11 w-full flex-col items-center justify-center gap-0.5 px-1 py-2",
+                    activeMoreLabel ? "text-primary" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "flex h-7 w-10 items-center justify-center rounded-full transition-colors",
+                      activeMoreLabel && "bg-primary/15",
+                    )}
+                  >
+                    <Ellipsis className="size-5" />
+                  </span>
+                  <span
+                    className={cn(
+                      "w-full truncate text-center text-[11px] leading-tight",
+                      activeMoreLabel && "font-medium",
+                    )}
+                  >
+                    More
+                  </span>
+                </button>
+              </SheetTrigger>
+              <SheetContent
+                side="bottom"
+                className="max-h-[70dvh] overflow-y-auto pb-[calc(1rem+env(safe-area-inset-bottom))]"
+              >
+                <SheetHeader>
+                  <SheetTitle>More</SheetTitle>
+                  <SheetDescription>All other Spenmate sections.</SheetDescription>
+                </SheetHeader>
+                <nav aria-label="More destinations">
+                  <ul className="grid gap-1">
+                    {moreItems.map((item) => {
+                      const active = item.active ?? isNavItemActive(pathname, item.href);
+                      return (
+                        <li key={item.key}>
+                          <Link
+                            href={item.href}
+                            aria-current={active ? "page" : undefined}
+                            onClick={() => setMoreOpen(false)}
+                            className={cn(
+                              focusRing,
+                              "flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 text-sm",
+                              active
+                                ? "bg-primary/10 text-primary"
+                                : "text-foreground hover:bg-muted",
+                            )}
+                          >
+                            <span aria-hidden="true" className="flex size-5 items-center justify-center">
+                              {item.icon}
+                            </span>
+                            <span>{item.label}</span>
+                          </Link>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </nav>
+              </SheetContent>
+            </Sheet>
+          </li>
+        ) : null}
       </ul>
     </nav>
   );
