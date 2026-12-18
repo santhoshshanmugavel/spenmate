@@ -339,6 +339,7 @@ export {
   proposeRecommendedBudgetCommand,
   confirmCommand,
   cancelPendingCommand,
+  cancelMcpPendingCommand,
   getProposal,
   describeAmountForProvider,
   type ProposalResult,

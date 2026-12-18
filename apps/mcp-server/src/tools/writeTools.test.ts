@@ -4,7 +4,7 @@ vi.mock("@spencare/domain-application", () => ({
   listAccounts: vi.fn(),
   getProfile: vi.fn(),
   proposeCommand: vi.fn(),
-  cancelPendingCommand: vi.fn(),
+  cancelMcpPendingCommand: vi.fn(),
   describeAmountForProvider: vi.fn(() => "INR 500"),
   logMcpScopeDenial: vi.fn(),
 }));
@@ -154,8 +154,9 @@ describe("registerWriteTools - proposal surface", () => {
     ).rejects.toThrow(/not registered/);
   });
 
-  it("cancelPendingAction discards a proposal without executing anything", async () => {
+  it("cancelPendingAction discards an MCP proposal without executing anything", async () => {
     const domainApp = await import("@spencare/domain-application");
+    vi.mocked(domainApp.cancelMcpPendingCommand).mockResolvedValue(true);
     const { registerWriteTools } = await import("./writeTools.js");
     const server = fakeServer();
     registerWriteTools(server as never, ctxWithScopes(["write"]));
@@ -164,9 +165,24 @@ describe("registerWriteTools - proposal surface", () => {
     const result = await server.call("cancelPendingAction", { confirmationId });
 
     expect(result.data).toEqual({ cancelled: true });
-    expect(vi.mocked(domainApp.cancelPendingCommand)).toHaveBeenCalledWith(
+    expect(vi.mocked(domainApp.cancelMcpPendingCommand)).toHaveBeenCalledWith(
       expect.anything(),
       confirmationId,
     );
+  });
+
+  it("reports a cancellation no-op as an error instead of success", async () => {
+    const domainApp = await import("@spencare/domain-application");
+    vi.mocked(domainApp.cancelMcpPendingCommand).mockResolvedValue(false);
+    const { registerWriteTools } = await import("./writeTools.js");
+    const server = fakeServer();
+    registerWriteTools(server as never, ctxWithScopes(["write"]));
+
+    const result = await server.call("cancelPendingAction", {
+      confirmationId: "6a0f2b9a-1111-4a11-8b11-000000000001",
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.data.code).toBe("NOT_FOUND");
   });
 });

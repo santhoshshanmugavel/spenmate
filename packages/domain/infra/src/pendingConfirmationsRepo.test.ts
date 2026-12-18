@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { callConfirmCommand } from "./pendingConfirmationsRepo.js";
+import { callConfirmCommand, cancelMcpConfirmation } from "./pendingConfirmationsRepo.js";
 
 /**
  * `confirm_command`'s `confirmation_expired` branch returns a structured
@@ -23,6 +23,46 @@ function fakeRpcClient(rpcResult: { data: unknown; error: unknown }, commandType
     from: () => query,
   } as never;
 }
+
+function fakeCancelClient(rows: { id: string }[]) {
+  const eqCalls: [string, unknown][] = [];
+  const updateCalls: Record<string, unknown>[] = [];
+  const query = {
+    update(payload: Record<string, unknown>) {
+      updateCalls.push(payload);
+      return this;
+    },
+    eq(column: string, value: unknown) {
+      eqCalls.push([column, value]);
+      return this;
+    },
+    select() {
+      return Promise.resolve({ data: rows, error: null });
+    },
+  };
+  return { client: { from: () => query } as never, eqCalls, updateCalls };
+}
+
+describe("cancelMcpConfirmation", () => {
+  it("scopes the atomic pending-only cancellation to MCP-originated proposals", async () => {
+    const { client, eqCalls, updateCalls } = fakeCancelClient([{ id: "conf-1" }]);
+
+    await expect(cancelMcpConfirmation(client, "u1", "conf-1")).resolves.toBe(true);
+
+    expect(eqCalls).toEqual([
+      ["id", "conf-1"],
+      ["user_id", "u1"],
+      ["source", "mcp"],
+      ["status", "pending"],
+    ]);
+    expect(updateCalls[0]).toMatchObject({ status: "cancelled" });
+  });
+
+  it("reports a no-op as false instead of claiming success", async () => {
+    const { client } = fakeCancelClient([]);
+    await expect(cancelMcpConfirmation(client, "u1", "conf-1")).resolves.toBe(false);
+  });
+});
 
 describe("callConfirmCommand — normalizes the RPC's non-throwing error shape", () => {
   it("throws when the RPC returns a structured { error } body, even though PostgREST reported no error", async () => {

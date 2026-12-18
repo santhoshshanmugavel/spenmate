@@ -329,7 +329,7 @@ Two separate MCP deployments:
 - Authenticated via per-user Bearer token (from Settings → MCP)
 - OAuth 2.1 PKCE flow for external clients (Codex Desktop, etc.)
 - Token stored in `mcp_sessions` table
-- Proposal scope is minimal: MCP exposes `proposeTransfer` only (the one proposal type with an authenticated web confirmation lifecycle), plus the non-executing `cancelPendingAction`. MCP clients can never confirm or execute a proposal.
+- Proposal scope is minimal: MCP exposes `proposeTransfer` only (the one proposal type with an authenticated web confirmation lifecycle), plus the non-executing `cancelPendingAction`, which can only cancel MCP-created proposals. MCP clients can never confirm or execute a proposal.
 - Exposes the MCP read tools plus `proposeTransfer` and `cancelPendingAction`
 
 ### 2. stdio MCP server (`apps/mcp-server/`)

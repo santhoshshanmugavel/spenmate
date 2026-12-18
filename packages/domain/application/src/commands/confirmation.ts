@@ -1,6 +1,7 @@
 import {
   callConfirmCommand,
   cancelConfirmation,
+  cancelMcpConfirmation,
   getPendingConfirmation,
   proposeConfirmation,
   getPlannedCommitment,
@@ -277,6 +278,11 @@ export async function confirmCommand(ctx: AuthContext, confirmationId: string, a
 
 export async function cancelPendingCommand(ctx: AuthContext, confirmationId: string): Promise<void> {
   await cancelConfirmation(ctx.supabase, ctx.userId, confirmationId);
+}
+
+/** MCP cancellation is limited to MCP-created proposals; returns whether one changed. */
+export async function cancelMcpPendingCommand(ctx: AuthContext, confirmationId: string): Promise<boolean> {
+  return cancelMcpConfirmation(ctx.supabase, ctx.userId, confirmationId);
 }
 
 export async function getProposal(ctx: AuthContext, confirmationId: string) {

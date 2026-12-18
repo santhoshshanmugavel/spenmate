@@ -2,13 +2,14 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { cancelCommandSchema, proposeTransferSchema } from "@spencare/validation";
 import {
-  cancelPendingCommand,
+  cancelMcpPendingCommand,
   describeAmountForProvider,
   listAccounts,
   proposeCommand,
   type McpAuthContext,
 } from "@spencare/domain-application";
 import { isPrivacyModeEnabled, runScopedTool } from "./helpers.js";
+import { McpToolError } from "../errors.js";
 
 /**
  * MCP write tools.
@@ -67,13 +68,19 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
     "cancelPendingAction",
     {
       description:
-        "Cancel a previously-proposed action without confirming it. The proposal is discarded; nothing was ever mutated.",
+        "Cancel a proposal that this MCP integration created, without confirming it. Nothing is ever mutated. Proposals created in Spensa web cannot be cancelled here.",
       inputSchema: cancelCommandSchema.shape,
     },
     async (rawInput: { confirmationId: string }) =>
       runScopedTool(ctx, "cancelPendingAction", "write", async () => {
         const input = cancelCommandSchema.parse(rawInput);
-        await cancelPendingCommand(ctx, input.confirmationId);
+        const cancelled = await cancelMcpPendingCommand(ctx, input.confirmationId);
+        if (!cancelled) {
+          throw new McpToolError(
+            "NOT_FOUND",
+            "That proposal was not found, was not created by MCP, or is no longer pending.",
+          );
+        }
         return { cancelled: true };
       }),
   );
