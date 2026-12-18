@@ -25,7 +25,10 @@ import type { NavigationRailItem } from "./navigation-rail";
  * destinations off-screen at 360px. Desktop/tablet navigation is the separate
  * NavigationRail and is unchanged.
  *
- * The bar is safe-area aware and every target is at least 44px tall. Active
+ * The bar is anchored at the bottom of the app column (normal flex flow, not
+ * fixed), safe-area aware, and every target is at least 44px tall. Labels are
+ * rem-based and wrap rather than truncate, so user text scaling reflows the bar
+ * instead of hiding destination names. Active
  * state is derived from the pathname (never hardcoded per page) and is
  * communicated with aria-current plus a shape/font change, not colour alone.
  */
@@ -44,14 +47,15 @@ export function BottomNavBar({
   const activeMoreLabel = moreItems.find(
     (item) => item.active ?? isNavItemActive(pathname, item.href),
   )?.label;
-  const focusRing = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  const focusRing =
+    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-2";
 
   return (
     <nav
       aria-label="Primary"
       data-testid="bottom-nav"
       className={cn(
-        "fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background md:hidden",
+        "shrink-0 border-t border-border bg-background md:hidden",
         // Honor the iPhone home-indicator / Android gesture area.
         "pb-[env(safe-area-inset-bottom)]",
         className,
@@ -74,7 +78,7 @@ export function BottomNavBar({
                 <span
                   aria-hidden="true"
                   className={cn(
-                    "flex h-7 w-10 items-center justify-center rounded-full transition-colors",
+                    "flex h-7 w-10 max-w-full items-center justify-center rounded-full transition-colors",
                     active && "bg-primary/15",
                   )}
                 >
@@ -82,7 +86,7 @@ export function BottomNavBar({
                 </span>
                 <span
                   className={cn(
-                    "w-full truncate text-center text-[11px] leading-tight",
+                    "w-full break-words text-center text-[0.6875rem] leading-tight",
                     active && "font-medium",
                   )}
                 >
@@ -113,7 +117,7 @@ export function BottomNavBar({
                   <span
                     aria-hidden="true"
                     className={cn(
-                      "flex h-7 w-10 items-center justify-center rounded-full transition-colors",
+                      "flex h-7 w-10 max-w-full items-center justify-center rounded-full transition-colors",
                       activeMoreLabel && "bg-primary/15",
                     )}
                   >
@@ -121,7 +125,7 @@ export function BottomNavBar({
                   </span>
                   <span
                     className={cn(
-                      "w-full truncate text-center text-[11px] leading-tight",
+                      "w-full break-words text-center text-[0.6875rem] leading-tight",
                       activeMoreLabel && "font-medium",
                     )}
                   >

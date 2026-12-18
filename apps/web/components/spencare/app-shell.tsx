@@ -15,10 +15,11 @@ import { MOBILE_PRIMARY_NAV_ITEMS, MOBILE_SECONDARY_NAV_ITEMS } from "@/lib/nav-
  *                       main + optional right-docked panel.
  *
  * Main padding scales from a tight 16px on phones (where every pixel
- * of content width matters) up to 24-32px on larger screens. Bottom
- * padding on mobile reserves room for the BottomNavBar PLUS the home-
- * indicator safe-area inset so the last row of a long list never gets
- * covered by the nav bar.
+ * of content width matters) up to 24-32px on larger screens. The mobile
+ * BottomNavBar is a flex child of the same column (not fixed), so its
+ * real height -- including wrapped labels at enlarged text sizes and the
+ * home-indicator safe-area inset -- is always reserved without magic
+ * padding numbers.
  *
  * The right-docked `panel` is desktop-only (`md:block`) because at
  * phone widths a 400px panel would consume the entire viewport; panel-
@@ -52,10 +53,6 @@ export function AppShell({ rail, header, children, panel, className }: AppShellP
               // keeps as much content width as possible. Larger breakpoints
               // relax it.
               "px-4 py-4 sm:px-6 sm:py-5 md:px-8 md:py-6",
-              // Reserve clearance under the bottom nav + home-indicator
-              // safe-area on mobile. The rail-based desktop layout needs
-              // no extra bottom padding (no fixed footer).
-              "pb-[calc(5rem+env(safe-area-inset-bottom))] md:pb-6",
             )}
           >
             {children}
@@ -66,9 +63,11 @@ export function AppShell({ rail, header, children, panel, className }: AppShellP
             </aside>
           ) : null}
         </div>
+        {/* Mobile-only bottom navigation; hidden at `md:` and up where the left rail returns.
+            Kept in normal flow so its height (wrapped labels at enlarged text sizes plus
+            the safe-area inset) is always reserved instead of guessed with padding. */}
+        <BottomNavBar items={MOBILE_PRIMARY_NAV_ITEMS} moreItems={MOBILE_SECONDARY_NAV_ITEMS} />
       </div>
-      {/* Mobile-only bottom navigation; hidden at `md:` and up where the left rail returns. */}
-      <BottomNavBar items={MOBILE_PRIMARY_NAV_ITEMS} moreItems={MOBILE_SECONDARY_NAV_ITEMS} />
     </div>
   );
 }

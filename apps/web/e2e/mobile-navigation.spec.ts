@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { createClient } from "@supabase/supabase-js";
+import type { Locator } from "@playwright/test";
 import { expect, test } from "./fixtures/auth";
 import {
   LOCAL_SERVICE_KEY,
@@ -44,14 +45,51 @@ async function applyTheme(page: import("@playwright/test").Page, theme: Theme) {
 
 async function gotoHome(page: import("@playwright/test").Page, width: number) {
   await page.setViewportSize({ width, height: 900 });
-  await page.goto("/home", { waitUntil: "load" });
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      await page.goto("/home", { waitUntil: "load" });
+      break;
+    } catch (error) {
+      // WebKit can still be completing the post-sign-in client redirect.
+      if (!String(error).includes("interrupted by another navigation") || attempt === 2) {
+        throw error;
+      }
+      await page.waitForTimeout(300);
+    }
+  }
   await page.waitForLoadState("networkidle", { timeout: 4_000 }).catch(() => {});
   await page.evaluate(() => document.fonts.ready);
 }
 
+/** Bounding box after two identical samples (WebKit can briefly detach during re-render). */
+async function measureBox(locator: Locator) {
+  await expect(locator).toBeVisible();
+  let previous: { x: number; y: number; width: number; height: number } | null = null;
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const box = await locator.boundingBox();
+    if (
+      box &&
+      previous &&
+      Math.abs(box.x - previous.x) < 0.5 &&
+      Math.abs(box.y - previous.y) < 0.5 &&
+      Math.abs(box.width - previous.width) < 0.5 &&
+      Math.abs(box.height - previous.height) < 0.5
+    ) {
+      return box;
+    }
+    previous = box;
+    await locator.page().waitForTimeout(100);
+  }
+  throw new Error("element never produced a stable bounding box");
+}
+
 test.describe("Spenmate responsive navigation", () => {
-  // Viewports are set explicitly, so run once in Chromium rather than once per project.
-  test.skip(({ browserName }) => browserName !== "chromium", "Chromium evidence only");
+  // Viewports are set explicitly, so run one engine at a time:
+  // NAV_BROWSER=webkit ... --project=mobile
+  const requiredBrowser = process.env.NAV_BROWSER ?? "chromium";
+  test.skip(({ browserName }) => browserName !== requiredBrowser, `requires ${requiredBrowser}`);
+  // No single action may consume the whole test budget (WebKit dev-server loads).
+  test.use({ actionTimeout: 20_000 });
   test.setTimeout(300_000);
 
   test("keeps every destination reachable and unclipped from 320px to 1440px", async ({ page }) => {
@@ -88,12 +126,12 @@ test.describe("Spenmate responsive navigation", () => {
             await expect(bottomNav).toBeVisible();
             await expect(rail).toBeHidden();
 
-            const navBox = await bottomNav.boundingBox();
+            const navBox = await measureBox(bottomNav);
             const slots = bottomNav.locator(":scope > ul > li");
             expect(await slots.count(), `slots at ${width}px`).toBe(5);
 
             for (let i = 0; i < 5; i += 1) {
-              const box = await slots.nth(i).boundingBox();
+              const box = await measureBox(slots.nth(i));
               expect(box, `slot ${i} box at ${width}px`).not.toBeNull();
               expect(box!.x, `slot ${i} left at ${width}px`).toBeGreaterThanOrEqual(navBox!.x - 1);
               expect(
@@ -134,7 +172,7 @@ test.describe("Spenmate responsive navigation", () => {
             const viewportHeight = page.viewportSize()!.height;
             for (let i = 0; i < 4; i += 1) {
               await sheetLinks.nth(i).scrollIntoViewIfNeeded();
-              const box = await sheetLinks.nth(i).boundingBox();
+              const box = await measureBox(sheetLinks.nth(i));
               expect(box, `sheet item ${i} at ${width}px`).not.toBeNull();
               expect(box!.x).toBeGreaterThanOrEqual(-1);
               expect(box!.x + box!.width).toBeLessThanOrEqual(width + 1);
@@ -185,6 +223,8 @@ test.describe("Spenmate responsive navigation", () => {
       await expect(
         page.getByRole("dialog").getByRole("link", { name: "Vehicles" }),
       ).toHaveAttribute("aria-current", "page");
+      await page.waitForTimeout(250);
+      await page.screenshot({ path: path.join(OUT, "active-more-vehicles.png") });
       await page.keyboard.press("Escape");
 
       // A primary bar destination navigates too.
@@ -217,8 +257,108 @@ test.describe("Spenmate responsive navigation", () => {
       await page.getByRole("button", { name: /more destinations/i }).click();
       const lastDestination = page.getByRole("dialog").getByRole("link", { name: "Settings" });
       await lastDestination.scrollIntoViewIfNeeded();
-      const lastBox = await lastDestination.boundingBox();
+      const lastBox = await measureBox(lastDestination);
       expect(lastBox!.y + lastBox!.height).toBeLessThanOrEqual(481);
+      await page.keyboard.press("Escape");
+
+      // Accessibility-tree structure (the strongest available substitute for a
+      // real screen-reader session in this environment).
+      await gotoHome(page, 360);
+      const navSnapshot = await page.getByTestId("bottom-nav").ariaSnapshot();
+      expect(navSnapshot).toContain('navigation "Primary"');
+      expect(navSnapshot).toContain('"Home"');
+      await page.getByRole("button", { name: /more destinations/i }).click();
+      const sheetSnapshot = await page.getByRole("dialog").ariaSnapshot();
+      expect(sheetSnapshot).toContain('"More"');
+      expect(sheetSnapshot).toContain('"Settings"');
+      await page.keyboard.press("Escape");
+
+      // 200% user text size: rem-based labels wrap (never ellipsize) and the
+      // in-flow bar reserves its real height.
+      await page.setViewportSize({ width: 320, height: 900 });
+      await page.goto("/home", { waitUntil: "load" });
+      await page.evaluate(() => {
+        document.documentElement.style.fontSize = "32px";
+      });
+
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        ),
+        "document overflow at 200% text",
+      ).toBeLessThanOrEqual(1);
+
+      const scaledNav = page.getByTestId("bottom-nav");
+      const scaledNavBox = await measureBox(scaledNav);
+      const scaledSlots = scaledNav.locator(":scope > ul > li");
+      let wrapped = false;
+      for (let i = 0; i < 5; i += 1) {
+        const box = await measureBox(scaledSlots.nth(i));
+        expect(box!.x).toBeGreaterThanOrEqual(scaledNavBox!.x - 1);
+        expect(box!.x + box!.width).toBeLessThanOrEqual(scaledNavBox!.x + scaledNavBox!.width + 1);
+        const label = scaledSlots.nth(i).locator("a > span:last-child, button > span:last-child");
+        const metrics = await label.evaluate((el) => {
+          const style = getComputedStyle(el);
+          return {
+            scrollWidth: el.scrollWidth,
+            clientWidth: el.clientWidth,
+            scrollHeight: el.scrollHeight,
+            clientHeight: el.clientHeight,
+            lineHeight: Number.parseFloat(style.lineHeight),
+            textOverflow: style.textOverflow,
+          };
+        });
+        expect(metrics.textOverflow, `scaled slot ${i} ellipsis`).not.toBe("ellipsis");
+        expect(metrics.scrollWidth, `scaled slot ${i} clipped text`).toBeLessThanOrEqual(
+          metrics.clientWidth + 1,
+        );
+        expect(metrics.scrollHeight, `scaled slot ${i} vertical clip`).toBeLessThanOrEqual(
+          metrics.clientHeight + 1,
+        );
+        if (metrics.scrollHeight > metrics.lineHeight * 1.5) wrapped = true;
+      }
+      // Wrapping at 320px only happens if the label font (and spacing) scaled:
+      // the default 11px labels fit on one line. This fails if the label
+      // regresses to a fixed px size.
+      expect(wrapped, "at least one label wraps at 200% text").toBe(true);
+      await page.screenshot({ path: path.join(OUT, "200pct-320-bar.png") });
+
+      const mainBox = await measureBox(page.locator("main"));
+      expect(mainBox!.y + mainBox!.height).toBeLessThanOrEqual(scaledNavBox!.y + 1);
+
+      await scaledNav.getByRole("button", { name: /more destinations/i }).click();
+      await page.waitForTimeout(250);
+      await page.screenshot({ path: path.join(OUT, "200pct-320-more.png") });
+      const scaledSettings = page.getByRole("dialog").getByRole("link", { name: "Settings" });
+      await scaledSettings.scrollIntoViewIfNeeded();
+      const scaledSettingsBox = await measureBox(scaledSettings);
+      expect(scaledSettingsBox!.y + scaledSettingsBox!.height).toBeLessThanOrEqual(901);
+      await page.keyboard.press("Escape");
+
+      await page.evaluate(() => {
+        document.documentElement.style.fontSize = "";
+      });
+
+      // Spensa's unconfigured state: this QA user has no AI provider key, so
+      // the destination must explain the situation and route to setup rather
+      // than dead-end. No provider is called.
+      await page.setViewportSize({ width: 360, height: 900 });
+      // Wait on the composer, not the load event: the chat page keeps
+      // background connections open, which can delay "load" indefinitely.
+      await page.goto("/spensa/new", { waitUntil: "domcontentloaded", timeout: 30_000 });
+      const composer = page.getByPlaceholder(/ask spensa/i);
+      await expect(composer).toBeVisible();
+      const send = page.getByRole("button", { name: "Send" });
+      // Retry across hydration: filling before React attaches would leave the
+      // controlled textarea empty and Send disabled.
+      await expect(async () => {
+        await composer.fill("Hello Spensa");
+        await expect(send).toBeEnabled({ timeout: 1_000 });
+      }).toPass({ timeout: 15_000 });
+      await send.click();
+      const connectProvider = page.getByRole("link", { name: "Connect a provider" });
+      await expect(connectProvider).toBeVisible({ timeout: 20_000 });
+      await expect(connectProvider).toHaveAttribute("href", "/settings/ai");
     } finally {
       await deleteQAUser(userId);
     }
