@@ -51,10 +51,12 @@ interface CommitmentActionsProps {
   commitment: PlannedCommitmentRow;
   accounts: AccountRow[];
   categories: CategoryRow[];
+  /** Canonical Privacy Mode state from the page (profiles.privacy_mode_enabled). */
+  masked: boolean;
   onChanged: () => void;
 }
 
-export function CommitmentActions({ occ, commitment, accounts, categories, onChanged }: CommitmentActionsProps) {
+export function CommitmentActions({ occ, commitment, accounts, categories, masked, onChanged }: CommitmentActionsProps) {
   const [reserveOpen, setReserveOpen] = useState(false);
   const [markPaidOpen, setMarkPaidOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
@@ -75,9 +77,16 @@ export function CommitmentActions({ occ, commitment, accounts, categories, onCha
     setPaidDate(now.date);
     setPaidTime(now.time);
     setPaidAccountId(commitment.payment_account_id ?? "");
+    // Always reset: a value shown before Privacy Mode was enabled must never
+    // survive into a masked reopen.
+    setPaidAmountDisplay("");
+    setPaidAmountMinor(null);
     if (commitment.amount_is_estimate) {
-      setPaidAmountDisplay(minorUnitsToDisplay(occ.amount_minor, CURRENCY));
       setPaidAmountMinor(occ.amount_minor);
+      // The input is concealed with type="password" when masked (the same
+      // convention as the credit-card dialog), so the value can stay set for
+      // submission without being visible.
+      setPaidAmountDisplay(minorUnitsToDisplay(occ.amount_minor, CURRENCY));
     }
     setMarkPaidOpen(true);
   }
@@ -93,10 +102,42 @@ export function CommitmentActions({ occ, commitment, accounts, categories, onCha
       return;
     }
     setLoading(true);
-    const result = await reserveOccurrenceAction(occ.id, reserveMinor);
-    setLoading(false);
-    if (!result.ok) { toastError(result.error.message); return; }
-    toastConfirmed(`Reserved ${minorUnitsToDisplay(reserveMinor, CURRENCY)} for ${commitment.name}.`);
+    let actualMinor = reserveMinor;
+    let errorMessage: string | null = null;
+    let transportFailed = false;
+    try {
+      const result = await reserveOccurrenceAction(occ.id, reserveMinor);
+      if (!result.ok) {
+        errorMessage = result.error.message;
+      } else if (result.data && typeof result.data.reserved_minor === "number") {
+        // The RPC clamps; report what was actually reserved, not what was asked.
+        actualMinor = Math.max(0, result.data.reserved_minor - occ.reserved_minor);
+      }
+    } catch {
+      transportFailed = true;
+    } finally {
+      setLoading(false);
+    }
+
+    if (transportFailed) {
+      // The transport failed, which does NOT prove the reservation failed: the
+      // server may have committed before the response was lost. Never claim
+      // success or failure, never retry automatically, keep the amount, and
+      // refresh the read-only state so the user can check before retrying.
+      toastError("Could not confirm the reservation. Check the protected amount before retrying.");
+      onChanged();
+      // Disabling the focused button moves focus to BODY; return it to the
+      // amount field so keyboard users keep their place.
+      setTimeout(() => document.getElementById("reserve-amt")?.focus(), 0);
+      return;
+    }
+    if (errorMessage !== null) {
+      toastError(errorMessage);
+      return;
+    }
+    toastConfirmed(masked
+      ? `Reserved amount for ${commitment.name}.`
+      : `Reserved ${minorUnitsToDisplay(actualMinor, CURRENCY)} for ${commitment.name}.`);
     setReserveOpen(false);
     setReserveDisplay("");
     setReserveMinor(null);
@@ -137,10 +178,12 @@ export function CommitmentActions({ occ, commitment, accounts, categories, onCha
     if (!result.ok) { toastError(result.error.message); return; }
     const amountDisplay = minorUnitsToDisplay(actualAmountMinor ?? occ.amount_minor, CURRENCY);
     let msg = `${commitment.name} payment recorded.`;
-    if (result.isCreditCard) {
-      msg += ` ${amountDisplay} was added to your credit card transactions.`;
-    } else {
-      msg += ` ${amountDisplay} was added to your transactions.`;
+    if (!masked) {
+      if (result.isCreditCard) {
+        msg += ` ${amountDisplay} was added to your credit card transactions.`;
+      } else {
+        msg += ` ${amountDisplay} was added to your transactions.`;
+      }
     }
     if (result.nextOccurrenceDate) {
       const nextFormatted = new Date(result.nextOccurrenceDate + "T00:00:00Z").toLocaleDateString("en-IN", {
@@ -231,7 +274,7 @@ export function CommitmentActions({ occ, commitment, accounts, categories, onCha
                     This will record the{" "}
                     <Money
                       value={DomainMoney.fromMinorUnits(BigInt(occ.amount_minor), CURRENCY)}
-                      masked={false}
+                      masked={masked}
                       size="body"
                       className="inline font-medium text-foreground"
                     />{" "}
@@ -247,6 +290,7 @@ export function CommitmentActions({ occ, commitment, accounts, categories, onCha
                   id="paid-amount"
                   inputMode="decimal"
                   placeholder="0"
+                  type={masked ? "password" : "text"}
                   value={paidAmountDisplay}
                   onChange={(e) => {
                     const raw = e.target.value.replace(/[^0-9.]/g, "");
@@ -262,7 +306,7 @@ export function CommitmentActions({ occ, commitment, accounts, categories, onCha
                 <span className="text-muted-foreground">Amount</span>
                 <Money
                   value={DomainMoney.fromMinorUnits(BigInt(occ.amount_minor), CURRENCY)}
-                  masked={false}
+                  masked={masked}
                   size="body"
                 />
               </div>
@@ -333,7 +377,7 @@ export function CommitmentActions({ occ, commitment, accounts, categories, onCha
               <span className="text-muted-foreground">Total needed</span>
               <Money
                 value={DomainMoney.fromMinorUnits(BigInt(occ.amount_minor), CURRENCY)}
-                masked={false}
+                masked={masked}
                 size="body"
               />
             </div>
@@ -341,7 +385,7 @@ export function CommitmentActions({ occ, commitment, accounts, categories, onCha
               <span className="text-muted-foreground">Already protected</span>
               <Money
                 value={DomainMoney.fromMinorUnits(BigInt(occ.reserved_minor), CURRENCY)}
-                masked={false}
+                masked={masked}
                 size="body"
               />
             </div>
@@ -349,7 +393,7 @@ export function CommitmentActions({ occ, commitment, accounts, categories, onCha
               <span>Still needed</span>
               <Money
                 value={DomainMoney.fromMinorUnits(BigInt(Math.max(0, shortfall)), CURRENCY)}
-                masked={false}
+                masked={masked}
                 size="body"
               />
             </div>
@@ -371,7 +415,7 @@ export function CommitmentActions({ occ, commitment, accounts, categories, onCha
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setReserveOpen(false)}>Cancel</Button>
-            <Button onClick={handleReserve} disabled={loading || !reserveMinor}>
+            <Button onClick={handleReserve} disabled={loading || !reserveMinor} aria-busy={loading}>
               {loading ? "Protecting..." : "Protect money"}
             </Button>
           </DialogFooter>

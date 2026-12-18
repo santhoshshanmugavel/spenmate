@@ -6,6 +6,7 @@ import {
   RATE_LIMITS,
 } from "@spencare/domain-application";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
+import { isPrivacyModeEnabled } from "@/lib/privacy-mode";
 import { z } from "zod";
 
 function extractBearerToken(request: Request): string | null {
@@ -43,8 +44,7 @@ export async function GET(
   const { id } = await params;
   try {
     const expenses = await listVehicleExpenses(ctx, id);
-    const { data: profileRow } = await ctx.supabase.from("profiles").select("privacy_mode").eq("id", ctx.userId).maybeSingle();
-    const privacyMode = profileRow?.privacy_mode === true;
+    const privacyMode = await isPrivacyModeEnabled(ctx.supabase, ctx.userId);
     return Response.json({
       expenses: expenses.map((e) => ({
         ...e,

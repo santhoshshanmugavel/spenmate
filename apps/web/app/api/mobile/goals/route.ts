@@ -10,6 +10,7 @@ import {
 } from "@spencare/domain-application";
 import { createGoalSchema, updateGoalSchema } from "@spencare/validation";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
+import { isPrivacyModeEnabled } from "@/lib/privacy-mode";
 import { z } from "zod";
 
 /** GET /api/mobile/goals
@@ -90,11 +91,10 @@ export async function GET(request: Request): Promise<Response> {
   const statusParam = url.searchParams.get("status");
 
   try {
-    const [allRows, profileRow] = await Promise.all([
+    const [allRows, privacyMode] = await Promise.all([
       listGoals(ctx, { includeArchived: true }),
-      ctx.supabase.from("profiles").select("privacy_mode").eq("id", ctx.userId).maybeSingle(),
+      isPrivacyModeEnabled(ctx.supabase, ctx.userId),
     ]);
-    const privacyMode = profileRow?.data?.privacy_mode === true;
 
     type GoalStatus = "active" | "completed" | "archived";
     let rows: typeof allRows;

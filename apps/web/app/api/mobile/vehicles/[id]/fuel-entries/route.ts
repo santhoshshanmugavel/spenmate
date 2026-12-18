@@ -6,6 +6,7 @@ import {
   RATE_LIMITS,
 } from "@spencare/domain-application";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
+import { isPrivacyModeEnabled } from "@/lib/privacy-mode";
 import { z } from "zod";
 
 function extractBearerToken(request: Request): string | null {
@@ -55,11 +56,11 @@ export async function GET(
   const limit = url.searchParams.get("limit") ? Number(url.searchParams.get("limit")) : undefined;
   try {
     const entries = await listFuelEntries(ctx, { vehicleId: id, limit });
-    const { data: profileRow } = await ctx.supabase.from("profiles").select("privacy_mode").eq("id", ctx.userId).maybeSingle();
-    const privacyMode = profileRow?.privacy_mode === true;
+    const privacyMode = await isPrivacyModeEnabled(ctx.supabase, ctx.userId);
     return Response.json({
       fuel_entries: entries.map((e) => ({
         ...e,
+        price_per_unit_minor: privacyMode ? null : e.price_per_unit_minor,
         total_cost_minor: privacyMode ? null : e.total_cost_minor,
       })),
     });

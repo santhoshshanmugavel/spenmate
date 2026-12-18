@@ -20,7 +20,9 @@ function makeRequest(token?: string): Request {
   return new Request("http://localhost/api/mobile/upcoming", { headers });
 }
 
-function makeAnonClient() {
+function makeAnonClient(
+  profileResponse: { data: unknown; error: unknown } = { data: { privacy_mode_enabled: false }, error: null },
+) {
   return {
     auth: {
       getUser: vi.fn().mockResolvedValue({
@@ -31,7 +33,7 @@ function makeAnonClient() {
     from: vi.fn(() => ({
       select: vi.fn().mockReturnThis(),
       eq: vi.fn().mockReturnThis(),
-      maybeSingle: vi.fn().mockResolvedValue({ data: { privacy_mode: false }, error: null }),
+      maybeSingle: vi.fn().mockResolvedValue(profileResponse),
     })),
   };
 }
@@ -84,5 +86,53 @@ describe("GET /api/mobile/upcoming", () => {
     const body = await res.json();
     expect(body.commitments).toHaveLength(1);
     expect(body.commitments[0].id).toBe("c1");
+  });
+
+  describe("privacy mode fails closed", () => {
+    const commitment = {
+      id: "c1",
+      name: "Netflix",
+      amount_minor: 50_000,
+      currency: "INR",
+      payment_frequency: "monthly",
+      next_payment_date: "2025-11-01",
+      status: "active",
+      category_id: null,
+      auto_pay_enabled: false,
+      deleted_at: null,
+    };
+
+    beforeEach(() => {
+      vi.mocked(listCommitments).mockResolvedValue([commitment] as never);
+    });
+
+    it("masks amounts when privacy mode is enabled", async () => {
+      vi.mocked(createClient).mockReturnValue(
+        makeAnonClient({ data: { privacy_mode_enabled: true }, error: null }) as never,
+      );
+      const res = await GET(makeRequest("valid-token"));
+      const body = await res.json();
+      expect(body.commitments[0].amount_minor).toBe(0);
+    });
+
+    it("returns real amounts only when privacy mode is explicitly disabled", async () => {
+      vi.mocked(createClient).mockReturnValue(
+        makeAnonClient({ data: { privacy_mode_enabled: false }, error: null }) as never,
+      );
+      const res = await GET(makeRequest("valid-token"));
+      const body = await res.json();
+      expect(body.commitments[0].amount_minor).toBe(50_000);
+    });
+
+    it.each([
+      ["query error", { data: null, error: new Error("boom") }],
+      ["missing profile", { data: null, error: null }],
+      ["null flag", { data: { privacy_mode_enabled: null }, error: null }],
+    ])("masks amounts on %s", async (_label, profile) => {
+      vi.mocked(createClient).mockReturnValue(makeAnonClient(profile) as never);
+      const res = await GET(makeRequest("valid-token"));
+      const body = await res.json();
+      expect(body.commitments[0].amount_minor).toBe(0);
+    });
   });
 });

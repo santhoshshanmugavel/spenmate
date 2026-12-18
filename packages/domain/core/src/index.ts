@@ -392,3 +392,119 @@ export {
   type RefundValidationResult,
   type TransactionRefundStatus,
 } from "./refunds.js";
+
+// ── Loans domain foundation ─────────────────────────────────────────────────
+
+export {
+  ok as loanOk,
+  fail as loanFail,
+  type Result as LoanResult,
+  type LoanDomainError,
+  type LoanErrorCode,
+  MAX_INTEREST_BPS,
+  LOAN_PERIODS_PER_YEAR,
+  validateInterestRate,
+  validateLoanTerms,
+  validateInstallment,
+  validateLoan,
+  isValidIsoDate,
+  basisPointsFromPercent,
+  mapLegacyLoanCategory,
+  mapLegacyRepaymentFrequency,
+  known,
+  unknown,
+  isKnown,
+  isUnknown,
+  type FieldValue,
+  type KnownValue,
+  type UnknownValue,
+  type UnknownReason,
+  type InterestRate,
+  type RateType,
+  type LoanCategory,
+  type LoanRepaymentFrequency,
+  type Provenance,
+  type ProvenanceSource,
+  type ProvenanceConfidence,
+  type ProvenanceMap,
+  type LoanProvenanceField,
+  type ClosureEvidenceKind,
+  type LoanClosureEvidence,
+  isReliableClosureEvidence,
+  type LoanTerms,
+  type Loan,
+  type LoanInstallment,
+  type LoanLifecycleStatus,
+  type InstallmentStatus,
+} from "./loanTypes.js";
+
+export {
+  transitionLoan,
+  canTransitionLoan,
+  mapLegacyLoanStatus,
+  deriveInstallmentStatus,
+  transitionInstallment,
+  installmentOutstanding,
+  type LoanLifecycleEvent,
+  type LoanTransitionContext,
+  type InstallmentEvent,
+  type InstallmentStateContext,
+} from "./loanLifecycle.js";
+
+export {
+  allocateRepayment,
+  allocationKnownTotal,
+  allocationRemainder,
+  principalAllocated,
+  expenseAllocated,
+  isAllocationFullyAccounted,
+  validateAllocation,
+  validateRepayment,
+  repaymentFingerprint,
+  canReverse,
+  linkReversal,
+  type AllocationComponent,
+  type AllocationLine,
+  type RepaymentAllocation,
+  type RepaymentKind,
+  type LoanRepayment,
+} from "./loanRepayment.js";
+
+export {
+  amortizeLoan,
+  addLoanPeriods,
+  installmentDueDate,
+  type AmortizationInput,
+  type AmortizationInstallment,
+  type AmortizationResult,
+} from "./loanAmortization.js";
+
+export {
+  calculateRepaymentCapacity,
+  type RepaymentCapacityInput,
+  type RepaymentCapacityResult,
+  type CapacityBindingConstraint,
+} from "./loanCapacity.js";
+
+export {
+  simulatePayoff,
+  comparePayoffStrategies,
+  simulateExtraRepayment,
+  generateDebtFreePlan,
+  type DebtInput,
+  type PayoffStrategy,
+  type PayoffSimulationInput,
+  type DebtPayoffEntry,
+  type PayoffSimulationResult,
+  type PayoffComparison,
+  type ExtraRepaymentSimulation,
+  type PlanMonthAllocation,
+  type PlanMonth,
+  type DebtFreePlan,
+} from "./loanPayoff.js";
+
+export {
+  estimateEarlyClosure,
+  type EarlyClosureInput,
+  type EarlyClosureEstimate,
+} from "./loanClosure.js";

@@ -30,7 +30,11 @@ BEGIN
   INSERT INTO public.pending_confirmations(id,user_id,source,command_type,payload,preview,expires_at)
   VALUES(confirmation,u,'spensa','createTransaction',
     jsonb_build_object('type','expense','accountId',account,'categoryId',category,'amountMinor',10000,'merchant','Instamart','occurredAt',now()),'{}',now()+interval '1 hour');
+  -- confirm_command requires an authenticated owner context (H2); this test
+  -- runs as postgres, so supply the JWT claims auth.uid() reads.
+  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', u, 'role', 'authenticated')::text, true);
   PERFORM public.confirm_command(u,confirmation,'spensa');
+  PERFORM set_config('request.jwt.claims', '', true);
   ASSERT EXISTS(SELECT 1 FROM public.transactions WHERE user_id=u AND amount_minor=10000 AND merchant_identity_id=canonical), 'confirmation bypassed resolver';
 
   -- Receipt, bank/CSV, Gmail and bulk write boundaries all use the same trigger.

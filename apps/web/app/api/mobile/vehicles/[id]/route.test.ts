@@ -40,7 +40,7 @@ const MOCK_USER = { id: "user-abc", email: "test@example.com" };
 const VEHICLE_ID = "vehicle-123";
 
 const MOCK_DASHBOARD = {
-  vehicle: { id: VEHICLE_ID, name: "My Car" },
+  vehicle: { id: VEHICLE_ID, name: "My Car", purchase_amount_minor: 800_000, purchase_currency: "INR" },
   efficiency: 15.2,
   costPerKm: 5,
   monthlyCosts: [
@@ -65,7 +65,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   getUserSpy.mockResolvedValue({ data: { user: MOCK_USER }, error: null });
   getVehicleDashboardSpy.mockResolvedValue(MOCK_DASHBOARD);
-  maybeSingleSpy.mockResolvedValue({ data: { privacy_mode: false }, error: null });
+  maybeSingleSpy.mockResolvedValue({ data: { privacy_mode_enabled: false }, error: null });
 });
 
 // ── Authentication ────────────────────────────────────────────────────────────
@@ -101,6 +101,7 @@ describe("GET /api/mobile/vehicles/[id] — privacy mode off", () => {
     expect(body.total_other_cost_minor).toBe(1000);
     expect(body.total_cost_minor).toBe(4000);
     expect(body.cost_per_km).toBe(5);
+    expect(body.vehicle.purchase_amount_minor).toBe(800_000);
     expect(body.monthly_costs[0].fuelCostMinor).toBe(3000);
     expect(body.monthly_costs[0].totalCostMinor).toBe(4000);
   });
@@ -110,7 +111,7 @@ describe("GET /api/mobile/vehicles/[id] — privacy mode off", () => {
 
 describe("GET /api/mobile/vehicles/[id] — privacy mode on", () => {
   beforeEach(() => {
-    maybeSingleSpy.mockResolvedValue({ data: { privacy_mode: true }, error: null });
+    maybeSingleSpy.mockResolvedValue({ data: { privacy_mode_enabled: true }, error: null });
   });
 
   it("zeros top-level financial amounts", async () => {
@@ -121,6 +122,8 @@ describe("GET /api/mobile/vehicles/[id] — privacy mode on", () => {
     expect(body.total_other_cost_minor).toBe(0);
     expect(body.total_cost_minor).toBe(0);
     expect(body.cost_per_km).toBe(0);
+    expect(body.vehicle.purchase_amount_minor).toBeNull();
+    expect(body.vehicle.purchase_currency).toBeNull();
   });
 
   it("zeros financial amounts within monthly_costs entries", async () => {
@@ -141,5 +144,18 @@ describe("GET /api/mobile/vehicles/[id] — privacy mode on", () => {
     expect(month.month).toBe("2026-10");
     expect(month.fuelEntryCount).toBe(2);
     expect(month.expenseCount).toBe(1);
+  });
+
+  it.each([
+    ["query error", { data: null, error: { message: "boom" } }],
+    ["missing profile", { data: null, error: null }],
+    ["null flag", { data: { privacy_mode_enabled: null }, error: null }],
+  ])("fails closed on %s", async (_label, profile) => {
+    maybeSingleSpy.mockResolvedValue(profile);
+    const res = await GET(buildRequest(VEHICLE_ID), { params: PARAMS });
+    const body = await res.json();
+    expect(body.total_cost_minor).toBe(0);
+    expect(body.cost_per_km).toBe(0);
+    expect(body.monthly_costs[0].totalCostMinor).toBe(0);
   });
 });

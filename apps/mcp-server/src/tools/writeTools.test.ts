@@ -365,13 +365,13 @@ describe("registerWriteTools — confirmPendingAction", () => {
     expect(vi.mocked(domainApp.confirmCommand)).not.toHaveBeenCalled();
   });
 
-  it("passes no model-supplied approval metadata and surfaces the server's budget-confirmation denial", async () => {
+  it("passes no model-supplied approval metadata and surfaces the server's confirmation denial", async () => {
     const domainApp = await import("@spencare/domain-application");
     vi.mocked(domainApp.confirmCommand).mockResolvedValue({
       ok: false,
       error: {
-        code: "mcp_budget_confirmation_disabled",
-        message: "MCP cannot confirm budget actions. Use the authenticated Spencare Budgets interface.",
+        code: "mcp_confirmation_disabled",
+        message: "MCP cannot confirm this action. Review and confirm it in the authenticated Spencare interface.",
       },
     });
     const { registerWriteTools } = await import("./writeTools.js");
@@ -391,7 +391,7 @@ describe("registerWriteTools — confirmPendingAction", () => {
       "mcp",
     );
     expect(result.isError).toBe(true);
-    expect(result.data.message).toMatch(/cannot confirm budget actions/i);
+    expect(result.data.message).toMatch(/cannot confirm this action/i);
   });
 });
 

@@ -56,7 +56,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   getUserSpy.mockResolvedValue({ data: { user: MOCK_USER }, error: null });
   listVehicleExpensesSpy.mockResolvedValue(MOCK_EXPENSES);
-  maybeSingleSpy.mockResolvedValue({ data: { privacy_mode: false }, error: null });
+  maybeSingleSpy.mockResolvedValue({ data: { privacy_mode_enabled: false }, error: null });
 });
 
 // ── Authentication ────────────────────────────────────────────────────────────
@@ -91,7 +91,7 @@ describe("GET /api/mobile/vehicles/[id]/expenses — privacy mode off", () => {
 
 describe("GET /api/mobile/vehicles/[id]/expenses — privacy mode on", () => {
   beforeEach(() => {
-    maybeSingleSpy.mockResolvedValue({ data: { privacy_mode: true }, error: null });
+    maybeSingleSpy.mockResolvedValue({ data: { privacy_mode_enabled: true }, error: null });
   });
 
   it("zeros amount_minor for all expenses", async () => {
@@ -108,5 +108,18 @@ describe("GET /api/mobile/vehicles/[id]/expenses — privacy mode on", () => {
     expect(body.expenses[0].id).toBe("exp-1");
     expect(body.expenses[0].expense_category).toBe("repair");
     expect(body.expenses[0].description).toBe("Oil change");
+  });
+});
+
+describe("GET /api/mobile/vehicles/[id]/expenses — privacy mode fails closed", () => {
+  it.each([
+    ["query error", { data: null, error: { message: "boom" } }],
+    ["missing profile", { data: null, error: null }],
+    ["null flag", { data: { privacy_mode_enabled: null }, error: null }],
+  ])("zeros every amount on %s", async (_label, profile) => {
+    maybeSingleSpy.mockResolvedValue(profile);
+    const res = await GET(buildRequest(VEHICLE_ID), { params: PARAMS });
+    const body = await res.json();
+    expect(body.expenses.every((e: { amount_minor: number }) => e.amount_minor === 0)).toBe(true);
   });
 });

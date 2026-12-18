@@ -462,6 +462,7 @@ export function UpcomingDashboard({
                   commitment={commitment}
                   accounts={accounts}
                   categories={categories}
+                  masked={masked}
                   onChanged={refresh}
                 />
               ) : commitment ? (

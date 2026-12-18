@@ -254,34 +254,15 @@ export async function confirmCommand(ctx: AuthContext, confirmationId: string, a
     if (actor === "mcp") {
       // MCP sessions do not carry a server-verifiable human-approval signal.
       // Inspect the user-scoped stored command, not model-supplied source or
-      // payload metadata, and fail closed for every budget mutation.
+      // payload metadata.
       const pending = await getPendingConfirmation(ctx.supabase, ctx.userId, confirmationId);
-      if (pending && pending.user_id !== ctx.userId) {
+      if (!pending || pending.user_id !== ctx.userId) {
         return {
           ok: false,
           error: { code: "confirmation_not_found", message: CONFIRM_ERROR_MESSAGES.confirmation_not_found! },
         };
       }
-      if (
-        pending &&
-        (pending.command_type === "createBudget" ||
-          pending.command_type === "updateBudget" ||
-          pending.command_type === "deleteBudget" ||
-          pending.command_type === "deleteBudgetAndUpcoming")
-      ) {
-        const message =
-          pending.command_type === "createBudget"
-            ? "MCP cannot confirm budget proposals. Open the authenticated Spencare web Spensa conversation containing this proposal and confirm it there."
-            : "MCP cannot confirm budget edits or deletions. Review or make those changes in the authenticated Spencare Budgets interface.";
-        return {
-          ok: false,
-          error: {
-            code: "mcp_budget_confirmation_disabled",
-            message,
-          },
-        };
-      }
-      if (pending?.command_type === "transfer") {
+      if (pending.command_type === "transfer") {
         // The session id comes from the verified MCP bearer-token lookup, not
         // tool arguments. The dedicated RPC verifies the session and the
         // exact user-approved proposal again inside the payment transaction.
@@ -292,6 +273,16 @@ export async function confirmCommand(ctx: AuthContext, confirmationId: string, a
         const result = await callConfirmApprovedMcpTransfer(ctx.supabase, confirmationId, sessionId);
         return { ok: true, result };
       }
+      // Every other command type is consequential. MCP may propose and cancel,
+      // but only the authenticated user may confirm -- in the Spencare UI.
+      return {
+        ok: false,
+        error: {
+          code: "mcp_confirmation_disabled",
+          message:
+            "MCP cannot confirm this action. Review and confirm it in the authenticated Spencare interface.",
+        },
+      };
     }
     const result = await callConfirmCommand(ctx.supabase, ctx.userId, confirmationId, actor);
     return { ok: true, result };

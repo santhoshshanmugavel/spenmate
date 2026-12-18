@@ -1,8 +1,8 @@
 "use client";
 
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   AccountRow,
   CategoryRow,
@@ -413,4 +413,230 @@ describe("UpcomingDashboard -- Plan context navigation (Gate 8)", () => {
     expect(screen.queryByRole("link", { name: "Thailand Trip" })).not.toBeInTheDocument();
   });
 
+});
+
+// ── Privacy Mode masking in commitment action dialogs (AS-02) ───────────────
+
+describe("UpcomingDashboard -- Privacy Mode masking in commitment action dialogs", () => {
+  type User = ReturnType<typeof userEvent.setup>;
+
+  async function openActionDialog(user: User, masked: boolean, item: RegExp) {
+    const commitment = makeCommitment();
+    const ev = makePersistedPaymentEvent(commitment, "2026-11-02");
+    render(<UpcomingDashboard {...emptyProps} masked={masked} events={[ev]} commitments={[commitment]} />);
+    const novTab = screen.getAllByRole("tab").find((t) => t.textContent?.includes("Nov"));
+    if (novTab) await user.click(novTab);
+    await user.click(screen.getByRole("button", { name: /actions for netflix/i }));
+    await user.click(screen.getByRole("menuitem", { name: item }));
+    return screen.getByRole("dialog");
+  }
+
+  it("masks Reserve Money dialog amounts when Privacy Mode is on", async () => {
+    const user = userEvent.setup();
+    const dialog = await openActionDialog(user, true, /reserve money/i);
+    expect(within(dialog).getAllByLabelText(/Amount hidden/i).length).toBeGreaterThan(0);
+    expect(within(dialog).queryByText("₹199.00")).not.toBeInTheDocument();
+  });
+
+  it("shows Reserve Money dialog amounts when Privacy Mode is off", async () => {
+    const user = userEvent.setup();
+    const dialog = await openActionDialog(user, false, /reserve money/i);
+    expect(within(dialog).getAllByText("₹199.00").length).toBeGreaterThan(0);
+    expect(within(dialog).queryByLabelText(/Amount hidden/i)).not.toBeInTheDocument();
+  });
+
+  it("masks Mark as Paid dialog amounts when Privacy Mode is on", async () => {
+    const user = userEvent.setup();
+    const dialog = await openActionDialog(user, true, /mark as paid/i);
+    expect(within(dialog).getAllByLabelText(/Amount hidden/i).length).toBeGreaterThan(0);
+    expect(within(dialog).queryByText("₹199.00")).not.toBeInTheDocument();
+  });
+
+  it("shows Mark as Paid dialog amounts when Privacy Mode is off", async () => {
+    const user = userEvent.setup();
+    const dialog = await openActionDialog(user, false, /mark as paid/i);
+    expect(within(dialog).getAllByText("₹199.00").length).toBeGreaterThan(0);
+  });
+});
+
+// ── AS-02 follow-through: no protected amount in prefill or success toasts ──
+
+describe("UpcomingDashboard -- Privacy Mode does not leak amounts through prefill or toasts", () => {
+  type User = ReturnType<typeof userEvent.setup>;
+
+  async function renderAndOpen(user: User, masked: boolean, commitmentOverrides = {}) {
+    const commitment = makeCommitment(commitmentOverrides);
+    const ev = makePersistedPaymentEvent(commitment, "2026-11-02");
+    render(<UpcomingDashboard {...emptyProps} masked={masked} events={[ev]} commitments={[commitment]} />);
+    const novTab = screen.getAllByRole("tab").find((t) => t.textContent?.includes("Nov"));
+    if (novTab) await user.click(novTab);
+    await user.click(screen.getByRole("button", { name: /actions for netflix/i }));
+    return commitment;
+  }
+
+  it("does not prefill a protected estimated amount when Privacy Mode is on", async () => {
+    const user = userEvent.setup();
+    await renderAndOpen(user, true, { amount_is_estimate: true });
+    await user.click(screen.getByRole("menuitem", { name: /mark as paid/i }));
+    // The value is retained for submission but concealed from view and AT.
+    expect(screen.getByDisplayValue("199")).toHaveAttribute("type", "password");
+    expect(screen.getByRole("button", { name: /^Mark as paid$/ })).toBeEnabled();
+  });
+
+  it("still prefills the estimated amount when Privacy Mode is off", async () => {
+    const user = userEvent.setup();
+    await renderAndOpen(user, false, { amount_is_estimate: true });
+    await user.click(screen.getByRole("menuitem", { name: /mark as paid/i }));
+    expect(screen.getByDisplayValue("199")).toHaveAttribute("type", "text");
+  });
+
+  it("omits the amount from the reserve success toast when Privacy Mode is on", async () => {
+    const user = userEvent.setup();
+    const { toastConfirmed } = await import("@/lib/toast");
+    vi.mocked(toastConfirmed).mockClear();
+    await renderAndOpen(user, true);
+    await user.click(screen.getByRole("menuitem", { name: /reserve money/i }));
+    const dialog = screen.getByRole("dialog");
+    await user.type(within(dialog).getByLabelText(/amount to protect now/i), "1000");
+    await user.click(within(dialog).getByRole("button", { name: /^Protect money$/i }));
+    await waitFor(() => expect(toastConfirmed).toHaveBeenCalled());
+    const message = vi.mocked(toastConfirmed).mock.calls.at(-1)?.[0] as string;
+    expect(message).not.toMatch(/\d/);
+  });
+
+  it("omits the amount from the mark-paid success toast when Privacy Mode is on", async () => {
+    const user = userEvent.setup();
+    const { toastConfirmed } = await import("@/lib/toast");
+    vi.mocked(toastConfirmed).mockClear();
+    await renderAndOpen(user, true);
+    await user.click(screen.getByRole("menuitem", { name: /mark as paid/i }));
+    const dialog = screen.getByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: /^Mark as paid$/i }));
+    await waitFor(() => expect(toastConfirmed).toHaveBeenCalled());
+    const message = vi.mocked(toastConfirmed).mock.calls.at(-1)?.[0] as string;
+    expect(message).not.toMatch(/\d/);
+  });
+});
+
+// ── AS-05: reserve transport-failure recovery ───────────────────────────────
+
+describe("UpcomingDashboard -- reserve transport failure recovery (AS-05)", () => {
+  type User = ReturnType<typeof userEvent.setup>;
+
+  beforeEach(async () => {
+    const { reserveOccurrenceAction } = await import("./actions");
+    vi.mocked(reserveOccurrenceAction).mockReset();
+    vi.mocked(reserveOccurrenceAction).mockResolvedValue({ ok: true, data: {} } as never);
+    const { toastError, toastConfirmed } = await import("@/lib/toast");
+    vi.mocked(toastError).mockClear();
+    vi.mocked(toastConfirmed).mockClear();
+  });
+
+  async function openReserve(user: User, masked = false) {
+    const commitment = makeCommitment();
+    const ev = makePersistedPaymentEvent(commitment, "2026-11-02");
+    render(<UpcomingDashboard {...emptyProps} masked={masked} events={[ev]} commitments={[commitment]} />);
+    const novTab = screen.getAllByRole("tab").find((t) => t.textContent?.includes("Nov"));
+    if (novTab) await user.click(novTab);
+    await user.click(screen.getByRole("button", { name: /actions for netflix/i }));
+    await user.click(screen.getByRole("menuitem", { name: /reserve money/i }));
+    const dialog = screen.getByRole("dialog");
+    await user.type(within(dialog).getByLabelText(/amount to protect now/i), "1000");
+    return dialog;
+  }
+
+  it("settles the loading state and keeps the dialog usable when the action rejects", async () => {
+    const user = userEvent.setup();
+    const { reserveOccurrenceAction } = await import("./actions");
+    vi.mocked(reserveOccurrenceAction).mockClear();
+    vi.mocked(reserveOccurrenceAction).mockRejectedValueOnce(new Error("network down"));
+    const dialog = await openReserve(user);
+
+    await user.click(within(dialog).getByRole("button", { name: /^Protect money$/i }));
+
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: /^Protect money$/i })).toBeEnabled());
+    expect(screen.queryByRole("button", { name: /protecting/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    // Focus is returned to the amount field rather than dropping to BODY.
+    await waitFor(() => expect(within(dialog).getByLabelText(/amount to protect now/i)).toHaveFocus());
+  });
+
+  it("does not automatically resubmit and reports a non-committal outcome", async () => {
+    const user = userEvent.setup();
+    const { reserveOccurrenceAction } = await import("./actions");
+    const { toastError } = await import("@/lib/toast");
+    vi.mocked(reserveOccurrenceAction).mockClear();
+    vi.mocked(toastError).mockClear();
+    vi.mocked(reserveOccurrenceAction).mockRejectedValueOnce(new Error("network down"));
+    const dialog = await openReserve(user);
+
+    await user.click(within(dialog).getByRole("button", { name: /^Protect money$/i }));
+    await waitFor(() => expect(toastError).toHaveBeenCalled());
+
+    expect(vi.mocked(reserveOccurrenceAction)).toHaveBeenCalledTimes(1);
+    const message = vi.mocked(toastError).mock.calls.at(-1)?.[0] as string;
+    expect(message).toMatch(/could not confirm/i);
+    expect(message).not.toMatch(/\d/);
+    expect(within(dialog).getByLabelText(/amount to protect now/i)).toHaveValue("1000");
+  });
+
+  it("recovers: a later attempt succeeds normally", async () => {
+    const user = userEvent.setup();
+    const { reserveOccurrenceAction } = await import("./actions");
+    const { toastConfirmed } = await import("@/lib/toast");
+    vi.mocked(reserveOccurrenceAction).mockClear();
+    vi.mocked(toastConfirmed).mockClear();
+    vi.mocked(reserveOccurrenceAction)
+      .mockRejectedValueOnce(new Error("network down"))
+      .mockResolvedValueOnce({ ok: true, data: {} } as never);
+    const dialog = await openReserve(user);
+
+    await user.click(within(dialog).getByRole("button", { name: /^Protect money$/i }));
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: /^Protect money$/i })).toBeEnabled());
+    await user.click(within(dialog).getByRole("button", { name: /^Protect money$/i }));
+
+    await waitFor(() => expect(toastConfirmed).toHaveBeenCalled());
+    expect(vi.mocked(reserveOccurrenceAction)).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the structured business rejection behavior and settles loading", async () => {
+    const user = userEvent.setup();
+    const { reserveOccurrenceAction } = await import("./actions");
+    const { toastError } = await import("@/lib/toast");
+    vi.mocked(reserveOccurrenceAction).mockClear();
+    vi.mocked(toastError).mockClear();
+    vi.mocked(reserveOccurrenceAction).mockResolvedValueOnce({
+      ok: false,
+      error: { message: "This reservation would exceed your available balance." },
+    } as never);
+    const dialog = await openReserve(user);
+
+    await user.click(within(dialog).getByRole("button", { name: /^Protect money$/i }));
+
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith(expect.stringMatching(/exceed your available balance/)));
+    expect(within(dialog).getByRole("button", { name: /^Protect money$/i })).toBeEnabled();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("keeps masked error and success feedback free of amounts", async () => {
+    const user = userEvent.setup();
+    const { reserveOccurrenceAction } = await import("./actions");
+    const { toastError, toastConfirmed } = await import("@/lib/toast");
+    vi.mocked(reserveOccurrenceAction).mockClear();
+    vi.mocked(toastError).mockClear();
+    vi.mocked(toastConfirmed).mockClear();
+    vi.mocked(reserveOccurrenceAction)
+      .mockRejectedValueOnce(new Error("network down"))
+      .mockResolvedValueOnce({ ok: true, data: {} } as never);
+    const dialog = await openReserve(user, true);
+
+    await user.click(within(dialog).getByRole("button", { name: /^Protect money$/i }));
+    await waitFor(() => expect(toastError).toHaveBeenCalled());
+    expect(vi.mocked(toastError).mock.calls.at(-1)?.[0] as string).not.toMatch(/[\d₹]/);
+
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: /^Protect money$/i })).toBeEnabled());
+    await user.click(within(dialog).getByRole("button", { name: /^Protect money$/i }));
+    await waitFor(() => expect(toastConfirmed).toHaveBeenCalled());
+    expect(vi.mocked(toastConfirmed).mock.calls.at(-1)?.[0] as string).not.toMatch(/[\d₹]/);
+  });
 });

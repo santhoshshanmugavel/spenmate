@@ -7,6 +7,7 @@ import {
   RATE_LIMITS,
 } from "@spencare/domain-application";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
+import { isPrivacyModeEnabled } from "@/lib/privacy-mode";
 import { z } from "zod";
 
 function extractBearerToken(request: Request): string | null {
@@ -55,10 +56,13 @@ export async function GET(
   try {
     const data = await getVehicleDashboard(ctx, id);
     if (!data) return Response.json({ error: "Vehicle not found." }, { status: 404 });
-    const { data: profileRow } = await ctx.supabase.from("profiles").select("privacy_mode").eq("id", ctx.userId).maybeSingle();
-    const privacyMode = profileRow?.privacy_mode === true;
+    const privacyMode = await isPrivacyModeEnabled(ctx.supabase, ctx.userId);
     return Response.json({
-      vehicle: data.vehicle,
+      vehicle: {
+        ...data.vehicle,
+        purchase_amount_minor: privacyMode ? null : data.vehicle.purchase_amount_minor,
+        purchase_currency: privacyMode ? null : data.vehicle.purchase_currency,
+      },
       efficiency: data.efficiency,
       cost_per_km: privacyMode ? 0 : data.costPerKm,
       monthly_costs: data.monthlyCosts.map((m) => ({

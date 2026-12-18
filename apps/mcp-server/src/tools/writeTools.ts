@@ -1235,7 +1235,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "confirmPendingAction",
     {
-      description: "Confirm a previously-proposed non-budget action. Transfers require prior human approval in authenticated Spencare for this session and exact proposal. Budget actions cannot be confirmed through MCP.",
+      description: "Confirm a previously-proposed TRANSFER only. The user must first approve the exact transfer in the authenticated Spencare interface. No other action can be confirmed through MCP -- the user confirms those in the app.",
       inputSchema: { confirmationId: z.string() },
     },
     async (rawInput: { confirmationId: string }) =>

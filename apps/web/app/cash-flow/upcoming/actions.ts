@@ -187,13 +187,37 @@ export async function skipOccurrenceAction(occurrenceId: string) {
 export async function reserveOccurrenceAction(occurrenceId: string, additionalMinor: number) {
   const parse = reserveCommitmentSchema.safeParse({ occurrenceId, reserveAmountMinor: additionalMinor });
   if (!parse.success) return { ok: false as const, error: { message: parse.error.issues[0]?.message ?? "Invalid input." } };
-  const ctx = await requireAuthContext();
   try {
+    const ctx = await requireAuthContext();
     const updated = await reserveForOccurrence(ctx, occurrenceId, additionalMinor);
     revalidateAll();
     return { ok: true as const, data: updated };
   } catch (e) {
-    return { ok: false as const, error: { message: e instanceof Error ? e.message : "Failed to reserve." } };
+    // Never surface raw PostgREST/Postgres text to the client. Known domain
+    // codes get an actionable message; everything else is logged server-side
+    // (message/code only) and reported generically.
+    const code =
+      typeof e === "object" && e !== null && "code" in e ? String((e as { code?: unknown }).code) : undefined;
+    const known: Record<string, string> = {
+      P0007: "This reservation would exceed your available balance.",
+      P0002: "That occurrence is no longer upcoming.",
+      P0000: "You don't have access to that occurrence.",
+      P0003: "The commitment and reserve account currencies don't match.",
+    };
+    if (code !== undefined && known[code] !== undefined) {
+      return { ok: false as const, error: { message: known[code] } };
+    }
+    if (e instanceof Error && e.message === "occurrence_not_found") {
+      return { ok: false as const, error: { message: "That occurrence no longer exists." } };
+    }
+    if (e instanceof Error && e.message === "Not authenticated.") {
+      return { ok: false as const, error: { message: "Your session expired. Sign in and try again." } };
+    }
+    console.error(
+      "[reserveOccurrenceAction] unexpected failure:",
+      e instanceof Error ? e.message : code ?? "unknown",
+    );
+    return { ok: false as const, error: { message: "Couldn't reserve money right now. Please try again." } };
   }
 }
 

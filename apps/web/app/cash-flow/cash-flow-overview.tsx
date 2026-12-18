@@ -556,7 +556,7 @@ export function CashFlowOverview({
                                       <div className="flex items-center gap-1">
                                         <Money value={DomainMoney.fromMinorUnits(BigInt(e.amountMinor), e.currency as never)} masked={masked} size="numeric" />
                                         {fakeOcc && commitment ? (
-                                          <CommitmentActions occ={fakeOcc} commitment={commitment} accounts={accounts} categories={categories} onChanged={handleMutated} />
+                                          <CommitmentActions occ={fakeOcc} commitment={commitment} accounts={accounts} categories={categories} masked={masked} onChanged={handleMutated} />
                                         ) : null}
                                       </div>
                                     }

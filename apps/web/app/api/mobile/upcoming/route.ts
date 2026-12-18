@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { listCommitments, checkRateLimit, RATE_LIMITS } from "@spencare/domain-application";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
+import { isPrivacyModeEnabled } from "@/lib/privacy-mode";
 
 function extractBearerToken(request: Request): string | null {
   const auth = request.headers.get("authorization");
@@ -52,11 +53,10 @@ export async function GET(request: Request): Promise<Response> {
   };
 
   try {
-    const [commitmentRows, profileRow] = await Promise.all([
+    const [commitmentRows, privacyMode] = await Promise.all([
       listCommitments(ctx),
-      user.userClient.from("profiles").select("privacy_mode").eq("id", user.userId).maybeSingle(),
+      isPrivacyModeEnabled(user.userClient, user.userId),
     ]);
-    const privacyMode = profileRow.data?.privacy_mode === true;
 
     const commitments = commitmentRows
       .filter((c) => !c.deleted_at)

@@ -11,6 +11,7 @@ import {
   RATE_LIMITS,
 } from "@spencare/domain-application";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
+import { isPrivacyModeEnabled } from "@/lib/privacy-mode";
 import { z } from "zod";
 import type { AccountRow } from "@spencare/domain-infra";
 
@@ -79,11 +80,10 @@ export async function GET(request: Request): Promise<Response> {
   if (ctx === "rate_limited") return Response.json({ error: "Too many requests. Try again later." }, { status: 429 });
   if (!ctx) return Response.json({ error: "Unauthorized." }, { status: 401 });
 
-  const [accounts, profileRow] = await Promise.all([
+  const [accounts, privacyMode] = await Promise.all([
     listAccounts(ctx, { includeArchived: false }),
-    ctx.supabase.from("profiles").select("privacy_mode").eq("id", ctx.userId).maybeSingle(),
+    isPrivacyModeEnabled(ctx.supabase, ctx.userId),
   ]);
-  const privacyMode = profileRow?.data?.privacy_mode === true;
   const masked = privacyMode
     ? accounts.map((a) => ({
       ...toMobileAccount(a),

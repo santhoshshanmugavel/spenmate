@@ -10,6 +10,7 @@ const {
   createGoalSpy,
   updateGoalSpy,
   archiveGoalSpy,
+  maybeSingleSpy,
 } = vi.hoisted(() => ({
   getUserSpy: vi.fn(),
   listGoalsSpy: vi.fn(),
@@ -17,6 +18,7 @@ const {
   createGoalSpy: vi.fn(),
   updateGoalSpy: vi.fn(),
   archiveGoalSpy: vi.fn(),
+  maybeSingleSpy: vi.fn(),
 }));
 
 // ── Mocks ─────────────────────────────────────────────────────────────────────
@@ -27,7 +29,7 @@ vi.mock("@supabase/supabase-js", () => ({
     from: vi.fn(() => ({
       select: vi.fn().mockReturnThis(),
       eq: vi.fn().mockReturnThis(),
-      maybeSingle: vi.fn().mockResolvedValue({ data: { privacy_mode: false }, error: null }),
+      maybeSingle: maybeSingleSpy,
     })),
   })),
 }));
@@ -92,6 +94,7 @@ function buildRequest(
 
 beforeEach(() => {
   vi.clearAllMocks();
+  maybeSingleSpy.mockResolvedValue({ data: { privacy_mode_enabled: false }, error: null });
   getUserSpy.mockResolvedValue({ data: { user: MOCK_USER }, error: null });
   listGoalsSpy.mockResolvedValue([MOCK_GOAL]);
   getGoalSpy.mockResolvedValue(MOCK_GOAL);
@@ -434,5 +437,37 @@ describe("DELETE /api/mobile/goals — success", () => {
     });
     const res = await DELETE(req);
     expect(res.status).toBe(404);
+  });
+});
+
+describe("GET /api/mobile/goals — privacy mode fails closed", () => {
+  const url = "http://localhost:3000/api/mobile/goals";
+
+  it("masks goal amounts when privacy mode is enabled", async () => {
+    maybeSingleSpy.mockResolvedValue({ data: { privacy_mode_enabled: true }, error: null });
+    const res = await GET(buildRequest(url, "GET"));
+    const body = await res.json();
+    expect(body.goals[0].target_amount_minor).toBe(0);
+    expect(body.goals[0].saved_amount_minor).toBe(0);
+  });
+
+  it("keeps goal amounts when privacy mode is explicitly disabled", async () => {
+    maybeSingleSpy.mockResolvedValue({ data: { privacy_mode_enabled: false }, error: null });
+    const res = await GET(buildRequest(url, "GET"));
+    const body = await res.json();
+    expect(body.goals[0].target_amount_minor).toBe(500000);
+    expect(body.goals[0].saved_amount_minor).toBe(100000);
+  });
+
+  it.each([
+    ["query error", { data: null, error: { message: "boom" } }],
+    ["missing profile", { data: null, error: null }],
+    ["null flag", { data: { privacy_mode_enabled: null }, error: null }],
+  ])("masks goal amounts on %s", async (_label, profile) => {
+    maybeSingleSpy.mockResolvedValue(profile);
+    const res = await GET(buildRequest(url, "GET"));
+    const body = await res.json();
+    expect(body.goals[0].target_amount_minor).toBe(0);
+    expect(body.goals[0].saved_amount_minor).toBe(0);
   });
 });

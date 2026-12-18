@@ -9,6 +9,7 @@ import {
   RATE_LIMITS,
 } from "@spencare/domain-application";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
+import { isPrivacyModeEnabled } from "@/lib/privacy-mode";
 import { z } from "zod";
 
 function extractBearerToken(request: Request): string | null {
@@ -79,8 +80,7 @@ export async function GET(request: Request): Promise<Response> {
       status: statusFilter,
     });
 
-    const { data: profileRow } = await ctx.supabase.from("profiles").select("privacy_mode").eq("id", ctx.userId).maybeSingle();
-    const privacyMode = profileRow?.privacy_mode === true;
+    const privacyMode = await isPrivacyModeEnabled(ctx.supabase, ctx.userId);
 
     const bills = predictions.map((p) => ({
       id: p.id,

@@ -325,14 +325,32 @@ describe("confirmCommand", () => {
     if (result.ok) expect(result.result).toEqual({ id: "txn-1", type: "expense", amount_minor: 45000 });
   });
 
-  it("passes the caller's own actor through to callConfirmCommand -- an MCP caller confirms with audit_actor='mcp'", async () => {
+  it("passes the caller's own actor through to callConfirmCommand for a UI confirmation", async () => {
     const { callConfirmCommand, getPendingConfirmation } = await import("@spencare/domain-infra");
     vi.mocked(getPendingConfirmation).mockResolvedValue(null);
     vi.mocked(callConfirmCommand).mockResolvedValue({ id: "txn-1" } as never);
 
     const { confirmCommand } = await import("./confirmation.js");
-    await confirmCommand(ctx, "conf-1", "mcp");
-    expect(vi.mocked(callConfirmCommand)).toHaveBeenCalledWith(ctx.supabase, "u1", "conf-1", "mcp");
+    await confirmCommand(ctx, "conf-1", "spensa");
+    expect(vi.mocked(callConfirmCommand)).toHaveBeenCalledWith(ctx.supabase, "u1", "conf-1", "spensa");
+  });
+
+  it("refuses MCP confirmation of a non-transfer command even when the proposal belongs to the user", async () => {
+    const { callConfirmCommand, getPendingConfirmation } = await import("@spencare/domain-infra");
+    vi.mocked(getPendingConfirmation).mockResolvedValue({
+      id: "conf-expense",
+      user_id: "u1",
+      source: "mcp",
+      command_type: "createTransaction",
+      payload: { amountMinor: 45_000 },
+      status: "pending",
+    } as never);
+
+    const { confirmCommand } = await import("./confirmation.js");
+    const result = await confirmCommand(ctx, "conf-expense", "mcp");
+
+    expect(result).toMatchObject({ ok: false, error: { code: "mcp_confirmation_disabled" } });
+    expect(callConfirmCommand).not.toHaveBeenCalled();
   });
 
   it.each(["createBudget", "updateBudget", "deleteBudget", "deleteBudgetAndUpcoming"])(
@@ -356,15 +374,11 @@ describe("confirmCommand", () => {
       const { confirmCommand } = await import("./confirmation.js");
       const result = await confirmCommand(ctx, "conf-budget", "mcp");
 
-      expect(result).toEqual({
+      expect(result).toMatchObject({
         ok: false,
         error: {
-          code: "mcp_budget_confirmation_disabled",
-          message: expect.stringMatching(
-            commandType === "createBudget"
-              ? /authenticated Spencare web Spensa conversation/
-              : /authenticated Spencare Budgets interface/,
-          ),
+          code: "mcp_confirmation_disabled",
+          message: expect.stringMatching(/authenticated Spencare interface/),
         },
       });
       expect(getPendingConfirmation).toHaveBeenCalledWith(ctx.supabase, "u1", "conf-budget");
@@ -419,8 +433,8 @@ describe("confirmCommand", () => {
     const first = await confirmCommand(ctx, "conf-one", "mcp");
     const second = await confirmCommand({ ...ctx, userId: "u2" }, "conf-two", "mcp");
 
-    expect(first).toMatchObject({ ok: false, error: { code: "mcp_budget_confirmation_disabled" } });
-    expect(second).toMatchObject({ ok: false, error: { code: "mcp_budget_confirmation_disabled" } });
+    expect(first).toMatchObject({ ok: false, error: { code: "mcp_confirmation_disabled" } });
+    expect(second).toMatchObject({ ok: false, error: { code: "mcp_confirmation_disabled" } });
     expect(getPendingConfirmation).toHaveBeenNthCalledWith(1, ctx.supabase, "u1", "conf-one");
     expect(getPendingConfirmation).toHaveBeenNthCalledWith(2, ctx.supabase, "u2", "conf-two");
     expect(callConfirmCommand).not.toHaveBeenCalled();
