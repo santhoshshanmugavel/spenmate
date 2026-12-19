@@ -16,10 +16,15 @@ Spenmate is a single-tenant app: every user manages their own financial data. Th
 shared ledger, no multi-tenant concept, and no bank sync — all data is manually recorded or
 imported.
 
-The public site is **https://spenmate.com**. The application is still served from
-**https://spencare.vercel.app** while the domain migration is in progress; a dedicated app
-host (`app.spenmate.com`) is planned only after host-aware routing and authentication are
-verified.
+The public site is **https://spenmate.com**. One Vercel project (`spencare`) serves every
+host through host-aware routing (`apps/web/lib/hosts.ts`, `apps/web/proxy.ts`):
+`spenmate.com` is the marketing page plus `/privacy` and `/terms`; `www.spenmate.com`
+permanently redirects to the apex; `app.spenmate.com` is the application, and its root `/`
+is the application entry (a temporary redirect to `/login`, or to `/home` when a Supabase
+session cookie is present) -- never the marketing page; `spencare.vercel.app` (legacy) and
+Vercel previews keep serving the combined app unchanged (marketing page at `/` for signed-out
+visitors). Attaching domains, DNS and Vercel settings are owner-controlled and are not changed
+by code.
 
 **Naming:** Spenmate is the product name; Spensa is the AI assistant. Technical identifiers
 intentionally remain "spencare" during the rebrand: the `@spencare/*` package scope,
@@ -473,9 +478,10 @@ ID is a public analytics identifier, safe to expose.
 
 ## 18. Vercel Deployment
 
-- Production deployment: `https://spencare.vercel.app` (kept during the domain migration)
-- Public site: `https://spenmate.com`
-- Planned app host: `app.spenmate.com` (only after host-aware routing and authentication are verified)
+- Production deployment: `https://spencare.vercel.app` (legacy host, kept during the domain migration)
+- Public site: `https://spenmate.com` (the apex and `www` must be attached to this project by the owner)
+- App host: `https://app.spenmate.com` (must also be attached to this project; its root `/` redirects
+  to `/login` or `/home` and is never the marketing page, see section 1)
 - Project: `spencare` (org: `team_jtUoAnluAWbgpixV99c18iwc`, ID: `prj_FT209JrlvoguUsfRLR4k655pWFiQ`)
 - Root directory: `apps/web`
 - Framework: Next.js (auto-detected)

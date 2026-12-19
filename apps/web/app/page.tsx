@@ -66,6 +66,11 @@ export const metadata: Metadata = {
  * Public Spenmate landing page for signed-out visitors.
  * Signed-in visitors continue directly to `/home` (while middleware
  * also preserves `/onboarding` and `/verify-2fa` gates when applicable).
+ *
+ * Host note: this is the marketing page on the apex (spenmate.com), the legacy
+ * host, Vercel previews and localhost. On the app host (app.spenmate.com)
+ * proxy.ts redirects "/" to the application entry (/login or /home) BEFORE this
+ * page renders -- see `resolveAppRoot` in lib/hosts.ts.
  */
 export default async function RootPage() {
   let isSignedIn = false;

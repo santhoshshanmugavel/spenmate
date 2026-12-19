@@ -3,8 +3,11 @@
  *
  *   spenmate.com        public marketing + legal
  *   www.spenmate.com     permanent redirect to the apex
- *   app.spenmate.com     authenticated application + machine endpoints
+ *   app.spenmate.com     the application (its root "/" is the app entry, never
+ *                        the marketing page) + machine endpoints
  *   spencare.vercel.app  legacy host, deliberately unchanged during migration
+ *                        (previews and localhost behave like the legacy host:
+ *                        "/" is the marketing page for signed-out visitors)
  *
  * Incoming Host headers are classified against an exact allowlist. They are
  * never used to build a redirect target: every destination below is a
@@ -86,8 +89,69 @@ export function isApexPublicPath(pathname: string): boolean {
 
 export type HostRoute =
   | { type: "allow" }
-  | { type: "redirect"; destination: string; status: 308 }
+  | { type: "redirect"; destination: string; status: 303 | 307 | 308 }
   | { type: "block" };
+
+/** Request facts the pure router may use. Both are optional and default safely. */
+export interface HostRouteContext {
+  /**
+   * HTTP method. At the app root, GET/HEAD get a 307 and every other method a
+   * 303 See Other (which becomes a GET and drops the body, so nothing is ever
+   * replayed).
+   */
+  method?: string;
+  /**
+   * True when the request carries a Supabase session cookie (see
+   * lib/session-hint.ts). A routing HINT only -- never an authorization
+   * decision; every destination still runs the full session gate.
+   */
+  hasSessionHint?: boolean;
+}
+
+/**
+ * Auth-provider fallbacks that can land on the app root ("/") when Supabase
+ * cannot honor the requested redirect and uses its Site URL instead
+ * (`/?code=...` for a PKCE exchange, `/?error=...` for a failed link). Only
+ * these four parameters are handed to /auth/callback -- everything else on the
+ * root URL (including any `redirect`/`next`) is dropped -- so the root can never
+ * be used to smuggle extra parameters into the callback.
+ */
+const AUTH_FALLBACK_PARAMS = ["code", "error", "error_code", "error_description"] as const;
+
+/** `?code=...` style query containing ONLY the allowed auth-fallback params, or "". */
+function authFallbackQuery(search: string): string {
+  const incoming = new URLSearchParams(search);
+  const forwarded = new URLSearchParams();
+  for (const name of AUTH_FALLBACK_PARAMS) {
+    const value = incoming.get(name);
+    if (value !== null) forwarded.set(name, value);
+  }
+  const query = forwarded.toString();
+  return query ? `?${query}` : "";
+}
+
+function isGetOrHead(method: string | undefined): boolean {
+  const normalized = (method ?? "GET").toUpperCase();
+  return normalized === "GET" || normalized === "HEAD";
+}
+
+/**
+ * The app host's root is the application entry, never a second marketing page,
+ * for every request method. It temporarily (never cached) sends the visitor to
+ * a CONSTANT same-host destination: the dashboard entry when a session cookie
+ * is present (the existing gate then applies 2FA/onboarding), otherwise the
+ * sign-in page. The query string is dropped, except the auth-provider
+ * fallbacks (see above). GET/HEAD get a 307; any other method gets a 303 so the
+ * follow-up is a bodyless GET and nothing is replayed.
+ */
+function resolveAppRoot(pathname: string, search: string, context: HostRouteContext): HostRoute {
+  if (normalizePath(pathname) !== "/") return { type: "allow" };
+  const fallbackQuery = authFallbackQuery(search);
+  const destination = fallbackQuery
+    ? `https://${APP_HOST}/auth/callback${fallbackQuery}`
+    : `https://${APP_HOST}${context.hasSessionHint ? "/home" : "/login"}`;
+  return { type: "redirect", destination, status: isGetOrHead(context.method) ? 307 : 303 };
+}
 
 /**
  * Pure routing decision. `pathname` and `search` come from the parsed request
@@ -97,6 +161,7 @@ export function resolveHostRoute(
   hostHeader: string | null,
   pathname: string,
   search: string,
+  context: HostRouteContext = {},
 ): HostRoute {
   const kind = classifyHost(hostHeader);
 
@@ -109,7 +174,11 @@ export function resolveHostRoute(
     return { type: "redirect", destination: `https://${APP_HOST}${pathname}${search}`, status: 308 };
   }
 
-  if (kind === "app" || kind === "legacy" || kind === "localhost" || kind === "preview") {
+  if (kind === "app") return resolveAppRoot(pathname, search, context);
+
+  // Legacy, localhost and previews serve the combined app (marketing page at "/"
+  // for signed-out visitors).
+  if (kind === "legacy" || kind === "localhost" || kind === "preview") {
     return { type: "allow" };
   }
 

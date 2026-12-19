@@ -10,6 +10,10 @@ function request(url: string, headers: Record<string, string> = {}) {
   return new NextRequest(url, { headers });
 }
 
+function requestWith(url: string, init: { method?: string; headers?: Record<string, string> }) {
+  return new NextRequest(url, init);
+}
+
 beforeEach(() => {
   mocks.updateSession.mockReset();
   mocks.updateSession.mockResolvedValue(NextResponse.next());
@@ -183,6 +187,7 @@ describe("proxy host routing", () => {
     ["apex redirect", "https://spenmate.com/home"],
     ["www redirect", "https://www.spenmate.com/"],
     ["app host", "https://app.spenmate.com/login"],
+    ["app host root (entry redirect)", "https://app.spenmate.com/"],
     ["legacy host", "https://spencare.vercel.app/login"],
     ["unknown host 404", "https://evil.example.com/"],
   ])("serves the conservative HSTS policy on every proxy outcome: %s", async (_label, url) => {
@@ -193,5 +198,172 @@ describe("proxy host routing", () => {
   it("marks app-host responses noindex", async () => {
     const response = await proxy(request("https://app.spenmate.com/home"));
     expect(response.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+  });
+});
+
+describe("proxy app host root is the application entry (not the marketing page)", () => {
+  const SESSION_COOKIE = "sb-wjaxxoselhlbjrtuhqlq-auth-token";
+
+  it("sends a visitor without a session cookie to a clean /login with a temporary, uncacheable redirect", async () => {
+    const response = await proxy(request("https://app.spenmate.com/"));
+    expect(response.status).toBe(307);
+    expect(response.headers.get("location")).toBe("https://app.spenmate.com/login");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    expect(response.headers.get("strict-transport-security")).toBe("max-age=86400");
+    expect(response.headers.get("content-security-policy")).toContain("default-src 'self'");
+    expect(mocks.updateSession).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a session cookie", `${SESSION_COOKIE}=base64-value`],
+    ["a chunked session cookie", `${SESSION_COOKIE}.0=chunk0; ${SESSION_COOKIE}.1=chunk1`],
+    ["a session cookie among others", `theme=dark; ${SESSION_COOKIE}=v; other=1`],
+  ])("sends a visitor with %s straight to /home (one hop)", async (_label, cookie) => {
+    const response = await proxy(request("https://app.spenmate.com/", { cookie }));
+    expect(response.status).toBe(307);
+    expect(response.headers.get("location")).toBe("https://app.spenmate.com/home");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(mocks.updateSession).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["only a PKCE verifier cookie", `${SESSION_COOKIE}-code-verifier=abc`],
+    ["only the MFA-pending cookie", "spencare_mfa_pending=1"],
+    ["only unrelated cookies", "theme=dark; _ga=1"],
+  ])("does not treat %s as a session", async (_label, cookie) => {
+    const response = await proxy(request("https://app.spenmate.com/", { cookie }));
+    expect(response.headers.get("location")).toBe("https://app.spenmate.com/login");
+  });
+
+  it("drops marketing/unrelated query parameters", async () => {
+    const response = await proxy(request("https://app.spenmate.com/?utm_source=google&redirect=https://evil.example"));
+    expect(response.headers.get("location")).toBe("https://app.spenmate.com/login");
+  });
+
+  it.each([
+    ["?code=abc123", "?code=abc123"],
+    ["?code=abc123&next=/reset-password", "?code=abc123"],
+    ["?code=abc123&redirect=https://evil.example&utm=1", "?code=abc123"],
+    [
+      "?error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid",
+      "?error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid",
+    ],
+  ])("hands the auth-provider fallback %s to the callback on the constant app origin, forwarding only the allowed params", async (search, forwarded) => {
+    const response = await proxy(request(`https://app.spenmate.com/${search}`, { cookie: `${SESSION_COOKIE}=v` }));
+    expect(response.status).toBe(307);
+    expect(response.headers.get("location")).toBe(`https://app.spenmate.com/auth/callback${forwarded}`);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+  });
+
+  it("builds the destination from the constant origin even if the request URL origin differs", async () => {
+    const response = await proxy(request("http://internal.invalid:8080/", { host: "app.spenmate.com" }));
+    expect(response.headers.get("location")).toBe("https://app.spenmate.com/login");
+    const hinted = await proxy(
+      request("http://internal.invalid/", { host: "app.spenmate.com", cookie: `${SESSION_COOKIE}=v` }),
+    );
+    expect(hinted.headers.get("location")).toBe("https://app.spenmate.com/home");
+  });
+
+  it("ignores X-Forwarded-Host in both directions", async () => {
+    const spoofedOnApp = await proxy(request("https://app.spenmate.com/", { "x-forwarded-host": "evil.example.com" }));
+    expect(spoofedOnApp.headers.get("location")).toBe("https://app.spenmate.com/login");
+    const claimsAppOnUnknown = await proxy(
+      request("https://evil.example.com/", { "x-forwarded-host": "app.spenmate.com" }),
+    );
+    expect(claimsAppOnUnknown.status).toBe(404);
+    expect(claimsAppOnUnknown.headers.get("location")).toBeNull();
+  });
+
+  it("redirects HEAD like GET (307) and every other method with a 303 See Other, never serving the marketing page or replaying a body", async () => {
+    const head = await proxy(requestWith("https://app.spenmate.com/", { method: "HEAD" }));
+    expect(head.status).toBe(307);
+    expect(head.headers.get("location")).toBe("https://app.spenmate.com/login");
+    for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
+      mocks.updateSession.mockClear();
+      const response = await proxy(requestWith("https://app.spenmate.com/", { method }));
+      expect(response.status).toBe(303);
+      expect(response.headers.get("location")).toBe("https://app.spenmate.com/login");
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(response.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+      expect(response.headers.get("strict-transport-security")).toBe("max-age=86400");
+      expect(mocks.updateSession).not.toHaveBeenCalled();
+    }
+    const withSession = await proxy(
+      requestWith("https://app.spenmate.com/", { method: "POST", headers: { cookie: `${SESSION_COOKIE}=v` } }),
+    );
+    expect(withSession.status).toBe(303);
+    expect(withSession.headers.get("location")).toBe("https://app.spenmate.com/home");
+  });
+
+  it("does not touch unsafe methods on other app-host paths", async () => {
+    for (const path of ["/login", "/api/mcp", "/auth/callback"]) {
+      mocks.updateSession.mockClear();
+      const response = await proxy(requestWith(`https://app.spenmate.com${path}`, { method: "POST" }));
+      expect(response.headers.get("location")).toBeNull();
+      expect(mocks.updateSession).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("does not touch any other app-host path: they still reach the session pipeline", async () => {
+    for (const path of ["/home", "/login", "/signup", "/auth/callback", "/privacy", "/terms", "/onboarding"]) {
+      mocks.updateSession.mockClear();
+      const response = await proxy(request(`https://app.spenmate.com${path}`, { cookie: `${SESSION_COOKIE}=v` }));
+      expect(response.headers.get("location")).toBeNull();
+      expect(response.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+      expect(mocks.updateSession).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it.each([
+    ["legacy host", "https://spencare.vercel.app/"],
+    ["preview host", "https://spencare-git-feature-team.vercel.app/"],
+    ["localhost", "http://localhost:3000/"],
+    ["apex", "https://spenmate.com/"],
+  ])("keeps the %s root on the combined app (marketing page, no redirect)", async (_label, url) => {
+    const response = await proxy(request(url, { cookie: `${SESSION_COOKIE}=v` }));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("location")).toBeNull();
+    expect(response.headers.get("cache-control")).not.toBe("no-store");
+    expect(mocks.updateSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the legacy and apex roots indexable-by-header (no X-Robots-Tag)", async () => {
+    for (const url of ["https://spencare.vercel.app/", "https://spenmate.com/"]) {
+      const response = await proxy(request(url));
+      expect(response.headers.get("x-robots-tag")).toBeNull();
+    }
+  });
+
+  it("serves apex /opengraph-image and answers HEAD on the apex and www like GET", async () => {
+    mocks.updateSession.mockClear();
+    const og = await proxy(request("https://spenmate.com/opengraph-image"));
+    expect(og.status).toBe(200);
+    expect(og.headers.get("location")).toBeNull();
+    const apexHead = await proxy(requestWith("https://spenmate.com/", { method: "HEAD" }));
+    expect(apexHead.status).toBe(200);
+    const wwwHead = await proxy(requestWith("https://www.spenmate.com/", { method: "HEAD" }));
+    expect(wwwHead.status).toBe(308);
+    expect(wwwHead.headers.get("location")).toBe("https://spenmate.com/");
+  });
+
+  it("still sends www to the apex permanently (no no-store, no app-host behavior)", async () => {
+    const response = await proxy(request("https://www.spenmate.com/", { cookie: `${SESSION_COOKIE}=v` }));
+    expect(response.status).toBe(308);
+    expect(response.headers.get("location")).toBe("https://spenmate.com/");
+    expect(response.headers.get("cache-control")).toBeNull();
+  });
+
+  it("still blocks unknown hosts at the root", async () => {
+    const response = await proxy(request("https://evil.example.com/", { cookie: `${SESSION_COOKIE}=v` }));
+    expect(response.status).toBe(404);
+    expect(mocks.updateSession).not.toHaveBeenCalled();
+  });
+
+  it("does not add no-store to the permanent apex/www redirects", async () => {
+    const apexToApp = await proxy(request("https://spenmate.com/home"));
+    expect(apexToApp.status).toBe(308);
+    expect(apexToApp.headers.get("cache-control")).toBeNull();
   });
 });
