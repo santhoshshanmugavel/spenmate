@@ -13,6 +13,7 @@ import {
   updateAvatar,
   updateProfile,
   updatePrivacyMode,
+  updateAiProviderPreference,
   createMcpSession,
   listMcpSessions,
   revokeMcpSession,
@@ -28,7 +29,7 @@ import {
   type UpdateCategoryInput,
   type DeleteCategoryInput,
 } from "@spencare/domain-application";
-import type { ProfileUpdateInput, UpdatePrivacyModeInput } from "@spencare/validation";
+import type { ProfileUpdateInput, UpdatePrivacyModeInput, UpdateAiProviderPreferenceInput } from "@spencare/validation";
 import { connectProvider, switchProvider, updateProviderKey, disconnectProvider, getProviderStatus } from "@spencare/ai";
 import type { ConnectProviderInput, SwitchProviderInput, UpdateProviderKeyInput } from "@spencare/validation";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
@@ -81,6 +82,18 @@ export async function updatePrivacyModeAction(input: UpdatePrivacyModeInput) {
   const ctx = await requireAuthContext();
   const result = await updatePrivacyMode.execute(ctx, input);
   if (result.ok) revalidatePath("/", "layout");
+  return result;
+}
+
+/**
+ * Persists the user's AI provider preference. Scoped revalidation only --
+ * unlike Privacy Mode (which masks every page), the preference affects just
+ * the AI settings page and Spensa's provider resolution on the next request.
+ */
+export async function updateAiProviderPreferenceAction(input: UpdateAiProviderPreferenceInput) {
+  const ctx = await requireAuthContext();
+  const result = await updateAiProviderPreference.execute(ctx, input);
+  if (result.ok) revalidatePath("/settings/ai");
   return result;
 }
 

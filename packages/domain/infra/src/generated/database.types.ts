@@ -3321,6 +3321,7 @@ export type Database = {
       }
       profiles: {
         Row: {
+          ai_provider_preference: string
           avatar_url: string | null
           created_at: string
           display_name: string | null
@@ -3337,6 +3338,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          ai_provider_preference?: string
           avatar_url?: string | null
           created_at?: string
           display_name?: string | null
@@ -3352,6 +3354,7 @@ export type Database = {
           user_id: string
         }
         Update: {
+          ai_provider_preference?: string
           avatar_url?: string | null
           created_at?: string
           display_name?: string | null

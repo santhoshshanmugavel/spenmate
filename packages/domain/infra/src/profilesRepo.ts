@@ -18,14 +18,30 @@ export interface ProfileRow {
   avatar_url: string | null;
   onboarding_completed_at: string | null;
   privacy_mode_enabled: boolean;
+  ai_provider_preference: AiProviderPreference;
   income_amount_minor: number | null;
   income_frequency: string | null;
   interested_categories: string[];
   interested_goal_types: string[];
 }
 
+/**
+ * Explicit, persistent user preference for which AI provider source funds
+ * Spensa. Values mirror the resolver's provider-source values (its
+ * `ProviderPreference`, i.e. `ActiveProviderSource`) so no translation layer
+ * is needed. Default for new users is 'managed'; existing BYOK users were set
+ * to 'byok' by the data migration, never silently.
+ */
+export type AiProviderPreference = "managed" | "byok";
+
+export const AI_PROVIDER_PREFERENCES: readonly AiProviderPreference[] = ["managed", "byok"];
+
+export function isAiProviderPreference(value: unknown): value is AiProviderPreference {
+  return value === "managed" || value === "byok";
+}
+
 const PROFILE_COLUMNS =
-  "user_id, display_name, preferred_currency, timezone, avatar_url, onboarding_completed_at, privacy_mode_enabled, income_amount_minor, income_frequency, interested_categories, interested_goal_types";
+  "user_id, display_name, preferred_currency, timezone, avatar_url, onboarding_completed_at, privacy_mode_enabled, ai_provider_preference, income_amount_minor, income_frequency, interested_categories, interested_goal_types";
 
 export async function getProfile(
   client: TypedSupabaseClient,
@@ -81,6 +97,29 @@ export async function updatePrivacyModeEnabled(
   const { data, error } = await client
     .from("profiles")
     .update({ privacy_mode_enabled: enabled })
+    .eq("user_id", userId)
+    .select(PROFILE_COLUMNS)
+    .single();
+  if (error) throw error;
+  return data as ProfileRow;
+}
+
+/**
+ * Narrow single-column write for the AI provider preference, same shape as
+ * `updatePrivacyModeEnabled` above. Runs on the caller's own RLS-scoped
+ * client with the explicit `.eq('user_id', userId)` ownership check as the
+ * application-layer guard required beside RLS. Never touches
+ * `ai_provider_credentials` -- switching preference must never delete or
+ * modify a stored key.
+ */
+export async function updateAiProviderPreference(
+  client: TypedSupabaseClient,
+  userId: string,
+  preference: AiProviderPreference,
+): Promise<ProfileRow> {
+  const { data, error } = await client
+    .from("profiles")
+    .update({ ai_provider_preference: preference })
     .eq("user_id", userId)
     .select(PROFILE_COLUMNS)
     .single();

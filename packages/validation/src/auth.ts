@@ -100,6 +100,17 @@ export const updatePrivacyModeSchema = z.object({
 });
 export type UpdatePrivacyModeInput = z.infer<typeof updatePrivacyModeSchema>;
 
+/**
+ * AI provider preference: which provider source funds Spensa for this user.
+ * Same narrow single-purpose schema shape as `updatePrivacyModeSchema` --
+ * switching preference never carries credentials, so it can never delete or
+ * modify a stored key.
+ */
+export const updateAiProviderPreferenceSchema = z.object({
+  preference: z.enum(["managed", "byok"]),
+});
+export type UpdateAiProviderPreferenceInput = z.infer<typeof updateAiProviderPreferenceSchema>;
+
 export const totpVerifySchema = z.object({
   code: z
     .string()

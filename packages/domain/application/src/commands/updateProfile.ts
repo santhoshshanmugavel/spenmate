@@ -1,5 +1,5 @@
-import { profileUpdateSchema, updatePrivacyModeSchema, type ProfileUpdateInput, type UpdatePrivacyModeInput } from "@spencare/validation";
-import { updateProfile as updateProfileRow, updatePrivacyModeEnabled, type ProfileRow } from "@spencare/domain-infra";
+import { profileUpdateSchema, updatePrivacyModeSchema, updateAiProviderPreferenceSchema, type ProfileUpdateInput, type UpdatePrivacyModeInput, type UpdateAiProviderPreferenceInput } from "@spencare/validation";
+import { updateProfile as updateProfileRow, updatePrivacyModeEnabled, updateAiProviderPreference as updateAiProviderPreferenceRow, type ProfileRow } from "@spencare/domain-infra";
 import { err, ok, type AuthContext, type Command, type Result } from "../types.js";
 
 export const updateProfile: Command<ProfileUpdateInput, ProfileRow> = {
@@ -47,6 +47,31 @@ export const updatePrivacyMode: Command<UpdatePrivacyModeInput, ProfileRow> = {
       return ok(row);
     } catch {
       return err({ code: "update_failed", message: "Couldn't update Privacy Mode. Try again." });
+    }
+  },
+};
+
+/**
+ * Persists the user's explicit choice between Spenmate's managed AI and their
+ * own BYOK key. Purely a preference write: it never reads, writes or deletes
+ * `ai_provider_credentials`, so switching preference can never destroy a
+ * stored key (requirement 6). Which source actually funds a request is still
+ * decided by the resolver's fail-closed rules -- a preference alone never
+ * activates managed AI when the service is unavailable.
+ */
+export const updateAiProviderPreference: Command<UpdateAiProviderPreferenceInput, ProfileRow> = {
+  name: "updateAiProviderPreference",
+  consequential: false,
+  async execute(ctx: AuthContext, input: UpdateAiProviderPreferenceInput): Promise<Result<ProfileRow>> {
+    const parsed = updateAiProviderPreferenceSchema.safeParse(input);
+    if (!parsed.success) {
+      return err({ code: "validation_error", message: parsed.error.issues[0]?.message ?? "Invalid input." });
+    }
+    try {
+      const row = await updateAiProviderPreferenceRow(ctx.supabase, ctx.userId, parsed.data.preference);
+      return ok(row);
+    } catch {
+      return err({ code: "update_failed", message: "Couldn't update your AI provider preference. Try again." });
     }
   },
 };

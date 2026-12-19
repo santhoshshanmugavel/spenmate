@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AuthContext } from "../types.js";
-import { updateProfile, updatePrivacyMode } from "./updateProfile.js";
+import { updateProfile, updatePrivacyMode, updateAiProviderPreference } from "./updateProfile.js";
 
 let currentPrivacyModeEnabled = false;
 
@@ -26,6 +26,16 @@ vi.mock("@spencare/domain-infra", () => ({
       privacy_mode_enabled: enabled,
     };
   }),
+  updateAiProviderPreference: vi.fn(async (_client, userId: string, preference: string) => ({
+    user_id: userId,
+    display_name: null,
+    preferred_currency: "INR",
+    timezone: "Asia/Kolkata",
+    avatar_url: null,
+    onboarding_completed_at: null,
+    privacy_mode_enabled: currentPrivacyModeEnabled,
+    ai_provider_preference: preference,
+  })),
 }));
 
 function makeCtx(userId = "user-a"): AuthContext {
@@ -104,5 +114,55 @@ describe("updatePrivacyMode command", () => {
 
   it("is marked non-consequential (a display/masking preference, not a financial or destructive action)", () => {
     expect(updatePrivacyMode.consequential).toBe(false);
+  });
+});
+
+describe("updateAiProviderPreference command", () => {
+  it("rejects an unknown preference before touching the database", async () => {
+    const { updateAiProviderPreference: repoWrite } = await import("@spencare/domain-infra");
+    const result = await updateAiProviderPreference.execute(makeCtx(), { preference: "subq" as unknown as "byok" });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe("validation_error");
+    expect(repoWrite).not.toHaveBeenCalled();
+  });
+
+  it("persists 'byok' scoped to ctx.userId (never a client-supplied id)", async () => {
+    const ctx = makeCtx("user-b");
+    const result = await updateAiProviderPreference.execute(ctx, { preference: "byok" });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.user_id).toBe("user-b");
+      expect(result.value.ai_provider_preference).toBe("byok");
+    }
+    // Privacy Mode preservation: the write carries the preference only --
+    // no privacy field can be changed by switching provider.
+    const { updateAiProviderPreference: repoWrite } = await import("@spencare/domain-infra");
+    expect(repoWrite).toHaveBeenLastCalledWith(expect.anything(), "user-b", "byok");
+  });
+
+  it("persists 'managed'", async () => {
+    const result = await updateAiProviderPreference.execute(makeCtx(), { preference: "managed" });
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.value.ai_provider_preference).toBe("managed");
+  });
+
+  it("never touches credential tables -- switching preference cannot delete a stored key", async () => {
+    const infra = await import("@spencare/domain-infra");
+    vi.mocked(infra.updateAiProviderPreference).mockClear();
+    await updateAiProviderPreference.execute(makeCtx(), { preference: "managed" });
+    // The command only ever calls the single-column profile write.
+    expect(vi.mocked(infra.updateAiProviderPreference)).toHaveBeenCalledTimes(1);
+  });
+
+  it("surfaces a real error, never a silent failure, when the write throws", async () => {
+    const { updateAiProviderPreference: repoWrite } = await import("@spencare/domain-infra");
+    vi.mocked(repoWrite).mockRejectedValueOnce(new Error("db down"));
+    const result = await updateAiProviderPreference.execute(makeCtx(), { preference: "managed" });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe("update_failed");
+  });
+
+  it("is marked non-consequential (a preference, not a financial or destructive action)", () => {
+    expect(updateAiProviderPreference.consequential).toBe(false);
   });
 });

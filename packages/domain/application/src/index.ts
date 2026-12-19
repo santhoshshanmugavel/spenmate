@@ -1,7 +1,7 @@
 export type { AuthContext, Command, Result, DomainError } from "./types.js";
 export { ok, err } from "./types.js";
 
-export { updateProfile, updatePrivacyMode } from "./commands/updateProfile.js";
+export { updateProfile, updatePrivacyMode, updateAiProviderPreference } from "./commands/updateProfile.js";
 export { updateAvatar, removeAvatar, type UpdateAvatarInput, type UpdateAvatarOutput } from "./commands/updateAvatar.js";
 export {
   startTotpEnrollment,
