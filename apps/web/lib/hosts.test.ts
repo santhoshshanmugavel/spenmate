@@ -70,6 +70,23 @@ describe("resolveHostRoute", () => {
       type: "redirect",
       destination: `https://${APP_HOST}/.well-known/oauth-authorization-server`,
     });
+    for (const machinePath of [
+      "/api/cron/notifications",
+      "/api/cron/daily-summary",
+      "/api/telegram/webhook",
+      "/api/slack/events",
+      "/api/webhooks/resend",
+      "/oauth/token",
+      "/oauth/authorize",
+      "/auth/callback",
+      "/auth/gmail/callback",
+      "/settings/mcp/approve",
+    ]) {
+      expect(resolveHostRoute(APEX_HOST, machinePath, ""), machinePath).toMatchObject({
+        type: "redirect",
+        destination: `https://${APP_HOST}${machinePath}`,
+      });
+    }
   });
 
   it("redirects www to the apex preserving path and query", () => {
@@ -97,13 +114,17 @@ describe("resolveHostRoute", () => {
     expect(resolveHostRoute("evil.example.com", "/", "")).toEqual({ type: "block" });
   });
 
-  it("cannot be turned into an open redirect by a protocol-relative path", () => {
-    const route = resolveHostRoute(APEX_HOST, "//evil.example.com", "");
-    expect(route.type).toBe("redirect");
-    if (route.type === "redirect") {
-      expect(new URL(route.destination).host).toBe(APP_HOST);
-    }
-  });
+  it.each(["//evil.example.com", "/\\evil.example.com", "/%2F%2Fevil.example.com", "/..//evil.example.com"])(
+    "cannot be turned into an open redirect by path %s",
+    (path) => {
+      const route = resolveHostRoute(APEX_HOST, path, "");
+      expect(route.type).toBe("redirect");
+      if (route.type === "redirect") {
+        expect(new URL(route.destination).host).toBe(APP_HOST);
+        expect(route.destination.startsWith(`https://${APP_HOST}`)).toBe(true);
+      }
+    },
+  );
 
   it("ignores spoofed forwarded-host style input because it only reads the supplied host", () => {
     // The proxy passes the real Host header; a comma-joined value is reduced
