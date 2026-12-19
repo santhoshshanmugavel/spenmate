@@ -1,22 +1,27 @@
 /**
- * MCP Server Card endpoint (SEP-1649).
+ * MCP Server Card — backward-compatibility path for domain-level scanners.
  *
- * Provides rich human-readable metadata about the Spenmate MCP server so
- * IDE extensions and AI clients can display a meaningful name, description,
- * and homepage when suggesting or configuring the connector — no manual copy-
- * paste required.
+ * This path (/.well-known/mcp/server-card.json) originates from SEP-1649,
+ * which closed on 26 January 2026 when the work moved to SEP-2127. The
+ * SEP-2127 canonical location is /api/mcp/server-card (GET
+ * <streamable-http-url>/server-card). Clients SHOULD discover the canonical
+ * card via /.well-known/ai-catalog.json.
  *
- * The serverInfo.name here is the display name ("Spenmate"); it is distinct
- * from the MCP protocol initialize identifier ("spencare") which is preserved
- * unchanged to avoid breaking existing sessions.
+ * This endpoint is kept because a number of agent-readiness scanners
+ * (including Cloudflare's) still probe /.well-known/mcp/server-card.json
+ * as a known fallback path and report "not found" if it is absent. Serving
+ * the same card here is a low-cost compatibility measure; it does not change
+ * the canonical location.
  *
- * Origin is derived from the incoming request so the transport URL and auth
- * discovery pointer are correct on any host (localhost, staging, production).
+ * Wire format and invariants: same as /api/mcp/server-card — see that
+ * route's doc comment for the SEP-2127 schema requirements.
  */
 
 const HEADERS = {
-  "Content-Type": "application/json",
+  "Content-Type": "application/mcp-server-card+json",
   "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET",
+  "Access-Control-Allow-Headers": "Content-Type",
   "X-Content-Type-Options": "nosniff",
   "Cache-Control": "public, max-age=3600, stale-while-revalidate=86400",
 } as const;
@@ -29,33 +34,27 @@ export function GET(request: Request): Response {
   const origin = new URL(request.url).origin;
   return new Response(
     JSON.stringify({
-      $schema: "https://modelcontextprotocol.io/schemas/server-card/v1.0",
-      version: "1.0",
-      protocolVersion: "2025-11-25",
-      serverInfo: {
-        name: "Spenmate",
-        version: "1.0.0",
-        description:
-          "Personal finance management — track income and expenses, manage accounts and budgets, monitor savings goals, review upcoming bills, and get AI-powered insights through Spensa.",
-        homepage: "https://spenmate.com",
-      },
-      transport: {
-        type: "streamable-http",
-        url: `${origin}/api/mcp`,
-      },
-      capabilities: {
-        tools: true,
-        resources: false,
-        prompts: false,
-      },
-      auth: {
-        type: "oauth2",
-        discovery: `${origin}/.well-known/oauth-authorization-server`,
-      },
-      icon: `${origin}/images/brand/icon-512.png`,
-      privacyPolicyUrl: "https://spenmate.com/privacy",
-      termsOfServiceUrl: "https://spenmate.com/terms",
-      supportContact: "hello@santhoshdesign.com",
+      $schema:
+        "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
+      name: "com.spenmate/spenmate",
+      version: "1.0.0",
+      description: "Personal finance: track spending, budgets, goals and bills with AI insights.",
+      title: "Spenmate",
+      websiteUrl: "https://spenmate.com",
+      icons: [
+        {
+          src: `${origin}/images/brand/icon-512.png`,
+          mimeType: "image/png",
+          sizes: ["512x512"],
+        },
+      ],
+      remotes: [
+        {
+          type: "streamable-http",
+          url: `${origin}/api/mcp`,
+          supportedProtocolVersions: ["2025-11-25", "2025-06-18", "2025-03-26"],
+        },
+      ],
     }),
     { status: 200, headers: HEADERS },
   );

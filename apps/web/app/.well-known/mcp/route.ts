@@ -1,17 +1,21 @@
 /**
- * MCP Manifest endpoint (SEP-1960, RFC 8615).
+ * MCP manifest endpoint — based on the closed SEP-1960 draft.
  *
- * Enumerates the Spenmate MCP server endpoint and its authentication
- * requirements so any MCP-aware client (Claude Desktop, Cursor, Windsurf,
- * Codex, IDE extensions) can auto-configure without the user pasting a URL.
+ * SEP-1960 was filed 11 December 2025 and closed 12 December 2025. Its
+ * mcp_version + endpoints JSON shape was never merged into the MCP
+ * specification. The endpoint is kept because several MCP clients
+ * (Cursor, some IDE extensions) probe /.well-known/mcp and report
+ * "server not found" if it returns 404. Serving a manifest here is a
+ * low-cost compatibility measure.
  *
- * Authentication is advertised via the authorization_server pointer; the
- * actual OAuth discovery document lives at /.well-known/oauth-authorization-
- * server and /.well-known/oauth-protected-resource (already implemented,
- * already serving 200).
+ * The authoritative discovery mechanism for MCP Server Cards (SEP-2127,
+ * Final Oct 2026) is /.well-known/ai-catalog.json, which points to the
+ * canonical server card at /api/mcp/server-card.
  *
- * SEP-1960 requires: Content-Type application/json, X-Content-Type-Options
- * nosniff, Cache-Control, and CORS Access-Control-Allow-Origin.
+ * SEP-2351 (merged March 2026) is the only .well-known path that merged
+ * into the MCP spec: it clarifies that OAuth authorization server metadata
+ * uses the standard RFC 8414 /.well-known/oauth-authorization-server path,
+ * which is already served correctly on this host.
  */
 
 const HEADERS = {

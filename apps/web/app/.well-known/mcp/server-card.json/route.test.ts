@@ -1,47 +1,45 @@
 import { describe, expect, it } from "vitest";
 import { GET, OPTIONS } from "./route";
 
-describe("/.well-known/mcp/server-card.json (SEP-1649)", () => {
+describe("/.well-known/mcp/server-card.json (SEP-1649 compat path)", () => {
   const req = new Request("https://app.spenmate.com/.well-known/mcp/server-card.json");
 
-  it("returns 200 with application/json", () => {
+  it("returns 200 with application/mcp-server-card+json", () => {
     const res = GET(req);
     expect(res.status).toBe(200);
-    expect(res.headers.get("content-type")).toContain("application/json");
+    expect(res.headers.get("content-type")).toContain("application/mcp-server-card+json");
   });
 
-  it("includes required serverInfo fields", async () => {
+  it("$schema points to the official SEP-2127 schema URL", async () => {
     const body = await GET(req).json();
-    expect(body.serverInfo.name).toBe("Spenmate");
-    expect(body.serverInfo.homepage).toBe("https://spenmate.com");
-    expect(body.serverInfo.description).toBeTruthy();
-    expect(body.serverInfo.version).toBeTruthy();
+    expect(body.$schema).toBe(
+      "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
+    );
   });
 
-  it("declares protocolVersion 2025-11-25", async () => {
+  it("name is in reverse-DNS format with exactly one slash", async () => {
     const body = await GET(req).json();
-    expect(body.protocolVersion).toBe("2025-11-25");
+    expect(body.name).toBe("com.spenmate/spenmate");
   });
 
-  it("transport points to /api/mcp as streamable-http", async () => {
+  it("description is at most 100 characters", async () => {
     const body = await GET(req).json();
-    expect(body.transport.url).toBe("https://app.spenmate.com/api/mcp");
-    expect(body.transport.type).toBe("streamable-http");
+    expect(body.description.length).toBeLessThanOrEqual(100);
   });
 
-  it("capabilities marks tools true, resources and prompts false", async () => {
+  it("remotes contains the /api/mcp streamable-http endpoint", async () => {
     const body = await GET(req).json();
-    expect(body.capabilities.tools).toBe(true);
-    expect(body.capabilities.resources).toBe(false);
-    expect(body.capabilities.prompts).toBe(false);
+    const remote = body.remotes[0];
+    expect(remote.type).toBe("streamable-http");
+    expect(remote.url).toBe("https://app.spenmate.com/api/mcp");
+    expect(remote.supportedProtocolVersions).toContain("2025-11-25");
   });
 
-  it("includes icon, privacy, terms and support contact", async () => {
+  it("does not include capabilities, privacyPolicyUrl or auth (excluded per SEP-2127)", async () => {
     const body = await GET(req).json();
-    expect(body.icon).toContain("icon-512.png");
-    expect(body.privacyPolicyUrl).toBe("https://spenmate.com/privacy");
-    expect(body.termsOfServiceUrl).toBe("https://spenmate.com/terms");
-    expect(body.supportContact).toBe("hello@santhoshdesign.com");
+    expect(body).not.toHaveProperty("capabilities");
+    expect(body).not.toHaveProperty("privacyPolicyUrl");
+    expect(body).not.toHaveProperty("auth");
   });
 
   it("sets CORS, nosniff, and cache headers", () => {
@@ -52,7 +50,6 @@ describe("/.well-known/mcp/server-card.json (SEP-1649)", () => {
   });
 
   it("OPTIONS returns 204", () => {
-    const res = OPTIONS();
-    expect(res.status).toBe(204);
+    expect(OPTIONS().status).toBe(204);
   });
 });

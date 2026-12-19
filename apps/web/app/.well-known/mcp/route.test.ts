@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { GET, OPTIONS } from "./route";
 
-describe("/.well-known/mcp (SEP-1960 manifest)", () => {
+describe("/.well-known/mcp (closed SEP-1960 compat manifest)", () => {
   const req = new Request("https://app.spenmate.com/.well-known/mcp");
 
   it("returns 200 with application/json", async () => {
@@ -39,7 +39,6 @@ describe("/.well-known/mcp (SEP-1960 manifest)", () => {
   });
 
   it("OPTIONS returns 204", () => {
-    const res = OPTIONS();
-    expect(res.status).toBe(204);
+    expect(OPTIONS().status).toBe(204);
   });
 });
