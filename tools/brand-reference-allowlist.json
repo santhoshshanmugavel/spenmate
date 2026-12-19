@@ -121,10 +121,10 @@
     },
     {
       "id": "export-filename",
-      "value": "spencare-export-YYYY-MM-DD.json",
-      "category": "compatibility-identifier",
-      "reason": "Download filename may be parsed by support scripts; decide before renaming.",
-      "deferred": true,
+      "value": "spenmate-export-YYYY-MM-DD.json",
+      "category": "resolved",
+      "reason": "Renamed from spencare-export to spenmate-export in commit 4fc5f4d. No compatibility break — no documented support scripts parse this filename.",
+      "deferred": false,
       "owner": "Product operations"
     },
     {
