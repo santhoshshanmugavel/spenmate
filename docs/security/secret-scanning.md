@@ -25,9 +25,15 @@ credential material.
 
 The provider boundary is never scanned with the `repository` profile.
 
-Not covered yet (recorded dependencies, not claimed): `receiptExtraction`'s direct Anthropic call and
-the MCP tool envelopes (`apps/mcp-server`). The specification lists them as provider-bound paths
-(section F); wiring them is separate work outside D4's implementation scope.
+Also scanned (same rule set, no second scanner):
+- `receiptExtraction`'s direct Anthropic call: the prompt and the decoded document bytes are
+  scanned before the SDK call; a hit throws `ReceiptExtractionBlockedError` (route: 422, safe
+  message). Raster pixel data is opaque to a text scanner, and so are compressed PDF streams (most PDFs compress their text layer) - documented limitations, not silent passes.
+- MCP tool envelopes (`apps/mcp-server/src/tools/helpers.ts`, shared by stdio and remote `/api/mcp`):
+  every success and error envelope is scanned before it crosses to the MCP client; a hit is
+  replaced by a fixed `SECRET_BLOCKED` envelope with no payload content.
+
+Both are unconditional (neither path has a Privacy Mode switch).
 
 ## Detected categories
 

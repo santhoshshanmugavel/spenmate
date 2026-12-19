@@ -40,7 +40,7 @@ export type { ToolHandlerContext } from "./tools/readTools.js";
 export { buildPlanContext, type PlanContext, type PlanAmount, type PlanAmountSource, type PlanContextItem, type PlanContextLink, type PlanContextTransaction } from "./planContext.js";
 
 export { sendMessage, type OrchestratorEvent, type SendMessageOptions, RATE_LIMIT_RETRY_BACKOFF_MS } from "./orchestrator.js";
-export { extractReceiptFromImage, ReceiptExtractionCapabilityError, type ReceiptExtraction } from "./receiptExtraction.js";
+export { extractReceiptFromImage, ReceiptExtractionCapabilityError, ReceiptExtractionBlockedError, type ReceiptExtraction } from "./receiptExtraction.js";
 export { SPENSA_SYSTEM_PROMPT } from "./systemPrompt.js";
 export { getConversation, listConversations, getConversationMessages, deleteConversation, regenerateReply } from "./conversations.js";
 

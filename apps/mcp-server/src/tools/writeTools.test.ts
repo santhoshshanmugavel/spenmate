@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
 vi.mock("@spencare/domain-application", () => ({
+  containsSecret: () => false,
   listAccounts: vi.fn(),
   listCategories: vi.fn(),
   listGoals: vi.fn(),

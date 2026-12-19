@@ -763,3 +763,4 @@ export type {
   CaptureCandidateReviewStatus,
   CaptureDateSource,
 } from "@spencare/domain-infra";
+export { containsSecret, scanSecretText, formatSecretFinding, SECRET_RULES } from "@spencare/domain-core";
