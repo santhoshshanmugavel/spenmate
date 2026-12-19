@@ -1,4 +1,9 @@
-import { appBaseUrl } from "@/lib/app-url";
+// IMPORTANT: do not add static imports here. Anything imported at the top of
+// this file is evaluated BEFORE register() runs. `@/lib/app-url` re-exports from
+// the @spencare/domain-application barrel, which transitively loads
+// @spencare/domain-infra -> pdf-parse -> pdfjs-dist, and pdfjs-dist needs
+// DOMMatrix at module-evaluation time. Load such modules with dynamic import()
+// only after the DOMMatrix stub below is installed.
 
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
@@ -44,6 +49,8 @@ export async function register() {
     if (botToken) {
       void (async () => {
         try {
+          // Dynamic import: must run after the DOMMatrix stub above (see header).
+          const { appBaseUrl } = await import("@/lib/app-url");
           const TARGET_URL = `${appBaseUrl()}/api/telegram/webhook`;
 
           // Register webhook only when the URL has changed
