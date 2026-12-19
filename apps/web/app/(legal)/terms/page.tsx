@@ -38,7 +38,7 @@ export default function TermsPage() {
       <h2>3. Your Account</h2>
       <p>
         You are responsible for keeping your password and two-factor authentication credentials
-        confidential. Notify us immediately at <strong>hello@spencare.app</strong> if you
+        confidential. Notify us immediately using the details in Section 14 (Contact) if you
         suspect unauthorised access to your account.
       </p>
       <p>
@@ -91,24 +91,7 @@ export default function TermsPage() {
         financial, investment, tax, or legal advice.
       </p>
 
-      <h2>7. Notification Access (Android) — Retired</h2>
-      <p>
-        The Spencare Android app and notification-capture feature were retired in December 2026
-        and are no longer available. No new notification data is collected by us.
-      </p>
-      <p>
-        Removing the server-side capture code does not automatically revoke the
-        notification-listener permission from any device that previously had the app installed.
-        If you installed the Spencare Android app and granted notification-listener access, you
-        should uninstall the app and remove its permission in Android Settings &rarr; Apps &rarr;
-        Special app access &rarr; Notification access &rarr; Spencare.
-      </p>
-      <p>
-        For questions about historical notification data, contact us at{" "}
-        <strong>hello@spencare.app</strong>.
-      </p>
-
-      <h2>8. Gmail Integration — Retired</h2>
+      <h2>7. Gmail Integration — Retired</h2>
       <p>
         The Gmail integration was retired in December 2026 and is no longer available.
         Settings &rarr; Gmail no longer exists in the application.
@@ -122,11 +105,11 @@ export default function TermsPage() {
         and remove that app&rsquo;s access. Revoking access at Google does not delete records
         already stored in our database. If you delete your Spenmate account
         (Settings &rarr; Data &amp; Backup), all associated Gmail-derived records are
-        permanently removed. To request earlier deletion, contact{" "}
-        <strong>hello@spencare.app</strong>.
+        permanently removed. To request earlier deletion, contact us using the details in Section 14
+        (Contact).
       </p>
 
-      <h2>9. No Warranties</h2>
+      <h2>8. No Warranties</h2>
       <p>
         Spenmate is provided &ldquo;as is&rdquo; and &ldquo;as available&rdquo; without
         warranties of any kind, express or implied, including but not limited to warranties
@@ -140,7 +123,7 @@ export default function TermsPage() {
         does not replace professional financial advice or accounting.
       </p>
 
-      <h2>10. Limitation of Liability</h2>
+      <h2>9. Limitation of Liability</h2>
       <p>
         To the fullest extent permitted by applicable law, Spenmate and its operators shall
         not be liable for any indirect, incidental, special, consequential, or exemplary
@@ -148,13 +131,13 @@ export default function TermsPage() {
         use of or inability to use the service.
       </p>
 
-      <h2>11. Changes to the Service</h2>
+      <h2>10. Changes to the Service</h2>
       <p>
         We may add, change, or discontinue features of the service at any time. We will
         provide reasonable notice of material changes where possible.
       </p>
 
-      <h2>12. Changes to These Terms</h2>
+      <h2>11. Changes to These Terms</h2>
       <p>
         We may update these Terms. If we make material changes, we will notify you by
         email or in-app before the changes take effect. Continued use of the service after
@@ -163,20 +146,26 @@ export default function TermsPage() {
         revision.
       </p>
 
-      <h2>13. Termination</h2>
+      <h2>12. Termination</h2>
       <p>
         You may stop using Spenmate at any time. You can permanently delete your account
         and all data in Settings &rarr; Data &amp; Backup. We reserve the right to suspend
         or terminate accounts that violate these Terms.
       </p>
 
-      <h2>14. Governing Law</h2>
+      <h2>13. Governing Law</h2>
       <p>
         These Terms are governed by the laws of the jurisdiction in which the service
         operator is based, without regard to conflict-of-law principles.
       </p>
 
-      <h2>15. Contact</h2>
+      <h2>14. Contact</h2>
+      {/*
+        OWNER REVIEW REQUIRED: this is the only place the legacy contact address remains,
+        kept solely so the Terms do not publish no contact at all. spencare.app is not a
+        registered domain (DNS NXDOMAIN, 2026-12-19), so this address is unconfirmed and is
+        NOT claimed to be monitored. Replace with the confirmed Spenmate support address.
+      */}
       <p>
         Questions about these Terms: <strong>hello@spencare.app</strong>
       </p>

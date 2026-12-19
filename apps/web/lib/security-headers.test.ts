@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { STRICT_TRANSPORT_SECURITY } from "./hsts";
 import { applySecurityHeaders } from "./security-headers";
 
 const ORIGINAL_ENV = { ...process.env };
@@ -21,7 +22,22 @@ describe("applySecurityHeaders", () => {
     expect(response.headers.get("X-Frame-Options")).toBe("DENY");
     expect(response.headers.get("Referrer-Policy")).toBe("strict-origin-when-cross-origin");
     expect(response.headers.get("Permissions-Policy")).toContain("camera=()");
-    expect(response.headers.get("Strict-Transport-Security")).toContain("max-age=63072000");
+    expect(response.headers.get("Strict-Transport-Security")).toBe(STRICT_TRANSPORT_SECURITY);
+  });
+
+  it("serves the conservative HSTS policy: short max-age, no includeSubDomains, no preload", () => {
+    const hsts = applySecurityHeaders(NextResponse.next()).headers.get("Strict-Transport-Security")!;
+    expect(hsts).toBe("max-age=86400");
+    expect(hsts).not.toMatch(/includeSubDomains/i);
+    expect(hsts).not.toMatch(/preload/i);
+    const maxAge = Number(/max-age=(\d+)/.exec(hsts)?.[1]);
+    expect(maxAge).toBeGreaterThan(0);
+    expect(maxAge).toBeLessThanOrEqual(86_400);
+  });
+
+  it("applies the same HSTS value to redirect responses", () => {
+    const redirect = applySecurityHeaders(NextResponse.redirect("https://app.spenmate.com/login", 308));
+    expect(redirect.headers.get("Strict-Transport-Security")).toBe(STRICT_TRANSPORT_SECURITY);
   });
 
   it("scopes connect-src/img-src to the configured Supabase origin, never a wildcard", () => {

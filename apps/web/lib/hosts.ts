@@ -61,6 +61,10 @@ export function classifyHost(hostHeader: string | null): HostKind {
 /** Paths the public apex may serve. Everything else moves to the app host. */
 const APEX_PUBLIC_PATHS = new Set([
   "/",
+  "/privacy",
+  // Retired URL. The proxy redirects it to /privacy on the SAME host (see
+  // retiredLegalRedirect); it must stay allowed here so the apex never bounces
+  // it to the app host first.
   "/privacy-policy",
   "/terms",
   "/robots.txt",
@@ -110,6 +114,34 @@ export function resolveHostRoute(
   }
 
   return { type: "block" };
+}
+
+/**
+ * Retired public legal URLs and their canonical replacements. Exact match
+ * only. Owned by the proxy (not next.config.ts redirects) so the redirect runs
+ * AFTER host gating and its response carries the security headers (HSTS, CSP).
+ */
+const RETIRED_LEGAL_REDIRECTS: Readonly<Record<string, string>> = {
+  "/privacy-policy": "/privacy",
+};
+
+/** Canonical path for a retired legal URL, or null. */
+export function retiredLegalRedirect(pathname: string): string | null {
+  return RETIRED_LEGAL_REDIRECTS[pathname] ?? null;
+}
+
+/**
+ * Constant canonical origin for the production host kinds, or null for hosts
+ * whose origin legitimately varies (localhost, previews). Next's proxy adapter
+ * requires an ABSOLUTE redirect Location (a relative value throws
+ * "Invalid URL"), so same-host redirects use these constants, never the
+ * incoming Host header.
+ */
+export function canonicalOrigin(kind: HostKind): string | null {
+  if (kind === "apex") return `https://${APEX_HOST}`;
+  if (kind === "app") return `https://${APP_HOST}`;
+  if (kind === "legacy") return `https://${LEGACY_HOST}`;
+  return null;
 }
 
 export function isAppHost(hostHeader: string | null): boolean {

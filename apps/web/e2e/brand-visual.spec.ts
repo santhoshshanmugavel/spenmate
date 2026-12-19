@@ -53,7 +53,7 @@ const PUBLIC_ROUTES = [
   ["forgot-password", "/forgot-password"],
   ["reset-password", "/reset-password"],
   ["terms", "/terms"],
-  ["privacy-policy", "/privacy-policy"],
+  ["privacy", "/privacy"],
 ] as const;
 
 const APP_ROUTES = [
@@ -124,7 +124,7 @@ async function capture(
   const context = `${route} at ${viewport.name} (${theme})`;
   expect(overflowPx, `${context}: horizontal overflow`).toBeLessThanOrEqual(1);
   expect(errors, `${context}: console errors`).toEqual([]);
-  if (route !== "terms" && route !== "privacy-policy") {
+  if (route !== "terms" && route !== "privacy") {
     expect(visibleLegacyBrand, `${context}: visible legacy brand`).toEqual([]);
   }
 }

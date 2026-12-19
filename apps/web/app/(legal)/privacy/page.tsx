@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 
 export const metadata: Metadata = {
   title: "Privacy Policy — Spenmate",
-  alternates: { canonical: "/privacy-policy" },
+  alternates: { canonical: "/privacy" },
 };
 
 export default function PrivacyPolicyPage() {
@@ -39,14 +39,8 @@ export default function PrivacyPolicyPage() {
           stored in Supabase Storage under your account and are not accessible to anyone else.
         </li>
         <li>
-          <strong>Device notification text (Android) — retired:</strong> the Spencare Android
-          app and notification-capture feature were retired in December 2026. We no longer
-          collect device notification data. If you previously installed the Spencare Android app
-          and granted notification-listener access, removing the server-side capture code does
-          not automatically revoke that permission on your device. You should uninstall the app
-          and remove its notification-listener permission in Android Settings &rarr; Apps &rarr;
-          Special app access &rarr; Notification access &rarr; Spencare. For questions about
-          historical notification data, contact <strong>hello@spencare.app</strong>.
+          <strong>Device notification content:</strong> Spenmate is a web application. It does
+          not collect or read notification content from your device.
         </li>
         <li>
           <strong>Gmail transaction emails — retired:</strong> the Gmail integration was
@@ -127,8 +121,8 @@ export default function PrivacyPolicyPage() {
           .
         </li>
         <li>
-          <strong>Telegram</strong> (Telegram FZ-LLC, UAE) — optional push notifications via
-          the @Spencare_bot bot. Used only if you connect Telegram in Settings.
+          <strong>Telegram</strong> (Telegram FZ-LLC, UAE) — optional push notifications
+          through Telegram. Used only if you connect Telegram in Settings.
         </li>
         <li>
           <strong>Resend</strong> (Resend Inc., USA) — transactional email delivery (currently
@@ -163,8 +157,8 @@ export default function PrivacyPolicyPage() {
           myaccount.google.com/permissions
         </a>
         ) invalidates your OAuth token at Google&rsquo;s end but does not delete records stored
-        in our database. To request earlier deletion, contact{" "}
-        <strong>hello@spencare.app</strong>.
+        in our database. To request earlier deletion, contact us using the details in
+        Section 10 (Contact).
       </p>
       <p>
         AI provider keys and Telegram credentials are deleted when you remove them from Settings.
@@ -200,8 +194,8 @@ export default function PrivacyPolicyPage() {
             myaccount.google.com/permissions
           </a>{" "}
           and remove that app&rsquo;s access. Note: revoking OAuth access does not delete records already
-          stored in our database. To request deletion of stored data, contact{" "}
-          <strong>hello@spencare.app</strong>.
+          stored in our database. To request deletion of stored data, contact us using the
+          details in Section 10 (Contact).
         </li>
         <li>
           <strong>Remove AI provider key:</strong> Settings &rarr; AI &rarr; remove your key.
@@ -209,12 +203,6 @@ export default function PrivacyPolicyPage() {
         <li>
           <strong>Disconnect Telegram:</strong> Settings &rarr; Notifications &rarr; Telegram
           &rarr; Disconnect.
-        </li>
-        <li>
-          <strong>Remove Android notification access:</strong> the notification-capture
-          feature has been retired. If you previously installed the Spencare Android app,
-          uninstall it and remove its notification-listener permission in Android Settings
-          &rarr; Apps &rarr; Special app access &rarr; Notification access &rarr; Spencare.
         </li>
         <li>
           <strong>Disable analytics:</strong> enable Privacy Mode in Settings &rarr; Privacy.
@@ -244,6 +232,12 @@ export default function PrivacyPolicyPage() {
       </p>
 
       <h2>10. Contact</h2>
+      {/*
+        OWNER REVIEW REQUIRED: this is the only place the legacy contact address remains,
+        kept solely so the policy does not publish no contact at all. spencare.app is not a
+        registered domain (DNS NXDOMAIN, 2026-12-19), so this address is unconfirmed and is
+        NOT claimed to be monitored. Replace with the confirmed Spenmate support address.
+      */}
       <p>
         Questions or requests regarding your data: <strong>hello@spencare.app</strong>
       </p>

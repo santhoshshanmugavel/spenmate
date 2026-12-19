@@ -35,8 +35,10 @@ import type { Database } from "@spencare/domain-infra";
 const SELF_AUTHENTICATING_API_PATHS = ["/api/cron", "/api/admin", "/api/mcp", "/api/telegram", "/api/mobile", "/oauth/token", "/oauth/register", "/.well-known"];
 
 // Public legal pages are linked from the signed-out landing page and must
-// remain reachable without a browser session.
-const PUBLIC_LEGAL_PATHS = ["/privacy-policy", "/terms"];
+// remain reachable without a browser session. Exact matches only -- never
+// convert to prefix matching. "/privacy-policy" is the retired URL
+// (permanently redirected to "/privacy" by proxy.ts before this runs).
+const PUBLIC_LEGAL_PATHS = ["/privacy", "/privacy-policy", "/terms"];
 
 const PUBLIC_PATHS = ["/login", "/signup", "/forgot-password", "/reset-password", "/auth"];
 const MFA_EXEMPT_PATHS = ["/verify-2fa", "/auth", "/logout"];

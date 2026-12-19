@@ -113,6 +113,29 @@ describe("updateSession — self-authenticating API paths bypass the session/red
     expect(response.headers.get("location")).toContain("/login");
   });
 
+  it.each(["/privacy", "/privacy-policy", "/terms"])(
+    "passes an unauthenticated %s request through so public legal pages stay reachable",
+    async (path) => {
+      const { updateSession } = await import("./middleware.js");
+      const response = await updateSession(new NextRequest(`http://localhost:3000${path}`));
+      expect(response.status).not.toBe(307);
+      expect(response.headers.get("location")).toBeNull();
+    },
+  );
+
+  it.each(["/privacy/anything", "/Privacy", "/settings/privacy", "/terms/anything", "/privacy/"])(
+    // "/privacy/" is intentionally NOT exempt here (fail-closed, exact match).
+    // In production Next.js 308-redirects a trailing slash to the bare path
+    // before the proxy/middleware runs (verified against a real server).
+    "does not widen the public legal exemption: %s still requires a session",
+    async (path) => {
+      const { updateSession } = await import("./middleware.js");
+      const response = await updateSession(new NextRequest(`http://localhost:3000${path}`));
+      expect(response.status).toBe(307);
+      expect(response.headers.get("location")).toContain("/login");
+    },
+  );
+
   it("passes an unauthenticated request to / through so signed-out visitors see the public landing page", async () => {
     const { updateSession } = await import("./middleware.js");
     const request = new NextRequest("http://localhost:3000/");

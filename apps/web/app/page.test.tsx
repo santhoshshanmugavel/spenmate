@@ -37,11 +37,14 @@ describe("RootPage (/)", () => {
     expect(metadata.openGraph?.url).toBe("https://spenmate.com");
     const robotsConfig = robots();
     expect(robotsConfig.sitemap).toBe("https://spenmate.com/sitemap.xml");
+    expect(robotsConfig.rules).toMatchObject([
+      { allow: expect.arrayContaining(["/privacy", "/terms"]) },
+    ]);
     const sitemapEntries = sitemap();
     expect(sitemapEntries.some((entry) => entry.url === "https://spenmate.com")).toBe(true);
     expect(sitemapEntries.map((entry) => entry.url)).toEqual([
       "https://spenmate.com",
-      "https://spenmate.com/privacy-policy",
+      "https://spenmate.com/privacy",
       "https://spenmate.com/terms",
     ]);
   });

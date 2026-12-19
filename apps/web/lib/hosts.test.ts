@@ -7,6 +7,8 @@ import {
   classifyHost,
   isApexPublicPath,
   resolveHostRoute,
+  retiredLegalRedirect,
+  canonicalOrigin,
 } from "./hosts";
 
 describe("classifyHost", () => {
@@ -41,7 +43,7 @@ describe("classifyHost", () => {
 });
 
 describe("isApexPublicPath", () => {
-  it.each(["/", "/privacy-policy", "/terms", "/robots.txt", "/sitemap.xml", "/manifest.webmanifest", "/privacy-policy/"])(
+  it.each(["/", "/privacy", "/privacy/", "/privacy-policy", "/privacy-policy/", "/terms", "/terms/", "/robots.txt", "/sitemap.xml", "/manifest.webmanifest"])(
     "allows %s",
     (path) => expect(isApexPublicPath(path)).toBe(true),
   );
@@ -55,8 +57,34 @@ describe("isApexPublicPath", () => {
 describe("resolveHostRoute", () => {
   it("serves marketing and legal on the apex", () => {
     expect(resolveHostRoute(APEX_HOST, "/", "")).toEqual({ type: "allow" });
+    expect(resolveHostRoute(APEX_HOST, "/privacy", "")).toEqual({ type: "allow" });
+    expect(resolveHostRoute(APEX_HOST, "/privacy", "?utm_source=google")).toEqual({ type: "allow" });
     expect(resolveHostRoute(APEX_HOST, "/privacy-policy", "")).toEqual({ type: "allow" });
     expect(resolveHostRoute(APEX_HOST, "/terms", "")).toEqual({ type: "allow" });
+  });
+
+  it("does not treat look-alike legal paths as public on the apex", () => {
+    for (const path of ["/Privacy", "/privacy/anything", "/privacy.html", "/terms/x", "/settings/privacy"]) {
+      expect(resolveHostRoute(APEX_HOST, path, "")).toEqual({
+        type: "redirect",
+        destination: `https://${APP_HOST}${path}`,
+        status: 308,
+      });
+    }
+  });
+
+  it("serves legal pages unchanged on app, legacy, preview and localhost hosts", () => {
+    for (const host of [APP_HOST, LEGACY_HOST, "spencare-git-x-team.vercel.app", "localhost:3000"]) {
+      for (const path of ["/privacy", "/privacy-policy", "/terms"]) {
+        expect(resolveHostRoute(host, path, "")).toEqual({ type: "allow" });
+      }
+    }
+  });
+
+  it("blocks legal paths on unknown hosts", () => {
+    for (const path of ["/privacy", "/privacy-policy", "/terms"]) {
+      expect(resolveHostRoute("evil.example.com", path, "")).toEqual({ type: "block" });
+    }
   });
 
   it("moves apex app and machine routes to the app host, preserving path and query", () => {
@@ -98,9 +126,14 @@ describe("resolveHostRoute", () => {
   });
 
   it("redirects www to the apex preserving path and query", () => {
-    expect(resolveHostRoute(WWW_HOST, "/privacy-policy", "?lang=en")).toEqual({
+    expect(resolveHostRoute(WWW_HOST, "/privacy", "?lang=en")).toEqual({
       type: "redirect",
-      destination: `https://${APEX_HOST}/privacy-policy?lang=en`,
+      destination: `https://${APEX_HOST}/privacy?lang=en`,
+      status: 308,
+    });
+    expect(resolveHostRoute(WWW_HOST, "/terms", "")).toEqual({
+      type: "redirect",
+      destination: `https://${APEX_HOST}/terms`,
       status: 308,
     });
   });
@@ -147,5 +180,37 @@ describe("resolveHostRoute", () => {
     expect(resolveHostRoute("evil.example.com, app.spenmate.com", "/home", "")).toEqual({
       type: "block",
     });
+  });
+});
+
+describe("retiredLegalRedirect", () => {
+  it("maps only the retired privacy URL to the canonical /privacy", () => {
+    expect(retiredLegalRedirect("/privacy-policy")).toBe("/privacy");
+  });
+
+  it.each(["/privacy", "/terms", "/", "/Privacy-Policy", "/privacy-policy/x", "/privacy-policy.html", "//privacy-policy", "/settings/privacy-policy"])(
+    "does not redirect %s",
+    (path) => expect(retiredLegalRedirect(path)).toBeNull(),
+  );
+
+  it("never maps a canonical path onto itself (no loop)", () => {
+    for (const path of ["/privacy-policy"]) {
+      expect(retiredLegalRedirect(path)).not.toBe(path);
+      expect(retiredLegalRedirect(retiredLegalRedirect(path)!)).toBeNull();
+    }
+  });
+});
+
+describe("canonicalOrigin", () => {
+  it("returns constant https origins for production host kinds", () => {
+    expect(canonicalOrigin("apex")).toBe("https://spenmate.com");
+    expect(canonicalOrigin("app")).toBe("https://app.spenmate.com");
+    expect(canonicalOrigin("legacy")).toBe("https://spencare.vercel.app");
+  });
+
+  it("returns null where the origin legitimately varies or must not be used", () => {
+    for (const kind of ["www", "localhost", "preview", "unknown"] as const) {
+      expect(canonicalOrigin(kind)).toBeNull();
+    }
   });
 });

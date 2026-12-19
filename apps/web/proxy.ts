@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { updateSession } from "@/lib/supabase/middleware";
 import { applySecurityHeaders } from "@/lib/security-headers";
-import { isAppHost, resolveHostRoute } from "@/lib/hosts";
+import { canonicalOrigin, classifyHost, isAppHost, resolveHostRoute, retiredLegalRedirect } from "@/lib/hosts";
 
 /**
  * Next.js 16 renamed the `middleware` file convention to `proxy`; the
@@ -27,6 +27,20 @@ export async function proxy(request: NextRequest) {
 
   if (route.type === "redirect") {
     return applySecurityHeaders(NextResponse.redirect(route.destination, route.status));
+  }
+
+  // Retired legal URL -> canonical, on the same (already allowed) host. Next
+  // requires an absolute Location here, so production hosts use a constant
+  // canonical origin (no request header can influence the destination);
+  // localhost/preview hosts fall back to the request origin. Placed after host
+  // gating so unknown hosts are still blocked, and before the session
+  // pipeline because it is a public, static redirect.
+  const canonicalLegalPath = retiredLegalRedirect(request.nextUrl.pathname);
+  if (canonicalLegalPath) {
+    const origin = canonicalOrigin(classifyHost(host)) ?? request.nextUrl.origin;
+    const redirect = NextResponse.redirect(`${origin}${canonicalLegalPath}${request.nextUrl.search}`, 308);
+    if (isAppHost(host)) redirect.headers.set("X-Robots-Tag", "noindex, nofollow");
+    return applySecurityHeaders(redirect);
   }
 
   const response = await updateSession(request);

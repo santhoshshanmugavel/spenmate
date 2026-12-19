@@ -102,7 +102,7 @@ describe("SpenmateLandingPage", () => {
     );
     expect(screen.getByRole("link", { name: "Privacy Policy" })).toHaveAttribute(
       "href",
-      "/privacy-policy",
+      "/privacy",
     );
     expect(screen.getByRole("link", { name: "Terms of Service" })).toHaveAttribute("href", "/terms");
   });

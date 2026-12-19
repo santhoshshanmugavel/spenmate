@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { STRICT_TRANSPORT_SECURITY } from "./hsts";
 
 /**
  * Production security headers (Phase 21 §15). Applied in `proxy.ts` to
@@ -67,7 +68,7 @@ export function applySecurityHeaders(response: NextResponse): NextResponse {
   // Safe to set unconditionally -- browsers only enforce HSTS over an
   // actual HTTPS connection, so this is a no-op locally over HTTP and
   // takes effect automatically the moment production is served over TLS.
-  response.headers.set("Strict-Transport-Security", "max-age=63072000; includeSubDomains");
+  response.headers.set("Strict-Transport-Security", STRICT_TRANSPORT_SECURITY);
 
   return response;
 }

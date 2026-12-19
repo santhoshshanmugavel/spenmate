@@ -1852,7 +1852,7 @@ export const landingContent: LandingContentConfig = {
     designerCreditLabel: "santhoshdesign.com",
     designerCreditHref: "https://santhoshdesign.com",
     legalLinks: [
-      { label: "Privacy Policy", href: "/privacy-policy" },
+      { label: "Privacy Policy", href: "/privacy" },
       { label: "Terms of Service", href: "/terms" },
     ],
   },
