@@ -232,14 +232,9 @@ export default function PrivacyPolicyPage() {
       </p>
 
       <h2>10. Contact</h2>
-      {/*
-        OWNER REVIEW REQUIRED: this is the only place the legacy contact address remains,
-        kept solely so the policy does not publish no contact at all. spencare.app is not a
-        registered domain (DNS NXDOMAIN, 2026-12-19), so this address is unconfirmed and is
-        NOT claimed to be monitored. Replace with the confirmed Spenmate support address.
-      */}
       <p>
-        Questions or requests regarding your data: <strong>hello@spencare.app</strong>
+        Questions or requests regarding your data:{" "}
+        <strong>hello@santhoshdesign.com</strong>
       </p>
     </>
   );

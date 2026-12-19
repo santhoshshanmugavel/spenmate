@@ -52,15 +52,13 @@ describe.each(PAGES)("%s page", (heading, Page) => {
     const text = container.textContent ?? "";
     expect(text).not.toMatch(/Android/i);
     expect(text).not.toMatch(/@Spencare_bot/i);
-    // The only remaining "spencare" token is the unconfirmed legacy contact address.
-    const withoutContact = text.replaceAll("hello@spencare.app", "");
-    expect(withoutContact).not.toMatch(/spencare/i);
+    expect(text).not.toMatch(/spencare/i);
     expect(text).toContain("Spenmate");
   });
 
-  it("retains the unconfirmed legacy contact address in exactly one flagged place (owner review)", () => {
+  it("shows the confirmed support contact address in exactly one place", () => {
     const { container } = renderPage(Page);
-    expect((container.textContent ?? "").split("hello@spencare.app").length - 1).toBe(1);
+    expect((container.textContent ?? "").split("hello@santhoshdesign.com").length - 1).toBe(1);
   });
 });
 

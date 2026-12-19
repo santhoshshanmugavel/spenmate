@@ -160,14 +160,8 @@ export default function TermsPage() {
       </p>
 
       <h2>14. Contact</h2>
-      {/*
-        OWNER REVIEW REQUIRED: this is the only place the legacy contact address remains,
-        kept solely so the Terms do not publish no contact at all. spencare.app is not a
-        registered domain (DNS NXDOMAIN, 2026-12-19), so this address is unconfirmed and is
-        NOT claimed to be monitored. Replace with the confirmed Spenmate support address.
-      */}
       <p>
-        Questions about these Terms: <strong>hello@spencare.app</strong>
+        Questions about these Terms: <strong>hello@santhoshdesign.com</strong>
       </p>
     </>
   );
