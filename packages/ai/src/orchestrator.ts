@@ -1,6 +1,6 @@
 import type { AuthContext } from "@spencare/domain-application";
 import { getProfile } from "@spencare/domain-application";
-import { MAX_TOOL_CALL_DEPTH, MAX_CONTEXT_MESSAGE_COUNT, redactFinancialText } from "@spencare/domain-core";
+import { MAX_TOOL_CALL_DEPTH, MAX_CONTEXT_MESSAGE_COUNT, redactFinancialText, containsSecret } from "@spencare/domain-core";
 import { sendMessageSchema, type SendMessageInput, type ConfirmationCommandType } from "@spencare/validation";
 import {
   createConversation,
@@ -143,6 +143,15 @@ export async function* sendMessage(ctx: AuthContext, rawInput: SendMessageInput,
     }
   }
 
+  // D4: never persist a message that the mandatory scan will refuse to send --
+  // otherwise the conversation would replay it and stay blocked forever.
+  if (containsSecret(input.content)) {
+    const message = "I can't send that to the AI provider because it contains something that looks like a credential or secret. Remove it and try again.";
+    await insertMessage(ctx.supabase, conversationId, "assistant", { kind: "error", message });
+    yield { type: "error", message };
+    return;
+  }
+
   if (!options.skipUserMessageInsert) {
     await insertMessage(ctx.supabase, conversationId, "user", { kind: "text", text: input.content });
   }
@@ -176,6 +185,20 @@ export async function* sendMessage(ctx: AuthContext, rawInput: SendMessageInput,
   while (depth < MAX_TOOL_CALL_DEPTH) {
     depth += 1;
     let sawToolCall = false;
+
+    // D4 mandatory-security scan: always on, independent of Privacy Mode and
+    // of field annotations. It runs on the exact outbound payload (the same
+    // bytes the adapter would receive, including retries), so a credential --
+    // from history, the AiContext, a tool result or the user's own text --
+    // can never reach an external provider. A hit blocks the call; the
+    // diagnostic never contains the matched value.
+    const outbound = JSON.stringify(messages);
+    if (containsSecret(outbound)) {
+      const message = "I can't send that to the AI provider because it contains something that looks like a credential or secret. Remove it and try again.";
+      await insertMessage(ctx.supabase, conversationId, "assistant", { kind: "error", message });
+      yield { type: "error", message };
+      return;
+    }
 
     try {
       for await (const event of chatWithRetry(adapter, messages, tools, SPENSA_SYSTEM_PROMPT)) {

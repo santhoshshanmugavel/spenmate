@@ -639,3 +639,71 @@ describe("sendMessage — Privacy Mode redacts Spensa's OWN free-form text (Phas
     expect(persistedContent.text).toBe("You have ₹5,000 available to spend today.");
   });
 });
+
+describe("D4 mandatory-security secret scan at the provider boundary", () => {
+  const fill = (prefix: string) => prefix + "A1b2C3d4E5".repeat(4);
+  const SECRET = fill("sk-ant-");
+
+  it.each([true, false])("blocks the provider call when history carries a credential (privacy=%s)", async (privacy) => {
+    const { app, infra } = await setupBaseMocks();
+    vi.mocked(app.getProfile).mockResolvedValue({ privacy_mode_enabled: privacy, preferred_currency: "INR" } as never);
+    vi.mocked(infra.listMessages).mockResolvedValue([
+      { id: "s", conversation_id: "289f5e56-21a8-4ee0-865f-c02c11f4d874", role: "tool", content: { kind: "tool_result", result: { note: `provider key ${SECRET}` }, toolCallId: "c", toolName: "x" }, created_at: "" },
+    ] as never);
+    const fake = new FakeAiProviderAdapter([{ kind: "text", text: "ok" }]);
+    const { sendMessage } = await import("./orchestrator.js");
+    const events: unknown[] = [];
+    for await (const event of sendMessage(ctx, { conversationId: "289f5e56-21a8-4ee0-865f-c02c11f4d874", content: "hi" }, { adapterOverride: fake })) events.push(event);
+
+    expect(fake.receivedCalls.length).toBe(0); // nothing reached the provider
+    expect(events.some((e) => (e as { type?: string; message?: string }).type === "error")).toBe(true);
+    expect(JSON.stringify(events)).not.toContain(SECRET);
+    const persisted = vi.mocked(infra.insertMessage).mock.calls.map((c) => JSON.stringify(c[3]));
+    expect(persisted.some((c) => c.includes(SECRET))).toBe(false);
+  });
+
+  it("blocks a credential the user typed, replayed from persisted user text", async () => {
+    const { app, infra } = await setupBaseMocks();
+    vi.mocked(app.getProfile).mockResolvedValue({ privacy_mode_enabled: false, preferred_currency: "INR" } as never);
+    vi.mocked(infra.listMessages).mockResolvedValue([
+      { id: "u", conversation_id: "289f5e56-21a8-4ee0-865f-c02c11f4d874", role: "user", content: { kind: "text", text: `my key is ${SECRET}` }, created_at: "" },
+    ] as never);
+    const fake = new FakeAiProviderAdapter([{ kind: "text", text: "ok" }]);
+    const { sendMessage } = await import("./orchestrator.js");
+    for await (const _ of sendMessage(ctx, { conversationId: "289f5e56-21a8-4ee0-865f-c02c11f4d874", content: `my key is ${SECRET}` }, { adapterOverride: fake })) { /* drain */ }
+    expect(fake.receivedCalls.length).toBe(0);
+  });
+
+  it("blocks even a placeholder-looking credential (the boundary is strict, never the repository profile)", async () => {
+    const { app, infra } = await setupBaseMocks();
+    vi.mocked(app.getProfile).mockResolvedValue({ privacy_mode_enabled: true, preferred_currency: "INR" } as never);
+    const placeholder = ["sk", "-ant-", "test-placeholder-value-123456"].join("");
+    vi.mocked(infra.listMessages).mockResolvedValue([
+      { id: "p", conversation_id: "289f5e56-21a8-4ee0-865f-c02c11f4d874", role: "tool", content: { kind: "tool_result", result: { note: placeholder }, toolCallId: "c", toolName: "x" }, created_at: "" },
+    ] as never);
+    const fake = new FakeAiProviderAdapter([{ kind: "text", text: "ok" }]);
+    const { sendMessage } = await import("./orchestrator.js");
+    for await (const _ of sendMessage(ctx, { conversationId: "289f5e56-21a8-4ee0-865f-c02c11f4d874", content: "hi" }, { adapterOverride: fake })) { /* drain */ }
+    expect(fake.receivedCalls.length).toBe(0);
+  });
+
+  it("refuses the new user message before persisting it, so the conversation cannot be bricked", async () => {
+    const { app, infra } = await setupBaseMocks();
+    vi.mocked(app.getProfile).mockResolvedValue({ privacy_mode_enabled: true, preferred_currency: "INR" } as never);
+    const fake = new FakeAiProviderAdapter([{ kind: "text", text: "ok" }]);
+    const { sendMessage } = await import("./orchestrator.js");
+    for await (const _ of sendMessage(ctx, { conversationId: "289f5e56-21a8-4ee0-865f-c02c11f4d874", content: `my key is ${SECRET}` }, { adapterOverride: fake })) { /* drain */ }
+    expect(fake.receivedCalls.length).toBe(0);
+    const persistedRoles = vi.mocked(infra.insertMessage).mock.calls.map((c) => c[2]);
+    expect(persistedRoles).not.toContain("user"); // the secret was never stored
+    expect(persistedRoles).toContain("assistant"); // a safe error was
+  });
+
+  it("does not block an ordinary conversation", async () => {
+    await setupBaseMocks();
+    const fake = new FakeAiProviderAdapter([{ kind: "text", text: "ok" }]);
+    const { sendMessage } = await import("./orchestrator.js");
+    for await (const _ of sendMessage(ctx, { conversationId: "289f5e56-21a8-4ee0-865f-c02c11f4d874", content: "How much did I spend on groceries?" }, { adapterOverride: fake })) { /* drain */ }
+    expect(fake.receivedCalls.length).toBe(1);
+  });
+});
