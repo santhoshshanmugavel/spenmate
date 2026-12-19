@@ -1,21 +1,38 @@
-import type { NextRequest } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import { updateSession } from "@/lib/supabase/middleware";
 import { applySecurityHeaders } from "@/lib/security-headers";
+import { isAppHost, resolveHostRoute } from "@/lib/hosts";
 
 /**
- * Next.js 16 renamed the `middleware` file convention to `proxy`
- * (this repo's own node_modules/next/dist/docs/.../proxy.md notes the old
- * name is deprecated) -- kept the implementation in lib/supabase/middleware.ts
- * unchanged and named after its purpose (session refresh), not the file
- * convention it happens to be invoked from.
+ * Next.js 16 renamed the `middleware` file convention to `proxy`; the
+ * session implementation stays in lib/supabase/middleware.ts.
  *
- * Security headers (Phase 21) are layered on here, after session
- * handling, so `updateSession`'s own redirect/pass-through logic and its
- * existing tests stay untouched -- every response this proxy returns
- * (redirect or pass-through) gets the same header set.
+ * Host routing runs FIRST so that requests belonging to another canonical
+ * host never touch Supabase or the authenticated app. Redirect targets are
+ * constants from lib/hosts.ts; the incoming Host header is only classified,
+ * never interpolated into a URL.
+ *
+ * Security headers are applied to every outcome (redirect, block,
+ * pass-through), preserving the Phase 21 behavior.
  */
 export async function proxy(request: NextRequest) {
+  // Host header in production; nextUrl.host covers runtimes (and tests) that
+  // don't materialize Host. X-Forwarded-Host is deliberately never consulted.
+  const host = request.headers.get("host") ?? request.nextUrl.host;
+  const route = resolveHostRoute(host, request.nextUrl.pathname, request.nextUrl.search);
+
+  if (route.type === "block") {
+    return applySecurityHeaders(new NextResponse("Not found", { status: 404 }));
+  }
+
+  if (route.type === "redirect") {
+    return applySecurityHeaders(NextResponse.redirect(route.destination, route.status));
+  }
+
   const response = await updateSession(request);
+  // Authenticated app responses are never indexed. The legacy host is left
+  // unchanged during migration.
+  if (isAppHost(host)) response.headers.set("X-Robots-Tag", "noindex, nofollow");
   return applySecurityHeaders(response);
 }
 

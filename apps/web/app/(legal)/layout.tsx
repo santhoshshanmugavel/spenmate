@@ -1,7 +1,13 @@
+import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { BrandWordmark } from "@/components/brand/brand-wordmark";
 import { PRODUCT_NAME } from "@/lib/brand";
+
+/** Public legal pages are canonical on the marketing apex. */
+export const metadata: Metadata = {
+  metadataBase: new URL("https://spenmate.com"),
+};
 
 export default function LegalLayout({ children }: { children: ReactNode }) {
   return (
