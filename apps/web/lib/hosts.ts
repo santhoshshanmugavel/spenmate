@@ -24,7 +24,25 @@ export type HostKind = "apex" | "www" | "app" | "legacy" | "localhost" | "previe
 export function parseHost(hostHeader: string | null): string {
   if (!hostHeader) return "";
   const first = hostHeader.split(",")[0]?.trim().toLowerCase() ?? "";
-  return first.replace(/:\d+$/, "").replace(/\.$/, "");
+  // Normalize a trailing root dot before and after removing the port so both
+  // "example.com." and "example.com:443." resolve.
+  return first.replace(/\.$/, "").replace(/:\d+$/, "").replace(/\.$/, "");
+}
+
+/** Loopback, RFC1918 and link-local IPv4, plus localhost and IPv6 loopback. */
+function isLocalOrPrivateHost(host: string): boolean {
+  if (host === "localhost" || host === "[::1]" || host.endsWith(".localhost")) return true;
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!ipv4) return false;
+  const a = Number(ipv4[1]);
+  const b = Number(ipv4[2]);
+  return (
+    a === 127 ||
+    a === 10 ||
+    (a === 192 && b === 168) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 169 && b === 254)
+  );
 }
 
 export function classifyHost(hostHeader: string | null): HostKind {
@@ -33,15 +51,7 @@ export function classifyHost(hostHeader: string | null): HostKind {
   if (host === WWW_HOST) return "www";
   if (host === APP_HOST) return "app";
   if (host === LEGACY_HOST) return "legacy";
-  if (
-    host === "localhost" ||
-    host === "127.0.0.1" ||
-    host === "[::1]" ||
-    host.endsWith(".localhost") ||
-    /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)
-  ) {
-    return "localhost";
-  }
+  if (isLocalOrPrivateHost(host)) return "localhost";
   // Any other Vercel deployment hostname keeps working (previews). Exact
   // legacy host was matched above.
   if (host.endsWith(".vercel.app")) return "preview";

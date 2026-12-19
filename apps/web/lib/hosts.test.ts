@@ -21,7 +21,15 @@ describe("classifyHost", () => {
     ["spencare-git-main-team.vercel.app", "preview"],
     ["localhost:3000", "localhost"],
     ["192.168.1.20:3000", "localhost"],
+    ["127.0.0.2", "localhost"],
+    ["[::1]:3000", "localhost"],
     ["evil.example.com", "unknown"],
+    ["evilspenmate.com", "unknown"],
+    ["spenmate.com.evil.com", "unknown"],
+    ["app.spenmate.com.evil.com", "unknown"],
+    ["10.evil.com", "unknown"],
+    ["spenmate.com:443.", "apex"],
+    ["", "unknown"],
     [null, "unknown"],
   ])("classifies %s as %s", (host, expected) => {
     expect(classifyHost(host)).toBe(expected);
@@ -95,6 +103,13 @@ describe("resolveHostRoute", () => {
       destination: `https://${APEX_HOST}/privacy-policy?lang=en`,
       status: 308,
     });
+  });
+
+  it("routes a www machine path through apex to the app host in two hops", () => {
+    const first = resolveHostRoute(WWW_HOST, "/api/mcp", "");
+    expect(first).toMatchObject({ destination: `https://${APEX_HOST}/api/mcp` });
+    const second = resolveHostRoute(APEX_HOST, "/api/mcp", "");
+    expect(second).toMatchObject({ destination: `https://${APP_HOST}/api/mcp` });
   });
 
   it("never redirects www to itself (no loop)", () => {

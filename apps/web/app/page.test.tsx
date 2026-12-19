@@ -39,6 +39,11 @@ describe("RootPage (/)", () => {
     expect(robotsConfig.sitemap).toBe("https://spenmate.com/sitemap.xml");
     const sitemapEntries = sitemap();
     expect(sitemapEntries.some((entry) => entry.url === "https://spenmate.com")).toBe(true);
+    expect(sitemapEntries.map((entry) => entry.url)).toEqual([
+      "https://spenmate.com",
+      "https://spenmate.com/privacy-policy",
+      "https://spenmate.com/terms",
+    ]);
   });
 
   it("renders the public Spenmate landing page for signed-out visitors", async () => {

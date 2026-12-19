@@ -5,7 +5,6 @@ import { proxy } from "./proxy";
 const mocks = vi.hoisted(() => ({ updateSession: vi.fn() }));
 
 vi.mock("@/lib/supabase/middleware", () => ({ updateSession: mocks.updateSession }));
-vi.mock("@/lib/security-headers", () => ({ applySecurityHeaders: (response: NextResponse) => response }));
 
 function request(url: string, headers: Record<string, string> = {}) {
   return new NextRequest(url, { headers });
@@ -23,6 +22,7 @@ describe("proxy host routing", () => {
     );
     expect(response.status).toBe(308);
     expect(response.headers.get("location")).toBe("https://app.spenmate.com/home");
+    expect(response.headers.get("content-security-policy")).toContain("default-src 'self'");
     expect(mocks.updateSession).not.toHaveBeenCalled();
   });
 
@@ -35,6 +35,7 @@ describe("proxy host routing", () => {
   it("serves apex marketing through the session pipeline", async () => {
     const response = await proxy(request("https://spenmate.com/"));
     expect(response.status).toBe(200);
+    expect(response.headers.get("x-robots-tag")).toBeNull();
     expect(mocks.updateSession).toHaveBeenCalledTimes(1);
   });
 
@@ -43,11 +44,13 @@ describe("proxy host routing", () => {
       request("https://evil.example.com/", { "x-forwarded-host": "app.spenmate.com" }),
     );
     expect(response.status).toBe(404);
+    expect(response.headers.get("content-security-policy")).toContain("default-src 'self'");
     expect(mocks.updateSession).not.toHaveBeenCalled();
   });
 
   it("keeps legacy-host behavior unchanged", async () => {
-    await proxy(request("https://spencare.vercel.app/home"));
+    const response = await proxy(request("https://spencare.vercel.app/home"));
+    expect(response.headers.get("x-robots-tag")).toBeNull();
     expect(mocks.updateSession).toHaveBeenCalledTimes(1);
   });
 
