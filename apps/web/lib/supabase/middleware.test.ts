@@ -72,13 +72,48 @@ describe("safeRedirectTarget", () => {
     expect(safeRedirectTarget("")).toBeNull();
   });
 
-  it("rejects backslash tricks some parsers normalize to //", () => {
-    // Not literally "//", but included because some URL parsers treat
-    // leading backslashes as equivalent to forward slashes -- this
-    // function's own check is a strict startsWith("/") that does NOT
-    // special-case backslashes, so this should still be REJECTED as
-    // off-shape input rather than silently normalized and accepted.
-    expect(safeRedirectTarget("\\\\evil.example")).toBeNull();
+  it.each([
+    "/\\evil.example",
+    "/\\\\evil.example",
+    "/\\/evil.example",
+    "/home/\\evil.example",
+    "/\\evil.example/path",
+    "/\t/evil.example",
+    "/\n/evil.example",
+    "/\r/evil.example",
+    "/\t\t//evil.example",
+    "/\r\n//evil.example",
+    "/\u0000/evil.example",
+    "/\u007F/evil.example",
+  ])("rejects %j (backslash is normalized to slash; TAB/LF/CR are stripped; other controls are rejected defensively)", (value) => {
+    expect(safeRedirectTarget(value)).toBeNull();
+  });
+
+  it.each([
+    ["/", "https://app.spenmate.com"],
+    ["/home", "https://app.spenmate.com"],
+    ["/settings/profile", "https://app.spenmate.com"],
+    ["/settings/security?tab=2fa", "https://app.spenmate.com"],
+    ["/oauth/authorize?response_type=code&client_id=abc&state=xyz&redirect_uri=https%3A%2F%2Fapp.spenmate.com%2Fauth%2Fcallback", "https://app.spenmate.com"],
+    ["/reset-password#access_token=abc", "https://app.spenmate.com"],
+    ["/home?x=1#section", "https://app.spenmate.com"],
+    ["/%5C/evil.example", "https://app.spenmate.com"],
+    ["/%2F%2Fevil.example", "https://app.spenmate.com"],
+    ["/%5c%5cevil.example", "https://app.spenmate.com"],
+  ])("an accepted value %j can never leave the trusted origin", (value, trusted) => {
+    const result = safeRedirectTarget(value);
+    expect(result).toBe(value);
+    expect(new URL(result!, `${trusted}/login`).origin).toBe(trusted);
+  });
+
+  it("preserves the legitimate authentication redirect flows", () => {
+    // Post-login deep link, OAuth consent round trip and recovery fragment.
+    expect(safeRedirectTarget("/oauth/authorize?response_type=code&client_id=abc&state=xyz")).toBe(
+      "/oauth/authorize?response_type=code&client_id=abc&state=xyz",
+    );
+    expect(safeRedirectTarget("/home")).toBe("/home");
+    expect(safeRedirectTarget("/reset-password#access_token=abc")).toBe("/reset-password#access_token=abc");
+    expect(safeRedirectTarget("/verify-2fa?redirect=%2Fsettings%2Fprofile")).toBe("/verify-2fa?redirect=%2Fsettings%2Fprofile");
   });
 });
 

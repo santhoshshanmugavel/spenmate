@@ -52,10 +52,20 @@ const ONBOARDING_EXEMPT_PATHS = ["/onboarding", ...MFA_EXEMPT_PATHS];
  * that is same-origin and relative -- never an absolute URL or a
  * protocol-relative `//host` value, which browsers treat as an external
  * redirect. A `redirect` query param is untrusted input.
+ *
+ * A leading "/" is NOT sufficient. The WHATWG URL parser (browsers and
+ * Next's client router) treats "\" like "/" for http(s) URLs and silently
+ * removes ASCII tab, line feed and carriage return, so "/\evil.example" or
+ * "/<TAB>/evil.example" resolve to "//evil.example" -- a different origin.
+ * Backslashes are therefore rejected outright, and -- defensively, since only
+ * TAB/LF/CR are actually stripped -- all C0/DEL control characters too.
+ * middleware.test.ts asserts for every accepted value that resolving it
+ * against the app origin stays on that origin.
  */
 function safeRedirectTarget(candidate: string | null): string | null {
   if (!candidate) return null;
   if (!candidate.startsWith("/") || candidate.startsWith("//")) return null;
+  if (/[\\\u0000-\u001F\u007F]/.test(candidate)) return null;
   return candidate;
 }
 

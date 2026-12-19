@@ -32,9 +32,11 @@ vi.mock("@spencare/domain-application", () => ({
   RATE_LIMITS: {},
 }));
 
-vi.mock("@/lib/supabase/middleware", () => ({
-  safeRedirectTarget: vi.fn((v: string | null) => (v && v.startsWith("/") ? v : null)),
-}));
+vi.mock("@/lib/supabase/middleware", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/supabase/middleware")>("@/lib/supabase/middleware");
+  // Never re-implement the guard in a test double: the mock mirrors the real module.
+  return { ...actual, safeRedirectTarget: actual.safeRedirectTarget };
+});
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
