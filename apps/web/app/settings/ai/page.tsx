@@ -1,6 +1,5 @@
 import { getProviderStatus, IMPLEMENTED_PROVIDERS, type AiProvider } from "@spencare/ai";
 import { AI_PROVIDERS } from "@spencare/validation";
-import { isManagedAiAvailable } from "@/lib/managed-ai";
 import { getProfile, type AuthContext, getProfileForDisplay,
 } from "@spencare/domain-application";
 import { AppShell } from "@/components/spencare/app-shell";
@@ -39,7 +38,8 @@ export default async function AiProviderSettingsPage() {
     supabase,
     serviceRoleSupabase: createServiceRoleSupabaseClient(),
   };
-  const managedAiAvailable = isManagedAiAvailable();
+  // BYOK-only release: Managed AI is not offered and its UI is not rendered.
+  const managedAiAvailable = false;
   const [status, profile, displayProfile] = await Promise.all([getProviderStatus(ctx), getProfile(ctx), getProfileForDisplay(ctx).catch(() => null)]);
 
   const navAvatarUrl: string | null = displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
@@ -72,7 +72,7 @@ export default async function AiProviderSettingsPage() {
               providers={AI_PROVIDERS as readonly AiProvider[]}
               implementedProviders={IMPLEMENTED_PROVIDERS}
               managedAiAvailable={managedAiAvailable}
-              initialPreference={profile?.ai_provider_preference ?? "managed"}
+              initialPreference="byok"
             />
           </CardContent>
         </Card>

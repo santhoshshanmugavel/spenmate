@@ -211,10 +211,12 @@ export async function* sendMessage(ctx: AuthContext, rawInput: SendMessageInput,
   // off". The snapshot is passed down to buildAiContext so a profile change
   // between reads can never produce an inconsistent policy.
   const privacyModeEnabled = resolvePrivacyModePolicy(profile).enabled;
-  // The persisted provider preference is read from this same profile snapshot.
-  // A missing value uses the database default ("managed") -- there is no
-  // second, conflicting default in application code.
-  const providerPreference: ProviderPreference = profile?.ai_provider_preference ?? "managed";
+  // BYOK-only release: Managed AI is not offered, so every chat resolves the
+  // user's own credential. A stored "managed" value (the database default) is
+  // intentionally ignored -- the column is left untouched so the original
+  // preference survives if Managed AI is re-enabled later. This is not a
+  // provider fallback: no managed provider is attempted in this release.
+  const providerPreference: ProviderPreference = "byok";
 
   let adapter: AiProviderAdapter;
   let providerSource: ActiveProviderSource | undefined;

@@ -344,9 +344,9 @@ describe("sendMessage — prompt injection", () => {
 describe("sendMessage — no provider configured", () => {
   it("returns a clear product-level state, never a fabricated reply, when resolution finds no usable source", async () => {
     await setupBaseMocks();
-    // No adapterOverride this time -- exercises the REAL resolver.ts. With no
-    // persisted preference the database default ("managed") applies, and with
-    // MANAGED_AI_ENABLED unset the managed source is unavailable.
+    // No adapterOverride this time -- exercises the REAL resolver.ts. The
+    // BYOK-only release pins the preference to "byok", so no managed provider
+    // is ever attempted even when a legacy "managed" value is stored.
     const infra = await import("@spencare/domain-infra");
     vi.mocked(infra.getActiveEncryptedCredential).mockResolvedValue(null as never);
 
@@ -358,7 +358,7 @@ describe("sendMessage — no provider configured", () => {
     const errorEvent = events.find((e) => e.type === "error");
     expect(errorEvent).toBeDefined();
     if (errorEvent && errorEvent.type === "error") {
-      expect(errorEvent.message).toMatch(/switch to your own api key/i);
+      expect(errorEvent.message).toMatch(/connect an ai provider/i);
     }
   });
 });
@@ -395,12 +395,13 @@ describe("sendMessage — persisted provider preference is honored", () => {
     }
   });
 
-  it("uses managed for an explicitly managed preference even when a usable BYOK key exists", async () => {
+  it("ignores a legacy managed preference and uses the BYOK credential (BYOK-only release)", async () => {
     const { app } = await setupBaseMocks();
     vi.mocked(app.getProfile).mockResolvedValue({ privacy_mode_enabled: false, preferred_currency: "INR", ai_provider_preference: "managed" } as never);
     const infra = await import("@spencare/domain-infra");
     vi.mocked(infra.getActiveEncryptedCredential).mockResolvedValue({ provider: "anthropic", encryptedApiKey: Buffer.from([1]) } as never);
     vi.mocked(infra.decryptSecret).mockReturnValue("byok-test-key");
+    // Managed is fully configured, to prove it is never chosen.
     process.env.MANAGED_AI_ENABLED = "true";
     process.env.SUBQ_API_KEY = "managed-key-sentinel";
 
@@ -410,11 +411,11 @@ describe("sendMessage — persisted provider preference is honored", () => {
       events.push(event);
       if (event.type === "provider_resolved") break;
     }
-    // If the orchestrator dropped the preference, BYOK would win instead.
-    expect(events).toContainEqual({ type: "provider_resolved", providerSource: "managed", provider: "subq" });
+    expect(events).toContainEqual({ type: "provider_resolved", providerSource: "byok", provider: "anthropic" });
+    expect(events).not.toContainEqual({ type: "provider_resolved", providerSource: "managed", provider: "subq" });
   });
 
-  it("persists a typed no_provider code with the managed-unavailable message", async () => {
+  it("persists a typed no_provider code with the BYOK setup message", async () => {
     const { app, infra } = await setupBaseMocks();
     vi.mocked(app.getProfile).mockResolvedValue({ privacy_mode_enabled: false, preferred_currency: "INR", ai_provider_preference: "managed" } as never);
 
@@ -428,24 +429,10 @@ describe("sendMessage — persisted provider preference is honored", () => {
     const errorEvent = events.find((e) => e.type === "error");
     expect(errorEvent).toBeDefined();
     expect(errorEvent?.code).toBe("no_provider");
-    expect(errorEvent?.message).toContain("Spenmate AI is unavailable right now");
+    expect(errorEvent?.message).toMatch(/connect an ai provider/i);
     // The persisted row carries the same typed code as the streamed event.
     const persisted = vi.mocked(infra.insertMessage).mock.calls.find((call) => (call[3] as { kind?: string }).kind === "error");
     expect(persisted?.[3]).toMatchObject({ kind: "error", code: "no_provider" });
-  });
-
-  it("persists provider_unavailable when the managed source is misconfigured", async () => {
-    const { app } = await setupBaseMocks();
-    vi.mocked(app.getProfile).mockResolvedValue({ privacy_mode_enabled: false, preferred_currency: "INR", ai_provider_preference: "managed" } as never);
-    process.env.MANAGED_AI_ENABLED = "true"; // flag on, platform key missing
-
-    const { sendMessage } = await import("./orchestrator.js");
-    const events: Array<{ type: string; code?: string }> = [];
-    for await (const event of sendMessage(ctx, { conversationId: "289f5e56-21a8-4ee0-865f-c02c11f4d874", content: "hi" })) {
-      events.push(event as { type: string });
-      if (event.type === "error") break;
-    }
-    expect(events.find((e) => e.type === "error")?.code).toBe("provider_unavailable");
   });
 
   it("persists no_provider when a stored BYOK key is unusable and BYOK is preferred", async () => {
@@ -1305,8 +1292,10 @@ describe("sendMessage — provider source attribution", () => {
     });
   });
 
-  it("attributes the real managed resolution path when the flag and platform key are set", async () => {
-    await setupBaseMocks();
+  it("never attributes managed even when Managed AI is fully configured (BYOK-only release)", async () => {
+    const { infra } = await setupBaseMocks();
+    vi.mocked(infra.getActiveEncryptedCredential).mockResolvedValue({ provider: "anthropic", encryptedApiKey: "enc" } as never);
+    vi.mocked(infra.decryptSecret).mockReturnValue("byok-test-key");
     process.env.MANAGED_AI_ENABLED = "true";
     process.env.SUBQ_API_KEY = "managed-test-key";
     const { sendMessage } = await import("./orchestrator.js");
@@ -1314,7 +1303,7 @@ describe("sendMessage — provider source attribution", () => {
     const generator = sendMessage(ctx, { conversationId, content: "hi" });
     try {
       const first = await generator.next();
-      expect(first.value).toEqual({ type: "provider_resolved", providerSource: "managed", provider: "subq" });
+      expect(first.value).toEqual({ type: "provider_resolved", providerSource: "byok", provider: "anthropic" });
     } finally {
       await generator.return(undefined);
     }
@@ -1403,7 +1392,7 @@ describe("sendMessage — provider source attribution", () => {
     }
   });
 
-  it("with the real resolver, emits provider_resolved exactly once before the first provider call -- managed", async () => {
+  it("with the real resolver, never attributes managed when no BYOK credential exists", async () => {
     const { infra } = await setupBaseMocks();
     vi.mocked(infra.getActiveEncryptedCredential).mockResolvedValue(null as never);
     process.env.MANAGED_AI_ENABLED = "true";
@@ -1411,7 +1400,7 @@ describe("sendMessage — provider source attribution", () => {
 
     const run = await firstEventWithRealResolver();
     try {
-      expect(run.first).toEqual({ type: "provider_resolved", providerSource: "managed", provider: "subq" });
+      expect(run.first).toMatchObject({ type: "error", code: "no_provider" });
       expect(run.guardedCalls).toBe(0);
     } finally {
       await run.stop();

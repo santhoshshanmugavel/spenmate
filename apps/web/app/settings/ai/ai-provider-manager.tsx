@@ -183,7 +183,8 @@ export function AiProviderManager({
         </div>
 
         <div role="radiogroup" aria-labelledby="ai-source-heading" className="grid gap-3 sm:grid-cols-2">
-          {/* Spenmate AI (managed) */}
+          {/* Managed AI is not offered in the BYOK-only release. */}
+          {managedAiAvailable ? (
           <label
             className={cn(
               "flex items-start gap-3 rounded-lg border p-4 text-sm transition-colors focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring",
@@ -225,6 +226,7 @@ export function AiProviderManager({
               </span>
             </span>
           </label>
+          ) : null}
 
           {/* Bring Your Own Key */}
           <label

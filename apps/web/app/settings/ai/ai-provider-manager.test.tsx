@@ -298,21 +298,17 @@ describe("<AiProviderManager> — provider preference (managed vs byok)", () => 
     await waitFor(() => expect(screen.getByRole("radio", { name: /spenmate ai/i })).toBeChecked());
   });
 
-  it("never lets Spenmate AI be selected while it is unavailable", async () => {
-    const user = userEvent.setup();
+  it("does not render Spenmate AI while it is unavailable (BYOK-only release)", () => {
     render(<AiProviderManager initialStatus={null} providers={ALL_PROVIDERS} implementedProviders={IMPLEMENTED} />);
 
-    const managedRadio = screen.getByRole("radio", { name: /spenmate ai/i });
-    expect(managedRadio).toBeDisabled();
-    await user.click(managedRadio);
-    expect(updateAiProviderPreferenceAction).not.toHaveBeenCalled();
+    expect(screen.queryByRole("radio", { name: /spenmate ai/i })).not.toBeInTheDocument();
   });
 
-  it("shows the Unavailable badge and a recovery path when managed is unavailable", () => {
+  it("shows the BYOK setup and no Managed AI state when managed is unavailable", () => {
     render(<AiProviderManager initialStatus={null} providers={ALL_PROVIDERS} implementedProviders={IMPLEMENTED} />);
-    expect(screen.getByText("Unavailable")).toBeInTheDocument();
-    expect(screen.getByText(/spenmate ai isn't available right now/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /use my own api key/i })).toBeInTheDocument();
+    expect(screen.queryByText("Unavailable")).not.toBeInTheDocument();
+    expect(screen.getByText("Bring Your Own Key")).toBeInTheDocument();
+    expect(screen.getByText(/connect your own provider api key/i)).toBeInTheDocument();
   });
 
   it("does not show the recovery banner when the user already prefers byok", () => {
