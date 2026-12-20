@@ -4,7 +4,7 @@ import type { AuthContext } from "../types.js";
 interface FakeAccount {
   id: string;
   user_id: string;
-  type: "bank" | "cash" | "credit_card" | "investment";
+  type: "bank" | "cash" | "credit_card" | "investment" | "epfo";
   name: string;
   currency: string;
   balance_minor: number;
@@ -79,9 +79,16 @@ vi.mock("@spencare/domain-infra", () => ({
     return { ...row };
   }),
   listGoals: vi.fn(async (_client: unknown, userId: string) => goals.filter((g) => g.user_id === userId)),
+  correctAccountBalance: vi.fn(async (_client: unknown, _userId: string, accountId: string, _balance: number) => {
+    const row = accounts.get(accountId);
+    if (!row) throw new Error("account_not_found");
+    if (!["bank", "cash"].includes(row.type)) throw new Error("account_type_not_eligible — balance correction is only valid for bank and cash accounts");
+    row.balance_minor = _balance;
+    return { ...row };
+  }),
 }));
 
-const { createAccount, updateAccount, archiveAccount } = await import("./accounts.js");
+const { createAccount, updateAccount, archiveAccount, correctAccountBalance } = await import("./accounts.js");
 
 function makeCtx(userId = "user-a"): AuthContext {
   return {
@@ -348,5 +355,73 @@ describe("archiveAccount — Phase 28 Part 10: goal-funding-account protection",
     const result = await archiveAccount.execute(makeCtx("user-a"), { accountId: investment.value.id });
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.code).toBe("account_linked_to_goals");
+  });
+});
+
+
+// ── correctAccountBalance — C5: EPFO must be rejected ──────────────────────
+
+const BANK_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const CASH_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const EPFO_ID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+
+describe("correctAccountBalance — account-type guard (C5)", () => {
+  beforeEach(() => {
+    reset();
+    accounts.set(BANK_ID, {
+      id: BANK_ID, user_id: "user-a", type: "bank", name: "Bank", currency: "INR",
+      balance_minor: 500000, credit_limit_minor: null, credit_used_minor: null,
+      market_value_minor: null, is_archived: false,
+      created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+    });
+    accounts.set(CASH_ID, {
+      id: CASH_ID, user_id: "user-a", type: "cash", name: "Cash", currency: "INR",
+      balance_minor: 100000, credit_limit_minor: null, credit_used_minor: null,
+      market_value_minor: null, is_archived: false,
+      created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+    });
+    accounts.set(EPFO_ID, {
+      id: EPFO_ID, user_id: "user-a", type: "epfo", name: "EPFO", currency: "INR",
+      balance_minor: 0, credit_limit_minor: null, credit_used_minor: null,
+      market_value_minor: null, is_archived: false,
+      created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+    });
+  });
+
+  it("accepts a bank account correction and updates balance_minor", async () => {
+    const result = await correctAccountBalance.execute(makeCtx(), { accountId: BANK_ID, balanceMinor: 600000 });
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.value.balance_minor).toBe(600000);
+    expect(accounts.get(BANK_ID)!.balance_minor).toBe(600000);
+  });
+
+  it("accepts a cash account correction and updates balance_minor", async () => {
+    const result = await correctAccountBalance.execute(makeCtx(), { accountId: CASH_ID, balanceMinor: 150000 });
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.value.balance_minor).toBe(150000);
+    expect(accounts.get(CASH_ID)!.balance_minor).toBe(150000);
+  });
+
+  it("rejects an EPFO account with account_type_not_eligible", async () => {
+    const result = await correctAccountBalance.execute(makeCtx(), { accountId: EPFO_ID, balanceMinor: 999999 });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.code).toBe("account_type_not_eligible");
+      expect(result.error.message).toMatch(/bank and cash/);
+    }
+  });
+
+  it("does not modify the EPFO account balance_minor when rejected", async () => {
+    await correctAccountBalance.execute(makeCtx(), { accountId: EPFO_ID, balanceMinor: 999999 });
+    expect(accounts.get(EPFO_ID)!.balance_minor).toBe(0);
+  });
+
+  it("returns not_found for an unknown account before the RPC is reached", async () => {
+    const result = await correctAccountBalance.execute(makeCtx(), {
+      accountId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+      balanceMinor: 100,
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe("not_found");
   });
 });

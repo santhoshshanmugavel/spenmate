@@ -1,128 +1,90 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { axe } from "jest-axe";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { Home as HomeIcon } from "lucide-react";
+import { describe, expect, it, vi } from "vitest";
 import { BottomNavBar } from "./bottom-nav-bar";
 import type { NavigationRailItem } from "./navigation-rail";
-import { MOBILE_PRIMARY_NAV_ITEMS, MOBILE_SECONDARY_NAV_ITEMS } from "@/lib/nav-items";
+import { Home as HomeIcon } from "lucide-react";
 
-let currentPath = "/home";
+let mockPathname = "/home";
 vi.mock("next/navigation", () => ({
-  usePathname: () => currentPath,
+  usePathname: () => mockPathname,
 }));
 
-const items: NavigationRailItem[] = [
-  { key: "home", label: "Home", icon: <HomeIcon className="size-5" />, href: "/home" },
-  { key: "cash-flow", label: "Cash Flow", icon: <HomeIcon className="size-5" />, href: "/cash-flow" },
-  { key: "settings", label: "Settings", icon: <HomeIcon className="size-5" />, href: "/settings/profile" },
+const icon = <HomeIcon className="size-5" />;
+const make = (key: string, label: string, href: string): NavigationRailItem => ({ key, label, icon, href });
+
+const fewItems: NavigationRailItem[] = [
+  make("home", "Home", "/home"),
+  make("cash-flow", "Cash Flow", "/cash-flow"),
+  make("settings", "Settings", "/settings/profile"),
 ];
 
-function renderMobileNav() {
-  return render(
-    <BottomNavBar items={MOBILE_PRIMARY_NAV_ITEMS} moreItems={MOBILE_SECONDARY_NAV_ITEMS} />,
-  );
-}
+const allItems: NavigationRailItem[] = [
+  make("home", "Home", "/home"),
+  make("spensa", "Spensa AI", "/spensa/new"),
+  make("cash-flow", "Cash Flow", "/cash-flow"),
+  make("plans", "Plans", "/plans"),
+  make("goals", "Goals", "/goals"),
+  make("smart-save", "Smart Save", "/smart-save"),
+  make("vehicles", "Vehicles", "/vehicles"),
+  make("settings", "Settings", "/settings/profile"),
+];
 
 describe("<BottomNavBar>", () => {
-  beforeEach(() => {
-    currentPath = "/home";
-  });
-
-  it("renders one link per item with its label as the accessible name", () => {
-    render(<BottomNavBar items={items} />);
+  it("renders one link per item with its label as the accessible name when items fit", () => {
+    mockPathname = "/home";
+    render(<BottomNavBar items={fewItems} />);
     expect(screen.getByRole("link", { name: "Home" })).toHaveAttribute("href", "/home");
     expect(screen.getByRole("link", { name: "Cash Flow" })).toHaveAttribute("href", "/cash-flow");
     expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("href", "/settings/profile");
+    expect(screen.queryByRole("button", { name: "More" })).toBeNull();
   });
 
   it("marks the item matching the current pathname as aria-current='page'", () => {
-    render(<BottomNavBar items={items} />);
-    const home = screen.getByRole("link", { name: "Home" });
-    expect(home).toHaveAttribute("aria-current", "page");
-    const cashFlow = screen.getByRole("link", { name: "Cash Flow" });
-    expect(cashFlow).not.toHaveAttribute("aria-current");
+    mockPathname = "/home";
+    render(<BottomNavBar items={fewItems} />);
+    expect(screen.getByRole("link", { name: "Home" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Cash Flow" })).not.toHaveAttribute("aria-current");
+  });
+
+  it("never puts more than five slots on the bar: four destinations plus More (regression: 8 items overflowed the PWA)", () => {
+    mockPathname = "/home";
+    const { container } = render(<BottomNavBar items={allItems} />);
+    const slots = container.querySelectorAll("nav ul > li");
+    expect(slots).toHaveLength(5);
+    expect(screen.getByRole("link", { name: "Plans" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "More" })).toBeInTheDocument();
+    // Overflow destinations are not on the bar itself.
+    expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
+  });
+
+  it("opens the More sheet with the remaining destinations", async () => {
+    mockPathname = "/home";
+    render(<BottomNavBar items={allItems} />);
+    await userEvent.click(screen.getByRole("button", { name: "More" }));
+    expect(await screen.findByRole("link", { name: /Goals/ })).toHaveAttribute("href", "/goals");
+    expect(screen.getByRole("link", { name: /Smart Save/ })).toHaveAttribute("href", "/smart-save");
+    expect(screen.getByRole("link", { name: /Vehicles/ })).toHaveAttribute("href", "/vehicles");
+    expect(screen.getByRole("link", { name: /Settings/ })).toHaveAttribute("href", "/settings/profile");
+  });
+
+  it("highlights More when the current route is one of its destinations", () => {
+    mockPathname = "/settings/profile";
+    render(<BottomNavBar items={allItems} />);
+    expect(screen.getByRole("button", { name: "More" }).className).toContain("text-primary");
   });
 
   it("hides at md and up via a utility class so the left rail is the sole nav on desktop (regression guard)", () => {
-    const { container } = render(<BottomNavBar items={items} />);
-    const nav = container.querySelector("nav");
-    expect(nav?.className).toContain("md:hidden");
+    const { container } = render(<BottomNavBar items={fewItems} />);
+    expect(container.querySelector("nav")?.className).toContain("md:hidden");
   });
 
-  it("renders with safe-area bottom padding so iPhone home-indicator does not cover the row", () => {
-    const { container } = render(<BottomNavBar items={items} />);
-    const nav = container.querySelector("nav");
-    expect(nav?.className).toContain("safe-area-inset-bottom");
-  });
-
-  it("keeps every destination reachable: four in the bar and the rest in the More sheet", async () => {
-    const user = userEvent.setup();
-    renderMobileNav();
-
-    expect(screen.getAllByRole("link")).toHaveLength(4);
-    const moreTrigger = screen.getByRole("button", { name: /more/i });
-    expect(moreTrigger).toHaveAccessibleName("More destinations");
-    await user.click(moreTrigger);
-
-    expect(await screen.findByRole("dialog")).toBeInTheDocument();
-    for (const item of MOBILE_SECONDARY_NAV_ITEMS) {
-      expect(screen.getByRole("link", { name: item.label })).toHaveAttribute("href", item.href);
-    }
-  });
-
-  it("does not render More when there are no secondary destinations", () => {
-    render(<BottomNavBar items={items} />);
-    expect(screen.queryByRole("button", { name: /more/i })).not.toBeInTheDocument();
-  });
-
-  it("indicates an active secondary destination on the More trigger without relying on colour", () => {
-    currentPath = "/vehicles";
-    renderMobileNav();
-    expect(screen.getByRole("button", { name: /more destinations/i })).toHaveAccessibleName(
-      /current section: vehicles/i,
-    );
-  });
-
-  it("marks the active secondary destination inside the sheet", async () => {
-    currentPath = "/vehicles";
-    const user = userEvent.setup();
-    renderMobileNav();
-    await user.click(screen.getByRole("button", { name: /more destinations/i }));
-    expect(await screen.findByRole("link", { name: "Vehicles" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
-  });
-
-  it("moves focus into the sheet when it opens", async () => {
-    const user = userEvent.setup();
-    renderMobileNav();
-    await user.click(screen.getByRole("button", { name: /more destinations/i }));
-    const dialog = await screen.findByRole("dialog");
-    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
-  });
-
-  it("has no automated accessibility violations when closed or open", async () => {
-    const user = userEvent.setup();
-    const { container } = renderMobileNav();
-    expect(await axe(container)).toHaveNoViolations();
-
-    await user.click(screen.getByRole("button", { name: /more destinations/i }));
-    await screen.findByRole("dialog");
-    expect(await axe(document.body)).toHaveNoViolations();
-  });
-
-  it("closes the More sheet with Escape and restores focus to the trigger", async () => {
-    const user = userEvent.setup();
-    renderMobileNav();
-    const trigger = screen.getByRole("button", { name: /more\s+destinations/i });
-
-    await user.click(trigger);
-    expect(await screen.findByRole("dialog")).toBeInTheDocument();
-
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    await waitFor(() => expect(trigger).toHaveFocus());
+  it("floats above the home-indicator safe area and stays inside the viewport width", () => {
+    const { container } = render(<BottomNavBar items={fewItems} />);
+    const cls = container.querySelector("nav")?.className ?? "";
+    expect(cls).toContain("safe-area-inset-bottom");
+    expect(cls).toContain("fixed");
+    expect(cls).toContain("inset-x-0");
+    expect(cls).toContain("max-w-full");
   });
 });

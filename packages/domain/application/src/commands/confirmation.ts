@@ -1,5 +1,6 @@
 import {
   callConfirmCommand,
+  callConfirmApprovedMcpTransfer,
   cancelConfirmation,
   cancelMcpConfirmation,
   getPendingConfirmation,
@@ -251,27 +252,65 @@ const CONFIRM_ERROR_MESSAGES: Record<string, string> = {
  */
 export async function confirmCommand(ctx: AuthContext, confirmationId: string, actor: ConfirmationSource): Promise<ConfirmResult | ConfirmError> {
   try {
-    const mcpSessionId = (ctx as AuthContext & { mcpSessionId?: string }).mcpSessionId;
-    if (actor === "mcp" || mcpSessionId) {
-      // MCP clients are not a server-verifiable human-approval channel. The
-      // authenticated Spenmate web UI is the only financial confirmation route.
-      // Enforced here in the domain layer -- not only by MCP tool registration --
-      // and keyed on the MCP session identity as well as the actor string, so a
-      // future MCP tool cannot bypass it by passing a different actor.
-      return {
-        ok: false,
-        error: {
-          code: "mcp_confirmation_forbidden",
-          message: "Financial confirmation is only available in the authenticated Spenmate web UI.",
-        },
-      };
+    if (actor === "mcp") {
+      // MCP sessions do not carry a server-verifiable human-approval signal.
+      // Inspect the user-scoped stored command, not model-supplied source or
+      // payload metadata, and fail closed for every budget mutation.
+      const pending = await getPendingConfirmation(ctx.supabase, ctx.userId, confirmationId);
+      if (pending && pending.user_id !== ctx.userId) {
+        return {
+          ok: false,
+          error: { code: "confirmation_not_found", message: CONFIRM_ERROR_MESSAGES.confirmation_not_found! },
+        };
+      }
+      if (
+        pending &&
+        (pending.command_type === "createBudget" ||
+          pending.command_type === "updateBudget" ||
+          pending.command_type === "deleteBudget" ||
+          pending.command_type === "deleteBudgetAndUpcoming")
+      ) {
+        const message =
+          pending.command_type === "createBudget"
+            ? "MCP cannot confirm budget proposals. Open the authenticated Spencare web Spensa conversation containing this proposal and confirm it there."
+            : "MCP cannot confirm budget edits or deletions. Review or make those changes in the authenticated Spencare Budgets interface.";
+        return {
+          ok: false,
+          error: {
+            code: "mcp_budget_confirmation_disabled",
+            message,
+          },
+        };
+      }
+      if (pending?.command_type === "updatePrivacyMode" || pending?.command_type === "updateProfile") {
+        // Privacy Mode (and profile privacy fields) are user-controlled only.
+        // MCP/AI must never change them, directly or through confirmation.
+        return {
+          ok: false,
+          error: {
+            code: "mcp_privacy_confirmation_disabled",
+            message: "MCP cannot change Privacy Mode or privacy settings. Use the authenticated Spencare settings.",
+          },
+        };
+      }
+      if (pending?.command_type === "transfer") {
+        // The session id comes from the verified MCP bearer-token lookup, not
+        // tool arguments. The dedicated RPC verifies the session and the
+        // exact user-approved proposal again inside the payment transaction.
+        const sessionId = "mcpSessionId" in ctx ? ctx.mcpSessionId : undefined;
+        if (typeof sessionId !== "string" || !sessionId) {
+          return { ok: false, error: { code: "not_authorized", message: CONFIRM_ERROR_MESSAGES.not_authorized! } };
+        }
+        const result = await callConfirmApprovedMcpTransfer(ctx.supabase, confirmationId, sessionId);
+        return { ok: true, result };
+      }
     }
     const result = await callConfirmCommand(ctx.supabase, ctx.userId, confirmationId, actor);
     return { ok: true, result };
   } catch (err) {
     const code = extractErrorCode(err);
     const message = CONFIRM_ERROR_MESSAGES[code]
-      ?? rawErrorMessage(err) ?? "Could not confirm that action.";
+      ?? (actor === "mcp" ? "Could not confirm that action." : rawErrorMessage(err) ?? "Could not confirm that action.");
     return { ok: false, error: { code, message } };
   }
 }

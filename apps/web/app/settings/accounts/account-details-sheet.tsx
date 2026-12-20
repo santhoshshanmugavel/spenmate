@@ -364,11 +364,12 @@ export function AccountDetailsSheet({
 
         {isCC && (() => {
           const outstanding = account.card_debt_minor;
+          const isSharedMember = Boolean(account.credit_relationship_id);
           const limit = account.credit_limit_minor ?? 0;
           const available = account.available_credit_minor;
           // Use obligation row's authoritative paid/remaining; card debt includes
           // open-cycle spending and gives wrong answers once the user starts the next cycle.
-          if (outstanding === undefined || available === undefined) {
+          if (outstanding === undefined || (!isSharedMember && available === undefined)) {
             return <p className="text-sm text-muted-foreground">Credit details unavailable.</p>;
           }
           const paidMinor = billingStatus?.paidMinor ?? 0;
@@ -381,20 +382,29 @@ export function AccountDetailsSheet({
             <>
               <SectionHeading>Credit Card</SectionHeading>
               <div className="divide-y divide-border rounded-xl border bg-card px-4">
-                <Row label="Credit limit">
-                  {limit > 0 ? (
-                    <Money value={money(limit, account.currency)} masked={masked} size="numeric" className="text-muted-foreground" />
-                  ) : (
-                    <span className="text-muted-foreground">Not set</span>
-                  )}
-                </Row>
-                <Row label="Available credit">
-                  {limit > 0 ? (
-                    <Money value={money(available, account.currency)} masked={masked} size="numeric" className="text-success" />
-                  ) : (
-                    <span className="text-muted-foreground">Set credit limit to see this</span>
-                  )}
-                </Row>
+                {!isSharedMember && (
+                  <>
+                    <Row label="Credit limit">
+                      {limit > 0 ? (
+                        <Money value={money(limit, account.currency)} masked={masked} size="numeric" className="text-muted-foreground" />
+                      ) : (
+                        <span className="text-muted-foreground">Not set</span>
+                      )}
+                    </Row>
+                    <Row label="Available credit">
+                      {limit > 0 ? (
+                        <Money value={money(available!, account.currency)} masked={masked} size="numeric" className="text-success" />
+                      ) : (
+                        <span className="text-muted-foreground">Set credit limit to see this</span>
+                      )}
+                    </Row>
+                  </>
+                )}
+                {isSharedMember && (
+                  <Row label="Credit limit">
+                    <span className="text-muted-foreground">Managed by shared relationship</span>
+                  </Row>
+                )}
                 {issuerCreditMinor > 0 && (
                   <Row label="Issuer credit">
                     <Money value={money(issuerCreditMinor, account.currency)} masked={masked} size="numeric" className="text-success" />

@@ -30,7 +30,7 @@ export function parseMoneyInput(
   const paddedDec = decPart.padEnd(fractionDigits, "0");
   const combined = (intPart || "0") + paddedDec;
   const minor = Number(combined);
-  if (!Number.isFinite(minor)) return { minor: 0, error: "Invalid amount." };
+  if (!Number.isSafeInteger(minor)) return { minor: 0, error: "Invalid amount." };
   return { minor };
 }
 

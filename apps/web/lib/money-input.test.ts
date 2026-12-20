@@ -111,3 +111,34 @@ describe("minorUnitsToDisplay", () => {
     expect(minorUnitsToDisplay(minor, "INR")).toBe("5000");
   });
 });
+
+describe("safe-integer boundary (C4 remediation)", () => {
+  it("rejects an amount above Number.MAX_SAFE_INTEGER", () => {
+    // 2^53 paise = 90,071,992,547,409.92 INR — above the safe-integer boundary.
+    // The cleaned digit string "900719925474099200" produces a non-safe integer.
+    const result = parseMoneyInput("9007199254740992", "JPY");
+    expect(result.minor).toBe(0);
+    expect(result.error).toBeDefined();
+  });
+
+  it("accepts Number.MAX_SAFE_INTEGER itself", () => {
+    // 9007199254740991 is representable exactly; must succeed.
+    const result = parseMoneyInput("9007199254740991", "JPY");
+    expect(result.minor).toBe(Number.MAX_SAFE_INTEGER);
+    expect(result.error).toBeUndefined();
+  });
+});
+
+describe("USD (2 fraction digits) — A26 characterization", () => {
+  it("CUR-02 parses whole and decimal dollar amounts into exact cents", () => {
+    expect(parseMoneyInput("5000", "USD")).toEqual({ minor: 500000 });
+    expect(parseMoneyInput("5000.50", "USD")).toEqual({ minor: 500050 });
+    expect(parseMoneyInput("$1,234.56", "USD")).toEqual({ minor: 123456 });
+  });
+  it("rejects more than 2 decimal places for USD", () => {
+    expect(parseMoneyInput("1.234", "USD").error).toBeDefined();
+  });
+  it("JPY whole-unit amount is not scaled by 100 (CUR-03/CUR-04)", () => {
+    expect(parseMoneyInput("5000", "JPY")).toEqual({ minor: 5000 });
+  });
+});

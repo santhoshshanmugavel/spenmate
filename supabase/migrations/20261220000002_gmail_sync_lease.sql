@@ -26,8 +26,8 @@
 --             drop column sync_lock_expires_at;
 
 alter table gmail_connections
-  add column sync_lock_owner uuid,
-  add column sync_lock_expires_at timestamptz;
+  add column if not exists sync_lock_owner uuid,
+  add column if not exists sync_lock_expires_at timestamptz;
 
 comment on column gmail_connections.sync_lock_owner is
   'Opaque owner token of the execution currently holding the sync lease. NULL when no lock.';

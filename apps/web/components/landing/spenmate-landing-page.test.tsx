@@ -88,9 +88,9 @@ describe("SpenmateLandingPage", () => {
       "href",
       "https://santhoshdesign.com",
     );
-    expect(within(footer).getByRole("link", { name: "santhosh@spenmate.com" })).toHaveAttribute(
+    expect(within(footer).getByRole("link", { name: "hello@santhoshdesign.com" })).toHaveAttribute(
       "href",
-      "mailto:santhosh@spenmate.com",
+      "mailto:hello@santhoshdesign.com",
     );
     expect(within(footer).getByRole("link", { name: /LinkedIn/i })).toHaveAttribute(
       "href",

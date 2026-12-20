@@ -19,7 +19,7 @@ export async function POST() {
     return NextResponse.json({ error: "Email delivery is not configured yet" }, { status: 503 });
   }
 
-  const fromEmail = process.env.NOTIFICATION_FROM_EMAIL ?? "hello@spencare.app";
+  const fromEmail = process.env.NOTIFICATION_FROM_EMAIL ?? "santhosh@spenmate.com";
   const maskedEmail = email.replace(/^(.).*@/, "$1***@");
   console.log("[email/test] sending to:", maskedEmail, "from:", fromEmail);
 

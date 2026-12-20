@@ -564,6 +564,16 @@ git config --local user.email "hello@santhoshdesign.com"
 5. Apply via Supabase MCP `apply_migration` tool or `supabase db push`
 6. Never embed real secrets in migration SQL — use `vault.decrypted_secrets` lookups at runtime
 7. Include rollback comments where practical
+8. **Migrate production BEFORE the code that depends on it ships.** Vercel auto-deploys on
+   merge to `main`; Supabase does not. A merge that reads a new column/RPC while production
+   still lacks it crashes every page that touches it (incident 2026-12-20: PR #19 read
+   `cc_credit_relationships.payment_source_account_id` before it existed → `/home` and
+   `/settings/accounts` returned "This page couldn't load"). Before merging a PR that adds
+   migrations: apply them to production, confirm with `list_migrations` that every file in
+   the PR is recorded, then merge.
+9. Make migrations safe to re-run against a partially applied database (`if not exists`,
+   `drop ... if exists` before `create trigger/policy`), because production history has
+   drifted from the files before.
 
 ---
 

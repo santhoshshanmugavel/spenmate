@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
-import { extractReceiptFromImage, ReceiptExtractionCapabilityError } from "@spencare/ai";
+import { extractReceiptFromImage, ReceiptExtractionBlockedError, ReceiptExtractionCapabilityError } from "@spencare/ai";
 import { NoProviderConfiguredError } from "@spencare/ai";
 
 const SUPPORTED_DOCUMENT_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif", "application/pdf"]);
@@ -80,6 +80,13 @@ export async function POST(request: NextRequest) {
     );
   } catch (err) {
     if (err instanceof NoProviderConfiguredError) {
+      await serviceSupabase
+        .from("spensa_attachments" as never)
+        .update({ status: "failed", updated_at: new Date().toISOString() } as never)
+        .eq("id", attachmentId);
+      return NextResponse.json({ error: err.message }, { status: 422 });
+    }
+    if (err instanceof ReceiptExtractionBlockedError) {
       await serviceSupabase
         .from("spensa_attachments" as never)
         .update({ status: "failed", updated_at: new Date().toISOString() } as never)

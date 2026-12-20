@@ -60,7 +60,7 @@ const INITIALIZE = {
 const LIST_TOOLS = { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} };
 
 describe("POST /api/mcp tool discovery", () => {
-  it("lists only the retained MCP write tools alongside the read tools", async () => {
+  it("lists the MCP propose tools alongside the read tools, but never a confirm tool", async () => {
     const { POST } = await import("./route.js");
 
     const initialized = await POST(mcpRequest(INITIALIZE));
@@ -77,15 +77,10 @@ describe("POST /api/mcp tool discovery", () => {
 
     expect(names).toContain("proposeTransfer");
     expect(names).toContain("cancelPendingAction");
-    for (const removed of [
-      "confirmPendingAction",
-      "proposeAddExpense",
-      "proposeAddIncome",
-      "proposeUpdatePrivacyMode",
-      "proposeRevokeMcpSession",
-      "proposeCreatePlan",
-    ]) {
-      expect(names, `${removed} must not be discoverable`).not.toContain(removed);
-    }
+    expect(names).toContain("proposeAddExpense");
+    expect(names).toContain("proposeUpdatePrivacyMode");
+    expect(names).toContain("proposeRevokeMcpSession");
+    // MCP can propose but never confirm or execute a proposal.
+    expect(names).not.toContain("confirmPendingAction");
   });
 });

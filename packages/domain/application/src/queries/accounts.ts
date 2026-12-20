@@ -7,13 +7,24 @@ export async function listAccounts(
   options: { includeArchived?: boolean } = {},
 ): Promise<AccountRow[]> {
   const accounts = await listAccountsRow(ctx.supabase, ctx.userId, options);
-  return ensureCreditCardAccounting(ctx, accounts);
+  const accounted = await ensureCreditCardAccounting(ctx, accounts);
+  return attachRelationshipMembership(ctx, accounted);
 }
 
 export async function getAccount(ctx: AuthContext, accountId: string): Promise<AccountRow | null> {
   const account = await getAccountRow(ctx.supabase, ctx.userId, accountId);
   if (!account) return null;
-  return (await ensureCreditCardAccounting(ctx, [account]))[0] ?? account;
+  const accounted = await ensureCreditCardAccounting(ctx, [account]);
+  return (await attachRelationshipMembership(ctx, accounted))[0] ?? account;
+}
+
+async function attachRelationshipMembership(
+  ctx: AuthContext,
+  accounts: AccountRow[],
+): Promise<AccountRow[]> {
+  const cards = accounts.filter((a) => a.type === "credit_card");
+  if (cards.length === 0) return accounts;
+  return ensureCreditCardAccounting(ctx, accounts);
 }
 
 export async function ensureCreditCardAccounting(ctx: AuthContext, accounts: AccountRow[]): Promise<AccountRow[]> {
@@ -25,8 +36,39 @@ export async function ensureCreditCardAccounting(ctx: AuthContext, accounts: Acc
     a.available_credit_minor === undefined ||
     a.utilization_percent === undefined,
   );
-  if (missingProjection.length === 0) return accounts;
-  const positions = await Promise.all(missingProjection.map((a) => getCreditCardAccounting(ctx.supabase, ctx.userId, a.id)));
+  const [positions, memberships] = await Promise.all([
+    Promise.all(missingProjection.map((a) => getCreditCardAccounting(ctx.supabase, ctx.userId, a.id))),
+    typeof (ctx.supabase as { from?: unknown }).from === "function"
+      ? Promise.all(cards.map(async (account) => {
+      const { data, error } = await ctx.supabase
+        .from("cc_credit_relationship_members" as never)
+        .select("relationship_id")
+        .eq("account_id", account.id)
+        .eq("user_id", ctx.userId)
+        .maybeSingle();
+      if (error) throw new Error(`credit_card_membership_lookup_failed: ${(error as { message: string }).message}`);
+      return [account.id, (data as { relationship_id: string } | null)?.relationship_id ?? null] as const;
+      }))
+      : Promise.resolve(cards.map((account) => [account.id, account.credit_relationship_id ?? null] as const)),
+  ]);
+  const relationshipByAccount = new Map(memberships);
+  const projectionById = new Map(positions.filter((p): p is NonNullable<typeof p> => p !== null).map((p) => [p.account_id, p]));
+  if (missingProjection.length === 0) {
+    return accounts.map((a) => a.type === "credit_card"
+      ? {
+          ...a,
+          credit_relationship_id: relationshipByAccount.get(a.id) ?? null,
+          ...(projectionById.has(a.id) ? {
+            credit_limit_minor: relationshipByAccount.get(a.id) ? null : projectionById.get(a.id)!.credit_limit_minor,
+            card_debt_minor: projectionById.get(a.id)!.card_debt_minor,
+            issuer_credit_balance_minor: projectionById.get(a.id)!.issuer_credit_balance_minor,
+            cash_advance_pool_minor: projectionById.get(a.id)!.cash_advance_pool_minor,
+            available_credit_minor: relationshipByAccount.get(a.id) ? 0 : projectionById.get(a.id)!.available_credit_minor,
+            utilization_percent: relationshipByAccount.get(a.id) ? 0 : projectionById.get(a.id)!.utilization_percent,
+          } : {}),
+        }
+      : a);
+  }
   const byId = new Map(positions.filter((p): p is NonNullable<typeof p> => p !== null).map((p) => [p.account_id, p]));
   return accounts.map((a) => {
     const p = byId.get(a.id);
@@ -40,14 +82,18 @@ export async function ensureCreditCardAccounting(ctx: AuthContext, accounts: Acc
       ) return a;
       throw new Error(`Credit-card accounting projection unavailable for account ${a.id}`);
     }
-    if (!p) return a;
+    if (!p) return a.type === "credit_card"
+      ? { ...a, credit_relationship_id: relationshipByAccount.get(a.id) ?? null }
+      : a;
     return {
       ...a,
+      credit_relationship_id: relationshipByAccount.get(a.id) ?? null,
+      credit_limit_minor: relationshipByAccount.get(a.id) ? null : p.credit_limit_minor,
       card_debt_minor: p.card_debt_minor,
       issuer_credit_balance_minor: p.issuer_credit_balance_minor,
       cash_advance_pool_minor: p.cash_advance_pool_minor,
-      available_credit_minor: p.available_credit_minor,
-      utilization_percent: p.utilization_percent,
+      available_credit_minor: relationshipByAccount.get(a.id) ? 0 : p.available_credit_minor,
+      utilization_percent: relationshipByAccount.get(a.id) ? 0 : p.utilization_percent,
     };
   });
 }

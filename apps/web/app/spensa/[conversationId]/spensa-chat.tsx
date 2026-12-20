@@ -716,7 +716,7 @@ function CopyButton({ text }: { text: string }) {
       }}
       className={cn(
         "mt-1 flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground/50",
-        "opacity-0 group-hover:opacity-100 transition-opacity",
+        "opacity-0 focus-visible:opacity-100 group-hover:opacity-100 transition-opacity",
         "hover:bg-muted hover:text-muted-foreground",
       )}
       aria-label="Copy message"

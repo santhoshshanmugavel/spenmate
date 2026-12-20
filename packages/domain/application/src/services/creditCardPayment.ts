@@ -37,6 +37,8 @@ export interface CreditCardObligation {
   remainingMinor: number;
   status: ObligationStatus;
   dueDate: string | null;
+  /** Issuer-reported minimum amount due in minor units. Null when not provided. Never auto-calculated. */
+  minimumAmountDueMinor: number | null;
   generatedAt?: string;
   isNew?: boolean;
 }
@@ -88,6 +90,18 @@ export async function upsertCreditCardObligation(
     || typeof row.status !== "string") {
     throw new Error("upsert_cc_obligation_invalid_response");
   }
+  const isNew = row.is_new === true;
+
+  // For existing obligations the upsert RPC does not return minimum_amount_due_minor
+  // (it predates the column). Read it back via the owner-scoped SELECT so callers
+  // always see the actual persisted value instead of a hard-coded null.
+  let minimumAmountDueMinor: number | null = null;
+  if (!isNew) {
+    const full = await getCreditCardObligation(ctx, String(row.id));
+    if (!full) throw new Error("upsert_cc_obligation_read_back_failed");
+    minimumAmountDueMinor = full.minimumAmountDueMinor;
+  }
+
   return {
     id: row.id,
     accountId: row.account_id,
@@ -100,8 +114,9 @@ export async function upsertCreditCardObligation(
     remainingMinor: row.remaining_minor,
     status: row.status as ObligationStatus,
     dueDate: typeof row.due_date === "string" ? row.due_date : null,
+    minimumAmountDueMinor,
     generatedAt: typeof row.created_at === "string" ? row.created_at : undefined,
-    isNew: row.is_new === true,
+    isNew,
   };
 }
 
@@ -114,7 +129,7 @@ export async function getCreditCardObligation(
 ): Promise<CreditCardObligation | null> {
   const { data: row } = await ctx.supabase
     .from("credit_card_payment_obligations" as never)
-    .select("id, account_id, statement_date, period_start, period_end, statement_balance_minor, paid_minor, status, due_date, created_at")
+    .select("id, account_id, statement_date, period_start, period_end, statement_balance_minor, paid_minor, status, due_date, minimum_amount_due_minor, created_at")
     .eq("id", obligationId)
     .eq("user_id", ctx.userId)
     .maybeSingle();
@@ -124,7 +139,8 @@ export async function getCreditCardObligation(
     id: string; account_id: string; statement_date: string;
     period_start: string; period_end: string;
     statement_balance_minor: number; paid_minor: number;
-    status: string; due_date: string | null; created_at: string;
+    status: string; due_date: string | null;
+    minimum_amount_due_minor: number | null; created_at: string;
   };
   const adjustmentsMinor = await fetchAdjustmentsMinor(ctx, r.id);
   return {
@@ -141,6 +157,7 @@ export async function getCreditCardObligation(
     }),
     status: r.status as ObligationStatus,
     dueDate: r.due_date,
+    minimumAmountDueMinor: r.minimum_amount_due_minor ?? null,
     generatedAt: r.created_at,
   };
 }
@@ -156,7 +173,7 @@ export async function getActiveObligationForAccount(
 ): Promise<CreditCardObligation | null> {
   const { data: row } = await ctx.supabase
     .from("credit_card_payment_obligations" as never)
-    .select("id, account_id, statement_date, period_start, period_end, statement_balance_minor, paid_minor, status, due_date, created_at")
+    .select("id, account_id, statement_date, period_start, period_end, statement_balance_minor, paid_minor, status, due_date, minimum_amount_due_minor, created_at")
     .eq("user_id", ctx.userId)
     .eq("account_id", accountId)
     .eq("statement_date", statementDate)
@@ -167,7 +184,8 @@ export async function getActiveObligationForAccount(
     id: string; account_id: string; statement_date: string;
     period_start: string; period_end: string;
     statement_balance_minor: number; paid_minor: number;
-    status: string; due_date: string | null; created_at: string;
+    status: string; due_date: string | null;
+    minimum_amount_due_minor: number | null; created_at: string;
   };
   const adjustmentsMinor = await fetchAdjustmentsMinor(ctx, r.id);
   return {
@@ -184,6 +202,7 @@ export async function getActiveObligationForAccount(
     }),
     status: r.status as ObligationStatus,
     dueDate: r.due_date,
+    minimumAmountDueMinor: r.minimum_amount_due_minor ?? null,
     generatedAt: r.created_at,
   };
 }
@@ -449,6 +468,7 @@ export async function getCreditCardBillingStatus(
       remainingMinor: statementBalanceMinor,
       status: statementBalanceMinor === 0 ? "paid" : "unpaid",
       dueDate: closedDueDate,
+      minimumAmountDueMinor: null,
     };
   }
 
@@ -723,6 +743,26 @@ export async function forceMarkCreditCardObligationPaid(
   return markObligationPaidExternally(ctx, obligationId);
 }
 
+/**
+ * Records the issuer-reported minimum amount due for a statement obligation.
+ *
+ * Pass null to clear a previously stored value. This is the ONLY way to set
+ * minimumAmountDueMinor — it is never auto-calculated from any formula.
+ * The original issuer value is preserved regardless of payments or reversals.
+ */
+export async function setObligationMinimumAmountDue(
+  ctx: AuthContext,
+  obligationId: string,
+  minimumAmountDueMinor: number | null,
+): Promise<void> {
+  const { error } = await ctx.supabase
+    .from("credit_card_payment_obligations" as never)
+    .update({ minimum_amount_due_minor: minimumAmountDueMinor } as never)
+    .eq("id", obligationId)
+    .eq("user_id", ctx.userId);
+  if (error) throw new Error(`set_minimum_amount_due_failed: ${(error as { message: string }).message}`);
+}
+
 async function fetchAdjustmentsMinor(ctx: AuthContext, obligationId: string): Promise<number> {
   const [adjsResult, creditsResult] = await Promise.all([
     (ctx.supabase
@@ -796,7 +836,7 @@ export async function listCardStatements(
 ): Promise<CreditCardObligation[]> {
   const { data: rows } = await ctx.supabase
     .from("credit_card_payment_obligations" as never)
-    .select("id, account_id, statement_date, period_start, period_end, statement_balance_minor, paid_minor, status, due_date, created_at")
+    .select("id, account_id, statement_date, period_start, period_end, statement_balance_minor, paid_minor, status, due_date, minimum_amount_due_minor, created_at")
     .eq("user_id", ctx.userId)
     .eq("account_id", accountId)
     .order("statement_date", { ascending: false });
@@ -805,7 +845,8 @@ export async function listCardStatements(
     id: string; account_id: string; statement_date: string;
     period_start: string; period_end: string;
     statement_balance_minor: number; paid_minor: number;
-    status: string; due_date: string | null; created_at: string;
+    status: string; due_date: string | null;
+    minimum_amount_due_minor: number | null; created_at: string;
   }>;
   const adjByObl = await fetchAdjustmentsMinorBatch(ctx, typedRows.map(r => r.id));
   return typedRows.map((r) => {
@@ -824,6 +865,7 @@ export async function listCardStatements(
       }),
       status: r.status as ObligationStatus,
       dueDate: r.due_date,
+      minimumAmountDueMinor: r.minimum_amount_due_minor ?? null,
       generatedAt: r.created_at,
     };
   });
@@ -850,7 +892,7 @@ export async function batchListCardStatements(
 
   const { data: rows } = await (ctx.supabase
     .from("credit_card_payment_obligations" as never)
-    .select("id, account_id, statement_date, period_start, period_end, statement_balance_minor, paid_minor, status, due_date, created_at")
+    .select("id, account_id, statement_date, period_start, period_end, statement_balance_minor, paid_minor, status, due_date, minimum_amount_due_minor, created_at")
     .eq("user_id", ctx.userId)
     .in("account_id", accountIds)
     .order("statement_date", { ascending: false }) as unknown as Promise<{
@@ -858,7 +900,8 @@ export async function batchListCardStatements(
         id: string; account_id: string; statement_date: string;
         period_start: string; period_end: string;
         statement_balance_minor: number; paid_minor: number;
-        status: string; due_date: string | null; created_at: string;
+        status: string; due_date: string | null;
+        minimum_amount_due_minor: number | null; created_at: string;
       }> | null;
     }>);
 
@@ -884,6 +927,7 @@ export async function batchListCardStatements(
         }),
         status: r.status as ObligationStatus,
         dueDate: r.due_date,
+        minimumAmountDueMinor: r.minimum_amount_due_minor ?? null,
         generatedAt: r.created_at,
       });
     }

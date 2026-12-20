@@ -10,6 +10,7 @@
  */
 
 import Anthropic from "@anthropic-ai/sdk";
+import { containsSecret } from "@spencare/domain-core";
 import { decryptSecret, getActiveEncryptedCredential } from "@spencare/domain-infra";
 import type { AuthContext } from "@spencare/domain-application";
 import { NoProviderConfiguredError } from "./provider.js";
@@ -71,6 +72,17 @@ Rules:
 - confidence: "high" if you can read most fields clearly, "medium" if some are ambiguous, "low" if the image is unclear.
 - Return ONLY the JSON object, no explanation.`;
 
+/**
+ * Thrown when the mandatory-security scan finds credential material in a
+ * receipt payload. The message never contains the matched value.
+ */
+export class ReceiptExtractionBlockedError extends Error {
+  constructor() {
+    super("This document can't be sent for extraction because it contains something that looks like a credential or secret. Remove it and try again.");
+    this.name = "ReceiptExtractionBlockedError";
+  }
+}
+
 export async function extractReceiptFromImage(
   ctx: AuthContext,
   imageBase64: string,
@@ -85,6 +97,34 @@ export async function extractReceiptFromImage(
 
   const apiKey = decryptSecret(credential.encryptedApiKey, process.env.AI_PROVIDER_ENCRYPTION_KEY);
   const client = new Anthropic({ apiKey });
+
+  // D4 mandatory-security scan: always on, independent of Privacy Mode. The
+  // provider receives the prompt plus the document bytes, so both are
+  // inspected: the prompt as text, and the base64 document decoded back to its
+  // bytes (latin1 keeps every byte inspectable, so an uncompressed PDF text
+  // layer or any embedded ASCII credential is visible). Raster pixel data is
+  // opaque to a text scanner -- documented limitation, not a silent pass.
+  const documentBytes = Buffer.from(imageBase64, "base64");
+  // Every textual view of the same bytes: latin1 (1:1 byte view), UTF-16LE and
+  // its byte-swapped form (UTF-16BE), so a UTF-16 text layer cannot hide.
+  // swap16 throws on an odd length, so the big-endian view drops a stray byte.
+  const evenLength = documentBytes.length - (documentBytes.length % 2);
+  const decodedDocument = [
+    documentBytes.toString("latin1"),
+    documentBytes.toString("utf16le"),
+    Buffer.from(documentBytes.subarray(0, evenLength)).swap16().toString("utf16le"),
+  ].join("\n");
+  let scanBlocked = true;
+  try {
+    scanBlocked = containsSecret(`${EXTRACTION_PROMPT}\n${decodedDocument}`);
+  } catch {
+    // The scanner itself failing must never let the document through: treat it
+    // exactly like a hit and return the same safe application error.
+    scanBlocked = true;
+  }
+  if (scanBlocked) {
+    throw new ReceiptExtractionBlockedError();
+  }
 
   const response = await client.messages.create({
     model: "claude-haiku-4-5-20251001",

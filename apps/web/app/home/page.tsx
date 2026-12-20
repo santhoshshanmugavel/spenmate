@@ -9,6 +9,8 @@ import {
   listCategories,
   listGoals,
   listUpcoming,
+  listCreditRelationships,
+  summarizeCreditLimits,
   type AuthContext,
   getProfileForDisplay,
 } from "@spencare/domain-application";
@@ -69,7 +71,7 @@ export default async function HomePage({
   // listAccounts starts immediately so getSafeToSpend and getNetWorth can
   // reuse the same result — eliminating 2 duplicate DB queries per render.
   const accountsP = listAccounts(ctx);
-  const [profile, safeToSpendResult, netWorthResult, accounts, budgetUsages, goals, categories, trend, expenseByCategory, upcomingOccurrences, displayProfile] =
+  const [profile, safeToSpendResult, netWorthResult, accounts, budgetUsages, goals, categories, trend, expenseByCategory, upcomingOccurrences, displayProfile, creditRelationships] =
     await Promise.all([
       getProfile(ctx),
       accountsP.then((accts) => getSafeToSpend(ctx, accts)),
@@ -82,6 +84,7 @@ export default async function HomePage({
       getCashFlowByCategory(ctx, { periodStart: filterPeriodStart, periodEnd: filterPeriodEnd }, "expense"),
       listUpcoming(ctx, { limit: 10 }),
       getProfileForDisplay(ctx).catch(() => null),
+      listCreditRelationships(ctx),
     ]);
 
   // ── Tier 1 safe shapes (Server→Client boundary: no Money instances) ──────
@@ -236,14 +239,11 @@ export default async function HomePage({
   // ── Credit utilization ────────────────────────────────────────────────────
 
   const creditAccounts = accounts.filter((a) => a.type === "credit_card");
-  const totalCreditLimit = creditAccounts.reduce(
-    (s, a) => s + ((a as { credit_limit_minor?: number }).credit_limit_minor ?? 0),
-    0,
-  );
-  const totalCreditUsed = creditAccounts.reduce(
-    (s, a) => s + ((a as { current_balance_minor?: number }).current_balance_minor ?? 0),
-    0,
-  );
+  const relationshipLimitById = Object.fromEntries(creditRelationships.map((r) => [r.id, r.creditLimitMinor]));
+  // One shared limit per relationship, counted exactly once; member-card
+  // limits are never added. Standalone limits come from non-member cards.
+  const totalCreditLimit = summarizeCreditLimits(creditAccounts, relationshipLimitById).totalLimitMinor;
+  const totalCreditUsed = creditAccounts.reduce((s, a) => s + (a.card_debt_minor ?? 0), 0);
   const creditUtilization: CreditUtilization | null =
     totalCreditLimit > 0
       ? {

@@ -379,25 +379,84 @@ export function describeAmountForProvider(amountMinor: number, currency: string,
  * amounts") is not a real guarantee. This is that guarantee: a plain
  * regex pass over the actual output text.
  *
- * Deliberately narrow in scope -- matches only a token immediately
- * preceded by a recognized currency marker (₹, "Rs"/"Rs.", or "INR",
- * case-insensitive), with its digits (any comma grouping) and optional
- * decimal portion, plus an optional leading minus sign either side of the
- * marker. It does NOT attempt to redact a bare number "in financial
- * context" with no currency marker at all -- reliably telling a financial
- * bare number apart from a year, an ID, a percentage, or a date is not
- * something a deterministic pass can do safely, and getting that wrong
- * would violate the very same requirement (never redact a year/ID/
- * percentage/date) this function exists to uphold. That is a deliberate,
- * disclosed scope boundary, not an oversight.
+ * Deliberately narrow in scope -- matches only an amount DIRECTLY ADJACENT to a
+ * recognized currency marker: a symbol (₹ $ € £ ¥ and a few others), "Rs"/
+ * "Rs.", or a currency code (the product's supported INR/USD/EUR/GBP/JPY/
+ * KWD/BHD plus a handful of common others), case-insensitive; after the
+ * number only, also a currency word ("rupees", "dollars", "euros", "yen",
+ * "dinars"). The marker may come BEFORE ("₹1,00,000", "USD 73,421") or AFTER
+ * ("73,421 USD", "1 00 000 INR", "73,421 rupees") the number. Marker and figure
+ * may be separated by bounded whitespace (up to 2 before, 3 after; a newline or
+ * tab counts). The number may be plain, comma-grouped (international or Indian
+ * lakh style), space-grouped
+ * (regular, no-break or thin spaces), apostrophe-grouped or dot-grouped
+ * (European), with an optional decimal part; a leading minus sign is also
+ * consumed. "pound(s)" is deliberately NOT a currency word (weight
+ * ambiguity); GBP is covered by "£" and "GBP". It does NOT attempt to redact
+ * a bare number "in financial context" with no currency marker at all --
+ * reliably telling a financial bare number apart from a year, an ID, a
+ * percentage, or a date is not something a deterministic pass can do safely,
+ * and getting that wrong would violate the very same requirement (never
+ * redact a year/ID/percentage/date) this function exists to uphold. That is
+ * a deliberate, disclosed scope boundary, not an oversight.
  */
+
+const GROUP_SPACE = "[ \\u00A0\\u202F\\u2009]";
+/**
+ * Maximum number of grouped digits consumed by one match. A real figure has a
+ * handful of groups; capping them keeps scanning linear on adversarial input
+ * (a long run of space-separated 3-digit groups would otherwise be rescanned
+ * from every starting position). The cap is far above any real amount
+ * (> 10^19 minor units). Known limit: a space-grouped figure with more than
+ * this many groups could be masked only partially.
+ */
+const MAX_AMOUNT_GROUPS = 10;
+const CURRENCY_SYMBOLS = "₹$€£¥₩₽₺₫฿₱₦₪";
+const CURRENCY_CODES = "INR|USD|EUR|GBP|JPY|KWD|BHD|AUD|CAD|SGD|AED|CHF|CNY|HKD|NZD|SAR|ZAR";
+/**
+ * The digits of a figure. Greedy so that no digit of a grouped figure is left
+ * behind: plain digits, `,`/`'`/`.`-joined groups (73,421 / 1,00,000.50 /
+ * 1.234.567,89), 3-digit space groups (73 421), and Indian 2-digit space
+ * groups that end in a 3-digit group (1 00 000). A 2-digit space group is only
+ * consumed when another group follows, so "₹500 12 transactions" keeps "12".
+ */
+const AMOUNT_SOURCE =
+  `\\d+(?:[,'’.]\\d+|${GROUP_SPACE}\\d{3}(?!\\d)|${GROUP_SPACE}\\d{2}(?=${GROUP_SPACE}\\d{2,3}(?!\\d))){0,${MAX_AMOUNT_GROUPS}}`;
+// "INR" keeps its original (boundary-less) form so "INR45,000" still matches.
+const PREFIX_MARKER_SOURCE = `₹|\\bRs\\.?|INR|[${CURRENCY_SYMBOLS}]|\\b(?:${CURRENCY_CODES}|KD|BD)`;
+const POSTFIX_MARKER_SOURCE =
+  `[${CURRENCY_SYMBOLS}]|\\bRs\\.?|\\b(?:${CURRENCY_CODES}|KD|BD)\\b|\\b(?:rupees?|dollars?|euros?|yen|dinars?)\\b`;
+
+const PREFIXED_AMOUNT = new RegExp(`-?(${PREFIX_MARKER_SOURCE})\\s{0,2}-?${AMOUNT_SOURCE}`, "gi");
+// The look-behind anchors a postfix match to the start of a digit run, so a
+// long digit string is scanned once rather than once per start position.
+const POSTFIXED_AMOUNT = new RegExp(`(?<![\\d.,'’])-?${AMOUNT_SOURCE}(\\s{0,3})(${POSTFIX_MARKER_SOURCE})`, "gi");
+
 export function redactFinancialText(text: string, privacyModeEnabled: boolean): string {
   if (!privacyModeEnabled) return text;
-  const pattern = /-?(₹|Rs\.?|INR)\s?-?\d{1,3}(?:,\d{1,3})*(?:\.\d+)?/gi;
-  return text.replace(pattern, (match) => {
-    const marker = match.match(/₹|Rs\.?|INR/i)?.[0] ?? "₹";
-    return `${marker}*`;
-  });
+  return text
+    .replace(PREFIXED_AMOUNT, (_match, marker: string) => `${marker}*`)
+    .replace(POSTFIXED_AMOUNT, (_match, gap: string, marker: string) => `*${gap}${marker}`);
+}
+
+/**
+ * True when the WHOLE string is a formatted (grouped) number with no currency
+ * marker: "73,421", "1,00,000.50", "12 345,67", "73'421", "1.234.567,89" or
+ * the parenthesised-negative form "(1,234.56)". Used for structured string
+ * leaves (tool results / AiContext) whose KEY is not recognised as financial:
+ * a thousands-grouped numeral is overwhelmingly a formatted amount, whereas a
+ * bare "73421", a decimal such as "3.14", a date, a time or an ID is not
+ * matched and is left alone (see the scope boundary above). Pure; no I/O.
+ */
+const GROUPED_NUMBER_ONLY = new RegExp(
+  `^[-+]?\\d{1,3}(?:(?:[,'’]|${GROUP_SPACE})\\d{3}|,\\d{2}(?=,\\d{2,3}(?!\\d))|${GROUP_SPACE}\\d{2}(?=${GROUP_SPACE}\\d{2,3}(?!\\d)))+(?:[.,]\\d+)?$`,
+);
+const EUROPEAN_GROUPED_NUMBER_ONLY = /^[-+]?\d{1,3}(?:\.\d{3})+,\d+$/;
+
+export function isGroupedNumberString(text: string): boolean {
+  let t = text.trim();
+  if (t.startsWith("(") && t.endsWith(")")) t = t.slice(1, -1).trim();
+  return GROUPED_NUMBER_ONLY.test(t) || EUROPEAN_GROUPED_NUMBER_ONLY.test(t);
 }
 
 /** Safety limits (Phase 16 §14 -- implementation-defined, not source-specified; kept isolated and named so they're easy to find/tune). */

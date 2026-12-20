@@ -1,0 +1,8 @@
+#!/bin/sh
+# D4 mandatory-security scan before every commit.
+# Enable once per clone: git config core.hooksPath .githooks
+# Fails closed: a finding, or a scanner error, blocks the commit.
+# Build first: the scanner imports @spencare/domain-core from dist, and a
+# stale dist would silently enforce older rules.
+pnpm --filter @spencare/domain-core build || exit 1
+exec pnpm secret:scan

@@ -15,6 +15,9 @@ import type { NavigationRailItem } from "@/components/spencare/navigation-rail";
  * (Goals, and Budgets/Accounts which remain nested under Cash Flow/
  * Settings respectively and are not promoted to top-level nav by this
  * gate -- only Plans was asked for).
+ *
+ * Credit card management lives under Settings → Accounts and is not a
+ * primary nav destination.
  */
 export const PRIMARY_NAV_ITEMS: NavigationRailItem[] = [
   { key: "home", label: "Home", icon: <HomeIcon className="size-5" />, href: "/home" },
