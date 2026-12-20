@@ -100,6 +100,23 @@ describe("legal page content integrity", () => {
     expect(privacy).toMatch(/best.effort/i);
   });
 
+  it("reconciles Limited Use with the AI data flow: derived data coverage and consent", () => {
+    const privacy = renderPage(PrivacyPage).container.textContent ?? "";
+    // Limited Use covers derived data (confirmed transactions), not just raw Gmail data
+    expect(privacy).toMatch(/data derived from.*gmail|derived from it.*confirmed|derived.*gmail.*confirmed/i);
+    // Both uses explicitly listed: (a) Gmail review and (b) Spensa AI
+    expect(privacy).toMatch(/Spensa.*financial.*assist|Spensa AI.*financial/i);
+    // "Solely" for Gmail review is gone — both uses covered
+    expect(privacy).not.toMatch(/used solely.*gmail.*review|solely.*gmail/i);
+    // Transfer of derived data to AI providers is disclosed as explicit + consent-based
+    expect(privacy).toMatch(/explicitly disclosed.*use|explicitly disclosed/i);
+    expect(privacy).toMatch(/your consent.*configuration|your consent.*configur|consent.*AI provider/i);
+    // Section 5 AI providers entry cross-references Section 3 for Gmail-derived context
+    expect(privacy).toMatch(/financial context.*gmail.*confirmed|derived from Gmail.*confirmed.*Section 3|Section 3/i);
+    // Raw email content still never reaches AI
+    expect(privacy).toMatch(/not.*raw email content|never.*raw email content/i);
+  });
+
   it("accurately describes the Gmail disconnect lifecycle", () => {
     const privacy = renderPage(PrivacyPage).container.textContent ?? "";
     // Three-step disconnect: revoke at Google + clear credentials + purge candidates

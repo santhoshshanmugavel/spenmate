@@ -178,9 +178,14 @@ export default function PrivacyPolicyPage() {
       </p>
       <ul>
         <li>
-          <strong>Limited Use:</strong> Gmail data is used solely to provide and improve the
-          Gmail financial-email review feature described in Section 2 above. We do not use
-          Gmail data for any other purpose.
+          <strong>Limited Use:</strong> Gmail data, and data derived from it (including
+          financial transactions you confirm from Gmail candidates), is used only to provide
+          user-facing features of Spenmate: (a) the Gmail financial-email review feature
+          described in Section 2, and (b) Spensa AI financial assistance, when your financial
+          records include data you have confirmed from Gmail. Both uses are explicitly disclosed
+          here and are limited to providing the Spenmate service to you. We do not use Gmail
+          data or derived data for advertising, profiling, or any purpose unrelated to
+          providing Spenmate to you.
         </li>
         <li>
           <strong>No advertising:</strong> we do not use Gmail data to serve you advertising,
@@ -192,12 +197,14 @@ export default function PrivacyPolicyPage() {
         </li>
         <li>
           <strong>Third-party disclosure:</strong> raw Gmail message content is never shared
-          with any third party. Once you confirm a Gmail-detected transaction into your
-          financial records, it becomes part of your financial data like any manually entered
-          transaction; it may then be included in Spensa&rsquo;s context (as structured
-          financial data: amount, merchant name, date &mdash; never as raw email content) when
-          you use Spensa&rsquo;s financial assistance features. Your Gmail credentials are
-          never shared with any third party. See Section 5 (Third-Party Services).
+          with any third party. Data derived from Gmail &mdash; specifically financial
+          transactions you confirm from Gmail candidates &mdash; remains subject to Limited Use
+          requirements and may be included in Spensa&rsquo;s context (as structured financial
+          data: amount, merchant name, date &mdash; never as raw email content) when you use
+          Spensa&rsquo;s financial assistance features. This transfer is an explicitly disclosed
+          use, performed with your consent through your configuration of an AI provider and
+          your use of Spensa, to provide a prominent user-facing feature. Your Gmail credentials
+          are never shared with any third party. See Section 5 (Third-Party Services).
         </li>
         <li>
           <strong>Human access:</strong> Spenmate employees and contractors do not read your
@@ -263,9 +270,10 @@ export default function PrivacyPolicyPage() {
         <li>
           <strong>AI providers you configure:</strong> Google Gemini, OpenAI, or Anthropic
           Claude. When you use Spensa, your query and relevant (possibly masked) financial
-          context are sent to the provider whose key you configured. Each provider has its own
-          data-processing terms. We do not use your AI provider key for any purpose other than
-          powering Spensa on your behalf.
+          context are sent to the provider whose key you configured; this financial context
+          may include data derived from Gmail (confirmed transactions), as disclosed in
+          Section 3. Each provider has its own data-processing terms. We do not use your AI
+          provider key for any purpose other than powering Spensa on your behalf.
         </li>
         <li>
           <strong>Vercel</strong> (Vercel Inc., USA) &mdash; hosting and serverless functions.
