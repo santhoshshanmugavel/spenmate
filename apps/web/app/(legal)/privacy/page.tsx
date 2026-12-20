@@ -39,11 +39,12 @@ export default function PrivacyPolicyPage() {
           stored in Supabase Storage under your account and are not accessible to anyone else.
         </li>
         <li>
-          <strong>Gmail connection and extracted financial data (optional):</strong> if you
+          <strong>Gmail connection metadata and credential (optional):</strong> if you
           connect Gmail via Settings &rarr; Integrations, we store your Gmail connection
-          metadata, an encrypted OAuth credential, and financial data extracted from bank and
-          payment alert emails. Raw email bodies and attachment files are not retained after
-          extraction. See Section 2 (Gmail Integration) for full detail.
+          metadata and an encrypted OAuth refresh token. When the Gmail email-sync feature is
+          active, we will also extract and store financial data from bank and payment alert
+          emails; raw email bodies and attachment content are never retained. See Section 2
+          (Gmail Integration) for full detail.
         </li>
         <li>
           <strong>AI provider keys (optional):</strong> if you configure an AI provider (Google
@@ -77,26 +78,37 @@ export default function PrivacyPolicyPage() {
         messages. We do not send, delete, or modify any messages.
       </p>
 
-      <h3>What we access and why</h3>
+      <h3>Purpose and scope of access</h3>
       <p>
-        Spenmate reads your Gmail messages to identify bank and payment-service alert emails
-        (such as transaction notifications from your bank, credit card provider, or payment
-        service) and extract the financial information they contain. This lets you review
-        Gmail-detected transactions in a queue before anything is added to your Spenmate
-        records. The{" "}
-        <code>gmail.readonly</code>{" "}
-        scope gives technical access to all messages in your inbox; we process only those that
-        match a financial alert pattern and discard all others without retaining any content.
+        The <code>gmail.readonly</code> scope is requested to enable Gmail email sync: reading
+        bank and payment-service alert emails and extracting transaction data for your review.
+        This scope gives technical read-only access to all messages in your inbox. We will
+        process only messages that match a financial alert pattern and discard all others
+        without retaining any content.
       </p>
+
+      <h3>Current capability (connection phase)</h3>
       <p>
-        During a sync, we read message headers (sender address, subject line, received date,
-        Gmail message ID) for all messages evaluated. For messages that match a financial
-        pattern, we additionally read the message body or PDF attachment to extract financial
-        data. After extraction, the raw email body and raw attachment content are not retained
-        in our systems.
+        As of this release, connecting Gmail establishes a secure OAuth connection: an
+        encrypted refresh token is stored and your Google account email is recorded. No Gmail
+        messages are read at this stage &mdash; the email sync and transaction-extraction
+        feature is currently under active development. You can connect, review, and disconnect
+        at any time.
+      </p>
+
+      <h3>When email sync is active</h3>
+      <p>
+        When the email sync feature is live, Spenmate will periodically read your Gmail
+        messages to identify bank and payment-service alert emails (transaction notifications
+        from your bank, credit card provider, or payment service). We will read message
+        headers (sender address, subject line, received date, Gmail message ID) for all
+        messages evaluated; for messages that match a financial pattern, we will additionally
+        read the message body or PDF attachment to extract financial data. After extraction,
+        the raw email body and raw attachment content will not be retained in our systems.
       </p>
 
       <h3>What we store</h3>
+      <p><strong>Currently stored (connection phase):</strong></p>
       <ul>
         <li>
           <strong>Gmail connection metadata:</strong> your Google account email address,
@@ -108,20 +120,24 @@ export default function PrivacyPolicyPage() {
           on your behalf. It is never accessible from the browser or included in any application
           response.
         </li>
+      </ul>
+      <p><strong>When email sync is active (additional data):</strong></p>
+      <ul>
         <li>
-          <strong>Extracted financial data:</strong> for each identified alert email we store
-          the sender address, subject line, received-at timestamp, Gmail message ID, and the
-          financial fields extracted from it &mdash; amount, merchant name, transaction date,
-          transaction type, and currency. This data forms a pending review candidate in your
-          review queue. Raw email body and PDF attachment content are not stored.
+          <strong>Extracted financial data:</strong> for each identified alert email we will
+          store the sender address, subject line, received-at timestamp, Gmail message ID, and
+          the financial fields extracted from it &mdash; amount, merchant name, transaction
+          date, transaction type, and currency. This data forms a pending review candidate in
+          your review queue. Raw email body and PDF attachment content are not stored.
         </li>
       </ul>
 
       <h3>Review and confirmation</h3>
       <p>
-        Extracted data appears in a review queue. Nothing is added to your Spenmate financial
-        records without your explicit confirmation. You choose what to accept, merge with an
-        existing transaction, or reject. Candidates you reject are deleted from our systems.
+        When email sync is active, extracted data will appear in a review queue. Nothing will
+        be added to your Spenmate financial records without your explicit confirmation. You
+        will choose what to accept, merge with an existing transaction, or reject. Candidates
+        you reject will be deleted from our systems.
       </p>
 
       <h3>Disconnecting Gmail</h3>
@@ -175,12 +191,13 @@ export default function PrivacyPolicyPage() {
           from it to any third party.
         </li>
         <li>
-          <strong>Third-party disclosure:</strong> Gmail-derived data is not shared with any
-          third party except when you explicitly ask Spensa (the AI assistant) about a
-          Gmail-detected transaction; in that case, only the extracted financial data (amount,
-          merchant name, date &mdash; not raw email content) may be included in the context
-          sent to the AI provider you have configured. See Section 5 (Third-Party Services).
-          Your Gmail credentials are never shared with any third party.
+          <strong>Third-party disclosure:</strong> raw Gmail message content is never shared
+          with any third party. Once you confirm a Gmail-detected transaction into your
+          financial records, it becomes part of your financial data like any manually entered
+          transaction; it may then be included in Spensa&rsquo;s context (as structured
+          financial data: amount, merchant name, date &mdash; never as raw email content) when
+          you use Spensa&rsquo;s financial assistance features. Your Gmail credentials are
+          never shared with any third party. See Section 5 (Third-Party Services).
         </li>
         <li>
           <strong>Human access:</strong> Spenmate employees and contractors do not read your

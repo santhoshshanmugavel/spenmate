@@ -109,4 +109,16 @@ describe("legal page content integrity", () => {
     // Confirmed transactions are NOT deleted on disconnect
     expect(privacy).toMatch(/already confirmed.*remain|confirmed.*remain/i);
   });
+
+  it("distinguishes current Phase 1A connection capability from future email sync", () => {
+    const privacy = renderPage(PrivacyPage).container.textContent ?? "";
+    // Current state: connection established, no message reading yet
+    expect(privacy).toMatch(/no Gmail messages are read|messages are read at this stage/i);
+    // Future sync framed conditionally
+    expect(privacy).toMatch(/when.*email sync.*active|when.*sync.*active/i);
+    // AI clause: confirmed transactions, not "explicitly ask about Gmail-detected"
+    expect(privacy).toMatch(/confirmed.*transaction.*financial.*data|confirmed.*gmail.*transaction/i);
+    // Raw email never reaches AI
+    expect(privacy).toMatch(/not.*raw email content|never.*raw email content/i);
+  });
 });
