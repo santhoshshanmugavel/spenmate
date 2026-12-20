@@ -147,7 +147,7 @@ describe("disconnectGmailConnection", () => {
 });
 
 describe("purgePendingGmailCandidates", () => {
-  it("deletes only pending candidates and returns count", async () => {
+  it("deletes only pending candidates, scoped to user_id, and returns count", async () => {
     const c = makeChain({ data: null, error: null });
     (c.eq as ReturnType<typeof vi.fn>).mockReturnValue(c);
     // The terminal .select() on the delete chain
@@ -157,8 +157,9 @@ describe("purgePendingGmailCandidates", () => {
     });
     const count = await purgePendingGmailCandidates(c as never, "u1");
     expect(count).toBe(2);
-    // Verify pending is in the filter args
+    // Verify both ownership (user_id) and status (pending) filters are applied.
     const eqArgs = (c.eq as ReturnType<typeof vi.fn>).mock.calls.map(call => call[1]);
+    expect(eqArgs).toContain("u1");
     expect(eqArgs).toContain("pending");
   });
 

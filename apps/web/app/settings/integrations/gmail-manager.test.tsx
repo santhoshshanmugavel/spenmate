@@ -132,8 +132,16 @@ describe("GmailManager — disconnect flow", () => {
 });
 
 describe("GmailManager — error state from OAuth callback", () => {
-  it("renders without crashing when connectError is present", () => {
+  it("surfaces a human-readable error message for state_mismatch", async () => {
+    const { toastError } = await import("@/lib/toast");
     render(<GmailManager initialConnection={null} connectError="state_mismatch" />);
+    // The component calls toastError on mount with the humanised message.
+    await waitFor(() => {
+      expect(toastError).toHaveBeenCalledWith(
+        "The request could not be verified. Please try again.",
+      );
+    });
+    // Connect button still visible so the user can retry.
     expect(screen.getByRole("button", { name: /connect gmail/i })).toBeInTheDocument();
   });
 });

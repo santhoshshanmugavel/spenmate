@@ -153,6 +153,22 @@ describe("disconnectGmail", () => {
     fetchSpy.mockRestore();
   });
 
+  it("treats invalid_token (400 invalid_token) as successful Google revocation", async () => {
+    vi.mocked(getGmailEncryptedToken).mockResolvedValue(Buffer.from("enc:token"));
+    vi.mocked(decryptSecret).mockReturnValue("token");
+    vi.mocked(disconnectGmailConnection).mockResolvedValue(undefined);
+    vi.mocked(purgePendingGmailCandidates).mockResolvedValue(0);
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ error: "invalid_token" }), { status: 400 }),
+    );
+
+    const result = await disconnectGmail(makeCtx());
+    expect(result.googleRevocationSucceeded).toBe(true);
+
+    fetchSpy.mockRestore();
+  });
+
   it("still disconnects locally when no credential is stored (idempotent)", async () => {
     vi.mocked(getGmailEncryptedToken).mockResolvedValue(null);
     vi.mocked(disconnectGmailConnection).mockResolvedValue(undefined);
