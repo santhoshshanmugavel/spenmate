@@ -24,8 +24,16 @@ export async function runScopedTool<T>(ctx: McpAuthContext, toolName: string, re
   }
 }
 
-/** Every read/write tool needs this to decide whether to redact monetary figures -- fetched fresh per call, never cached, matching Spensa's own "never reuse a stale privacy setting" discipline. */
+/**
+ * Every read/write tool needs this to decide whether to redact monetary
+ * figures -- fetched fresh per call, never cached, matching Spensa's own
+ * "never reuse a stale privacy setting" discipline.
+ *
+ * Fail-closed: when the profile is unavailable or the flag is null/undefined,
+ * Privacy Mode is ON (true). Financial figures are always redacted when in
+ * doubt -- never exposed. Callers may not cache this value.
+ */
 export async function isPrivacyModeEnabled(ctx: McpAuthContext): Promise<boolean> {
   const profile = await getProfile(ctx);
-  return profile?.privacy_mode_enabled ?? false;
+  return profile?.privacy_mode_enabled ?? true;
 }
