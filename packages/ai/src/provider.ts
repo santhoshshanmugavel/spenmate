@@ -164,7 +164,7 @@ export class ManagedAiConfigurationError extends Error {
       code === "missing_api_key"
         ? "Managed AI has no platform API key configured."
         : code === "unsupported_provider"
-          ? "Managed AI is configured with a provider that has no adapter."
+          ? "Managed AI is configured with a non-SubQ provider."
           : "Managed AI is configured but its provider adapter could not be constructed.",
     );
     this.name = "ManagedAiConfigurationError";

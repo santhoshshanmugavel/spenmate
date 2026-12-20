@@ -32,7 +32,8 @@ import type { AiEvent, AiProviderAdapter, ChatMessage, ToolDefinition } from "..
  * or error response.
  *
  * WIRED: resolveManagedProviderSource routes to this adapter whenever
- * SUBQ_API_KEY is configured. Customer-data activation remains gated on
+ * SUBQ_API_KEY is configured and no incompatible provider override is set.
+ * Customer-data activation remains gated on
  * independent SEC-14 sign-off and Subquadratic's written authorization for
  * financial data.
  */
