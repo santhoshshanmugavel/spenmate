@@ -161,13 +161,20 @@ type FinancialFieldKind = "balanceMinor" | "creditUsedMinor" | "marketValueMinor
  * Financial value field metadata. The value is tracked in separate state (not via
  * react-hook-form) because updateAccountSchema is metadata-only after the Phase H
  * security baseline; financial corrections go through dedicated SECURITY DEFINER RPCs.
+ *
+ * Returns null for account types that have a dedicated correction UI (EPFO). Those
+ * types must not use the generic correct_account_balance RPC, whose balance_minor
+ * write would diverge from the ledger-derived Net Worth figure.
  */
-function valueFieldFor(account: AccountRow): { kind: FinancialFieldKind; label: string; initial: number } {
+function valueFieldFor(account: AccountRow): { kind: FinancialFieldKind; label: string; initial: number } | null {
   if (account.type === "credit_card") {
     return { kind: "creditUsedMinor", label: "Current outstanding balance", initial: account.card_debt_minor ?? 0 };
   }
   if (account.type === "investment") {
     return { kind: "marketValueMinor", label: "Current value", initial: account.market_value_minor ?? 0 };
+  }
+  if (account.type === "epfo") {
+    return null;
   }
   return { kind: "balanceMinor", label: account.type === "cash" ? "Cash available" : "Available balance", initial: account.balance_minor };
 }
@@ -190,8 +197,8 @@ export function EditAccountSheet({
   currentPaymentAccountId?: string | null;
 }) {
   const valueField = valueFieldFor(account);
-  const [financialMinor, setFinancialMinor] = useState<number>(valueField.initial);
-  const [display, setDisplay] = useState(minorUnitsToDisplay(valueField.initial, account.currency));
+  const [financialMinor, setFinancialMinor] = useState<number>(valueField?.initial ?? 0);
+  const [display, setDisplay] = useState(minorUnitsToDisplay(valueField?.initial ?? 0, account.currency));
   const [selectedPaymentAccountId, setSelectedPaymentAccountId] = useState<string>(
     currentPaymentAccountId ?? "__none__",
   );
@@ -221,8 +228,10 @@ export function EditAccountSheet({
       return;
     }
 
-    // 2. Financial correction via dedicated SECURITY DEFINER RPC (only if value changed)
-    if (financialMinor !== valueField.initial) {
+    // 2. Financial correction via dedicated SECURITY DEFINER RPC (only if value changed).
+    // EPFO accounts have no valueField here — their balance is ledger-derived and
+    // corrected through the EPFO account details sheet.
+    if (valueField !== null && financialMinor !== valueField.initial) {
       let financialResult: { ok: boolean; error?: { message: string } };
       if (valueField.kind === "creditUsedMinor") {
         financialResult = await updateCreditUsedAction(account.id, financialMinor);
@@ -276,23 +285,25 @@ export function EditAccountSheet({
               {...register("name")}
             />
           </FormField>
-          <FormField id="edit-value" label={valueField.label}>
-            <Input
-              id="edit-value"
-              inputMode="decimal"
-              value={display}
-              onChange={(e) => {
-                const raw = e.target.value;
-                const cleaned = raw.replace(/[^0-9.]/g, "");
-                const parts = cleaned.split(".");
-                const normalized = parts.length > 2 ? parts[0] + "." + parts.slice(1).join("") : cleaned;
-                setDisplay(normalized);
-                if (normalized === "" || normalized === ".") { setFinancialMinor(0); return; }
-                const { minor } = parseMoneyInput(normalized, account.currency);
-                setFinancialMinor(minor);
-              }}
-            />
-          </FormField>
+          {valueField !== null && (
+            <FormField id="edit-value" label={valueField.label}>
+              <Input
+                id="edit-value"
+                inputMode="decimal"
+                value={display}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  const cleaned = raw.replace(/[^0-9.]/g, "");
+                  const parts = cleaned.split(".");
+                  const normalized = parts.length > 2 ? parts[0] + "." + parts.slice(1).join("") : cleaned;
+                  setDisplay(normalized);
+                  if (normalized === "" || normalized === ".") { setFinancialMinor(0); return; }
+                  const { minor } = parseMoneyInput(normalized, account.currency);
+                  setFinancialMinor(minor);
+                }}
+              />
+            </FormField>
+          )}
           {account.type === "credit_card" ? (
             <>
               <CreditCardBillingFields control={control} errors={errors} />

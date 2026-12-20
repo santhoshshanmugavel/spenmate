@@ -12,6 +12,8 @@ export interface CreditRelationship {
   name: string;
   creditLimitMinor: number;
   currency: string;
+  paymentSourceAccountId?: string | null;
+  closedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -28,6 +30,7 @@ export interface CreditRelationshipAccounting {
 type RelRow = {
   id: string; user_id: string; name: string;
   credit_limit_minor: number; currency: string;
+  payment_source_account_id?: string | null; closed_at?: string | null;
   created_at: string; updated_at: string;
 };
 
@@ -38,6 +41,8 @@ function rowToRelationship(r: RelRow): CreditRelationship {
     name: r.name,
     creditLimitMinor: r.credit_limit_minor,
     currency: r.currency,
+    paymentSourceAccountId: r.payment_source_account_id ?? null,
+    closedAt: r.closed_at ?? null,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -55,10 +60,75 @@ export async function createCreditRelationship(
       credit_limit_minor: input.creditLimitMinor,
       currency: input.currency ?? "INR",
     } as never)
-    .select("id, user_id, name, credit_limit_minor, currency, created_at, updated_at")
+    .select("id, user_id, name, credit_limit_minor, currency, payment_source_account_id, closed_at, created_at, updated_at")
     .single();
   if (error) throw new Error(`create_credit_relationship_failed: ${(error as { message: string }).message}`);
   return rowToRelationship(data as RelRow);
+}
+
+export async function createCreditRelationshipWithCards(
+  ctx: AuthContext,
+  input: CreditRelationshipInput & { accountIds: string[] },
+): Promise<CreditRelationship> {
+  const accountIds = [...new Set(input.accountIds)];
+  if (accountIds.length < 2) throw new Error("shared_relationship_requires_two_cards");
+  const { data, error } = await ctx.supabase.rpc("create_cc_relationship_with_cards" as never, {
+    p_user_id: ctx.userId,
+    p_name: input.name.trim(),
+    p_credit_limit_minor: input.creditLimitMinor,
+    p_currency: input.currency ?? "INR",
+    p_account_ids: accountIds,
+  } as never);
+  if (error) throw new Error(`create_cc_relationship_with_cards_failed: ${(error as { message: string }).message}`);
+  const row = (Array.isArray(data) ? data[0] : data) as RelRow | null;
+  if (!row) throw new Error("create_cc_relationship_with_cards_failed: no_relationship_returned");
+  return rowToRelationship(row);
+}
+
+export interface NewPhysicalCardInput {
+  name: string;
+  outstandingMinor: number;
+  statementCloseDay?: number | null;
+  paymentDueDay?: number | null;
+  dueDateRelationship?: "same_month" | "following_month" | null;
+}
+
+export interface CreateRelationshipWithNewCardsInput extends CreditRelationshipInput {
+  cards: NewPhysicalCardInput[];
+  paymentSourceAccountId?: string | null;
+}
+
+export async function createCreditRelationshipWithNewCards(
+  ctx: AuthContext,
+  input: CreateRelationshipWithNewCardsInput,
+): Promise<CreditRelationship> {
+  if (input.cards.length < 2) throw new Error("shared_relationship_requires_two_cards");
+  // The opening outstanding is a user assertion stored in credit_used_minor
+  // (card debt). It must be an exact non-negative safe integer so no unsafe
+  // JavaScript number conversion can corrupt the stored bigint.
+  for (const card of input.cards) {
+    if (!Number.isSafeInteger(card.outstandingMinor) || card.outstandingMinor < 0) {
+      throw new Error("invalid_outstanding");
+    }
+  }
+  const { data, error } = await ctx.supabase.rpc("create_cc_relationship_with_new_cards" as never, {
+    p_user_id: ctx.userId,
+    p_name: input.name.trim(),
+    p_credit_limit_minor: input.creditLimitMinor,
+    p_currency: input.currency ?? "INR",
+    p_cards: input.cards.map((c) => ({
+      name: c.name,
+      outstandingMinor: c.outstandingMinor,
+      statementCloseDay: c.statementCloseDay ?? null,
+      paymentDueDay: c.paymentDueDay ?? null,
+      dueDateRelationship: c.dueDateRelationship ?? "following_month",
+    })),
+    p_payment_source_account_id: input.paymentSourceAccountId ?? null,
+  } as never);
+  if (error) throw new Error(`create_cc_relationship_with_new_cards_failed: ${(error as { message: string }).message}`);
+  const row = (Array.isArray(data) ? data[0] : data) as RelRow | null;
+  if (!row) throw new Error("create_cc_relationship_with_new_cards_failed: no_relationship_returned");
+  return rowToRelationship(row);
 }
 
 export async function updateCreditRelationship(
@@ -76,17 +146,48 @@ export async function updateCreditRelationship(
     if ((count ?? 0) > 0) throw new Error("update_credit_relationship_failed: cc_relationship_currency_locked");
   }
 
-  const update: Record<string, unknown> = { updated_at: new Date().toISOString() };
-  if (patch.name != null) update.name = patch.name.trim();
-  if (patch.creditLimitMinor != null) update.credit_limit_minor = patch.creditLimitMinor;
-  if (patch.currency != null) update.currency = patch.currency;
+  // Metadata (name/currency) uses the restricted direct path; the shared limit
+  // is only mutable through the audited SECURITY DEFINER RPC.
+  const meta: Record<string, unknown> = {};
+  if (patch.name != null) meta.name = patch.name.trim();
+  if (patch.currency != null) meta.currency = patch.currency;
 
+  let relationship: CreditRelationship | null = null;
+
+  if (Object.keys(meta).length > 0) {
+    meta.updated_at = new Date().toISOString();
+    const { data, error } = await ctx.supabase
+      .from("cc_credit_relationships" as never)
+      .update(meta as never)
+      .eq("id", relationshipId)
+      .eq("user_id", ctx.userId)
+      .select("id, user_id, name, credit_limit_minor, currency, payment_source_account_id, closed_at, created_at, updated_at")
+      .single();
+    if (error) throw new Error(`update_credit_relationship_failed: ${(error as { message: string }).message}`);
+    relationship = rowToRelationship(data as RelRow);
+  }
+
+  if (patch.creditLimitMinor != null) {
+    const { data, error } = await ctx.supabase.rpc("update_cc_relationship_limit" as never, {
+      p_user_id: ctx.userId,
+      p_relationship_id: relationshipId,
+      p_credit_limit_minor: patch.creditLimitMinor,
+      p_actor: "web",
+    } as never);
+    if (error) throw new Error(`update_credit_relationship_failed: ${(error as { message: string }).message}`);
+    const row = (Array.isArray(data) ? data[0] : data) as RelRow | null;
+    if (!row) throw new Error("update_credit_relationship_failed: no_relationship_returned");
+    relationship = rowToRelationship(row);
+  }
+
+  if (relationship) return relationship;
+
+  // Nothing to change: return the current relationship.
   const { data, error } = await ctx.supabase
     .from("cc_credit_relationships" as never)
-    .update(update as never)
+    .select("id, user_id, name, credit_limit_minor, currency, payment_source_account_id, closed_at, created_at, updated_at")
     .eq("id", relationshipId)
     .eq("user_id", ctx.userId)
-    .select("id, user_id, name, credit_limit_minor, currency, created_at, updated_at")
     .single();
   if (error) throw new Error(`update_credit_relationship_failed: ${(error as { message: string }).message}`);
   return rowToRelationship(data as RelRow);
@@ -97,7 +198,7 @@ export async function listCreditRelationships(
 ): Promise<CreditRelationship[]> {
   const { data, error } = await ctx.supabase
     .from("cc_credit_relationships" as never)
-    .select("id, user_id, name, credit_limit_minor, currency, created_at, updated_at")
+    .select("id, user_id, name, credit_limit_minor, currency, payment_source_account_id, closed_at, created_at, updated_at")
     .eq("user_id", ctx.userId)
     .order("name", { ascending: true });
   if (error) throw new Error(`list_credit_relationships_failed: ${(error as { message: string }).message}`);
@@ -119,7 +220,7 @@ export async function getRelationshipForAccount(
 
   const { data, error } = await ctx.supabase
     .from("cc_credit_relationships" as never)
-    .select("id, user_id, name, credit_limit_minor, currency, created_at, updated_at")
+    .select("id, user_id, name, credit_limit_minor, currency, payment_source_account_id, closed_at, created_at, updated_at")
     .eq("id", m.relationship_id)
     .eq("user_id", ctx.userId)
     .maybeSingle();
@@ -132,40 +233,11 @@ export async function addCardToRelationship(
   relationshipId: string,
   accountId: string,
 ): Promise<void> {
-  const { data: account, error: accountError } = await ctx.supabase
-    .from("accounts" as never)
-    .select("id, type, user_id, currency")
-    .eq("id", accountId)
-    .eq("user_id", ctx.userId)
-    .maybeSingle();
-  if (accountError) throw new Error(`add_card_to_relationship_failed: ${(accountError as { message: string }).message}`);
-  if (!account) throw new Error("add_card_to_relationship_failed: account_not_found");
-  const acc = account as { id: string; type: string; user_id: string; currency: string };
-  if (acc.type !== "credit_card") throw new Error(`add_card_to_relationship_failed: account_not_credit_card`);
-
-  const { data: rel, error: relError } = await ctx.supabase
-    .from("cc_credit_relationships" as never)
-    .select("currency")
-    .eq("id", relationshipId)
-    .eq("user_id", ctx.userId)
-    .maybeSingle();
-  if (relError) throw new Error(`add_card_to_relationship_failed: ${(relError as { message: string }).message}`);
-  if (!rel) throw new Error("add_card_to_relationship_failed: relationship_not_found");
-  const relationship = rel as { currency: string };
-
-  const accCurrency = (acc.currency ?? "").trim().toUpperCase();
-  const relCurrency = (relationship.currency ?? "").trim().toUpperCase();
-  if (!accCurrency || !relCurrency || accCurrency !== relCurrency) {
-    throw new Error(`add_card_to_relationship_failed: cc_relationship_currency_mismatch`);
-  }
-
-  const { error } = await ctx.supabase
-    .from("cc_credit_relationship_members" as never)
-    .insert({
-      relationship_id: relationshipId,
-      account_id: accountId,
-      user_id: ctx.userId,
-    } as never);
+  const { error } = await ctx.supabase.rpc("add_cc_relationship_member" as never, {
+    p_relationship_id: relationshipId,
+    p_account_id: accountId,
+    p_user_id: ctx.userId,
+  } as never);
   if (error) throw new Error(`add_card_to_relationship_failed: ${(error as { message: string }).message}`);
 }
 
@@ -173,14 +245,19 @@ export async function removeCardFromRelationship(
   ctx: AuthContext,
   relationshipId: string,
   accountId: string,
+  individualLimitMinor: number,
 ): Promise<void> {
-  const { error } = await ctx.supabase
-    .from("cc_credit_relationship_members" as never)
-    .delete()
-    .eq("relationship_id", relationshipId)
-    .eq("account_id", accountId)
-    .eq("user_id", ctx.userId);
+  if (!Number.isSafeInteger(individualLimitMinor) || individualLimitMinor <= 0) {
+    throw new Error("remove_card_from_relationship_failed: valid_individual_limit_required");
+  }
+  const { data, error } = await ctx.supabase.rpc("remove_cc_relationship_member" as never, {
+    p_relationship_id: relationshipId,
+    p_account_id: accountId,
+    p_user_id: ctx.userId,
+    p_individual_limit_minor: individualLimitMinor,
+  } as never);
   if (error) throw new Error(`remove_card_from_relationship_failed: ${(error as { message: string }).message}`);
+  if (!data) throw new Error("remove_card_from_relationship_failed: member_not_found");
 }
 
 export async function listRelationshipMembers(
@@ -223,4 +300,36 @@ export async function getCreditRelationshipAccounting(
     groupUtilizationPercent: r.group_utilization_percent,
     memberCount: r.member_count,
   };
+}
+
+export async function setRelationshipPaymentSource(
+  ctx: AuthContext,
+  relationshipId: string,
+  accountId: string | null,
+): Promise<CreditRelationship> {
+  const { data, error } = await ctx.supabase.rpc("set_cc_relationship_payment_source" as never, {
+    p_user_id: ctx.userId,
+    p_relationship_id: relationshipId,
+    p_account_id: accountId,
+    p_actor: "web",
+  } as never);
+  if (error) throw new Error(`set_relationship_payment_source_failed: ${(error as { message: string }).message}`);
+  const row = (Array.isArray(data) ? data[0] : data) as RelRow | null;
+  if (!row) throw new Error("set_relationship_payment_source_failed: no_relationship_returned");
+  return rowToRelationship(row);
+}
+
+export async function closeCreditRelationship(
+  ctx: AuthContext,
+  relationshipId: string,
+): Promise<CreditRelationship> {
+  const { data, error } = await ctx.supabase.rpc("close_cc_relationship" as never, {
+    p_user_id: ctx.userId,
+    p_relationship_id: relationshipId,
+    p_actor: "web",
+  } as never);
+  if (error) throw new Error(`close_credit_relationship_failed: ${(error as { message: string }).message}`);
+  const row = (Array.isArray(data) ? data[0] : data) as RelRow | null;
+  if (!row) throw new Error("close_credit_relationship_failed: no_relationship_returned");
+  return rowToRelationship(row);
 }

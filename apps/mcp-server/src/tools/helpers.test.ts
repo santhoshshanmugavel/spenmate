@@ -51,6 +51,15 @@ describe("runScopedTool scans every MCP envelope (D4)", () => {
     expect(text(result)).not.toContain(SECRET.slice(10));
   });
 
+  it("blocks a credential even when Privacy Mode is OFF (the mandatory scan is unconditional)", async () => {
+    vi.mocked(app.getProfile).mockResolvedValue({ privacy_mode_enabled: false } as never);
+    const result = await runScopedTool(readCtx, "getThing", "read", async () => ({ note: `key ${SECRET}`, count: 2 }));
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain("SECRET_BLOCKED");
+    expect(text(result)).not.toContain(SECRET);
+    vi.mocked(app.getProfile).mockResolvedValue(undefined as never);
+  });
+
   it("withholds a deliberately-safe error whose message still contains a credential", async () => {
     // McpToolError messages are normally preserved verbatim -- the scan is the layer that catches one carrying a secret.
     const { McpToolError } = await import("../errors.js");
@@ -68,13 +77,28 @@ describe("runScopedTool scans every MCP envelope (D4)", () => {
     expect(text(result)).not.toContain(SECRET);
   });
 
-  it("passes ordinary results and ordinary errors through unchanged", async () => {
+  it("passes ordinary results and ordinary errors through unchanged when Privacy Mode is OFF", async () => {
+    vi.mocked(app.getProfile).mockResolvedValue({ privacy_mode_enabled: false } as never);
     const ok = await runScopedTool(readCtx, "getThing", "read", async () => ({ balance: 100, count: 2 }));
     expect(ok.isError).toBeUndefined();
     expect(JSON.parse(text(ok))).toEqual({ balance: 100, count: 2 });
     const denied = await runScopedTool(readCtx, "getThing", "write", async () => ({ never: true }));
     expect(denied.isError).toBe(true);
     expect(text(denied)).toContain("code");
+  });
+
+  it("classifies every envelope under Privacy Mode: financial values are masked and unknown nested fields fail closed", async () => {
+    vi.mocked(app.getProfile).mockResolvedValue({ privacy_mode_enabled: true } as never);
+    const result = await runScopedTool(readCtx, "getThing", "read", async () => ({
+      balance: 100,
+      count: 2,
+      meta: { unannotatedSentinel: "LEAK_CANARY" },
+    }));
+    const parsed = JSON.parse(text(result));
+    expect(parsed.count).toBe(2);
+    expect(parsed.balance).toBe("***");
+    expect(text(result)).not.toContain("LEAK_CANARY");
+    expect(parsed.meta.unannotatedSentinel).toBe("***");
   });
 });
 

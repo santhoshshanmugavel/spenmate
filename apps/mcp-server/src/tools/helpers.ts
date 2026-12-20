@@ -1,4 +1,4 @@
-import { containsSecret, getProfile, type McpAuthContext, type McpScope } from "@spencare/domain-application";
+import { containsSecret, getProfile, type McpAuthContext, type McpScope, serializeForProvider, PROVIDER_FIELD_POLICY, PROVIDER_SENSITIVE_GROUPS } from "@spencare/domain-application";
 import { requireScope } from "../auth.js";
 import { logMcpScopeDenial } from "@spencare/domain-application";
 import { toSafeToolError } from "../errors.js";
@@ -20,8 +20,16 @@ const SECRET_BLOCKED_ENVELOPE = {
   message: "This result was withheld because it contained credential material. Remove it from the underlying data and retry.",
 } as const;
 
-function envelope(payload: unknown, isError?: boolean): { content: { type: "text"; text: string }[]; isError?: boolean } {
-  const text = JSON.stringify(payload);
+function envelope(payload: unknown, isError: boolean | undefined, privacyMode: boolean): { content: { type: "text"; text: string }[]; isError?: boolean } {
+  // R1 provider-boundary classification (SEC-14/R1 v2.1): every envelope that
+  // crosses the MCP boundary is normalized, classified against the canonical
+  // policy and serialized once. Unknown fields fail closed (masked) under
+  // Privacy ON; Privacy OFF disables optional masking only.
+  const text = serializeForProvider(payload, {
+    privacyMode,
+    policy: PROVIDER_FIELD_POLICY,
+    groups: PROVIDER_SENSITIVE_GROUPS,
+  });
   // D4 mandatory-security scan: every envelope that crosses the MCP boundary
   // is inspected, independent of Privacy Mode. A hit replaces the payload
   // with a fixed safe envelope -- the scanner never forwards, and never
@@ -32,18 +40,22 @@ function envelope(payload: unknown, isError?: boolean): { content: { type: "text
   return isError ? { content: [{ type: "text", text: text ?? "null" }], isError: true } : { content: [{ type: "text", text: text ?? "null" }] };
 }
 
-export async function runScopedTool<T>(ctx: McpAuthContext, toolName: string, requiredScope: McpScope, body: () => Promise<T>): Promise<{ content: { type: "text"; text: string }[]; isError?: boolean }> {
+export async function runScopedTool<T>(ctx: McpAuthContext, toolName: string, requiredScope: McpScope, body: (privacyMode: boolean) => Promise<T>): Promise<{ content: { type: "text"; text: string }[]; isError?: boolean }> {
+  // Privacy is resolved exactly once per tool call and reused for the success
+  // and error envelopes. Fail closed on any lookup problem (see
+  // isPrivacyModeEnabled). Bodies may use the value instead of re-fetching it.
+  const privacyMode = await isPrivacyModeEnabled(ctx);
   try {
     if (!ctx.mcpScopes.includes(requiredScope)) {
       await logMcpScopeDenial(ctx, { toolName, requiredScope, sessionScopes: ctx.mcpScopes });
       requireScope(ctx, requiredScope); // throws McpScopeError with the standard message
     }
-    const result = await body();
-    return envelope(result);
+    const result = await body(privacyMode);
+    return envelope(result, undefined, privacyMode);
   } catch (err) {
     const safe = toSafeToolError(err);
     try {
-      return envelope({ code: safe.code, message: safe.message }, true);
+      return envelope({ code: safe.code, message: safe.message }, true, privacyMode);
     } catch {
       // Fail closed even if the scanner itself throws: a fixed safe envelope.
       return { content: [{ type: "text", text: JSON.stringify({ code: "INTERNAL_ERROR", message: "Something went wrong." }) }], isError: true };

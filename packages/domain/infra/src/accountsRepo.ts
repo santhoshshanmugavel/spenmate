@@ -30,6 +30,7 @@ export interface AccountRow {
   /** Relationship between statement close and payment due month. Null for legacy single-date accounts. */
   due_date_relationship?: "same_month" | "following_month" | null;
   /** Shared credit-card accounting projection, populated by application queries. */
+  credit_relationship_id?: string | null;
   card_debt_minor?: number;
   issuer_credit_balance_minor?: number;
   cash_advance_pool_minor?: number;

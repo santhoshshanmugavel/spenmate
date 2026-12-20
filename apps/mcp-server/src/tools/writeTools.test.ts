@@ -1,6 +1,9 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
-vi.mock("@spencare/domain-application", () => ({
+vi.mock("@spencare/domain-application", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@spencare/domain-application")>();
+  return {
+    ...actual,
   containsSecret: () => false,
   listAccounts: vi.fn(),
   listCategories: vi.fn(),
@@ -22,7 +25,8 @@ vi.mock("@spencare/domain-application", () => ({
   cancelPendingCommand: vi.fn(),
   describeAmountForProvider: vi.fn(() => "INR 500"),
   logMcpScopeDenial: vi.fn(),
-}));
+  };
+});
 
 function fakeServer() {
   const tools = new Map<string, (input: unknown) => Promise<{ content: { type: "text"; text: string }[]; isError?: boolean }>>();

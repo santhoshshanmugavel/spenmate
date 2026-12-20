@@ -126,9 +126,9 @@ export interface AiContext {
  * of `getSafeToSpend`, no shared state, per the override's explicit "these
  * are different concepts" instruction.
  */
-export async function buildAiContext(ctx: AuthContext, uiContext?: AiContext["uiContext"]): Promise<AiContext> {
+export async function buildAiContext(ctx: AuthContext, uiContext?: AiContext["uiContext"], resolvedPrivacyMode?: boolean, preferredCurrency?: string): Promise<AiContext> {
   const [profile, safeToSpendResult, netWorthResult, accounts, budgetUsages, categories, goals, upcomingBills] = await Promise.all([
-    getProfile(ctx),
+    resolvedPrivacyMode === undefined ? getProfile(ctx) : Promise.resolve(null),
     getSafeToSpend(ctx),
     getNetWorth(ctx),
     listAccounts(ctx),
@@ -140,7 +140,7 @@ export async function buildAiContext(ctx: AuthContext, uiContext?: AiContext["ui
   const todayIso = new Date().toISOString().slice(0, 10);
   const categoryNameById = new Map(categories.map((c) => [c.id, c.name]));
 
-  const privacyModeEnabled = profile?.privacy_mode_enabled ?? false;
+  const privacyModeEnabled = resolvedPrivacyMode ?? profile?.privacy_mode_enabled ?? true;
   const periodStart = currentPeriodStart();
   const periodEnd = lastDayOfMonth(periodStart);
   const cashFlowTotals = await getCashFlowOverview(ctx, { periodStart, periodEnd });
@@ -243,7 +243,7 @@ export async function buildAiContext(ctx: AuthContext, uiContext?: AiContext["ui
       };
 
   return {
-    identity: { userId: ctx.userId, preferredCurrency: profile?.preferred_currency ?? CURRENCY },
+    identity: { userId: ctx.userId, preferredCurrency: preferredCurrency ?? profile?.preferred_currency ?? CURRENCY },
     financialSnapshot,
     netWorth,
     budgets,

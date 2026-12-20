@@ -155,6 +155,13 @@ export const correctAccountBalance: Command<CorrectAccountBalanceCommandInput, A
     if (!parsed.success) {
       return err({ code: "validation_error", message: parsed.error.issues[0]?.message ?? "Invalid input." });
     }
+    const existing = await getAccountRow(ctx.supabase, ctx.userId, parsed.data.accountId);
+    if (!existing) {
+      return err({ code: "not_found", message: "That account no longer exists." });
+    }
+    if (existing.type !== "bank" && existing.type !== "cash") {
+      return err({ code: "account_type_not_eligible", message: "Balance correction is only available for bank and cash accounts." });
+    }
     try {
       const row = await correctAccountBalanceRow(ctx.supabase, ctx.userId, parsed.data.accountId, parsed.data.balanceMinor);
       return ok(row);

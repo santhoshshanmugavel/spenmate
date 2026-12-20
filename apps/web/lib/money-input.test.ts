@@ -111,3 +111,20 @@ describe("minorUnitsToDisplay", () => {
     expect(minorUnitsToDisplay(minor, "INR")).toBe("5000");
   });
 });
+
+describe("safe-integer boundary (C4 remediation)", () => {
+  it("rejects an amount above Number.MAX_SAFE_INTEGER", () => {
+    // 2^53 paise = 90,071,992,547,409.92 INR — above the safe-integer boundary.
+    // The cleaned digit string "900719925474099200" produces a non-safe integer.
+    const result = parseMoneyInput("9007199254740992", "JPY");
+    expect(result.minor).toBe(0);
+    expect(result.error).toBeDefined();
+  });
+
+  it("accepts Number.MAX_SAFE_INTEGER itself", () => {
+    // 9007199254740991 is representable exactly; must succeed.
+    const result = parseMoneyInput("9007199254740991", "JPY");
+    expect(result.minor).toBe(Number.MAX_SAFE_INTEGER);
+    expect(result.error).toBeUndefined();
+  });
+});

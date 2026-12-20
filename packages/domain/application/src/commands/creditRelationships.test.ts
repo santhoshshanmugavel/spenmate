@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import type { AuthContext } from "../types.js";
 import {
   createCreditRelationship,
+  createCreditRelationshipWithNewCards,
   updateCreditRelationship,
   listCreditRelationships,
   addCardToRelationship,
@@ -120,6 +121,7 @@ describe("updateCreditRelationship", () => {
         select: vi.fn().mockReturnThis(),
         single: vi.fn().mockResolvedValue({ data: updatedRow, error: null }),
       }),
+      rpc: vi.fn().mockResolvedValue({ data: updatedRow, error: null }),
     });
     const result = await updateCreditRelationship(ctx, "rel-1", {
       name: "IDFC Premium",
@@ -250,36 +252,18 @@ describe("getRelationshipForAccount", () => {
     });
     expect(await getRelationshipForAccount(ctx, "acc-1")).toBeNull();
   });
+
 });
 
 // ── DEF-4 fix: account ownership and type validation ─────────────────────────
 
 function makeAddCardCtx(
-  accountRow: Record<string, unknown> | null,
-  insertError: { message: string } | null = null,
-  relationshipCurrency: string | null = "INR",
+  _accountRow: Record<string, unknown> | null,
+  rpcError: { message: string } | null = null,
+  _relationshipCurrency: string | null = "INR",
 ) {
-  const insertResult = { error: insertError };
-  const relRow = relationshipCurrency != null ? { currency: relationshipCurrency } : null;
   return fakeCtx({
-    from: vi.fn().mockImplementation((table: string) => {
-      if (table === "accounts") {
-        return {
-          select: vi.fn().mockReturnThis(),
-          eq:     vi.fn().mockReturnThis(),
-          maybeSingle: vi.fn().mockResolvedValue({ data: accountRow, error: null }),
-        };
-      }
-      if (table === "cc_credit_relationships") {
-        return {
-          select: vi.fn().mockReturnThis(),
-          eq:     vi.fn().mockReturnThis(),
-          maybeSingle: vi.fn().mockResolvedValue({ data: relRow, error: null }),
-        };
-      }
-      // cc_credit_relationship_members insert
-      return { insert: vi.fn().mockResolvedValue(insertResult) };
-    }),
+    rpc: vi.fn().mockResolvedValue({ data: rpcError ? null : true, error: rpcError }),
   });
 }
 
@@ -298,95 +282,15 @@ describe("addCardToRelationship", () => {
     await expect(addCardToRelationship(ctx, "rel-1", "acc-cc")).resolves.toBeUndefined();
   });
 
-  it("rejects an INR card in a USD relationship (currency mismatch)", async () => {
-    const ctx = makeAddCardCtx(
-      { id: "acc-inr", type: "credit_card", user_id: "user-1", currency: "INR" },
-      null,
-      "USD",
-    );
+  it("surfaces currency mismatch from the atomic RPC", async () => {
+    const ctx = makeAddCardCtx(null, { message: "cc_relationship_currency_mismatch" });
     await expect(addCardToRelationship(ctx, "rel-1", "acc-inr")).rejects.toThrow(
       "cc_relationship_currency_mismatch",
     );
   });
 
-  it("rejects a USD card in an INR relationship (currency mismatch)", async () => {
-    const ctx = makeAddCardCtx(
-      { id: "acc-usd", type: "credit_card", user_id: "user-1", currency: "USD" },
-      null,
-      "INR",
-    );
-    await expect(addCardToRelationship(ctx, "rel-1", "acc-usd")).rejects.toThrow(
-      "cc_relationship_currency_mismatch",
-    );
-  });
-
-  it("rejects when account currency is missing/empty", async () => {
-    const ctx = makeAddCardCtx(
-      { id: "acc-nocur", type: "credit_card", user_id: "user-1", currency: "" },
-      null,
-      "INR",
-    );
-    await expect(addCardToRelationship(ctx, "rel-1", "acc-nocur")).rejects.toThrow(
-      "cc_relationship_currency_mismatch",
-    );
-  });
-
-  it("rejects when relationship is not found (RLS returns null)", async () => {
-    const ctx = makeAddCardCtx(
-      { id: "acc-cc", type: "credit_card", user_id: "user-1", currency: "INR" },
-      null,
-      null, // relationship not found
-    );
-    await expect(addCardToRelationship(ctx, "rel-99", "acc-cc")).rejects.toThrow(
-      "relationship_not_found",
-    );
-  });
-
-  it("rejects an owned bank account", async () => {
-    const ctx = makeAddCardCtx({ id: "acc-bank", type: "bank", user_id: "user-1", currency: "INR" });
-    await expect(addCardToRelationship(ctx, "rel-1", "acc-bank")).rejects.toThrow(
-      "account_not_credit_card",
-    );
-  });
-
-  it("rejects an owned cash account", async () => {
-    const ctx = makeAddCardCtx({ id: "acc-cash", type: "cash", user_id: "user-1", currency: "INR" });
-    await expect(addCardToRelationship(ctx, "rel-1", "acc-cash")).rejects.toThrow(
-      "account_not_credit_card",
-    );
-  });
-
-  it("rejects an account belonging to another user (RLS returns null)", async () => {
-    // The accounts SELECT uses eq("user_id", ctx.userId), so another user's
-    // account is invisible: maybeSingle returns null.
-    const ctx = makeAddCardCtx(null);
-    await expect(addCardToRelationship(ctx, "rel-1", "acc-other")).rejects.toThrow(
-      "account_not_found",
-    );
-  });
-
-  it("rejects a missing account", async () => {
-    const ctx = makeAddCardCtx(null);
-    await expect(addCardToRelationship(ctx, "rel-1", "acc-missing")).rejects.toThrow(
-      "account_not_found",
-    );
-  });
-
-  it("propagates a duplicate-membership DB error after validation passes", async () => {
-    const ctx = makeAddCardCtx(
-      { id: "acc-cc", type: "credit_card", user_id: "user-1", currency: "INR" },
-      { message: "duplicate key value violates unique constraint" },
-    );
-    await expect(addCardToRelationship(ctx, "rel-1", "acc-cc")).rejects.toThrow(
-      "add_card_to_relationship_failed",
-    );
-  });
-
-  it("throws when insert errors after a valid account lookup", async () => {
-    const ctx = makeAddCardCtx(
-      { id: "acc-cc", type: "credit_card", user_id: "user-1", currency: "INR" },
-      { message: "foreign key violation" },
-    );
+  it("surfaces duplicate-membership rejection from the atomic RPC", async () => {
+    const ctx = makeAddCardCtx(null, { message: "cc_membership_already_exists" });
     await expect(addCardToRelationship(ctx, "rel-1", "acc-cc")).rejects.toThrow(
       "add_card_to_relationship_failed",
     );
@@ -394,19 +298,11 @@ describe("addCardToRelationship", () => {
 });
 
 describe("removeCardFromRelationship", () => {
-  it("throws when delete errors", async () => {
+  it("throws when atomic removal RPC errors", async () => {
     const ctx = fakeCtx({
-      from: vi.fn().mockReturnValue({
-        delete: vi.fn().mockReturnValue({
-          eq: vi.fn().mockReturnValue({
-            eq: vi.fn().mockReturnValue({
-              eq: vi.fn().mockResolvedValue({ error: { message: "db error" } }),
-            }),
-          }),
-        }),
-      }),
+      rpc: vi.fn().mockResolvedValue({ data: null, error: { message: "db error" } }),
     });
-    await expect(removeCardFromRelationship(ctx, "rel-1", "acc-1")).rejects.toThrow(
+    await expect(removeCardFromRelationship(ctx, "rel-1", "acc-1", 250000)).rejects.toThrow(
       "remove_card_from_relationship_failed",
     );
   });
@@ -423,5 +319,79 @@ describe("listRelationshipMembers", () => {
     const ctx = fakeCtx({ from: vi.fn().mockReturnValue(chain) });
     const result = await listRelationshipMembers(ctx, "rel-1");
     expect(result).toEqual(["acc-1", "acc-2"]);
+  });
+});
+
+// ── Opening outstanding bounds (C4) ──────────────────────────────────────────
+
+describe("createCreditRelationshipWithNewCards opening outstanding", () => {
+  const base = {
+    name: "Facility",
+    creditLimitMinor: 100_000,
+    currency: "INR",
+  };
+
+  it("rejects an unsafe opening outstanding before calling the RPC", async () => {
+    const rpc = vi.fn();
+    const ctx = fakeCtx({ rpc });
+    await expect(
+      createCreditRelationshipWithNewCards(ctx, {
+        ...base,
+        cards: [
+          { name: "A", outstandingMinor: Number.MAX_SAFE_INTEGER + 1 },
+          { name: "B", outstandingMinor: 0 },
+        ],
+      }),
+    ).rejects.toThrow("invalid_outstanding");
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("rejects a negative or fractional opening outstanding", async () => {
+    const rpc = vi.fn();
+    const ctx = fakeCtx({ rpc });
+    for (const bad of [-1, 1.5]) {
+      await expect(
+        createCreditRelationshipWithNewCards(ctx, {
+          ...base,
+          cards: [
+            { name: "A", outstandingMinor: bad },
+            { name: "B", outstandingMinor: 0 },
+          ],
+        }),
+      ).rejects.toThrow("invalid_outstanding");
+    }
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("rejects when the invalid outstanding is on the second card (index 1)", async () => {
+    const rpc = vi.fn();
+    const ctx = fakeCtx({ rpc });
+    await expect(
+      createCreditRelationshipWithNewCards(ctx, {
+        ...base,
+        cards: [
+          { name: "A", outstandingMinor: 0 },
+          { name: "B", outstandingMinor: Number.MAX_SAFE_INTEGER + 1 },
+        ],
+      }),
+    ).rejects.toThrow("invalid_outstanding");
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("accepts the maximum safe integer and passes it unchanged to the RPC", async () => {
+    const rpc = vi.fn().mockResolvedValue({
+      data: { id: "rel-1", user_id: "user-1", name: "Facility", credit_limit_minor: 100_000, currency: "INR" },
+      error: null,
+    });
+    const ctx = fakeCtx({ rpc });
+    await createCreditRelationshipWithNewCards(ctx, {
+      ...base,
+      cards: [
+        { name: "A", outstandingMinor: Number.MAX_SAFE_INTEGER },
+        { name: "B", outstandingMinor: 0 },
+      ],
+    });
+    const payload = rpc.mock.calls[0]![1] as { p_cards: Array<{ outstandingMinor: number }> };
+    expect(payload.p_cards[0]!.outstandingMinor).toBe(Number.MAX_SAFE_INTEGER);
   });
 });
