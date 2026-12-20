@@ -33,8 +33,10 @@ import {
   type GmailCandidateReviewStatus,
   type GmailCandidateRow,
   type GmailCandidateType,
+  type TransactionRow,
 } from "@spencare/domain-infra";
 import type { AuthContext } from "../types.js";
+import { createTransaction } from "./transactions.js";
 
 /** Events that represent an actual money movement (candidate_type transaction). */
 const TRANSACTION_EVENT_TYPES: ReadonlySet<GmailExtractionEventType> = new Set([
@@ -352,9 +354,7 @@ export async function processGmailMessageForCandidates(
 
 /**
  * Rejects a pending candidate (the only terminal transition that needs no
- * transaction). Accept/edit/matched_existing require the confirmation and
- * transaction pass and are deliberately not exposed here.
- * Returns null when the candidate is absent, foreign, or already reviewed.
+ * transaction). Returns null when the candidate is absent, foreign, or already reviewed.
  */
 export async function rejectGmailCandidate(
   ctx: AuthContext,
@@ -366,4 +366,105 @@ export async function rejectGmailCandidate(
     candidateId,
     "rejected",
   );
+}
+
+export interface AcceptGmailCandidateInput {
+  candidateId: string;
+  accountId: string;
+  categoryId: string;
+  amountMinor: number;
+  occurredAt: string;
+  merchant?: string | null;
+  description?: string | null;
+}
+
+export type AcceptGmailCandidateResult =
+  | { status: "created"; transaction: TransactionRow; candidate: GmailCandidateRow }
+  | { status: "already_accepted"; candidate: GmailCandidateRow }
+  | { status: "not_found" }
+  | { status: "not_acceptable"; reason: string }
+  | { status: "create_failed"; message: string };
+
+/**
+ * Accepts a pending Gmail candidate by creating a canonical transaction and
+ * marking the candidate accepted. The user has already reviewed the evidence
+ * in the review UI; this function carries out their explicit instruction.
+ *
+ * Only expense and income candidates can be accepted here. Transfer
+ * candidates must be added manually via the standard transaction form.
+ *
+ * The two writes (create transaction + resolve candidate) are NOT atomic at
+ * the database level. If candidate resolution fails after a successful
+ * transaction, the transaction still exists. The candidate remains pending
+ * and can be retried safely: `duplicate_of_transaction_id` detection in a
+ * future pass should cover the edge case.
+ */
+export async function acceptGmailCandidate(
+  ctx: AuthContext,
+  input: AcceptGmailCandidateInput,
+): Promise<AcceptGmailCandidateResult> {
+  const { data: rows, error: fetchError } = await ctx.serviceRoleSupabase
+    .from("gmail_financial_candidates")
+    .select("id, user_id, review_status, direction, candidate_type, created_transaction_id")
+    .eq("id", input.candidateId)
+    .eq("user_id", ctx.userId)
+    .limit(1);
+  if (fetchError) throw fetchError;
+  const row = rows?.[0];
+  if (!row) return { status: "not_found" };
+
+  if (row.review_status !== "pending") {
+    if (row.review_status === "accepted" && row.created_transaction_id) {
+      const resolved = await resolvePendingGmailCandidate(
+        ctx.serviceRoleSupabase,
+        ctx.userId,
+        input.candidateId,
+        "accepted",
+      );
+      return { status: "already_accepted", candidate: resolved ?? (row as unknown as GmailCandidateRow) };
+    }
+    return { status: "not_acceptable", reason: `Candidate is already ${row.review_status}.` };
+  }
+
+  if (row.direction !== "expense" && row.direction !== "income") {
+    return {
+      status: "not_acceptable",
+      reason:
+        row.direction === "transfer"
+          ? "Transfer and repayment candidates must be added manually using the Add Transaction form."
+          : "The transaction type could not be determined. Review the evidence and add manually if needed.",
+    };
+  }
+
+  const kind = row.direction;
+  const result = await createTransaction.execute(ctx, {
+    kind,
+    accountId: input.accountId,
+    categoryId: input.categoryId,
+    amountMinor: input.amountMinor,
+    merchant: input.merchant ?? undefined,
+    description: input.description ?? undefined,
+    occurredAt: input.occurredAt,
+  });
+
+  if (!result.ok) {
+    return { status: "create_failed", message: result.error.message };
+  }
+
+  const transaction = result.value;
+  const resolved = await resolvePendingGmailCandidate(
+    ctx.serviceRoleSupabase,
+    ctx.userId,
+    input.candidateId,
+    "accepted",
+    { createdTransactionId: transaction.id },
+  );
+
+  if (!resolved) {
+    // Transaction was created; candidate resolution lost a race.
+    // Return the transaction; the candidate stays pending for a retry.
+    return { status: "created", transaction, candidate: row as unknown as GmailCandidateRow };
+  }
+
+  return { status: "created", transaction, candidate: resolved };
 }

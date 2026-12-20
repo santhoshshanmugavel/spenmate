@@ -229,6 +229,7 @@ export {
   type SearchTransactionsForPlanResult,
 } from "./queries/transactions.js";
 export { listGmailDerivedTransactionIds } from "./queries/gmailDerivedTransactions.js";
+export { listGmailCandidatesByStatus } from "./queries/gmailCandidates.js";
 export {
   listBudgets,
   getBudget,
@@ -750,14 +751,21 @@ export {
   persistGmailCandidate,
   processGmailMessageForCandidates,
   rejectGmailCandidate,
+  acceptGmailCandidate,
   mapEventToCandidateType,
   mapEventToDirection,
   isAllowedGmailCandidateTransition,
   type PersistGmailCandidateInput,
   type PersistGmailCandidateResult,
+  type AcceptGmailCandidateInput,
+  type AcceptGmailCandidateResult,
 } from "./commands/gmailCandidates.js";
 
 export {
   getGmailConnection,
   type GmailConnectionStatus,
+  type GmailCandidateRow,
+  type GmailCandidateReviewStatus,
+  type GmailCandidateDirection,
+  type GmailCandidateType,
 } from "@spencare/domain-infra";

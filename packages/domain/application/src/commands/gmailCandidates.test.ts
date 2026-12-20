@@ -7,6 +7,15 @@ vi.mock("@spencare/domain-infra", () => ({
   insertGmailCandidateIfAbsent: vi.fn(),
   updatePendingGmailCandidate: vi.fn(),
   resolvePendingGmailCandidate: vi.fn(),
+  listGmailCandidates: vi.fn(),
+}));
+
+vi.mock("./transactions.js", () => ({
+  createTransaction: {
+    name: "createTransaction",
+    consequential: true,
+    execute: vi.fn(),
+  },
 }));
 
 import {
@@ -20,10 +29,12 @@ import {
   persistGmailCandidate,
   processGmailMessageForCandidates,
   rejectGmailCandidate,
+  acceptGmailCandidate,
   mapEventToCandidateType,
   mapEventToDirection,
   isAllowedGmailCandidateTransition,
 } from "./gmailCandidates.js";
+import { createTransaction } from "./transactions.js";
 import { extractFinancialEmail } from "@spencare/domain-core";
 
 interface AccountRow {
@@ -355,5 +366,126 @@ describe("candidate lifecycle", () => {
     expect(resolvePendingGmailCandidate).toHaveBeenCalledWith(
       expect.anything(), "user-1", "cand-1", "rejected",
     );
+  });
+});
+
+describe("acceptGmailCandidate", () => {
+  function makeAcceptCtx(fetchRows: Partial<GmailCandidateRow>[] = []): AuthContext {
+    const chain: Record<string, unknown> = {};
+    const noop = () => chain;
+    for (const method of ["select", "eq", "is", "in", "order", "limit"]) chain[method] = vi.fn(noop);
+    chain.then = (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) =>
+      Promise.resolve({ data: fetchRows, error: null }).then(resolve, reject);
+    const svcChain: Record<string, unknown> = {};
+    const svcNoop = () => svcChain;
+    for (const method of ["select", "eq", "is", "in", "order", "limit"]) svcChain[method] = vi.fn(svcNoop);
+    svcChain.then = (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) =>
+      Promise.resolve({ data: fetchRows, error: null }).then(resolve, reject);
+    return {
+      userId: "user-1",
+      email: "user@example.com",
+      supabase: { from: vi.fn(() => chain) } as unknown as TypedSupabaseClient,
+      serviceRoleSupabase: { from: vi.fn(() => svcChain) } as unknown as TypedSupabaseClient,
+    };
+  }
+
+  const acceptInput = {
+    candidateId: "cand-1",
+    accountId: "acct-1",
+    categoryId: "cat-1",
+    amountMinor: 2000,
+    occurredAt: "2026-12-11",
+    merchant: "Asrin Store",
+  };
+
+  const mockTransaction = {
+    id: "txn-1",
+    user_id: "user-1",
+    type: "expense" as const,
+    amount_minor: 2000,
+  };
+
+  beforeEach(() => {
+    vi.mocked(createTransaction.execute).mockResolvedValue({ ok: true, value: mockTransaction as never });
+    vi.mocked(resolvePendingGmailCandidate).mockResolvedValue(
+      candidateRow({ review_status: "accepted", created_transaction_id: "txn-1" }),
+    );
+  });
+
+  it("returns not_found for a missing candidate", async () => {
+    const result = await acceptGmailCandidate(makeAcceptCtx([]), acceptInput);
+    expect(result.status).toBe("not_found");
+    expect(createTransaction.execute).not.toHaveBeenCalled();
+  });
+
+  it("returns not_acceptable for an already-reviewed candidate", async () => {
+    const result = await acceptGmailCandidate(
+      makeAcceptCtx([{ id: "cand-1", user_id: "user-1", review_status: "rejected", direction: "expense" }]),
+      acceptInput,
+    );
+    expect(result.status).toBe("not_acceptable");
+    expect(createTransaction.execute).not.toHaveBeenCalled();
+  });
+
+  it("returns not_acceptable for a transfer candidate", async () => {
+    const result = await acceptGmailCandidate(
+      makeAcceptCtx([{ id: "cand-1", user_id: "user-1", review_status: "pending", direction: "transfer" }]),
+      acceptInput,
+    );
+    expect(result.status).toBe("not_acceptable");
+    expect(createTransaction.execute).not.toHaveBeenCalled();
+  });
+
+  it("returns not_acceptable for a null-direction candidate", async () => {
+    const result = await acceptGmailCandidate(
+      makeAcceptCtx([{ id: "cand-1", user_id: "user-1", review_status: "pending", direction: null }]),
+      acceptInput,
+    );
+    expect(result.status).toBe("not_acceptable");
+    expect(createTransaction.execute).not.toHaveBeenCalled();
+  });
+
+  it("creates a transaction and resolves the candidate for an expense", async () => {
+    const result = await acceptGmailCandidate(
+      makeAcceptCtx([{ id: "cand-1", user_id: "user-1", review_status: "pending", direction: "expense" }]),
+      acceptInput,
+    );
+    expect(result.status).toBe("created");
+    if (result.status === "created") {
+      expect(result.transaction.id).toBe("txn-1");
+      expect(result.candidate.review_status).toBe("accepted");
+    }
+    expect(createTransaction.execute).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ kind: "expense", accountId: "acct-1", amountMinor: 2000 }),
+    );
+    expect(resolvePendingGmailCandidate).toHaveBeenCalledWith(
+      expect.anything(), "user-1", "cand-1", "accepted", { createdTransactionId: "txn-1" },
+    );
+  });
+
+  it("creates a transaction for an income candidate", async () => {
+    const result = await acceptGmailCandidate(
+      makeAcceptCtx([{ id: "cand-1", user_id: "user-1", review_status: "pending", direction: "income" }]),
+      { ...acceptInput },
+    );
+    expect(result.status).toBe("created");
+    expect(createTransaction.execute).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ kind: "income" }),
+    );
+  });
+
+  it("returns create_failed when the transaction command fails", async () => {
+    vi.mocked(createTransaction.execute).mockResolvedValue({
+      ok: false,
+      error: { code: "create_failed", message: "DB error" },
+    });
+    const result = await acceptGmailCandidate(
+      makeAcceptCtx([{ id: "cand-1", user_id: "user-1", review_status: "pending", direction: "expense" }]),
+      acceptInput,
+    );
+    expect(result.status).toBe("create_failed");
+    expect(resolvePendingGmailCandidate).not.toHaveBeenCalled();
   });
 });
