@@ -1,0 +1,171 @@
+import { describe, expect, it, vi, beforeEach } from "vitest";
+import {
+  getGmailConnection,
+  upsertGmailConnection,
+  getGmailEncryptedToken,
+  disconnectGmailConnection,
+  purgePendingGmailCandidates,
+} from "./gmailConnectionsRepo.js";
+
+/** Build a Supabase-style chainable mock. Each method returns `this` by default;
+ *  terminal methods (maybeSingle / single) must be overridden per test. */
+function makeChain(terminal: { data: unknown; error: unknown }) {
+  const chain: Record<string, unknown> = {};
+  const noop = () => chain;
+  chain.from = vi.fn(noop);
+  chain.select = vi.fn(noop);
+  chain.insert = vi.fn(noop);
+  chain.upsert = vi.fn(noop);
+  chain.update = vi.fn(noop);
+  chain.delete = vi.fn(noop);
+  chain.eq = vi.fn(noop);
+  chain.is = vi.fn(noop);
+  chain.in = vi.fn(noop);
+  chain.maybeSingle = vi.fn(async () => terminal);
+  chain.single = vi.fn(async () => terminal);
+  return chain;
+}
+
+beforeEach(() => vi.clearAllMocks());
+
+describe("getGmailConnection", () => {
+  it("returns null when no row exists", async () => {
+    const c = makeChain({ data: null, error: null });
+    expect(await getGmailConnection(c as never, "u1")).toBeNull();
+  });
+
+  it("maps row to GmailConnectionStatus with isActive=true when revoked_at is null", async () => {
+    const row = {
+      id: "gc-1",
+      google_email: "test@gmail.com",
+      sync_status: "idle",
+      connected_at: "2026-12-01T10:00:00Z",
+      revoked_at: null,
+      last_sync_at: null,
+      last_sync_error: null,
+    };
+    const c = makeChain({ data: row, error: null });
+    const result = await getGmailConnection(c as never, "u1");
+    expect(result).not.toBeNull();
+    expect(result!.googleEmail).toBe("test@gmail.com");
+    expect(result!.isActive).toBe(true);
+  });
+
+  it("maps row to isActive=false when revoked_at is set", async () => {
+    const row = {
+      id: "gc-1",
+      google_email: "test@gmail.com",
+      sync_status: "idle",
+      connected_at: "2026-12-01T10:00:00Z",
+      revoked_at: "2026-12-15T10:00:00Z",
+      last_sync_at: null,
+      last_sync_error: null,
+    };
+    const c = makeChain({ data: row, error: null });
+    const result = await getGmailConnection(c as never, "u1");
+    expect(result!.isActive).toBe(false);
+    expect(result!.revokedAt).toBe("2026-12-15T10:00:00Z");
+  });
+
+  it("throws when supabase returns an error", async () => {
+    const c = makeChain({ data: null, error: { message: "db error", code: "42P01" } });
+    await expect(getGmailConnection(c as never, "u1")).rejects.toMatchObject({ message: "db error" });
+  });
+
+  it("never selects encrypted_refresh_token (safe metadata only)", async () => {
+    const c = makeChain({ data: null, error: null });
+    await getGmailConnection(c as never, "u1");
+    const selectArg = (c.select as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as string;
+    expect(selectArg).not.toContain("encrypted_refresh_token");
+  });
+});
+
+describe("upsertGmailConnection", () => {
+  it("calls upsert with \\x-prefixed hex token and returns connection status", async () => {
+    const row = {
+      id: "gc-1",
+      google_email: "test@gmail.com",
+      sync_status: "idle",
+      connected_at: "2026-12-20T10:00:00Z",
+      revoked_at: null,
+      last_sync_at: null,
+      last_sync_error: null,
+    };
+    const c = makeChain({ data: row, error: null });
+    const token = Buffer.from("fake-token-bytes");
+    await upsertGmailConnection(c as never, "u1", {
+      googleEmail: "test@gmail.com",
+      encryptedRefreshToken: token,
+      scopes: ["https://www.googleapis.com/auth/gmail.readonly"],
+    });
+    const upsertArg = (c.upsert as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(typeof upsertArg.encrypted_refresh_token).toBe("string");
+    expect((upsertArg.encrypted_refresh_token as string).startsWith("\\x")).toBe(true);
+    expect(upsertArg.revoked_at).toBeNull();
+    expect(upsertArg.google_email).toBe("test@gmail.com");
+  });
+});
+
+describe("getGmailEncryptedToken", () => {
+  it("returns null when no active connection exists", async () => {
+    const c = makeChain({ data: null, error: null });
+    expect(await getGmailEncryptedToken(c as never, "u1")).toBeNull();
+  });
+
+  it("returns null when encrypted_refresh_token is null", async () => {
+    const c = makeChain({ data: { encrypted_refresh_token: null }, error: null });
+    expect(await getGmailEncryptedToken(c as never, "u1")).toBeNull();
+  });
+
+  it("decodes \\x-prefixed hex string to Buffer", async () => {
+    const original = Buffer.from("test-secret");
+    const hex = `\\x${original.toString("hex")}`;
+    const c = makeChain({ data: { encrypted_refresh_token: hex }, error: null });
+    const result = await getGmailEncryptedToken(c as never, "u1");
+    expect(result).not.toBeNull();
+    expect(result!.toString()).toBe("test-secret");
+  });
+
+  it("filters to revoked_at IS NULL (active connection only)", async () => {
+    const c = makeChain({ data: null, error: null });
+    await getGmailEncryptedToken(c as never, "u1");
+    const isCalls = (c.is as ReturnType<typeof vi.fn>).mock.calls;
+    expect(isCalls.some(([col, val]) => col === "revoked_at" && val === null)).toBe(true);
+  });
+});
+
+describe("disconnectGmailConnection", () => {
+  it("updates encrypted_refresh_token to null and sets revoked_at", async () => {
+    const c = makeChain({ data: null, error: null });
+    // The .update().eq() chain returns {error: null}
+    (c.eq as ReturnType<typeof vi.fn>).mockResolvedValue({ error: null });
+    await disconnectGmailConnection(c as never, "u1");
+    const updateArg = (c.update as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(updateArg.encrypted_refresh_token).toBeNull();
+    expect(typeof updateArg.revoked_at).toBe("string");
+  });
+});
+
+describe("purgePendingGmailCandidates", () => {
+  it("deletes only pending candidates and returns count", async () => {
+    const c = makeChain({ data: null, error: null });
+    (c.eq as ReturnType<typeof vi.fn>).mockReturnValue(c);
+    // The terminal .select() on the delete chain
+    (c.select as ReturnType<typeof vi.fn>).mockResolvedValue({
+      data: [{ id: "c1" }, { id: "c2" }],
+      error: null,
+    });
+    const count = await purgePendingGmailCandidates(c as never, "u1");
+    expect(count).toBe(2);
+    // Verify pending is in the filter args
+    const eqArgs = (c.eq as ReturnType<typeof vi.fn>).mock.calls.map(call => call[1]);
+    expect(eqArgs).toContain("pending");
+  });
+
+  it("returns 0 when no pending candidates exist", async () => {
+    const c = makeChain({ data: null, error: null });
+    (c.eq as ReturnType<typeof vi.fn>).mockReturnValue(c);
+    (c.select as ReturnType<typeof vi.fn>).mockResolvedValue({ data: [], error: null });
+    expect(await purgePendingGmailCandidates(c as never, "u1")).toBe(0);
+  });
+});

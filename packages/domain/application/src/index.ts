@@ -689,3 +689,16 @@ export {
 } from "./commands/vehiclePhoto.js";
 
 export { getVehiclePhotoSignedUrl } from "@spencare/domain-infra";
+
+export {
+  connectGmail,
+  disconnectGmail,
+  type ConnectGmailInput,
+  type ConnectGmailOutput,
+  type DisconnectGmailOutput,
+} from "./commands/gmailConnection.js";
+
+export {
+  getGmailConnection,
+  type GmailConnectionStatus,
+} from "@spencare/domain-infra";
