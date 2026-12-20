@@ -88,9 +88,9 @@ describe("SpenmateLandingPage", () => {
       "href",
       "https://santhoshdesign.com",
     );
-    expect(within(footer).getByRole("link", { name: "hello@santhoshdesign.com" })).toHaveAttribute(
+    expect(within(footer).getByRole("link", { name: "santhosh@spenmate.com" })).toHaveAttribute(
       "href",
-      "mailto:hello@santhoshdesign.com",
+      "mailto:santhosh@spenmate.com",
     );
     expect(within(footer).getByRole("link", { name: /LinkedIn/i })).toHaveAttribute(
       "href",
@@ -218,7 +218,11 @@ describe("SpenmateLandingPage", () => {
       "src",
       "/images/providers/gmail.svg",
     );
-    expect(within(gmailPanel).getByText("Syncing live")).toBeInTheDocument();
+    expect(within(gmailPanel).getByText("Coming soon")).toBeInTheDocument();
+    expect(within(gmailPanel).queryByText("Syncing live")).not.toBeInTheDocument();
+    expect(within(gmailPanel).getByText(/soon staged for review/i)).toBeInTheDocument();
+    expect(within(gmailPanel).getByText(/Illustrative preview/i)).toBeInTheDocument();
+    expect(within(gmailPanel).getByText(/When email sync launches/i)).toBeInTheDocument();
     expect(within(gmailPanel).getByText("Swiggy")).toBeInTheDocument();
     expect(within(gmailPanel).getByText("Uber")).toBeInTheDocument();
     expect(within(gmailPanel).getByText("Airtel")).toBeInTheDocument();
@@ -228,7 +232,7 @@ describe("SpenmateLandingPage", () => {
     expect(within(gmailPanel).getAllByRole("button", { name: "Edit" })).toHaveLength(4);
     expect(within(gmailPanel).getAllByRole("button", { name: "Reject" })).toHaveLength(4);
     await user.click(within(gmailPanel).getAllByRole("button", { name: "Accept" })[0]!);
-    expect(within(gmailPanel).getByText(/Accepted · Reset/i)).toBeInTheDocument();
+    expect(within(gmailPanel).getByText(/Accepted \(demo\) · Reset/i)).toBeInTheDocument();
 
     // Plan upcoming payments: 16 rotating examples mixing One time, Monthly, Quarterly, Half-yearly, Yearly & reserve progress
     expect(screen.getByText("Showing 1–4 of 16 examples")).toBeInTheDocument();
@@ -352,6 +356,12 @@ describe("SpenmateLandingPage", () => {
     });
     await user.click(smartSaveFaq);
     expect(screen.getByText(/rounding a ₹987 expense to ₹1,000 to set aside ₹13/i)).toBeVisible();
+
+    const gmailFaq = screen.getByRole("button", {
+      name: "Does Gmail access scan all email or post transactions automatically?",
+    });
+    await user.click(gmailFaq);
+    expect(screen.getByText(/Gmail sync is not active yet/i)).toBeVisible();
   });
 
   it("supports section ordering and toggling via config", () => {

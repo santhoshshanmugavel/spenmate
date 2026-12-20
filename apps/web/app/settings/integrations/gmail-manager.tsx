@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
+import Link from "next/link";
 import { Mail, CheckCircle2, AlertTriangle, Loader2, XCircle } from "lucide-react";
 import type { GmailConnectionStatus } from "@spencare/domain-application";
 import { Button } from "@/components/ui/button";
@@ -28,6 +29,8 @@ function humaniseError(code: string): string {
     token_exchange_failed: "Could not complete the Google sign-in. Please try again.",
     no_refresh_token:
       "Google did not issue a refresh token. Please revoke Spenmate's access in your Google Account settings and try connecting again.",
+    gmail_scope_missing:
+      "Gmail read-only access was not granted. Please connect again and allow Gmail access.",
     identity_verification_failed: "Could not verify your Google account. Please try again.",
     storage_failed: "The connection could not be saved. Please try again.",
     configuration_error: "Spenmate is not configured for Gmail. Contact support.",
@@ -131,7 +134,7 @@ export function GmailManager({ initialConnection, justConnected, connectError }:
             <StatusBadge connection={connection} />
           </div>
           <p className="text-sm text-muted-foreground">
-            Connect a Google account so Spenmate can read your bank and card alert emails.
+            Connect a Google account to prepare Spenmate for bank and card alert review.
           </p>
         </div>
       </div>
@@ -145,7 +148,9 @@ export function GmailManager({ initialConnection, justConnected, connectError }:
         >
           <div className="flex items-center gap-2 text-foreground">
             <CheckCircle2 className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-            <span className="font-medium">{connection.googleEmail}</span>
+            <span className="font-medium" data-clarity-mask="true">
+              {connection.googleEmail}
+            </span>
           </div>
           {connection.lastSyncAt && (
             <p className="mt-1 pl-6 text-muted-foreground">
@@ -185,12 +190,18 @@ export function GmailManager({ initialConnection, justConnected, connectError }:
         <p className="mb-2 font-medium text-foreground">What this connection does</p>
         <ul className="space-y-1.5 text-muted-foreground" aria-label="Permission details">
           <li className="flex items-start gap-2">
-            <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-            Read-only Gmail access granted — OAuth permission established securely.
+            {isActive ? (
+              <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+            ) : (
+              <XCircle className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/60" aria-hidden="true" />
+            )}
+            {isActive
+              ? "Read-only Gmail access granted (gmail.readonly)."
+              : "Read-only Gmail access (gmail.readonly) will be requested when you connect."}
           </li>
           <li className="flex items-start gap-2">
             <XCircle className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/60" aria-hidden="true" />
-            Email sync is not yet active — no Gmail messages have been read.
+            Email sync is not yet active in this release. Spenmate does not read your Gmail messages.
           </li>
           <li className="flex items-start gap-2">
             <XCircle className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/60" aria-hidden="true" />
@@ -198,12 +209,20 @@ export function GmailManager({ initialConnection, justConnected, connectError }:
           </li>
           <li className="flex items-start gap-2">
             <XCircle className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/60" aria-hidden="true" />
-            Will not store raw email content.
+            Does not store raw email content or attachments.
           </li>
         </ul>
         <p className="mt-3 text-muted-foreground">
           When email sync launches, Spenmate will identify bank and card alert emails and suggest transactions for your
           review. You confirm everything before it enters your records. Disconnect at any time from this page.
+        </p>
+        <p className="mt-3 text-muted-foreground">
+          Spenmate does not send Gmail data to AI providers. Connecting stores an encrypted Gmail refresh token and
+          connection metadata. Read the{" "}
+          <Link href="/privacy" className="underline underline-offset-2 hover:text-foreground">
+            Privacy Policy
+          </Link>{" "}
+          for how Gmail data is handled.
         </p>
       </div>
 

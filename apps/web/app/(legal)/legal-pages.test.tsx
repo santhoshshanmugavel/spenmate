@@ -84,47 +84,73 @@ describe("legal page content integrity", () => {
     expect(screen.getByRole("heading", { level: 2, name: "14. Contact" })).toBeInTheDocument();
   });
 
-  it("describes an active, optional Gmail integration with Limited Use compliance", () => {
+  it("describes an optional Gmail connection with Limited Use compliance and read-only scopes", () => {
     const privacy = renderPage(PrivacyPage).container.textContent ?? "";
-    // Integration is active and optional
     expect(privacy).toMatch(/gmail.*integration.*optional/i);
-    // Read-only scope
+    // Every requested scope is disclosed in context
     expect(privacy).toContain("gmail.readonly");
-    // Raw email body is not retained — schema-enforced locked decision
-    expect(privacy).toMatch(/raw email body|raw attachment content.*not retained|not stored/i);
+    expect(privacy).toMatch(/openid.*email scopes|email.*scopes/i);
     // Google API Services User Data Policy compliance statement required by Google
     expect(privacy).toContain("Google API Services User Data Policy");
-    // Limited Use requirement — required by Google for restricted scopes
     expect(privacy).toMatch(/Limited Use/);
     // Revocation is best-effort — accuracy requirement from implementation
     expect(privacy).toMatch(/best.effort/i);
+    // Limited Use restrictions are explicit
+    expect(privacy).toMatch(/no advertising|do not use Google user data.*advertis/i);
+    expect(privacy).toMatch(/no sale|do not sell Google user data/i);
+    expect(privacy).toMatch(/train generalized AI|generalized AI or machine-learning/i);
   });
 
-  it("reconciles Limited Use with the AI data flow: derived data coverage, phase accuracy and consent", () => {
+  it("does not imply consent to AI-provider transfers of Gmail data", () => {
     const privacy = renderPage(PrivacyPage).container.textContent ?? "";
-    // Limited Use covers derived data, not just raw Gmail data
-    expect(privacy).toMatch(/data derived from it|data derived from.*gmail/i);
-    // Both uses explicitly listed: (a) Gmail review and (b) Spensa AI
-    expect(privacy).toMatch(/Spensa.*financial.*assist|Spensa AI.*financial/i);
-    // "Solely" for Gmail review is gone — both uses covered
-    expect(privacy).not.toMatch(/used solely.*gmail.*review|solely.*gmail/i);
-    // Transfer of derived data to AI providers is disclosed as explicitly disclosed use
-    expect(privacy).toMatch(/explicitly disclosed.*use|explicitly disclosed/i);
-    // Spensa AI use of Gmail-derived data is conditional on email sync being active
-    expect(privacy).toMatch(/when email sync is active.*Spensa|when.*sync.*active.*spensa/i);
-    // Consent is established when both Gmail and Spensa are in use — not from BYOK alone
-    expect(privacy).toMatch(/simultaneous.*use.*Gmail.*Spensa|use.*Gmail.*Spensa.*consent|when.*sync.*active.*consent/i);
-    // Current phase disclosure: email sync is not yet active
-    expect(privacy).toMatch(/email sync is not yet active|sync.*not yet active/i);
-    // Section 5 AI providers entry cross-references Section 3 for Gmail-derived context
-    expect(privacy).toMatch(/Section 3/i);
-    // Raw email content still never reaches AI
-    expect(privacy).toMatch(/not.*raw email content|never.*raw email content/i);
+    // The previous implied-consent model must be gone
+    expect(privacy).not.toMatch(/simultaneous.*use.*consent|establishes your consent/i);
+    // A separate, explicit opt-in is required if such a transfer is ever introduced
+    expect(privacy).toMatch(/separate, explicit opt-in|explicit opt-in/i);
+    expect(privacy).toMatch(/is not consent/i);
+    // Gmail-derived records are excluded from AI, and Spensa fails closed
+    expect(privacy).toMatch(/Gmail-derived transaction records are excluded from Spensa/i);
+    expect(privacy).toMatch(/Spensa is unavailable/i);
+    // Gmail message content never reaches AI
+    expect(privacy).toMatch(/gmail message content is never sent to an AI provider/i);
+  });
+
+  it("separates the current connection phase from future email sync and attachment behavior", () => {
+    const privacy = renderPage(PrivacyPage).container.textContent ?? "";
+    // Current state: connection only, no message content read
+    expect(privacy).toMatch(/email sync is not enabled in this release/i);
+    expect(privacy).toMatch(/do not read Gmail message content/i);
+    // Future sync framed conditionally
+    expect(privacy).toMatch(/when email sync is active|when the email sync feature is enabled/i);
+    // Attachments are not claimed as processed
+    expect(privacy).toMatch(/attachments are not read or stored|do not read or process email attachments/i);
+    expect(privacy).not.toMatch(/pdf attachment.*extract/i);
+  });
+
+  it("describes storage, retention, disconnect and account deletion accurately", () => {
+    const privacy = renderPage(PrivacyPage).container.textContent ?? "";
+    // Stored provenance matches the candidate repository
+    expect(privacy).toMatch(/sender domain \(not the full sender address\)/i);
+    expect(privacy).toMatch(/amount,\s*currency,\s*merchant name,\s*transaction date,\s*event type/i);
+    expect(privacy).toMatch(/payment reference identifiers/i);
+    expect(privacy).toMatch(/last four digits of the payment instrument/i);
+    expect(privacy).toMatch(/account balance\s*or available-credit snapshot/i);
+    expect(privacy).toMatch(/extraction\s*confidence and diagnostics/i);
+    // Rejected candidates are retained, not deleted
+    expect(privacy).toMatch(/rejected candidates are retained for audit/i);
+    // Pending candidates are purged on disconnect
+    expect(privacy).toMatch(/pending, unreviewed Gmail candidates are deleted/i);
+    // Connection row survives disconnect
+    expect(privacy).toMatch(/gmail connection record.*retained for audit/i);
+    // Raw email content is never retained
+    expect(privacy).toMatch(/raw email bod/i);
+    // Account deletion covers Gmail records
+    expect(privacy).toMatch(/including your Gmail connection record, Gmail candidates/i);
   });
 
   it("accurately describes the Gmail disconnect lifecycle", () => {
     const privacy = renderPage(PrivacyPage).container.textContent ?? "";
-    // Three-step disconnect: revoke at Google + clear credentials + purge candidates
+    // Disconnect: revoke at Google + clear credentials + purge candidates
     expect(privacy).toMatch(/revoc|revoke/i);
     expect(privacy).toMatch(/credential.*cleared|cleared.*credential|token.*cleared|cleared.*token/i);
     expect(privacy).toMatch(/pending.*candidate|unreviewed.*candidate/i);
@@ -132,15 +158,27 @@ describe("legal page content integrity", () => {
     expect(privacy).toMatch(/already confirmed.*remain|confirmed.*remain/i);
   });
 
-  it("distinguishes current Phase 1A connection capability from future email sync", () => {
+  it("states honestly what the JSON export does not include", () => {
     const privacy = renderPage(PrivacyPage).container.textContent ?? "";
-    // Current state: connection established, no message reading yet
-    expect(privacy).toMatch(/no Gmail messages are read|messages are read at this stage/i);
-    // Future sync framed conditionally
-    expect(privacy).toMatch(/when.*email sync.*active|when.*sync.*active/i);
-    // AI clause: confirmed transactions, not "explicitly ask about Gmail-detected"
-    expect(privacy).toMatch(/confirmed.*transaction.*financial.*data|confirmed.*gmail.*transaction/i);
-    // Raw email never reaches AI
-    expect(privacy).toMatch(/not.*raw email content|never.*raw email content/i);
+    expect(privacy).toMatch(
+      /Gmail connection data and Gmail candidates are not included in that export/i,
+    );
+  });
+
+  it("carries Google's required use-and-transfer disclosure and the at-rest encryption disclosure", () => {
+    const privacy = renderPage(PrivacyPage).container.textContent ?? "";
+    expect(privacy).toMatch(
+      /use and transfer to any other app of information received from Google APIs/i,
+    );
+    expect(privacy).toMatch(/AES-256-GCM/);
+  });
+
+  it("terms describe the optional Gmail connection, best-effort revocation and audit retention", () => {
+    const terms = renderPage(TermsPage).container.textContent ?? "";
+    expect(terms).toContain("gmail.readonly");
+    expect(terms).toMatch(/connection phase/i);
+    expect(terms).toMatch(/email sync is not enabled/i);
+    expect(terms).toMatch(/best.effort/i);
+    expect(terms).toMatch(/Rejected\s*candidates are retained for audit/i);
   });
 });

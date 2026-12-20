@@ -1,6 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { cookies } from "next/headers";
-import { connectGmail, type AuthContext } from "@spencare/domain-application";
+import {
+  connectGmail,
+  hasGmailReadonlyScope,
+  parseGrantedGmailScopes,
+  type AuthContext,
+} from "@spencare/domain-application";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 import { deliverNotification } from "@/lib/notifications/engine";
@@ -91,6 +96,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
   let refreshToken: string;
   let accessToken: string;
+  let grantedScopes: string[];
   try {
     const tokenResponse = await fetch(GOOGLE_TOKEN_ENDPOINT, {
       method: "POST",
@@ -116,6 +122,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const tokenData = await tokenResponse.json() as Record<string, unknown>;
     const rawRefreshToken = tokenData?.refresh_token;
     const rawAccessToken = tokenData?.access_token;
+    const grantedScope = typeof tokenData?.scope === "string" ? tokenData.scope : null;
 
     if (typeof rawRefreshToken !== "string" || !rawRefreshToken) {
       // No refresh token: user may have already authorized once and
@@ -125,9 +132,16 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     if (typeof rawAccessToken !== "string" || !rawAccessToken) {
       return errorRedirect(request, "token_exchange_failed");
     }
+    // Google's granular consent lets the user decline individual scopes.
+    // A connection without gmail.readonly cannot do anything useful and
+    // must not be stored as if read access had been granted.
+    if (!hasGmailReadonlyScope(grantedScope)) {
+      return errorRedirect(request, "gmail_scope_missing");
+    }
 
     refreshToken = rawRefreshToken;
     accessToken = rawAccessToken;
+    grantedScopes = parseGrantedGmailScopes(grantedScope);
   } catch (err) {
     console.warn("[gmail/callback] token exchange network error:", err instanceof Error ? err.message : "unknown");
     return errorRedirect(request, "token_exchange_failed");
@@ -163,9 +177,13 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   };
 
   try {
-    await connectGmail(ctx, { googleEmail, refreshToken });
+    await connectGmail(ctx, { googleEmail, refreshToken, grantedScopes });
   } catch (err) {
-    console.error("[gmail/callback] connectGmail failed:", err instanceof Error ? err.message : "unknown");
+    const message = err instanceof Error ? err.message : "unknown";
+    console.error("[gmail/callback] connectGmail failed:", message);
+    if (message.includes("Gmail read-only scope was not granted")) {
+      return errorRedirect(request, "gmail_scope_missing");
+    }
     return errorRedirect(request, "storage_failed");
   }
 

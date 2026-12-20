@@ -1,5 +1,5 @@
 import type { AuthContext } from "@spencare/domain-application";
-import { getProfile } from "@spencare/domain-application";
+import { getProfile, listGmailDerivedTransactionIds } from "@spencare/domain-application";
 import { MAX_TOOL_CALL_DEPTH, MAX_CONTEXT_MESSAGE_COUNT, redactFinancialText } from "@spencare/domain-core";
 import { sendMessageSchema, type SendMessageInput, type ConfirmationCommandType } from "@spencare/validation";
 import {
@@ -149,6 +149,19 @@ export async function* sendMessage(ctx: AuthContext, rawInput: SendMessageInput,
 
   const profile = await getProfile(ctx);
   const privacyModeEnabled = profile?.privacy_mode_enabled ?? false;
+
+  // Google Limited Use gate: Gmail-derived records are never sent to an AI
+  // provider. No separate AI-data consent exists yet, so Spensa fails closed
+  // for users whose records contain transactions created from Gmail
+  // candidates. A provenance-query failure also aborts (never fails open).
+  const gmailDerivedTransactionIds = await listGmailDerivedTransactionIds(ctx);
+  if (gmailDerivedTransactionIds.length > 0) {
+    const message =
+      "Spensa is unavailable while your records contain transactions created from Gmail data. Delete those transactions or contact support, then try again.";
+    await insertMessage(ctx.supabase, conversationId, "assistant", { kind: "error", message });
+    yield { type: "error", message };
+    return;
+  }
 
   let adapter: AiProviderAdapter;
   try {

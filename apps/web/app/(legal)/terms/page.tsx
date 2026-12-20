@@ -95,20 +95,32 @@ export default function TermsPage() {
       <p>
         Spenmate offers an optional Gmail integration that you can connect via Settings &rarr;
         Integrations. By connecting Gmail, you authorise Spenmate to access your Google account
-        using the{" "}
-        <code>gmail.readonly</code> scope to identify bank and payment alert emails and
-        extract financial transaction data for your review. We do not send, delete, or modify
-        any Gmail messages.
+        using OAuth 2.0 with the <code>gmail.readonly</code> scope (read-only access to your
+        Gmail messages) and the <code>openid</code> and <code>email</code> scopes used to
+        identify the Google account you connected. We do not send, delete, or modify any Gmail
+        messages, and we do not read or process email attachments.
+      </p>
+      <p>
+        The integration is currently in its connection phase: Spenmate stores an encrypted
+        OAuth refresh token and connection metadata, and email sync is not enabled. We do not
+        read Gmail message content in this release.
+      </p>
+      <p>
+        If email sync is enabled in a future release, Spenmate will identify bank and payment
+        alert emails and stage extracted transaction details for your review. Nothing will be
+        added to your financial records without your explicit confirmation. Rejected
+        candidates are retained for audit unless you request their deletion.
       </p>
       <p>
         You may disconnect Gmail at any time from Settings &rarr; Integrations. Disconnection
-        requests revocation of your OAuth token and clears your stored credentials. Financial
-        transactions you have already confirmed from Gmail data remain in your records. See the
-        Privacy Policy at{" "}
+        requests revocation of your OAuth token at Google (best-effort), clears your stored
+        credentials, and deletes pending unreviewed candidates. Your Gmail connection record is
+        retained for audit unless you request deletion, and financial transactions you have
+        already confirmed from Gmail data remain in your records. See the Privacy Policy at{" "}
         <a href="/privacy" target="_blank" rel="noopener noreferrer">
           spenmate.com/privacy
         </a>{" "}
-        for full detail on data collection, storage, retention, and your rights.
+        for full detail on data collection, storage, retention, deletion, and your rights.
       </p>
       <p>
         You may also revoke Spenmate&rsquo;s Gmail access at any time via your Google Account

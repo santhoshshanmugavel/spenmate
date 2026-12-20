@@ -3,6 +3,7 @@ import {
   getDashboardSummary,
   listAccounts,
   listTransactions,
+  listGmailDerivedTransactionIds,
   getTransaction,
   getTransactionItems,
   listTransactionItemSummaries,
@@ -147,10 +148,17 @@ const searchTransactionsTool: ReadToolHandler = {
       listTransactions(ctx, { accountId: input.accountId, limit: input.limit }),
       listCategories(ctx),
     ]);
-    const itemSummaries = (await listTransactionItemSummaries(ctx, transactions.map((t) => t.id)).catch(() => [])) ?? [];
+    // Read the exclusion list AFTER the transaction list: a candidate
+    // confirmed in between is then over-excluded, never leaked. Gmail-derived
+    // records stay out of AI tools until a separate, explicit AI-data consent
+    // exists; a failure here fails the tool call closed.
+    const gmailDerivedIds = await listGmailDerivedTransactionIds(ctx);
+    const gmailDerived = new Set(gmailDerivedIds);
+    const visibleTransactions = transactions.filter((t) => !gmailDerived.has(t.id));
+    const itemSummaries = (await listTransactionItemSummaries(ctx, visibleTransactions.map((t) => t.id)).catch(() => [])) ?? [];
     const categoryNameById = new Map(categories.map((c) => [c.id, c.name]));
     const itemSummaryById = new Map(itemSummaries.map((s) => [s.transaction_id, s]));
-    return transactions.map((t) => ({
+    return visibleTransactions.map((t) => ({
       id: t.id,
       type: t.refund_event_id ? (t.type === "income" ? "refund" : "refund_reversal") : t.type,
       merchant: t.merchant,
@@ -178,8 +186,20 @@ const getTransactionDetailsTool: ReadToolHandler = {
   },
   execute: async ({ ctx, privacyModeEnabled }, rawInput) => {
     const input = getTransactionDetailsToolSchema.parse(rawInput);
-    const [transaction, categories] = await Promise.all([getTransaction(ctx, input.transactionId), listCategories(ctx)]);
+    const [transaction, categories] = await Promise.all([
+      getTransaction(ctx, input.transactionId),
+      listCategories(ctx),
+    ]);
     if (!transaction) return null;
+    // Read provenance after the transaction: if a candidate is confirmed in
+    // between, this over-excludes rather than leaking the record.
+    const gmailDerivedIds = await listGmailDerivedTransactionIds(ctx);
+    if (gmailDerivedIds.includes(transaction.id)) {
+      return {
+        unavailable: true,
+        reason: "This transaction was created from Gmail data and is excluded from AI features.",
+      };
+    }
     const items = transaction.is_itemized ? await getTransactionItems(ctx, transaction.id) : [];
     const categoryNameById = new Map(categories.map((category) => [category.id, category.name]));
     const categoryTotals = new Map<string, number>();

@@ -82,7 +82,6 @@ describe("GmailManager — connect flow", () => {
       ...window.location,
       href: "",
     } as Location);
-    let href = "";
     Object.defineProperty(window, "location", {
       writable: true,
       value: { href: "" },
@@ -197,6 +196,45 @@ describe("GmailManager — error state from OAuth callback", () => {
     });
     // Connect button still visible so the user can retry.
     expect(screen.getByRole("button", { name: /connect gmail/i })).toBeInTheDocument();
+  });
+});
+
+describe("GmailManager — privacy disclosures", () => {
+  it("links the privacy policy and states that Gmail data is not sent to AI providers", () => {
+    render(<GmailManager initialConnection={null} />);
+    expect(screen.getByRole("link", { name: /privacy policy/i })).toHaveAttribute(
+      "href",
+      "/privacy",
+    );
+    expect(screen.getByText(/does not send Gmail data to AI providers/i)).toBeInTheDocument();
+    expect(screen.getByText(/does not store raw email content or attachments/i)).toBeInTheDocument();
+  });
+
+  it("masks the connected Google email from analytics capture", () => {
+    render(<GmailManager initialConnection={connected()} />);
+    expect(screen.getByText("user@gmail.com")).toHaveAttribute("data-clarity-mask", "true");
+  });
+
+  it("describes access as requested before connecting", () => {
+    render(<GmailManager initialConnection={null} />);
+    expect(screen.getByText(/will be requested when you connect/i)).toBeInTheDocument();
+  });
+
+  it("describes access as granted when connected", () => {
+    render(<GmailManager initialConnection={connected()} />);
+    expect(
+      screen.getByText(/Read-only Gmail access granted \(gmail\.readonly\)/i),
+    ).toBeInTheDocument();
+  });
+
+  it("surfaces gmail_scope_missing as a human-readable error", async () => {
+    const { toastError } = await import("@/lib/toast");
+    render(<GmailManager initialConnection={null} connectError="gmail_scope_missing" />);
+    await waitFor(() => {
+      expect(toastError).toHaveBeenCalledWith(
+        "Gmail read-only access was not granted. Please connect again and allow Gmail access.",
+      );
+    });
   });
 });
 

@@ -63,7 +63,7 @@ export default async function IntegrationsSettingsPage({
       <SettingsShell active="integrations">
         <h1 className="text-2xl font-semibold text-foreground">Integrations</h1>
         <p className="text-sm text-muted-foreground">
-          Connect external services to bring financial data into Spenmate automatically.
+          Manage optional connections and the access you have granted them.
         </p>
 
         <Card>

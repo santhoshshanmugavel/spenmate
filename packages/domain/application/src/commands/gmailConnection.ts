@@ -10,17 +10,27 @@ import {
 import type { AuthContext } from "../types.js";
 
 const GOOGLE_REVOCATION_ENDPOINT = "https://oauth2.googleapis.com/revoke";
-const GMAIL_SCOPES = [
-  "https://www.googleapis.com/auth/gmail.readonly",
-  "openid",
-  "email",
-];
+
+/** The one scope Gmail ingestion cannot work without. */
+export const GMAIL_READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
+
+/** Splits Google's space-delimited `scope` token response into individual scopes. */
+export function parseGrantedGmailScopes(scope: string | null | undefined): string[] {
+  return (scope ?? "").split(/\s+/).filter(Boolean);
+}
+
+/** True only when Google actually granted gmail.readonly (granular consent may omit it). */
+export function hasGmailReadonlyScope(scope: string | null | undefined): boolean {
+  return parseGrantedGmailScopes(scope).includes(GMAIL_READONLY_SCOPE);
+}
 
 export interface ConnectGmailInput {
   /** Google account email address, validated from the userinfo endpoint. */
   googleEmail: string;
   /** Raw (plaintext) refresh token returned by Google's token endpoint. */
   refreshToken: string;
+  /** Scopes Google actually granted, from the token response's `scope` field. */
+  grantedScopes: string[];
 }
 
 export interface ConnectGmailOutput {
@@ -37,13 +47,16 @@ export async function connectGmail(
 ): Promise<ConnectGmailOutput> {
   const keyHex = process.env.GMAIL_TOKEN_ENCRYPTION_KEY;
   if (!keyHex) throw new Error("GMAIL_TOKEN_ENCRYPTION_KEY is not configured.");
+  if (!input.grantedScopes.includes(GMAIL_READONLY_SCOPE)) {
+    throw new Error("Gmail read-only scope was not granted.");
+  }
 
   const encryptedToken = encryptSecret(input.refreshToken, keyHex);
 
   const connection = await upsertGmailConnection(ctx.serviceRoleSupabase, ctx.userId, {
     googleEmail: input.googleEmail,
     encryptedRefreshToken: encryptedToken,
-    scopes: GMAIL_SCOPES,
+    scopes: input.grantedScopes,
   });
 
   return { connection };

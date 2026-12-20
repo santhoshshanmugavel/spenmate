@@ -12,7 +12,12 @@ vi.mock("@spencare/domain-infra", () => ({
   purgePendingGmailCandidates: vi.fn(),
 }));
 
-import { connectGmail, disconnectGmail } from "./gmailConnection.js";
+import {
+  connectGmail,
+  disconnectGmail,
+  hasGmailReadonlyScope,
+  parseGrantedGmailScopes,
+} from "./gmailConnection.js";
 import {
   encryptSecret,
   decryptSecret,
@@ -56,25 +61,62 @@ describe("connectGmail", () => {
     };
     vi.mocked(upsertGmailConnection).mockResolvedValue(connectionStatus);
 
+    const grantedScopes = [
+      "https://www.googleapis.com/auth/gmail.readonly",
+      "openid",
+      "email",
+    ];
     const result = await connectGmail(makeCtx(), {
       googleEmail: "test@gmail.com",
       refreshToken: "ya29.real-refresh-token",
+      grantedScopes,
     });
 
     expect(encryptSecret).toHaveBeenCalledWith("ya29.real-refresh-token", TEST_KEY);
     expect(upsertGmailConnection).toHaveBeenCalledWith(
       expect.anything(),
       "user-1",
-      expect.objectContaining({ googleEmail: "test@gmail.com" }),
+      expect.objectContaining({ googleEmail: "test@gmail.com", scopes: grantedScopes }),
     );
     expect(result.connection).toEqual(connectionStatus);
   });
 
   it("throws when GMAIL_TOKEN_ENCRYPTION_KEY is missing", async () => {
     delete process.env.GMAIL_TOKEN_ENCRYPTION_KEY;
-    await expect(connectGmail(makeCtx(), { googleEmail: "x@g.com", refreshToken: "tok" })).rejects.toThrow(
-      "GMAIL_TOKEN_ENCRYPTION_KEY",
-    );
+    await expect(
+      connectGmail(makeCtx(), {
+        googleEmail: "x@g.com",
+        refreshToken: "tok",
+        grantedScopes: ["https://www.googleapis.com/auth/gmail.readonly"],
+      }),
+    ).rejects.toThrow("GMAIL_TOKEN_ENCRYPTION_KEY");
+  });
+
+  it("refuses to store a connection when gmail.readonly was not granted", async () => {
+    await expect(
+      connectGmail(makeCtx(), {
+        googleEmail: "x@g.com",
+        refreshToken: "tok",
+        grantedScopes: ["openid", "email"],
+      }),
+    ).rejects.toThrow("Gmail read-only scope was not granted.");
+    expect(upsertGmailConnection).not.toHaveBeenCalled();
+  });
+});
+
+describe("granted Gmail scopes", () => {
+  it("splits Google's space-delimited scope string", () => {
+    expect(parseGrantedGmailScopes("openid email https://www.googleapis.com/auth/gmail.readonly")).toEqual([
+      "openid",
+      "email",
+      "https://www.googleapis.com/auth/gmail.readonly",
+    ]);
+  });
+
+  it("detects gmail.readonly only when actually granted", () => {
+    expect(hasGmailReadonlyScope("openid https://www.googleapis.com/auth/gmail.readonly")).toBe(true);
+    expect(hasGmailReadonlyScope("openid email")).toBe(false);
+    expect(hasGmailReadonlyScope(null)).toBe(false);
   });
 });
 

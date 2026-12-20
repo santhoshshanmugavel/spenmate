@@ -13,6 +13,7 @@ vi.mock("@spencare/domain-application", async (importOriginal) => {
     getDashboardSummary: vi.fn(),
     listAccounts: vi.fn(),
     listTransactions: vi.fn(),
+    listGmailDerivedTransactionIds: vi.fn().mockResolvedValue([]),
     listTransactionItemSummaries: vi.fn().mockResolvedValue([]),
     listBudgetsWithUsage: vi.fn(),
     listCategories: vi.fn(),
@@ -86,6 +87,7 @@ async function setupBaseMocks() {
   vi.mocked(app.getUpcomingBills).mockResolvedValue([] as never);
   vi.mocked(app.getCashFlowOverview).mockResolvedValue({ incomeMinor: 0, expenseMinor: 0, netMinor: 0 } as never);
   vi.mocked(app.listTransactions).mockResolvedValue([] as never);
+  vi.mocked(app.listGmailDerivedTransactionIds).mockResolvedValue([]);
   vi.mocked(app.listBillPredictions).mockResolvedValue([] as never);
   vi.mocked(app.listCommitments).mockResolvedValue([] as never);
 
@@ -123,6 +125,30 @@ describe("sendMessage — E2E read flow", () => {
     // model-invented number.
     const secondCall = fake.receivedCalls[1];
     expect(JSON.stringify(secondCall?.messages)).toContain("500000");
+  });
+});
+
+describe("sendMessage — Gmail-derived data gate", () => {
+  it("refuses to contact the AI provider when Gmail-derived transactions exist", async () => {
+    const { app } = await setupBaseMocks();
+    vi.mocked(app.listGmailDerivedTransactionIds).mockResolvedValue(["tx-1"]);
+    const fake = new FakeAiProviderAdapter([{ kind: "text", text: "must not run" }]);
+
+    const { sendMessage } = await import("./orchestrator.js");
+    const events = [];
+    for await (const event of sendMessage(
+      ctx,
+      { conversationId: "289f5e56-21a8-4ee0-865f-c02c11f4d874", content: "How much can I spend?" },
+      { adapterOverride: fake },
+    )) {
+      events.push(event);
+    }
+
+    expect(events).toContainEqual({
+      type: "error",
+      message: expect.stringMatching(/Gmail/),
+    });
+    expect(fake.receivedCalls).toHaveLength(0);
   });
 });
 

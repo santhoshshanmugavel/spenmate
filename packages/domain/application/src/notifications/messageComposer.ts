@@ -995,15 +995,15 @@ function composeCore(
     case "GMAIL_CONNECTED": {
       return {
         title: "Gmail connected",
-        body: "Spenmate will now check your Gmail for financial emails and add them to your review queue.",
-        telegramBody: `📧 <b>Gmail connected</b>\n\nSpenmate will now check your Gmail for financial emails and add them to your review queue.\n\n<a href="${appBaseUrl()}/settings">View Gmail settings</a>`,
+        body: "Spenmate connected your Gmail account with read-only access. Email sync is not active yet; you can manage or disconnect it in Settings.",
+        telegramBody: `📧 <b>Gmail connected</b>\n\nSpenmate connected your Gmail account with read-only access. Email sync is not active yet.\n\n<a href="${appBaseUrl()}/settings/integrations">Manage Gmail</a>`,
       };
     }
     case "GMAIL_CONNECTION_ERROR": {
       return {
-        title: "Gmail sync issue",
-        body: "There was a problem syncing your Gmail. Go to Settings to reconnect.",
-        telegramBody: `📧 <b>Gmail sync issue</b>\n\nThere was a problem syncing your Gmail.\n\n<a href="${appBaseUrl()}/settings">Reconnect Gmail</a>`,
+        title: "Gmail connection issue",
+        body: "There was a problem with your Gmail connection. Go to Settings to reconnect.",
+        telegramBody: `📧 <b>Gmail connection issue</b>\n\nThere was a problem with your Gmail connection.\n\n<a href="${appBaseUrl()}/settings/integrations">Reconnect Gmail</a>`,
       };
     }
     case "MCP_CONNECTED": {

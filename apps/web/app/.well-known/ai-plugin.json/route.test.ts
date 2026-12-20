@@ -17,7 +17,7 @@ describe("ai-plugin.json manifest", () => {
     expect(body.description_for_human).toBeTruthy();
     expect(body.description_for_model).toBeTruthy();
     expect(body.logo_url).toBe("https://app.spenmate.com/images/brand/icon-512.png");
-    expect(body.contact_email).toBe("hello@santhoshdesign.com");
+    expect(body.contact_email).toBe("santhosh@spenmate.com");
     expect(body.legal_info_url).toBe("https://spenmate.com/terms");
   });
 

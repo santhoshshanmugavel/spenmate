@@ -762,7 +762,7 @@ export const landingContent: LandingContentConfig = {
       layout: "centered-wide",
       eyebrow: "Keep your picture current",
       headline: "All your accounts and transactions in one clear view.",
-      copy: "Track bank, cash, credit card, and investment accounts, enter income or expenses manually, upload CSV or PDF statements, extract receipt photos in Spensa, or review bank and card alerts from Gmail before anything is added.",
+      copy: "Track bank, cash, credit card, and investment accounts, enter income or expenses manually, upload CSV or PDF statements, extract receipt photos in Spensa, or review bank and card alerts from Gmail, once email sync is available, before anything is added.",
       sceneType: "keep-current",
     },
     {
@@ -1144,10 +1144,10 @@ export const landingContent: LandingContentConfig = {
     ],
     gmailLogoSrc: "/images/providers/gmail.svg",
     gmailLogoAlt: "Gmail icon",
-    gmailSyncBadge: "Syncing live",
-    gmailHeading: "Gmail connected for bank & card alerts",
+    gmailSyncBadge: "Coming soon",
+    gmailHeading: "Gmail alerts, soon staged for review",
     gmailSubtext:
-      "Once synced, Spensa AI extracts transaction details, stores drafts in your account, and converts confirmed alerts into transactions.",
+      "When email sync launches, Spenmate will match bank and card alerts and stage them for your review. Nothing is added until you confirm.",
     gmailRows: [
       {
         id: "gm-swiggy",
@@ -1805,7 +1805,7 @@ export const landingContent: LandingContentConfig = {
         id: "gmail-review",
         question: "Does Gmail access scan all email or post transactions automatically?",
         answer:
-          "No. Spenmate connects with read-only permission focused on transaction alert messages and places matches in a review queue where you accept, edit, or reject each entry. Spenmate does not read SMS messages.",
+          "No. When Gmail sync is available, Spenmate will use read-only access focused on transaction alert messages and place matches in a review queue where you accept, edit, merge with an existing transaction, or reject each entry. Gmail sync is not active yet, and Spenmate does not read SMS messages.",
       },
       {
         id: "smart-save-goals",
@@ -1840,8 +1840,8 @@ export const landingContent: LandingContentConfig = {
     brandName: "Spenmate",
     tagline: "Personal cash clarity, reviewed records, and confirmation-first AI.",
     contactHeading: "Connect",
-    emailAddress: "hello@santhoshdesign.com",
-    emailHref: "mailto:hello@santhoshdesign.com",
+    emailAddress: "santhosh@spenmate.com",
+    emailHref: "mailto:santhosh@spenmate.com",
     linkedInLabel: "LinkedIn",
     linkedInHref: "https://www.linkedin.com/in/santhoshdesign/",
     linkedInLogoSrc: "/images/brand/linkedin.svg",

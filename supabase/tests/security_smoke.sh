@@ -1185,31 +1185,34 @@ echo
 # actor="gmail", never a parallel mutation path).
 # ============================================================================
 
-echo "== Gmail: gmail_connections ownership / IDOR (Phase 19) =="
+echo "== Gmail: gmail_connections ownership / IDOR + credential isolation =="
 
-GMAILCONN=$(curl -s -X POST "$BASE/rest/v1/gmail_connections" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN1" \
+GMAILCONN=$(curl -s -X POST "$BASE/rest/v1/gmail_connections" -H "apikey: $SERVICE_ROLE_KEY" -H "Authorization: Bearer $SERVICE_ROLE_KEY" \
   -H "Content-Type: application/json" -H "Prefer: return=representation" \
   -d "{\"user_id\":\"$UID1\",\"google_email\":\"user1@gmail.com\",\"encrypted_refresh_token\":\"\\\\xdeadbeef\",\"scopes\":[\"https://www.googleapis.com/auth/gmail.readonly\"]}")
 GMAILCONNID=$(echo "$GMAILCONN" | python3 -c "import json,sys;print(json.load(sys.stdin)[0]['id'])")
-check "user1 can create their own gmail_connections row (own RLS-scoped insert/upsert, exactly what completeGmailConnect does)" "True" "$([ -n "$GMAILCONNID" ] && echo True || echo False)"
+check "service-role creates the gmail_connections row (credential writes are server-side only)" "True" "$([ -n "$GMAILCONNID" ] && echo True || echo False)"
 
-R=$(curl -s "$BASE/rest/v1/gmail_connections?id=eq.$GMAILCONNID&select=*" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN2")
-check "user2 cannot read user1's gmail_connections row" "[]" "$R"
+R=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$BASE/rest/v1/gmail_connections" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN1" \
+  -H "Content-Type: application/json" -d "{\"user_id\":\"$UID1\",\"google_email\":\"user1@gmail.com\",\"encrypted_refresh_token\":\"\\\\xdeadbeef\",\"scopes\":[\"read\"]}")
+check "user1 cannot insert a gmail_connections row via the authenticated client (table grant revoked, HTTP 403)" "403" "$R"
 
-R=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$BASE/rest/v1/gmail_connections" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN2" \
-  -H "Content-Type: application/json" -d "{\"user_id\":\"$UID1\",\"google_email\":\"spoofed@gmail.com\",\"encrypted_refresh_token\":\"\\\\xbeef\",\"scopes\":[\"read\"]}")
-check "user2 cannot insert a gmail_connections row impersonating user1 (RLS with check, HTTP 403)" "403" "$R"
+R=$(curl -s -o /dev/null -w "%{http_code}" "$BASE/rest/v1/gmail_connections?id=eq.$GMAILCONNID&select=encrypted_refresh_token" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN1")
+check "user1 cannot read encrypted_refresh_token through the authenticated client (HTTP 403)" "403" "$R"
 
-R=$(curl -s -o /dev/null -w "%{http_code}" -X PATCH "$BASE/rest/v1/gmail_connections?id=eq.$GMAILCONNID" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN2" \
-  -H "Content-Type: application/json" -d '{"revoked_at":"2026-08-30T00:00:00Z"}')
-check "user2 cannot revoke/disconnect user1's gmail connection (RLS, HTTP 204/0 rows)" "204" "$R"
+R=$(curl -s "$BASE/rest/v1/gmail_connections?id=eq.$GMAILCONNID&select=id,google_email,sync_status" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN1" | python3 -c "import json,sys;d=json.load(sys.stdin);print(d[0]['google_email'] if d else 'missing')")
+check "user1 can still read safe connection metadata through the authenticated client" "user1@gmail.com" "$R"
 
-R=$(curl -s "$BASE/rest/v1/gmail_connections?id=eq.$GMAILCONNID&select=revoked_at" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN1" | python3 -c "import json,sys;print(json.load(sys.stdin)[0]['revoked_at'])")
-check "user1's connection still active after user2's spoofed disconnect attempt" "None" "$R"
+R=$(curl -s "$BASE/rest/v1/gmail_connections?id=eq.$GMAILCONNID&select=id,google_email" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN2")
+check "user2 cannot read user1's gmail_connections row (RLS)" "[]" "$R"
 
 R=$(curl -s -o /dev/null -w "%{http_code}" -X PATCH "$BASE/rest/v1/gmail_connections?id=eq.$GMAILCONNID" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN1" \
+  -H "Content-Type: application/json" -d '{"revoked_at":"2026-08-30T00:00:00Z"}')
+check "user1 cannot disconnect via the authenticated client; disconnect is service-role only (HTTP 403)" "403" "$R"
+
+R=$(curl -s -o /dev/null -w "%{http_code}" -X PATCH "$BASE/rest/v1/gmail_connections?id=eq.$GMAILCONNID" -H "apikey: $SERVICE_ROLE_KEY" -H "Authorization: Bearer $SERVICE_ROLE_KEY" \
   -H "Content-Type: application/json" -d "{\"encrypted_refresh_token\":null,\"revoked_at\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}")
-check "user1 (real owner) can disconnect their own gmail connection -- own RLS-scoped update, exactly what disconnectGmail does" "204" "$R"
+check "service-role disconnect completes for the owner (HTTP 204)" "204" "$R"
 
 R=$(curl -s "$BASE/rest/v1/gmail_connections?id=eq.$GMAILCONNID&select=encrypted_refresh_token,revoked_at" -H "apikey: $SERVICE_ROLE_KEY" -H "Authorization: Bearer $SERVICE_ROLE_KEY" | python3 -c "import json,sys;d=json.load(sys.stdin)[0];print(d['encrypted_refresh_token'] is None and d['revoked_at'] is not None)")
 check "disconnect actually nulls the encrypted credential material, not merely flips revoked_at (locked decision: remove the secret, keep the row's history)" "True" "$R"

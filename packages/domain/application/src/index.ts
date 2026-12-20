@@ -222,6 +222,7 @@ export {
   type SearchTransactionsForPlanOptions,
   type SearchTransactionsForPlanResult,
 } from "./queries/transactions.js";
+export { listGmailDerivedTransactionIds } from "./queries/gmailDerivedTransactions.js";
 export {
   listBudgets,
   getBudget,
@@ -693,6 +694,9 @@ export { getVehiclePhotoSignedUrl } from "@spencare/domain-infra";
 export {
   connectGmail,
   disconnectGmail,
+  GMAIL_READONLY_SCOPE,
+  hasGmailReadonlyScope,
+  parseGrantedGmailScopes,
   type ConnectGmailInput,
   type ConnectGmailOutput,
   type DisconnectGmailOutput,
