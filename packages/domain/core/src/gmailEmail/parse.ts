@@ -149,11 +149,11 @@ export function extractStatus(text: string): ExtractedValue<GmailEventLifecycleS
 
 export function extractRail(text: string): GmailPaymentRail {
   // A bare email address is NOT UPI evidence (it could be a support address).
-  // UPI requires an explicit UPI/VPA mention, or a VPA-shaped handle in a
-  // payment context.
+  // UPI requires an explicit UPI/VPA mention, or a VPA-shaped handle next to
+  // an actual amount.
   const vpaShaped = /[a-z0-9][a-z0-9._-]*@[a-z][a-z0-9.-]+/i.test(text);
-  const paymentContext = /\b(?:paid|debited|credited|transaction|payment|transfer)\b/i.test(text);
-  if (/\bUPI\b|\bVPA\b/i.test(text) || (vpaShaped && paymentContext)) return "upi";
+  const amountLike = /(?:[₹$€]|\b(?:INR|USD|EUR|Rs\.?))\s*\d|\d[\d,]*\.\d{2}/i.test(text);
+  if (/\bUPI\b|\bVPA\b/i.test(text) || (vpaShaped && amountLike)) return "upi";
   if (/\bNEFT\b/i.test(text)) return "neft";
   if (/\bIMPS\b/i.test(text)) return "imps";
   if (/\bRTGS\b/i.test(text)) return "rtgs";

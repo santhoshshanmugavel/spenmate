@@ -3,12 +3,14 @@ import type { TypedSupabaseClient } from "@spencare/domain-infra";
 import type { AuthContext } from "../types.js";
 
 vi.mock("@spencare/domain-infra", () => ({
+  getGmailCandidateByMessageKey: vi.fn(),
   insertGmailCandidateIfAbsent: vi.fn(),
   updatePendingGmailCandidate: vi.fn(),
   resolvePendingGmailCandidate: vi.fn(),
 }));
 
 import {
+  getGmailCandidateByMessageKey,
   insertGmailCandidateIfAbsent,
   updatePendingGmailCandidate,
   resolvePendingGmailCandidate,
@@ -106,6 +108,7 @@ const IDFC_EVIDENCE = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(getGmailCandidateByMessageKey).mockResolvedValue(null);
   vi.mocked(insertGmailCandidateIfAbsent).mockResolvedValue({ inserted: true, row: candidateRow() });
   vi.mocked(updatePendingGmailCandidate).mockResolvedValue(candidateRow());
   vi.mocked(resolvePendingGmailCandidate).mockResolvedValue(candidateRow({ review_status: "rejected" }));
@@ -262,9 +265,48 @@ describe("persistGmailCandidate", () => {
       row: candidateRow({ review_status: "pending" }),
     });
     vi.mocked(updatePendingGmailCandidate).mockResolvedValue(null);
+    vi.mocked(getGmailCandidateByMessageKey).mockResolvedValue(
+      candidateRow({ review_status: "rejected" }),
+    );
     const extraction = extractFinancialEmail(HDFC_EVIDENCE);
     const result = await persistGmailCandidate(makeCtx(), { extraction, receivedAt: HDFC_EVIDENCE.receivedAt });
     expect(result.status).toBe("existing_reviewed");
+    if (result.status === "existing_reviewed") {
+      // The returned row is the current reviewed state, not the stale pending snapshot.
+      expect(result.candidate.review_status).toBe("rejected");
+    }
+  });
+
+  it("does not assign an account when the instrument type is unknown", async () => {
+    const extraction = extractFinancialEmail({
+      messageId: "fixture-unknown-instrument",
+      senderAddress: "alerts@example-bank.test",
+      subject: "Alert",
+      receivedAt: "2026-12-19T10:00:00+05:30",
+      bodyText: "Your card ending 9999 was charged Rs.50.00 on 19 Dec 2026.",
+    });
+    await persistGmailCandidate(
+      makeCtx([{ id: "inv-1", name: "Investment (•••• 9999)", type: "investment", currency: "INR" }]),
+      { extraction, receivedAt: "2026-12-19T10:00:00+05:30" },
+    );
+    const input = vi.mocked(insertGmailCandidateIfAbsent).mock.calls[0]![1];
+    expect(input.accountId).toBeNull();
+    expect(input.accountMatchRequired).toBe(true);
+  });
+
+  it("does not assign a completed direction to a pending event", () => {
+    expect(mapEventToDirection("credit_card_repayment", "pending")).toBeNull();
+    expect(mapEventToDirection("credit_card_repayment", "successful")).toBe("transfer");
+  });
+
+  it("serializes the account snapshot without bigint values", async () => {
+    const extraction = extractFinancialEmail(IDFC_EVIDENCE);
+    await persistGmailCandidate(makeCtx(), { extraction, receivedAt: IDFC_EVIDENCE.receivedAt });
+    const warnings = vi.mocked(insertGmailCandidateIfAbsent).mock.calls[0]![1].extractionWarnings as {
+      accountSnapshot?: { amount?: { minorUnits?: unknown } };
+    };
+    expect(typeof warnings.accountSnapshot?.amount?.minorUnits).toBe("string");
+    expect(warnings.accountSnapshot?.amount?.minorUnits).toBe("1401920");
   });
 
   it("scopes every write to the authenticated user", async () => {

@@ -25,6 +25,7 @@ import {
   type GmailMessageEvidence,
 } from "@spencare/domain-core";
 import {
+  getGmailCandidateByMessageKey,
   insertGmailCandidateIfAbsent,
   resolvePendingGmailCandidate,
   updatePendingGmailCandidate,
@@ -75,7 +76,13 @@ export function mapEventToCandidateType(eventType: GmailExtractionEventType): Gm
  *    direction stays NULL rather than assuming expense/income.
  *  - Refunds and reversals stay NULL so they can never inflate income.
  */
-export function mapEventToDirection(eventType: GmailExtractionEventType): GmailCandidateDirection {
+export function mapEventToDirection(
+  eventType: GmailExtractionEventType,
+  lifecycleStatus?: string,
+): GmailCandidateDirection {
+  // Pending/authorization-only events are not completed money movements:
+  // never assign a completed expense/transfer direction to them.
+  if (lifecycleStatus === "pending" || lifecycleStatus === "authorization_only") return null;
   switch (eventType) {
     case "credit_card_purchase":
     case "card_purchase":
@@ -156,10 +163,10 @@ async function matchAccount(
   const compatible = (data ?? []).filter((account) => {
     if (amountCurrency && account.currency !== amountCurrency) return false;
     if (type === "credit_card") return account.type === "credit_card";
-    if (type === "bank_account" || type === "debit_card") {
-      return account.type === "bank" || account.type === "cash";
-    }
-    return true;
+    if (type === "debit_card") return account.type === "bank";
+    if (type === "bank_account") return account.type === "bank" || account.type === "cash";
+    // wallet/unknown: no reliable instrument identity -> never assign.
+    return false;
   });
 
   const suffixPattern = new RegExp(`(^|\\D)${last4}(\\D|$)`);
@@ -252,7 +259,16 @@ export async function persistGmailCandidate(
       extraction.counterparty.kind === "present" ? extraction.counterparty.value : null,
     descriptor: extraction.descriptor.kind === "present" ? extraction.descriptor.value : null,
     identifiers: extraction.identifiers,
-    accountSnapshot: extraction.accountSnapshot,
+    // jsonb cannot carry bigint: convert the snapshot amount explicitly.
+    accountSnapshot: extraction.accountSnapshot
+      ? {
+          kind: extraction.accountSnapshot.kind,
+          amount: {
+            minorUnits: extraction.accountSnapshot.amount.minorUnits.toString(),
+            currency: extraction.accountSnapshot.amount.currency,
+          },
+        }
+      : null,
   };
 
   const insertResult = await insertGmailCandidateIfAbsent(ctx.serviceRoleSupabase, {
@@ -264,7 +280,7 @@ export async function persistGmailCandidate(
     receivedAt: input.receivedAt,
     parserVersion: extraction.provenance.parserVersion,
     candidateType,
-    direction: mapEventToDirection(extraction.eventType),
+    direction: mapEventToDirection(extraction.eventType, extraction.lifecycleStatus),
     accountId,
     normalizedAmountMinor: amount?.minor ?? null,
     currency: amount?.currency ?? null,
@@ -294,7 +310,7 @@ export async function persistGmailCandidate(
     {
       parserVersion: extraction.provenance.parserVersion,
       candidateType,
-      direction: mapEventToDirection(extraction.eventType),
+      direction: mapEventToDirection(extraction.eventType, extraction.lifecycleStatus),
       accountId,
       normalizedAmountMinor: amount?.minor ?? null,
       currency: amount?.currency ?? null,
@@ -308,8 +324,15 @@ export async function persistGmailCandidate(
   );
 
   if (!updated) {
-    // Raced with a review decision: preserve the reviewed row.
-    return { status: "existing_reviewed", candidate: insertResult.row };
+    // Raced with a review decision: preserve the reviewed row and return its
+    // current state (the earlier snapshot may still say 'pending').
+    const fresh = await getGmailCandidateByMessageKey(
+      ctx.serviceRoleSupabase,
+      ctx.userId,
+      extraction.provenance.messageId,
+      "",
+    );
+    return { status: "existing_reviewed", candidate: fresh ?? insertResult.row };
   }
   return { status: "updated_pending", candidate: updated };
 }

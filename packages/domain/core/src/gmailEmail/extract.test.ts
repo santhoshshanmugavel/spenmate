@@ -279,6 +279,43 @@ describe("extractFinancialEmail — review-driven regressions", () => {
     expect(imps.amount.kind).toBe("present");
     if (imps.amount.kind === "present") expect(imps.amount.value.minorUnits).toBe(75000n);
   });
+
+  it("rejects a malformed comma-grouped amount instead of truncating it to Rs. 1", () => {
+    const r = extractFinancialEmail({
+      messageId: "fixture-comma-malformed",
+      senderAddress: "alerts@example-bank.test",
+      subject: "Alert",
+      receivedAt: "2026-12-19T10:00:00+05:30",
+      bodyText: "Rs. 1,234.567 debited from your account on 19 Dec 2026.",
+    });
+    expect(r.amount.kind).toBe("missing");
+  });
+
+  it("does not treat an email address as UPI even when a payment word appears", () => {
+    const r = extractFinancialEmail({
+      messageId: "fixture-address-payment-word",
+      senderAddress: "hello@example-shop.test",
+      subject: "Support",
+      receivedAt: "2026-12-19T10:00:00+05:30",
+      bodyText: "For payment questions contact support@example-shop.test.",
+    });
+    expect(r.rail).not.toBe("upi");
+    expect(r.eventType).toBe("non_financial");
+  });
+
+  it("keeps a promotional message with an amount unresolved instead of asserting a payment", () => {
+    const r = extractFinancialEmail({
+      messageId: "fixture-marketing-amount",
+      senderAddress: "offers@example-bank.test",
+      subject: "Offer",
+      receivedAt: "2026-12-19T10:00:00+05:30",
+      bodyText:
+        "Get 5% cashback! Rs.500 debited via UPI. Apply now for a limited period offer!",
+    });
+    expect(r.eventType).toBe("ambiguous");
+    expect(r.warnings).toContain("ambiguous_event_unresolved");
+    expect(r.confidence.reasons.join(" ")).toContain("non_transaction_content");
+  });
 });
 
 describe("money and date primitives", () => {

@@ -37,10 +37,14 @@ export function classifyParsedEmail(parsed: ParsedEmail): ClassificationResult {
     return { eventType: "non_financial", reasons: ["otp_security_message"] };
   }
 
-  // 2. Pure marketing with no transaction evidence. A promotional word such
-  //    as "purchase" must not turn an advertisement into a bank movement.
-  if (hints.has("marketing") && !hasAmount) {
-    return { eventType: "non_financial", reasons: ["marketing_content"] };
+  // 2. Marketing content. Without an amount it is plainly non-financial.
+  //    With an amount but no explicit transaction status, it is ambiguous:
+  //    promotional wording must never become an asserted payment.
+  if (hints.has("marketing")) {
+    if (!hasAmount) return { eventType: "non_financial", reasons: ["marketing_content"] };
+    if (parsed.status.kind !== "present") {
+      return { eventType: "ambiguous", reasons: ["marketing_with_amount"] };
+    }
   }
 
   // 3. Failed or declined payments are never completed transactions.

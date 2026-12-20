@@ -54,9 +54,9 @@ export function findAmounts(text: string): ParsedAmount[] {
   // Prefix form:  ₹1,234.56 | INR 85 | Rs. 20 | $25
   // The trailing lookaheads reject a partial match of a malformed amount
   // (e.g. "Rs. 1.234" must not silently become 123 paise).
-  const prefix = /(₹|INR|Rs\.?|USD|\$|EUR|€)\s*(\d[\d,]*(?:\.\d{1,2})?)(?!\d)(?!\.\d)/gi;
+  const prefix = /(₹|INR|Rs\.?|USD|\$|EUR|€)\s*(\d[\d,]*(?:\.\d{1,2})?)(?!\d)(?!\.\d)(?!,?\d)/gi;
   // Suffix form:  1,234.56 INR | 20 Rs
-  const suffix = /(\d[\d,]*(?:\.\d{1,2})?)(?!\d)(?!\.\d)\s*(₹|INR|Rs\.?|USD|\$|EUR|€)/gi;
+  const suffix = /(\d[\d,]*(?:\.\d{1,2})?)(?!\d)(?!\.\d)(?!,?\d)\s*(₹|INR|Rs\.?|USD|\$|EUR|€)/gi;
 
   const consider = (raw: string, decimal: string, index: number, currencyToken: string) => {
     const currency = currencyFromToken(currencyToken);
