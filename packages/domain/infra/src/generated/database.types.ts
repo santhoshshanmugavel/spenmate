@@ -2019,6 +2019,8 @@ export type Database = {
           last_sync_error: string | null
           revoked_at: string | null
           scopes: string[]
+          sync_lock_expires_at: string | null
+          sync_lock_owner: string | null
           sync_status: Database["public"]["Enums"]["gmail_sync_status"]
           updated_at: string
           user_id: string
@@ -2036,6 +2038,8 @@ export type Database = {
           last_sync_error?: string | null
           revoked_at?: string | null
           scopes: string[]
+          sync_lock_expires_at?: string | null
+          sync_lock_owner?: string | null
           sync_status?: Database["public"]["Enums"]["gmail_sync_status"]
           updated_at?: string
           user_id: string
@@ -2052,6 +2056,8 @@ export type Database = {
           last_sync_error?: string | null
           revoked_at?: string | null
           scopes?: string[]
+          sync_lock_expires_at?: string | null
+          sync_lock_owner?: string | null
           sync_status?: Database["public"]["Enums"]["gmail_sync_status"]
           updated_at?: string
           user_id?: string

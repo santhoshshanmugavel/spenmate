@@ -5,6 +5,9 @@ import {
   getGmailEncryptedToken,
   disconnectGmailConnection,
   purgePendingGmailCandidates,
+  acquireGmailSyncLock,
+  releaseGmailSyncLock,
+  GMAIL_SYNC_LEASE_MS,
 } from "./gmailConnectionsRepo.js";
 
 /** Build a Supabase-style chainable mock. Each method returns `this` by default;
@@ -21,6 +24,8 @@ function makeChain(terminal: { data: unknown; error: unknown }) {
   chain.eq = vi.fn(noop);
   chain.is = vi.fn(noop);
   chain.in = vi.fn(noop);
+  chain.or = vi.fn(noop);
+  chain.neq = vi.fn(noop);
   chain.maybeSingle = vi.fn(async () => terminal);
   chain.single = vi.fn(async () => terminal);
   return chain;
@@ -143,6 +148,82 @@ describe("disconnectGmailConnection", () => {
     const updateArg = (c.update as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as Record<string, unknown>;
     expect(updateArg.encrypted_refresh_token).toBeNull();
     expect(typeof updateArg.revoked_at).toBe("string");
+  });
+});
+
+describe("acquireGmailSyncLock", () => {
+  const OWNER = "11111111-2222-3333-4444-555555555555";
+
+  it("acquires with owner token and lease expiry, allowing takeover only when expired", async () => {
+    const c = makeChain({ data: null, error: null });
+    (c.select as ReturnType<typeof vi.fn>).mockResolvedValue({ data: [{ id: "gc-1" }], error: null });
+
+    expect(await acquireGmailSyncLock(c as never, "u1", OWNER)).toBe(true);
+
+    const updateArg = (c.update as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(updateArg.sync_status).toBe("syncing");
+    expect(updateArg.sync_lock_owner).toBe(OWNER);
+    const expires = new Date(updateArg.sync_lock_expires_at as string).getTime();
+    expect(expires).toBeGreaterThan(Date.now() + GMAIL_SYNC_LEASE_MS - 60_000);
+    // Ownership filter and stale-lease takeover condition are applied.
+    const eqArgs = (c.eq as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[1]);
+    expect(eqArgs).toContain("u1");
+    const orArg = (c.or as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as string;
+    expect(orArg).toContain("sync_status.neq.syncing");
+    expect(orArg).toContain("sync_lock_expires_at.lt.");
+  });
+
+  it("returns false when another execution holds a fresh lease", async () => {
+    const c = makeChain({ data: null, error: null });
+    (c.select as ReturnType<typeof vi.fn>).mockResolvedValue({ data: [], error: null });
+    expect(await acquireGmailSyncLock(c as never, "u1", OWNER)).toBe(false);
+  });
+
+  it("throws on database error", async () => {
+    const c = makeChain({ data: null, error: null });
+    (c.select as ReturnType<typeof vi.fn>).mockResolvedValue({ data: null, error: { message: "db error" } });
+    await expect(acquireGmailSyncLock(c as never, "u1", OWNER)).rejects.toMatchObject({ message: "db error" });
+  });
+});
+
+describe("releaseGmailSyncLock", () => {
+  const OWNER = "11111111-2222-3333-4444-555555555555";
+
+  it("clears the lease and writes state only for the owning execution", async () => {
+    const c = makeChain({ data: null, error: null });
+    (c.select as ReturnType<typeof vi.fn>).mockResolvedValue({ data: [{ id: "gc-1" }], error: null });
+
+    const released = await releaseGmailSyncLock(c as never, "u1", OWNER, {
+      syncStatus: "success",
+      historyId: "12345",
+      lastSyncError: null,
+    });
+
+    expect(released).toBe(true);
+    const updateArg = (c.update as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(updateArg.sync_lock_owner).toBeNull();
+    expect(updateArg.sync_lock_expires_at).toBeNull();
+    expect(updateArg.history_id).toBe("12345");
+    expect(updateArg.sync_status).toBe("success");
+    // Owner check is part of the WHERE clause.
+    const eqArgs = (c.eq as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[1]);
+    expect(eqArgs).toContain(OWNER);
+  });
+
+  it("returns false when ownership was lost (no row matches)", async () => {
+    const c = makeChain({ data: null, error: null });
+    (c.select as ReturnType<typeof vi.fn>).mockResolvedValue({ data: [], error: null });
+    expect(
+      await releaseGmailSyncLock(c as never, "u1", OWNER, { syncStatus: "error" }),
+    ).toBe(false);
+  });
+
+  it("does not write history_id when it is not supplied", async () => {
+    const c = makeChain({ data: null, error: null });
+    (c.select as ReturnType<typeof vi.fn>).mockResolvedValue({ data: [{ id: "gc-1" }], error: null });
+    await releaseGmailSyncLock(c as never, "u1", OWNER, { syncStatus: "error" });
+    const updateArg = (c.update as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as Record<string, unknown>;
+    expect("history_id" in updateArg).toBe(false);
   });
 });
 

@@ -11,6 +11,14 @@
  *  2. Google restricted-scope (gmail.readonly) data-access verification approved.
  *  3. Phase 1B extraction pass implemented and reviewed.
  *
+ * Cursor correctness invariants:
+ *  - The history cursor is captured BEFORE the initial message listing, so
+ *    any message arriving during the scan is discoverable via history (it
+ *    may also appear in the listing — processing is idempotent).
+ *  - A cursor never advances past data that was not fully enumerated: an
+ *    incomplete initial scan persists no cursor, and an incomplete history
+ *    scan persists only the last fully processed history record id.
+ *
  * Security invariants:
  *  - Refresh token decrypted server-side, used to obtain access token, then
  *    discarded — never stored, never passed between functions.
@@ -19,31 +27,51 @@
  *  - No Gmail data is forwarded to Spensa or any AI provider.
  */
 
+import { randomUUID } from "node:crypto";
 import {
   decryptSecret,
   getGmailEncryptedToken,
-  updateGmailSyncState,
   acquireGmailSyncLock,
+  releaseGmailSyncLock,
   getGmailConnection,
   refreshGmailAccessToken,
   listGmailMessages,
   getGmailProfile,
   listGmailHistory,
   GmailAuthError,
+  GmailHistoryExpiredError,
   GmailRateLimitError,
   type TypedSupabaseClient,
 } from "@spencare/domain-infra";
 import type { AuthContext } from "../types.js";
 
-/** Maximum messages fetched in a single initial scan. */
-const INITIAL_SYNC_MAX_RESULTS = 100;
-/** Maximum history records per incremental page. */
-const HISTORY_MAX_RESULTS = 100;
+/** Messages listed per page (Gmail API maximum for messages.list). */
+const INITIAL_SCAN_PAGE_SIZE = 500;
+/** Maximum pages enumerated in one initial scan (5000 message IDs). */
+const INITIAL_SCAN_MAX_PAGES = 10;
+/** History records per page. */
+const HISTORY_PAGE_SIZE = 100;
+/** Maximum history pages processed in one run (1000 records). */
+const HISTORY_MAX_PAGES = 10;
+
+/**
+ * Initial-scan Gmail query.
+ *
+ * PROVISIONAL: `in:inbox` is not yet a ratified product decision. Bank
+ * alerts are often archived or filtered out of the inbox, so this scope
+ * may need to become e.g. `in:anywhere -in:spam -in:trash` with a
+ * documented lookback window. The requirements page only mandates that
+ * the lookback be explained to users and that coverage never be implied
+ * when limited. Do not change without a product decision.
+ */
+const INITIAL_SCAN_QUERY = "in:inbox";
 
 export type SyncGmailStatus =
   | "completed"
+  | "partial"
   | "skipped_concurrent"
   | "skipped_no_connection"
+  | "lock_lost"
   | "auth_error"
   | "rate_limited"
   | "error";
@@ -62,14 +90,12 @@ export interface SyncGmailResult {
  * Runs one Gmail sync cycle for the authenticated user.
  *
  * Flow:
- * 1. Load connection — skip if none or inactive.
- * 2. Acquire sync lock — skip if another sync is running.
- * 3. Decrypt refresh token and obtain a short-lived access token.
- * 4. If history_id is null → initial bounded scan via messages.list,
- *    then capture historyId from Gmail profile.
- *    If history_id is set → incremental scan via history.list.
- * 5. Update sync state (historyId, status, timestamps).
- * 6. Release lock regardless of outcome.
+ * 1. Verify an active connection exists (public metadata, RLS-scoped).
+ * 2. Acquire the sync lease with a per-execution owner token.
+ * 3. Re-read the history cursor after acquiring (freshest value).
+ * 4. Decrypt the refresh token and obtain a short-lived access token.
+ * 5. Initial scan (no cursor) or incremental history scan.
+ * 6. Release the lease and persist terminal state, conditional on ownership.
  *
  * Access token is scoped to this function and not returned.
  * Message metadata is transient — not persisted in this pass.
@@ -82,29 +108,55 @@ export async function syncGmailMessages(ctx: AuthContext): Promise<SyncGmailResu
     return { status: "error", messagesScanned: 0, newHistoryId: null, error: "Gmail credentials not configured." };
   }
 
-  // 1. Load connection — verify active and retrieve historyId (service-role for historyId).
-  const [publicConnection, syncConnection] = await Promise.all([
-    getGmailConnection(ctx.supabase, ctx.userId),
-    getGmailConnectionForSync(ctx.serviceRoleSupabase, ctx.userId),
-  ]);
-  if (!publicConnection || !publicConnection.isActive || !syncConnection?.isActive) {
+  // 1. Verify an active connection exists.
+  const publicConnection = await getGmailConnection(ctx.supabase, ctx.userId);
+  if (!publicConnection || !publicConnection.isActive) {
     return { status: "skipped_no_connection", messagesScanned: 0, newHistoryId: null };
   }
 
-  // 2. Acquire sync lock.
-  const acquired = await acquireGmailSyncLock(ctx.serviceRoleSupabase, ctx.userId);
+  // 2. Acquire the lease. ownerToken identifies this execution for all
+  //    later writes; a stale execution can never release a newer lease.
+  const ownerToken = randomUUID();
+  const acquired = await acquireGmailSyncLock(ctx.serviceRoleSupabase, ctx.userId, ownerToken);
   if (!acquired) {
     return { status: "skipped_concurrent", messagesScanned: 0, newHistoryId: null };
   }
 
+  /** Releases the lease with terminal state; true when this execution still owned it. */
+  async function finish(state: {
+    syncStatus: "success" | "idle" | "error";
+    historyId?: string | null;
+    lastSyncError?: string | null;
+    candidatesFoundLastSync?: number | null;
+  }): Promise<boolean> {
+    try {
+      return await releaseGmailSyncLock(ctx.serviceRoleSupabase, ctx.userId, ownerToken, {
+        syncStatus: state.syncStatus,
+        ...("historyId" in state ? { historyId: state.historyId } : {}),
+        ...("lastSyncError" in state ? { lastSyncError: state.lastSyncError } : {}),
+        ...("candidatesFoundLastSync" in state
+          ? { candidatesFoundLastSync: state.candidatesFoundLastSync }
+          : {}),
+      });
+    } catch {
+      // Lease expires on its own; never mask the original outcome.
+      return false;
+    }
+  }
+
   try {
-    // 3. Decrypt refresh token and obtain access token.
+    // 3. Re-read the cursor AFTER acquiring the lease (the pre-lock read
+    //    could be stale if another execution completed in between).
+    const syncConnection = await getGmailConnectionForSync(ctx.serviceRoleSupabase, ctx.userId);
+    if (!syncConnection || !syncConnection.isActive) {
+      await finish({ syncStatus: "idle" });
+      return { status: "skipped_no_connection", messagesScanned: 0, newHistoryId: null };
+    }
+
+    // 4. Decrypt refresh token and obtain access token.
     const encryptedToken = await getGmailEncryptedToken(ctx.serviceRoleSupabase, ctx.userId);
     if (!encryptedToken) {
-      await updateGmailSyncState(ctx.serviceRoleSupabase, ctx.userId, {
-        syncStatus: "error",
-        lastSyncError: "No encrypted token found.",
-      });
+      await finish({ syncStatus: "error", lastSyncError: "No encrypted token found." });
       return { status: "auth_error", messagesScanned: 0, newHistoryId: null, error: "No credential." };
     }
 
@@ -116,38 +168,36 @@ export async function syncGmailMessages(ctx: AuthContext): Promise<SyncGmailResu
     } catch (err) {
       const isAuth = err instanceof GmailAuthError;
       const msg = isAuth ? "Token refresh failed — credentials revoked." : "Token refresh failed.";
-      await updateGmailSyncState(ctx.serviceRoleSupabase, ctx.userId, {
-        syncStatus: "error",
-        lastSyncError: msg,
-      });
+      await finish({ syncStatus: "error", lastSyncError: msg });
       return { status: "auth_error", messagesScanned: 0, newHistoryId: null, error: msg };
     }
 
-    // 4. Scan messages — initial vs. incremental based on stored historyId.
-    const currentHistoryId = syncConnection.historyId;
+    // 5. Scan messages.
+    const scan: ScanResult = syncConnection.historyId
+      ? await runIncrementalScan(accessToken, syncConnection.historyId)
+      : await runInitialScan(accessToken);
 
-    let messagesScanned = 0;
-    let newHistoryId: string | null = null;
-
-    if (!currentHistoryId) {
-      ({ messagesScanned, newHistoryId } = await runInitialScan(accessToken));
-    } else {
-      ({ messagesScanned, newHistoryId } = await runIncrementalScan(accessToken, currentHistoryId));
-    }
-
-    // 5. Update sync state.
-    await updateGmailSyncState(ctx.serviceRoleSupabase, ctx.userId, {
-      syncStatus: "success",
-      historyId: newHistoryId,
-      lastSyncError: null,
+    // 6. Persist terminal state through the ownership-checked release.
+    const released = await finish({
+      syncStatus: scan.complete ? "success" : "idle",
+      historyId: scan.newHistoryId,
+      lastSyncError: scan.complete
+        ? null
+        : "Sync incomplete (page limit reached); will resume next run.",
       candidatesFoundLastSync: 0,
     });
+    if (!released) {
+      return { status: "lock_lost", messagesScanned: scan.messagesScanned, newHistoryId: null };
+    }
 
-    return { status: "completed", messagesScanned, newHistoryId };
-
+    return {
+      status: scan.complete ? "completed" : "partial",
+      messagesScanned: scan.messagesScanned,
+      newHistoryId: scan.newHistoryId,
+    };
   } catch (err) {
     if (err instanceof GmailRateLimitError) {
-      await updateGmailSyncState(ctx.serviceRoleSupabase, ctx.userId, {
+      await finish({
         syncStatus: "error",
         lastSyncError: `Rate limited. Retry after ${err.retryAfterSeconds}s.`,
       });
@@ -159,17 +209,11 @@ export async function syncGmailMessages(ctx: AuthContext): Promise<SyncGmailResu
       };
     }
     if (err instanceof GmailAuthError) {
-      await updateGmailSyncState(ctx.serviceRoleSupabase, ctx.userId, {
-        syncStatus: "error",
-        lastSyncError: "Gmail credentials revoked or expired.",
-      });
+      await finish({ syncStatus: "error", lastSyncError: "Gmail credentials revoked or expired." });
       return { status: "auth_error", messagesScanned: 0, newHistoryId: null, error: err.message };
     }
     const msg = err instanceof Error ? err.message : "Unknown sync error.";
-    await updateGmailSyncState(ctx.serviceRoleSupabase, ctx.userId, {
-      syncStatus: "error",
-      lastSyncError: msg,
-    });
+    await finish({ syncStatus: "error", lastSyncError: msg });
     return { status: "error", messagesScanned: 0, newHistoryId: null, error: msg };
   }
 }
@@ -180,55 +224,99 @@ export async function syncGmailMessages(ctx: AuthContext): Promise<SyncGmailResu
 
 interface ScanResult {
   messagesScanned: number;
+  /**
+   * Cursor to persist. Never points past unprocessed data:
+   * - initial scan complete: profile historyId captured BEFORE listing
+   * - initial scan incomplete: null (no cursor advanced)
+   * - history scan complete: latest historyId from the final page
+   * - history scan incomplete: id of the last processed history record
+   */
   newHistoryId: string | null;
+  /** True when the page bound was not hit and the cursor is safe to advance. */
+  complete: boolean;
 }
 
 /**
- * Initial bounded scan: list up to INITIAL_SYNC_MAX_RESULTS message IDs,
- * then fetch the current historyId from the profile to initialize the cursor.
+ * Initial bounded scan.
+ *
+ * Ordering is deliberate: the profile historyId is captured FIRST, before
+ * any message listing. History from H0 then covers every message that
+ * arrives during (or after) the listing, so nothing can fall between the
+ * listing and the cursor. If the listing is truncated by the page bound,
+ * no cursor is persisted and the next run redoes the scan idempotently.
+ *
  * Message metadata is transient — not persisted in this pass.
  */
 async function runInitialScan(accessToken: string): Promise<ScanResult> {
-  const listResult = await listGmailMessages(accessToken, {
-    maxResults: INITIAL_SYNC_MAX_RESULTS,
-    q: "in:inbox",
-  });
-
-  // Capture historyId from profile to use as the incremental sync cursor.
   const profile = await getGmailProfile(accessToken);
-  const newHistoryId = profile.historyId || null;
+  const cursor = profile.historyId || null;
 
+  let messagesScanned = 0;
+  let pages = 0;
+  let pageToken: string | undefined;
+  do {
+    const page = await listGmailMessages(accessToken, {
+      maxResults: INITIAL_SCAN_PAGE_SIZE,
+      pageToken,
+      q: INITIAL_SCAN_QUERY,
+    });
+    messagesScanned += page.messages.length;
+    pageToken = page.nextPageToken ?? undefined;
+    pages += 1;
+  } while (pageToken && pages < INITIAL_SCAN_MAX_PAGES);
+
+  const complete = !pageToken && cursor !== null;
   return {
-    messagesScanned: listResult.messages.length,
-    newHistoryId,
+    messagesScanned,
+    newHistoryId: complete ? cursor : null,
+    complete,
   };
 }
 
 /**
- * Incremental scan: fetch history records since startHistoryId.
- * If historyId is too old (GmailAuthError with 404), resets to initial scan.
+ * Incremental scan over history pages.
+ *
+ * - Expired cursor (GmailHistoryExpiredError) → bounded initial rescan;
+ *   the connection is NOT treated as revoked.
+ * - If the page bound is hit, the cursor advances only to the last fully
+ *   processed history record id, so the next run resumes exactly there.
+ * - If a page is returned but has no records, the cursor does not advance.
+ *
  * Message metadata is transient — not persisted in this pass.
  */
 async function runIncrementalScan(accessToken: string, startHistoryId: string): Promise<ScanResult> {
-  try {
-    const historyResult = await listGmailHistory(
-      accessToken,
-      startHistoryId,
-      HISTORY_MAX_RESULTS,
-    );
+  let messagesScanned = 0;
+  let pages = 0;
+  let pageToken: string | undefined;
+  let lastProcessedRecordId: string | null = null;
+  let latestHistoryId = startHistoryId;
 
-    const addedMessages = historyResult.history.flatMap((h) => h.messages ?? []);
-    return {
-      messagesScanned: addedMessages.length,
-      newHistoryId: historyResult.historyId,
-    };
+  try {
+    do {
+      const page = await listGmailHistory(accessToken, startHistoryId, HISTORY_PAGE_SIZE, pageToken);
+      latestHistoryId = page.historyId;
+      for (const record of page.history) {
+        messagesScanned += record.messages?.length ?? 0;
+        if (record.id) lastProcessedRecordId = String(record.id);
+      }
+      pageToken = page.nextPageToken ?? undefined;
+      pages += 1;
+    } while (pageToken && pages < HISTORY_MAX_PAGES);
   } catch (err) {
-    if (err instanceof GmailAuthError) {
-      // History ID expired (> ~30 days) — fall back to initial scan to reset cursor.
+    if (err instanceof GmailHistoryExpiredError) {
+      // Cursor too old at Google. Credentials are fine: re-establish the
+      // cursor with a bounded initial scan instead of flagging auth failure.
       return runInitialScan(accessToken);
     }
     throw err;
   }
+
+  const complete = !pageToken;
+  return {
+    messagesScanned,
+    newHistoryId: complete ? latestHistoryId : (lastProcessedRecordId ?? startHistoryId),
+    complete,
+  };
 }
 
 // ---------------------------------------------------------------------------

@@ -3,10 +3,10 @@ import type { TypedSupabaseClient } from "@spencare/domain-infra";
 
 // Mock domain-infra before importing the module under test
 vi.mock("@spencare/domain-infra", () => ({
-  decryptSecret: vi.fn((buf: Buffer) => `plaintext_${buf.toString("hex").slice(0, 8)}`),
+  decryptSecret: vi.fn(() => "refresh_token"),
   getGmailEncryptedToken: vi.fn(),
-  updateGmailSyncState: vi.fn(),
   acquireGmailSyncLock: vi.fn(),
+  releaseGmailSyncLock: vi.fn(),
   getGmailConnection: vi.fn(),
   refreshGmailAccessToken: vi.fn(),
   listGmailMessages: vi.fn(),
@@ -14,6 +14,9 @@ vi.mock("@spencare/domain-infra", () => ({
   listGmailHistory: vi.fn(),
   GmailAuthError: class GmailAuthError extends Error {
     constructor(msg: string) { super(msg); this.name = "GmailAuthError"; }
+  },
+  GmailHistoryExpiredError: class GmailHistoryExpiredError extends Error {
+    constructor(msg = "expired") { super(msg); this.name = "GmailHistoryExpiredError"; }
   },
   GmailRateLimitError: class GmailRateLimitError extends Error {
     retryAfterSeconds: number;
@@ -24,36 +27,40 @@ vi.mock("@spencare/domain-infra", () => ({
 import {
   decryptSecret,
   getGmailEncryptedToken,
-  updateGmailSyncState,
   acquireGmailSyncLock,
+  releaseGmailSyncLock,
   getGmailConnection,
   refreshGmailAccessToken,
   listGmailMessages,
   getGmailProfile,
   listGmailHistory,
   GmailAuthError,
+  GmailHistoryExpiredError,
   GmailRateLimitError,
 } from "@spencare/domain-infra";
 
-import { syncGmailMessages, getGmailConnectionForSync } from "./gmailSync.js";
+import { syncGmailMessages } from "./gmailSync.js";
 import type { AuthContext } from "../types.js";
 
 const TEST_KEY = "a".repeat(64);
 
-function makeCtx(): AuthContext {
+interface SyncRow {
+  history_id: string | null;
+  revoked_at: string | null;
+  last_sync_at: string | null;
+}
+
+function makeCtx(row: SyncRow | null = { history_id: null, revoked_at: null, last_sync_at: null }): AuthContext {
+  const chain = {
+    select: vi.fn().mockReturnThis(),
+    eq: vi.fn().mockReturnThis(),
+    maybeSingle: vi.fn().mockResolvedValue({ data: row, error: null }),
+  };
   return {
     userId: "user-1",
     email: "user@example.com",
     supabase: {} as TypedSupabaseClient,
-    serviceRoleSupabase: {
-      from: vi.fn().mockReturnThis(),
-      select: vi.fn().mockReturnThis(),
-      update: vi.fn().mockReturnThis(),
-      eq: vi.fn().mockReturnThis(),
-      is: vi.fn().mockReturnThis(),
-      neq: vi.fn().mockReturnThis(),
-      maybeSingle: vi.fn(),
-    } as unknown as TypedSupabaseClient,
+    serviceRoleSupabase: { from: vi.fn().mockReturnValue(chain) } as unknown as TypedSupabaseClient,
   };
 }
 
@@ -70,8 +77,14 @@ function connectedStatus() {
   };
 }
 
-function connectedForSync(historyId: string | null = null) {
-  return { historyId, isActive: true, lastSyncAt: null };
+/** Standard happy-path stubs: active connection, lock acquired, token present, refresh works. */
+function primeHappyPath() {
+  vi.mocked(getGmailConnection).mockResolvedValue(connectedStatus());
+  vi.mocked(acquireGmailSyncLock).mockResolvedValue(true);
+  vi.mocked(getGmailEncryptedToken).mockResolvedValue(Buffer.from("enc"));
+  vi.mocked(decryptSecret).mockReturnValue("refresh_token");
+  vi.mocked(refreshGmailAccessToken).mockResolvedValue({ accessToken: "tok", expiresInSeconds: 3600 });
+  vi.mocked(releaseGmailSyncLock).mockResolvedValue(true);
 }
 
 beforeEach(() => {
@@ -88,21 +101,15 @@ afterEach(() => {
 });
 
 // ---------------------------------------------------------------------------
-// No connection / inactive
+// Connection gating
 // ---------------------------------------------------------------------------
 
-describe("syncGmailMessages — no connection", () => {
+describe("syncGmailMessages — connection gating", () => {
   it("returns skipped_no_connection when no connection exists", async () => {
     vi.mocked(getGmailConnection).mockResolvedValue(null);
-    // getGmailConnectionForSync uses serviceRoleSupabase directly
-    const ctx = makeCtx();
-    (ctx.serviceRoleSupabase.from as ReturnType<typeof vi.fn>).mockReturnValue({
-      select: vi.fn().mockReturnThis(),
-      eq: vi.fn().mockReturnThis(),
-      maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
-    });
-    const result = await syncGmailMessages(ctx);
+    const result = await syncGmailMessages(makeCtx());
     expect(result.status).toBe("skipped_no_connection");
+    expect(acquireGmailSyncLock).not.toHaveBeenCalled();
   });
 
   it("returns skipped_no_connection when connection is inactive", async () => {
@@ -111,51 +118,11 @@ describe("syncGmailMessages — no connection", () => {
       isActive: false,
       revokedAt: "2026-12-19T00:00:00Z",
     });
-    const ctx = makeCtx();
-    (ctx.serviceRoleSupabase.from as ReturnType<typeof vi.fn>).mockReturnValue({
-      select: vi.fn().mockReturnThis(),
-      eq: vi.fn().mockReturnThis(),
-      maybeSingle: vi.fn().mockResolvedValue({
-        data: { history_id: null, revoked_at: "2026-12-19T00:00:00Z", last_sync_at: null },
-        error: null,
-      }),
-    });
-    const result = await syncGmailMessages(ctx);
+    const result = await syncGmailMessages(makeCtx());
     expect(result.status).toBe("skipped_no_connection");
+    expect(acquireGmailSyncLock).not.toHaveBeenCalled();
   });
-});
 
-// ---------------------------------------------------------------------------
-// Concurrent sync lock
-// ---------------------------------------------------------------------------
-
-describe("syncGmailMessages — sync lock", () => {
-  it("returns skipped_concurrent when lock not acquired", async () => {
-    vi.mocked(getGmailConnection).mockResolvedValue(connectedStatus());
-    const ctx = makeCtx();
-    (ctx.serviceRoleSupabase.from as ReturnType<typeof vi.fn>).mockReturnValue({
-      select: vi.fn().mockReturnThis(),
-      eq: vi.fn().mockReturnThis(),
-      is: vi.fn().mockReturnThis(),
-      neq: vi.fn().mockReturnThis(),
-      update: vi.fn().mockReturnThis(),
-      maybeSingle: vi.fn().mockResolvedValue({
-        data: { history_id: null, revoked_at: null, last_sync_at: null },
-        error: null,
-      }),
-    });
-    vi.mocked(acquireGmailSyncLock).mockResolvedValue(false);
-    const result = await syncGmailMessages(ctx);
-    expect(result.status).toBe("skipped_concurrent");
-    expect(updateGmailSyncState).not.toHaveBeenCalled();
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Missing environment variables
-// ---------------------------------------------------------------------------
-
-describe("syncGmailMessages — missing config", () => {
   it("returns error when GMAIL_TOKEN_ENCRYPTION_KEY is missing", async () => {
     delete process.env.GMAIL_TOKEN_ENCRYPTION_KEY;
     const result = await syncGmailMessages(makeCtx());
@@ -165,295 +132,337 @@ describe("syncGmailMessages — missing config", () => {
 });
 
 // ---------------------------------------------------------------------------
-// No encrypted token
+// Lease acquisition / ownership
 // ---------------------------------------------------------------------------
 
-describe("syncGmailMessages — no stored token", () => {
-  it("returns auth_error and sets error state when no token found", async () => {
+describe("syncGmailMessages — sync lease", () => {
+  it("returns skipped_concurrent and writes nothing when the lease is held", async () => {
+    vi.mocked(getGmailConnection).mockResolvedValue(connectedStatus());
+    vi.mocked(acquireGmailSyncLock).mockResolvedValue(false);
+    const result = await syncGmailMessages(makeCtx());
+    expect(result.status).toBe("skipped_concurrent");
+    expect(releaseGmailSyncLock).not.toHaveBeenCalled();
+  });
+
+  it("acquires and releases with the same per-execution owner token", async () => {
+    primeHappyPath();
+    vi.mocked(listGmailMessages).mockResolvedValue({ messages: [], nextPageToken: null, resultSizeEstimate: 0 });
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "100", messagesTotal: 0 });
+
+    await syncGmailMessages(makeCtx());
+
+    const acquireOwner = vi.mocked(acquireGmailSyncLock).mock.calls[0]![2];
+    const releaseOwner = vi.mocked(releaseGmailSyncLock).mock.calls[0]![2];
+    expect(acquireOwner).toBeTruthy();
+    expect(releaseOwner).toBe(acquireOwner);
+  });
+
+  it("returns lock_lost when release finds the lease owned by a newer execution", async () => {
+    primeHappyPath();
+    vi.mocked(releaseGmailSyncLock).mockResolvedValue(false);
+    vi.mocked(listGmailMessages).mockResolvedValue({ messages: [], nextPageToken: null, resultSizeEstimate: 0 });
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "100", messagesTotal: 0 });
+
+    const result = await syncGmailMessages(makeCtx());
+    expect(result.status).toBe("lock_lost");
+  });
+
+  it("recovers a stale lease: acquisition proceeds when the repo's conditional update matches (expired lease)", async () => {
+    // The expiry condition lives in the SQL update; from the application's
+    // perspective a crashed holder simply means acquireGmailSyncLock returns
+    // true for the next execution.
+    primeHappyPath();
+    vi.mocked(listGmailMessages).mockResolvedValue({ messages: [], nextPageToken: null, resultSizeEstimate: 0 });
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "100", messagesTotal: 0 });
+
+    const result = await syncGmailMessages(makeCtx());
+    expect(result.status).toBe("completed");
+    expect(acquireGmailSyncLock).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Token / credential failures
+// ---------------------------------------------------------------------------
+
+describe("syncGmailMessages — credential failures", () => {
+  it("returns auth_error when no encrypted token is stored", async () => {
     vi.mocked(getGmailConnection).mockResolvedValue(connectedStatus());
     vi.mocked(acquireGmailSyncLock).mockResolvedValue(true);
     vi.mocked(getGmailEncryptedToken).mockResolvedValue(null);
-    vi.mocked(updateGmailSyncState).mockResolvedValue(undefined);
+    vi.mocked(releaseGmailSyncLock).mockResolvedValue(true);
 
-    const ctx = makeCtx();
-    (ctx.serviceRoleSupabase.from as ReturnType<typeof vi.fn>).mockReturnValue({
-      select: vi.fn().mockReturnThis(),
-      eq: vi.fn().mockReturnThis(),
-      maybeSingle: vi.fn().mockResolvedValue({
-        data: { history_id: null, revoked_at: null, last_sync_at: null },
-        error: null,
-      }),
-    });
-
-    const result = await syncGmailMessages(ctx);
+    const result = await syncGmailMessages(makeCtx());
     expect(result.status).toBe("auth_error");
-    expect(updateGmailSyncState).toHaveBeenCalledWith(
-      expect.anything(),
-      "user-1",
+    expect(releaseGmailSyncLock).toHaveBeenCalledWith(
+      expect.anything(), "user-1", expect.any(String),
+      expect.objectContaining({ syncStatus: "error" }),
+    );
+  });
+
+  it("returns auth_error when token refresh fails with GmailAuthError", async () => {
+    primeHappyPath();
+    vi.mocked(refreshGmailAccessToken).mockRejectedValue(
+      new (GmailAuthError as new (m: string) => Error)("invalid_grant"),
+    );
+
+    const result = await syncGmailMessages(makeCtx());
+    expect(result.status).toBe("auth_error");
+    expect(releaseGmailSyncLock).toHaveBeenCalledWith(
+      expect.anything(), "user-1", expect.any(String),
       expect.objectContaining({ syncStatus: "error" }),
     );
   });
 });
 
 // ---------------------------------------------------------------------------
-// Token refresh failure
+// Initial sync: cursor ordering and gap safety
 // ---------------------------------------------------------------------------
 
-describe("syncGmailMessages — token refresh failure", () => {
-  it("returns auth_error and updates state when refresh fails with GmailAuthError", async () => {
-    vi.mocked(getGmailConnection).mockResolvedValue(connectedStatus());
-    vi.mocked(acquireGmailSyncLock).mockResolvedValue(true);
-    vi.mocked(getGmailEncryptedToken).mockResolvedValue(Buffer.from("enc"));
-    vi.mocked(decryptSecret).mockReturnValue("refresh_token");
-    vi.mocked(refreshGmailAccessToken).mockRejectedValue(new (GmailAuthError as new (m: string) => Error)("invalid_grant"));
-    vi.mocked(updateGmailSyncState).mockResolvedValue(undefined);
-
-    const ctx = makeCtx();
-    (ctx.serviceRoleSupabase.from as ReturnType<typeof vi.fn>).mockReturnValue({
-      select: vi.fn().mockReturnThis(),
-      eq: vi.fn().mockReturnThis(),
-      maybeSingle: vi.fn().mockResolvedValue({
-        data: { history_id: null, revoked_at: null, last_sync_at: null },
-        error: null,
-      }),
-    });
-
-    const result = await syncGmailMessages(ctx);
-    expect(result.status).toBe("auth_error");
-    expect(updateGmailSyncState).toHaveBeenCalledWith(
-      expect.anything(),
-      "user-1",
-      expect.objectContaining({ syncStatus: "error" }),
-    );
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Successful initial sync (no historyId)
-// ---------------------------------------------------------------------------
-
-describe("syncGmailMessages — initial sync", () => {
-  it("runs initial scan and records historyId on success", async () => {
-    vi.mocked(getGmailConnection).mockResolvedValue(connectedStatus());
-    vi.mocked(acquireGmailSyncLock).mockResolvedValue(true);
-    vi.mocked(getGmailEncryptedToken).mockResolvedValue(Buffer.from("enc"));
-    vi.mocked(decryptSecret).mockReturnValue("refresh_token");
-    vi.mocked(refreshGmailAccessToken).mockResolvedValue({ accessToken: "access_tok", expiresInSeconds: 3600 });
+describe("syncGmailMessages — initial sync gap safety", () => {
+  it("captures the profile historyId BEFORE listing messages", async () => {
+    primeHappyPath();
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "H0", messagesTotal: 10 });
     vi.mocked(listGmailMessages).mockResolvedValue({
-      messages: [{ id: "m1", threadId: "t1" }, { id: "m2", threadId: "t2" }],
+      messages: [{ id: "m1", threadId: "t1" }],
       nextPageToken: null,
-      resultSizeEstimate: 2,
-    });
-    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "77777", messagesTotal: 100 });
-    vi.mocked(updateGmailSyncState).mockResolvedValue(undefined);
-
-    const ctx = makeCtx();
-    (ctx.serviceRoleSupabase.from as ReturnType<typeof vi.fn>).mockReturnValue({
-      select: vi.fn().mockReturnThis(),
-      eq: vi.fn().mockReturnThis(),
-      maybeSingle: vi.fn().mockResolvedValue({
-        data: { history_id: null, revoked_at: null, last_sync_at: null },
-        error: null,
-      }),
+      resultSizeEstimate: 1,
     });
 
-    const result = await syncGmailMessages(ctx);
-    expect(result.status).toBe("completed");
-    expect(result.messagesScanned).toBe(2);
-    expect(result.newHistoryId).toBe("77777");
-    expect(updateGmailSyncState).toHaveBeenCalledWith(
-      expect.anything(),
-      "user-1",
-      expect.objectContaining({ syncStatus: "success", historyId: "77777" }),
-    );
-    // listGmailHistory must NOT be called on initial sync
-    expect(listGmailHistory).not.toHaveBeenCalled();
+    await syncGmailMessages(makeCtx());
+
+    const profileOrder = vi.mocked(getGmailProfile).mock.invocationCallOrder[0]!;
+    const listOrder = vi.mocked(listGmailMessages).mock.invocationCallOrder[0]!;
+    expect(profileOrder).toBeLessThan(listOrder);
   });
 
-  it("does not persist raw message content", async () => {
-    vi.mocked(getGmailConnection).mockResolvedValue(connectedStatus());
-    vi.mocked(acquireGmailSyncLock).mockResolvedValue(true);
-    vi.mocked(getGmailEncryptedToken).mockResolvedValue(Buffer.from("enc"));
-    vi.mocked(decryptSecret).mockReturnValue("refresh_token");
-    vi.mocked(refreshGmailAccessToken).mockResolvedValue({ accessToken: "tok", expiresInSeconds: 3600 });
-    vi.mocked(listGmailMessages).mockResolvedValue({ messages: [], nextPageToken: null, resultSizeEstimate: 0 });
-    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "11111", messagesTotal: 0 });
-    vi.mocked(updateGmailSyncState).mockResolvedValue(undefined);
-
-    const ctx = makeCtx();
-    (ctx.serviceRoleSupabase.from as ReturnType<typeof vi.fn>).mockReturnValue({
-      select: vi.fn().mockReturnThis(),
-      eq: vi.fn().mockReturnThis(),
-      maybeSingle: vi.fn().mockResolvedValue({
-        data: { history_id: null, revoked_at: null, last_sync_at: null },
-        error: null,
-      }),
+  it("persists the pre-listing cursor even when a newer historyId exists later (message arriving mid-scan)", async () => {
+    primeHappyPath();
+    // H0 before listing; if the code re-read the profile after the listing it
+    // would get H1 and a message arriving in between would fall in the gap.
+    vi.mocked(getGmailProfile)
+      .mockResolvedValueOnce({ historyId: "H0", messagesTotal: 10 })
+      .mockResolvedValue({ historyId: "H1", messagesTotal: 11 });
+    vi.mocked(listGmailMessages).mockResolvedValue({
+      messages: [{ id: "m1", threadId: "t1" }],
+      nextPageToken: null,
+      resultSizeEstimate: 1,
     });
 
-    const result = await syncGmailMessages(ctx);
-    // updateGmailSyncState must only receive safe metadata — no message content
-    const call = vi.mocked(updateGmailSyncState).mock.calls[0]![2];
-    expect(call).not.toHaveProperty("rawContent");
-    expect(call).not.toHaveProperty("emailBody");
-    expect(call.syncStatus).toBe("success");
+    const result = await syncGmailMessages(makeCtx());
+
+    expect(getGmailProfile).toHaveBeenCalledTimes(1);
+    expect(result.newHistoryId).toBe("H0");
+    expect(releaseGmailSyncLock).toHaveBeenCalledWith(
+      expect.anything(), "user-1", expect.any(String),
+      expect.objectContaining({ historyId: "H0", syncStatus: "success" }),
+    );
+  });
+
+  it("paginates the initial listing until exhausted", async () => {
+    primeHappyPath();
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "H0", messagesTotal: 3 });
+    vi.mocked(listGmailMessages)
+      .mockResolvedValueOnce({
+        messages: [{ id: "m1", threadId: "t1" }],
+        nextPageToken: "p2",
+        resultSizeEstimate: 3,
+      })
+      .mockResolvedValueOnce({
+        messages: [{ id: "m2", threadId: "t2" }, { id: "m3", threadId: "t3" }],
+        nextPageToken: null,
+        resultSizeEstimate: 3,
+      });
+
+    const result = await syncGmailMessages(makeCtx());
+
+    expect(listGmailMessages).toHaveBeenCalledTimes(2);
+    expect(listGmailMessages).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ pageToken: "p2" }),
+    );
     expect(result.status).toBe("completed");
+    expect(result.messagesScanned).toBe(3);
+  });
+
+  it("does not advance the cursor when the initial listing hits the page bound", async () => {
+    primeHappyPath();
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "H0", messagesTotal: 999999 });
+    // Every page has a next token -> bound reached before exhaustion.
+    vi.mocked(listGmailMessages).mockResolvedValue({
+      messages: [{ id: "m1", threadId: "t1" }],
+      nextPageToken: "more",
+      resultSizeEstimate: 999999,
+    });
+
+    const result = await syncGmailMessages(makeCtx());
+
+    expect(result.status).toBe("partial");
+    expect(releaseGmailSyncLock).toHaveBeenCalledWith(
+      expect.anything(), "user-1", expect.any(String),
+      expect.objectContaining({ historyId: null, syncStatus: "idle" }),
+    );
+  });
+
+  it("does not advance the cursor when the profile provides no historyId", async () => {
+    primeHappyPath();
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "", messagesTotal: 0 });
+    vi.mocked(listGmailMessages).mockResolvedValue({ messages: [], nextPageToken: null, resultSizeEstimate: 0 });
+
+    const result = await syncGmailMessages(makeCtx());
+    expect(result.status).toBe("partial");
+    expect(result.newHistoryId).toBeNull();
   });
 });
 
 // ---------------------------------------------------------------------------
-// Incremental sync (historyId present)
+// Incremental sync: pagination and cursor correctness
 // ---------------------------------------------------------------------------
 
 describe("syncGmailMessages — incremental sync", () => {
-  it("uses history.list when historyId is set and records updated historyId", async () => {
-    vi.mocked(getGmailConnection).mockResolvedValue({
-      ...connectedStatus(),
-      lastSyncAt: "2026-12-19T10:00:00Z",
-    });
-    vi.mocked(acquireGmailSyncLock).mockResolvedValue(true);
-    vi.mocked(getGmailEncryptedToken).mockResolvedValue(Buffer.from("enc"));
-    vi.mocked(decryptSecret).mockReturnValue("refresh_token");
-    vi.mocked(refreshGmailAccessToken).mockResolvedValue({ accessToken: "tok", expiresInSeconds: 3600 });
-    vi.mocked(listGmailHistory).mockResolvedValue({
-      history: [
-        { id: "h1", messages: [{ id: "m5", threadId: "t5" }] },
-        { id: "h2", messages: [{ id: "m6", threadId: "t6" }] },
-      ],
-      nextPageToken: null,
-      historyId: "99999",
-    });
-    vi.mocked(updateGmailSyncState).mockResolvedValue(undefined);
+  const rowWithCursor: SyncRow = {
+    history_id: "77777",
+    revoked_at: null,
+    last_sync_at: "2026-12-19T10:00:00Z",
+  };
 
-    const ctx = makeCtx();
-    (ctx.serviceRoleSupabase.from as ReturnType<typeof vi.fn>).mockReturnValue({
-      select: vi.fn().mockReturnThis(),
-      eq: vi.fn().mockReturnThis(),
-      maybeSingle: vi.fn().mockResolvedValue({
-        data: { history_id: "77777", revoked_at: null, last_sync_at: "2026-12-19T10:00:00Z" },
-        error: null,
-      }),
-    });
+  it("follows history pages and persists the final historyId when complete", async () => {
+    primeHappyPath();
+    vi.mocked(listGmailHistory)
+      .mockResolvedValueOnce({
+        history: [{ id: "80000", messages: [{ id: "m5", threadId: "t5" }] }],
+        nextPageToken: "page2",
+        historyId: "80100",
+      })
+      .mockResolvedValueOnce({
+        history: [{ id: "80100", messages: [{ id: "m6", threadId: "t6" }] }],
+        nextPageToken: null,
+        historyId: "80200",
+      });
 
-    const result = await syncGmailMessages(ctx);
-    expect(result.status).toBe("completed");
-    expect(result.newHistoryId).toBe("99999");
-    expect(result.messagesScanned).toBe(2);
-    expect(listGmailHistory).toHaveBeenCalledWith(expect.anything(), "77777", expect.any(Number));
+    const result = await syncGmailMessages(makeCtx(rowWithCursor));
+
+    expect(listGmailHistory).toHaveBeenCalledTimes(2);
     expect(listGmailMessages).not.toHaveBeenCalled();
+    expect(result.status).toBe("completed");
+    expect(result.newHistoryId).toBe("80200");
+    expect(releaseGmailSyncLock).toHaveBeenCalledWith(
+      expect.anything(), "user-1", expect.any(String),
+      expect.objectContaining({ historyId: "80200", syncStatus: "success" }),
+    );
   });
 
-  it("falls back to initial scan when historyId is too old (GmailAuthError from history)", async () => {
-    vi.mocked(getGmailConnection).mockResolvedValue({
-      ...connectedStatus(),
-      lastSyncAt: "2026-11-01T10:00:00Z",
+  it("persists only the last processed record id when history pagination is bounded", async () => {
+    primeHappyPath();
+    let n = 0;
+    vi.mocked(listGmailHistory).mockImplementation(async () => {
+      n += 1;
+      return {
+        history: [{ id: String(90000 + n), messages: [] }],
+        nextPageToken: "more",
+        historyId: "999999", // response-level cursor is AHEAD of processed records
+      };
     });
-    vi.mocked(acquireGmailSyncLock).mockResolvedValue(true);
-    vi.mocked(getGmailEncryptedToken).mockResolvedValue(Buffer.from("enc"));
-    vi.mocked(decryptSecret).mockReturnValue("refresh_token");
-    vi.mocked(refreshGmailAccessToken).mockResolvedValue({ accessToken: "tok", expiresInSeconds: 3600 });
-    vi.mocked(listGmailHistory).mockRejectedValue(
-      new (GmailAuthError as new (m: string) => Error)("Gmail history ID expired"),
+
+    const result = await syncGmailMessages(makeCtx(rowWithCursor));
+
+    expect(result.status).toBe("partial");
+    // 10 pages max -> last processed record id is 90010, never 999999.
+    expect(result.newHistoryId).toBe("90010");
+    expect(releaseGmailSyncLock).toHaveBeenCalledWith(
+      expect.anything(), "user-1", expect.any(String),
+      expect.objectContaining({ historyId: "90010" }),
     );
-    vi.mocked(listGmailMessages).mockResolvedValue({ messages: [{ id: "m1", threadId: "t1" }], nextPageToken: null, resultSizeEstimate: 1 });
-    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "88888", messagesTotal: 50 });
-    vi.mocked(updateGmailSyncState).mockResolvedValue(undefined);
+  });
 
-    const ctx = makeCtx();
-    (ctx.serviceRoleSupabase.from as ReturnType<typeof vi.fn>).mockReturnValue({
-      select: vi.fn().mockReturnThis(),
-      eq: vi.fn().mockReturnThis(),
-      maybeSingle: vi.fn().mockResolvedValue({
-        data: { history_id: "old_id", revoked_at: null, last_sync_at: "2026-11-01T10:00:00Z" },
-        error: null,
-      }),
+  it("recovers from an expired cursor with a bounded rescan and does NOT report auth failure", async () => {
+    primeHappyPath();
+    vi.mocked(listGmailHistory).mockRejectedValue(
+      new (GmailHistoryExpiredError as new (m?: string) => Error)(),
+    );
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "H0", messagesTotal: 5 });
+    vi.mocked(listGmailMessages).mockResolvedValue({
+      messages: [{ id: "m1", threadId: "t1" }],
+      nextPageToken: null,
+      resultSizeEstimate: 1,
     });
 
-    const result = await syncGmailMessages(ctx);
+    const result = await syncGmailMessages(makeCtx(rowWithCursor));
+
     expect(result.status).toBe("completed");
-    expect(result.newHistoryId).toBe("88888");
-    expect(listGmailMessages).toHaveBeenCalled();
+    expect(result.newHistoryId).toBe("H0");
+    expect(releaseGmailSyncLock).toHaveBeenCalledWith(
+      expect.anything(), "user-1", expect.any(String),
+      expect.objectContaining({ syncStatus: "success", lastSyncError: null }),
+    );
+    // Connection is not treated as revoked: no error state written.
+    const releaseState = vi.mocked(releaseGmailSyncLock).mock.calls[0]![3];
+    expect(releaseState.syncStatus).not.toBe("error");
+  });
+
+  it("returns auth_error only for a real 401-class failure", async () => {
+    primeHappyPath();
+    vi.mocked(listGmailHistory).mockRejectedValue(
+      new (GmailAuthError as new (m: string) => Error)("unauthorized"),
+    );
+
+    const result = await syncGmailMessages(makeCtx(rowWithCursor));
+    expect(result.status).toBe("auth_error");
+    expect(releaseGmailSyncLock).toHaveBeenCalledWith(
+      expect.anything(), "user-1", expect.any(String),
+      expect.objectContaining({ syncStatus: "error", lastSyncError: "Gmail credentials revoked or expired." }),
+    );
   });
 });
 
 // ---------------------------------------------------------------------------
-// Rate limit handling
+// Rate limiting
 // ---------------------------------------------------------------------------
 
 describe("syncGmailMessages — rate limit", () => {
-  it("returns rate_limited and updates state with retry delay", async () => {
-    vi.mocked(getGmailConnection).mockResolvedValue(connectedStatus());
-    vi.mocked(acquireGmailSyncLock).mockResolvedValue(true);
-    vi.mocked(getGmailEncryptedToken).mockResolvedValue(Buffer.from("enc"));
-    vi.mocked(decryptSecret).mockReturnValue("refresh_token");
-    vi.mocked(refreshGmailAccessToken).mockResolvedValue({ accessToken: "tok", expiresInSeconds: 3600 });
+  it("returns rate_limited with retry delay and records error state", async () => {
+    primeHappyPath();
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "H0", messagesTotal: 0 });
     vi.mocked(listGmailMessages).mockRejectedValue(
       new (GmailRateLimitError as new (s: number) => Error)(45),
     );
-    vi.mocked(updateGmailSyncState).mockResolvedValue(undefined);
 
-    const ctx = makeCtx();
-    (ctx.serviceRoleSupabase.from as ReturnType<typeof vi.fn>).mockReturnValue({
-      select: vi.fn().mockReturnThis(),
-      eq: vi.fn().mockReturnThis(),
-      maybeSingle: vi.fn().mockResolvedValue({
-        data: { history_id: null, revoked_at: null, last_sync_at: null },
-        error: null,
-      }),
-    });
-
-    const result = await syncGmailMessages(ctx);
+    const result = await syncGmailMessages(makeCtx());
     expect(result.status).toBe("rate_limited");
-    expect((result as { retryAfterSeconds?: number }).retryAfterSeconds).toBe(45);
-    expect(updateGmailSyncState).toHaveBeenCalledWith(
-      expect.anything(),
-      "user-1",
+    expect(result.retryAfterSeconds).toBe(45);
+    expect(releaseGmailSyncLock).toHaveBeenCalledWith(
+      expect.anything(), "user-1", expect.any(String),
       expect.objectContaining({ syncStatus: "error" }),
     );
   });
 });
 
 // ---------------------------------------------------------------------------
-// No Gmail data reaches Spensa / AI providers
+// Gmail data isolation
 // ---------------------------------------------------------------------------
 
 describe("syncGmailMessages — Gmail data isolation", () => {
-  it("does not import or call any Spensa or AI tool", async () => {
-    // The sync module must not import anything from @spencare/ai or spensa
+  it("does not export anything named for Spensa or AI tools", async () => {
     const moduleSource = await import("./gmailSync.js");
-    const exportedKeys = Object.keys(moduleSource);
-    // Spensa tools would typically be named with 'spensa', 'chat', 'aiTool', 'provider'
-    for (const key of exportedKeys) {
+    for (const key of Object.keys(moduleSource)) {
       expect(key.toLowerCase()).not.toMatch(/spensa|chat|aitool|provider|conversation/);
     }
   });
 
-  it("updateGmailSyncState is called with no email content fields", async () => {
-    vi.mocked(getGmailConnection).mockResolvedValue(connectedStatus());
-    vi.mocked(acquireGmailSyncLock).mockResolvedValue(true);
-    vi.mocked(getGmailEncryptedToken).mockResolvedValue(Buffer.from("enc"));
-    vi.mocked(decryptSecret).mockReturnValue("refresh_token");
-    vi.mocked(refreshGmailAccessToken).mockResolvedValue({ accessToken: "tok", expiresInSeconds: 3600 });
-    vi.mocked(listGmailMessages).mockResolvedValue({ messages: [{ id: "m1", threadId: "t1" }], nextPageToken: null, resultSizeEstimate: 1 });
-    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "12345", messagesTotal: 1 });
-    vi.mocked(updateGmailSyncState).mockResolvedValue(undefined);
-
-    const ctx = makeCtx();
-    (ctx.serviceRoleSupabase.from as ReturnType<typeof vi.fn>).mockReturnValue({
-      select: vi.fn().mockReturnThis(),
-      eq: vi.fn().mockReturnThis(),
-      maybeSingle: vi.fn().mockResolvedValue({
-        data: { history_id: null, revoked_at: null, last_sync_at: null },
-        error: null,
-      }),
+  it("never writes email content fields to sync state", async () => {
+    primeHappyPath();
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "H0", messagesTotal: 1 });
+    vi.mocked(listGmailMessages).mockResolvedValue({
+      messages: [{ id: "m1", threadId: "t1" }],
+      nextPageToken: null,
+      resultSizeEstimate: 1,
     });
 
-    await syncGmailMessages(ctx);
+    await syncGmailMessages(makeCtx());
 
-    const allCalls = vi.mocked(updateGmailSyncState).mock.calls;
-    for (const [, , update] of allCalls) {
-      const keys = Object.keys(update);
-      for (const k of keys) {
-        expect(k).not.toMatch(/subject|from|body|content|email|message|sender/i);
+    for (const call of vi.mocked(releaseGmailSyncLock).mock.calls) {
+      for (const key of Object.keys(call[3])) {
+        expect(key).not.toMatch(/subject|from|body|content|email|message|sender/i);
       }
     }
   });

@@ -74,6 +74,8 @@ export async function upsertGmailConnection(
         scopes: input.scopes,
         history_id: null,
         sync_status: "idle",
+        sync_lock_owner: null,
+        sync_lock_expires_at: null,
         connected_at: new Date().toISOString(),
         revoked_at: null,
         last_sync_at: null,
@@ -133,6 +135,8 @@ export async function disconnectGmailConnection(
       encrypted_refresh_token: null,
       revoked_at: new Date().toISOString(),
       sync_status: "idle",
+      sync_lock_owner: null,
+      sync_lock_expires_at: null,
     })
     .eq("user_id", userId);
   if (error) throw error;
@@ -176,21 +180,76 @@ export async function updateGmailSyncState(
 }
 
 /**
- * Atomically acquires a sync lock by setting sync_status to 'syncing',
- * but ONLY if it is currently not 'syncing'. Returns true if the lock
- * was acquired; false if another sync is already running.
+ * Lease duration for a sync lock. A run that takes longer than this can have
+ * its lock taken over by the next execution; the owner token then prevents
+ * the stale run from writing state. Sync runs are page-bounded and complete
+ * in seconds, so 10 minutes is a generous upper bound.
+ */
+export const GMAIL_SYNC_LEASE_MS = 10 * 60 * 1000;
+
+/**
+ * Atomically acquires the sync lease.
+ *
+ * Succeeds when the connection is active AND either no sync is running or
+ * the previous lease has expired (crashed/interrupted execution). The
+ * takeover is a single conditional UPDATE, so two contenders cannot both
+ * win: the second sees sync_status='syncing' with a fresh expiry.
+ *
+ * The owner token is stored with the lease; release and state writes are
+ * conditional on it, so an old execution can never clobber a newer one.
  * Service-role ONLY.
  */
 export async function acquireGmailSyncLock(
   serviceClient: TypedSupabaseClient,
   userId: string,
+  ownerToken: string,
+): Promise<boolean> {
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + GMAIL_SYNC_LEASE_MS).toISOString();
+  const { data, error } = await serviceClient
+    .from("gmail_connections")
+    .update({
+      sync_status: "syncing",
+      sync_lock_owner: ownerToken,
+      sync_lock_expires_at: expiresAt,
+    })
+    .eq("user_id", userId)
+    .is("revoked_at", null)
+    // Not currently syncing, OR the existing lease has expired (stale lock).
+    .or(`sync_status.neq.syncing,sync_lock_expires_at.lt.${now.toISOString()}`)
+    .select("id");
+  if (error) throw error;
+  return (data?.length ?? 0) > 0;
+}
+
+/**
+ * Releases the sync lease and writes the terminal sync state, but ONLY if
+ * this execution still owns the lock. Returns false when ownership was lost
+ * (lease taken over) -- in that case nothing is written and the newer
+ * execution's state is preserved.
+ * Service-role ONLY.
+ */
+export async function releaseGmailSyncLock(
+  serviceClient: TypedSupabaseClient,
+  userId: string,
+  ownerToken: string,
+  input: UpdateGmailSyncStateInput,
 ): Promise<boolean> {
   const { data, error } = await serviceClient
     .from("gmail_connections")
-    .update({ sync_status: "syncing" })
+    .update({
+      sync_status: input.syncStatus,
+      last_sync_at: new Date().toISOString(),
+      sync_lock_owner: null,
+      sync_lock_expires_at: null,
+      ...("historyId" in input ? { history_id: input.historyId ?? null } : {}),
+      ...("lastSyncError" in input ? { last_sync_error: input.lastSyncError ?? null } : {}),
+      ...("candidatesFoundLastSync" in input
+        ? { candidates_found_last_sync: input.candidatesFoundLastSync ?? null }
+        : {}),
+    })
     .eq("user_id", userId)
-    .is("revoked_at", null)
-    .neq("sync_status", "syncing")
+    .eq("sync_lock_owner", ownerToken)
     .select("id");
   if (error) throw error;
   return (data?.length ?? 0) > 0;

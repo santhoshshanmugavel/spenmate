@@ -6,6 +6,7 @@ import {
   getGmailMessageMetadata,
   listGmailHistory,
   GmailAuthError,
+  GmailHistoryExpiredError,
   GmailRateLimitError,
   GmailApiError,
 } from "./gmailApiClient.js";
@@ -215,6 +216,44 @@ describe("getGmailMessageMetadata", () => {
     fetchMock.mockResolvedValueOnce(mockResponse(401, {}));
     await expect(getGmailMessageMetadata("bad", "msg1")).rejects.toThrow(GmailAuthError);
   });
+
+  it("classifies a 404 (message not found) as GmailApiError, not an auth error", async () => {
+    fetchMock.mockResolvedValueOnce(mockResponse(404, {}));
+    const err = await getGmailMessageMetadata("token", "gone").catch((e) => e);
+    expect(err).toBeInstanceOf(GmailApiError);
+    expect(err).not.toBeInstanceOf(GmailAuthError);
+    expect((err as GmailApiError).status).toBe(404);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Failure classification
+// ---------------------------------------------------------------------------
+
+describe("failure classification", () => {
+  it("classifies 403 as a non-retryable authorization error", async () => {
+    fetchMock.mockResolvedValueOnce(mockResponse(403, {}));
+    const err = await getGmailProfile("token").catch((e) => e);
+    expect(err).toBeInstanceOf(GmailApiError);
+    expect((err as GmailApiError).status).toBe(403);
+    expect((err as GmailApiError).retryable).toBe(false);
+    expect((err as GmailApiError).message).toMatch(/insufficient authorization/i);
+  });
+
+  it("classifies 5xx as a retryable API error", async () => {
+    fetchMock.mockResolvedValueOnce(mockResponse(503, {}));
+    const err = await getGmailProfile("token").catch((e) => e);
+    expect(err).toBeInstanceOf(GmailApiError);
+    expect((err as GmailApiError).retryable).toBe(true);
+  });
+
+  it("classifies a network failure as a retryable API error without leaking the URL", async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError("fetch failed"));
+    const err = await getGmailProfile("token").catch((e) => e);
+    expect(err).toBeInstanceOf(GmailApiError);
+    expect((err as GmailApiError).retryable).toBe(true);
+    expect((err as GmailApiError).message).not.toMatch(/https?:\/\//);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -239,9 +278,16 @@ describe("listGmailHistory", () => {
     expect(result.nextPageToken).toBeNull();
   });
 
-  it("throws GmailAuthError on 404 (historyId too old)", async () => {
+  it("throws GmailHistoryExpiredError on 404 (historyId too old) — NOT an auth error", async () => {
     fetchMock.mockResolvedValueOnce(mockResponse(404, { error: "not_found" }));
-    await expect(listGmailHistory("token", "old_id")).rejects.toThrow(GmailAuthError);
+    const err = await listGmailHistory("token", "old_id").catch((e) => e);
+    expect(err).toBeInstanceOf(GmailHistoryExpiredError);
+    expect(err).not.toBeInstanceOf(GmailAuthError);
+  });
+
+  it("throws GmailAuthError on 401 (credentials really invalid)", async () => {
+    fetchMock.mockResolvedValueOnce(mockResponse(401, { error: "unauthorized" }));
+    await expect(listGmailHistory("token", "123")).rejects.toThrow(GmailAuthError);
   });
 
   it("includes startHistoryId and historyTypes in URL", async () => {

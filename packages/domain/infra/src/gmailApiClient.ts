@@ -19,10 +19,25 @@ const TIMEOUT_MS = 15_000;
 // Error types
 // ---------------------------------------------------------------------------
 
+/** OAuth credential failure: token revoked, expired or invalid. Requires reconnection. */
 export class GmailAuthError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "GmailAuthError";
+  }
+}
+
+/**
+ * The history cursor (startHistoryId) is no longer valid at Google
+ * (history is retained for a limited window). This is NOT an OAuth
+ * failure: the credentials are still valid and the connection must not
+ * be marked revoked. Callers recover by running a bounded initial scan
+ * to re-establish the cursor.
+ */
+export class GmailHistoryExpiredError extends Error {
+  constructor(message = "Gmail history cursor expired — full bounded rescan required.") {
+    super(message);
+    this.name = "GmailHistoryExpiredError";
   }
 }
 
@@ -35,12 +50,15 @@ export class GmailRateLimitError extends Error {
   }
 }
 
+/** Non-auth API failure. `retryable` is true for 5xx and network/timeout errors. */
 export class GmailApiError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  readonly retryable: boolean;
+  constructor(status: number, message: string, retryable = status >= 500) {
     super(message);
     this.name = "GmailApiError";
     this.status = status;
+    this.retryable = retryable;
   }
 }
 
@@ -259,7 +277,18 @@ export async function listGmailHistory(
   });
   if (pageToken) params.set("pageToken", pageToken);
 
-  const data = await gmailGet("history", accessToken, Object.fromEntries(params));
+  let data: Record<string, unknown>;
+  try {
+    data = await gmailGet("history", accessToken, Object.fromEntries(params));
+  } catch (err) {
+    // 404 from history.list means startHistoryId is too old, NOT that the
+    // OAuth credentials are invalid. Classify it distinctly so callers
+    // recover with a rescan instead of marking the connection revoked.
+    if (err instanceof GmailApiError && err.status === 404) {
+      throw new GmailHistoryExpiredError();
+    }
+    throw err;
+  }
 
   return {
     history: Array.isArray(data.history)
@@ -285,24 +314,41 @@ async function gmailGet(
 }
 
 async function gmailGetRaw(url: string, accessToken: string): Promise<Record<string, unknown>> {
-  const response = await fetch(url, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  });
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+  } catch {
+    // Network failure or timeout. The URL carries no credential (token is a
+    // header), and the error message never includes request details.
+    throw new GmailApiError(0, "Gmail API network error or timeout.", true);
+  }
 
   if (response.status === 401) {
     throw new GmailAuthError("Gmail API request unauthorized — credentials revoked or expired.");
+  }
+  if (response.status === 403) {
+    throw new GmailApiError(
+      403,
+      "Gmail API access forbidden — insufficient authorization or scope for this request.",
+      false,
+    );
   }
   if (response.status === 429) {
     const retryAfter = Number(response.headers.get("Retry-After") ?? "60");
     throw new GmailRateLimitError(isNaN(retryAfter) ? 60 : retryAfter);
   }
   if (!response.ok) {
-    // 404 on a historyId means it's too old — surface as auth-class error so callers reset
-    if (response.status === 404) {
-      throw new GmailAuthError("Gmail history ID expired or not found — full sync required.");
-    }
-    throw new GmailApiError(response.status, `Gmail API returned HTTP ${response.status}`);
+    // 404 is deliberately generic here: only history.list reclassifies it
+    // (as GmailHistoryExpiredError). A 404 elsewhere (e.g. a deleted
+    // message) must not be mistaken for an OAuth failure.
+    throw new GmailApiError(
+      response.status,
+      `Gmail API returned HTTP ${response.status}`,
+      response.status >= 500 || response.status === 408,
+    );
   }
 
   return response.json() as Promise<Record<string, unknown>>;
