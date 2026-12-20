@@ -127,6 +127,14 @@ describe("MCP transfer approval action", () => {
     expect(mocks.redirect).toHaveBeenCalledWith("/settings/mcp/approve/complete?status=error&reason=proposal_unavailable");
   });
 
+  it("fails closed when the privacy flag is undefined (strict boolean)", async () => {
+    mocks.createClient.mockResolvedValue(client({ profile: { privacy_mode_enabled: undefined } }));
+    await approveMcpTransferAction(confirmation, session, payload);
+    const userClient = await mocks.createClient.mock.results[0]!.value;
+    expect(userClient.rpc).not.toHaveBeenCalled();
+    expect(mocks.redirect).toHaveBeenCalledWith("/settings/mcp/approve/complete?status=error&reason=privacy_mode_enabled");
+  });
+
   it("does not approve without an authenticated user", async () => {
     mocks.createClient.mockResolvedValue(client({ user: null }));
     await expect(approveMcpTransferAction(confirmation, session, payload)).rejects.toThrow(/Not authenticated/);

@@ -100,7 +100,8 @@ async function privacyApprovalError(
     .eq("user_id", userId)
     .maybeSingle();
   if (error || !profile) return "proposal_unavailable";
-  if (profile.privacy_mode_enabled) return "privacy_mode_enabled";
+  // Fail closed on anything but an explicit false, matching the P7 contract.
+  if (profile.privacy_mode_enabled !== false) return "privacy_mode_enabled";
   return null;
 }
 
