@@ -249,8 +249,8 @@ export function GmailManager({ initialConnection, justConnected, connectError }:
         title="Disconnect Gmail?"
         description="Your Gmail OAuth connection will be removed from Spenmate."
         consequences={[
-          "OAuth access is revoked at Google.",
-          "Your stored Gmail credentials are cleared from our database.",
+          "Spenmate will attempt to revoke OAuth access at Google (best-effort).",
+          "Your stored Gmail credentials are cleared from our database immediately.",
           "You can reconnect Gmail at any time.",
         ]}
         confirmLabel="Disconnect Gmail"

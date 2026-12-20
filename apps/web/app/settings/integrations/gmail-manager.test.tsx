@@ -169,7 +169,9 @@ describe("GmailManager — Phase 1A accurate capability disclosure", () => {
     expect(text).not.toMatch(/stop reading|reading.*email|sync stops/i);
     expect(text).not.toMatch(/unreviewed.*draft|draft.*deleted/i);
     expect(text).not.toMatch(/already-confirmed transactions are kept/i);
-    expect(text).toMatch(/oauth.*connection|credentials.*cleared|revoked/i);
+    // Best-effort revocation: dialog must say "attempt" or "best-effort", not an unconditional guarantee
+    expect(text).toMatch(/attempt.*revoke|best.effort|credentials.*cleared/i);
+    expect(text).not.toMatch(/^oauth access is revoked at google\.$/im);
   });
 
   it("passes accessibility check in not-connected state with corrected copy", async () => {
