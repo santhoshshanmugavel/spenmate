@@ -9,6 +9,8 @@
 
 export { normalizeMerchantName, extractDomainHint, levenshteinDistance } from "./merchantNormalizer.js";
 
+export * from "./gmailEmail/index.js";
+
 export {
   Money,
   InvalidMoneyError,

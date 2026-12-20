@@ -1,0 +1,251 @@
+import { describe, it, expect } from "vitest";
+import { extractFinancialEmail } from "./extract.js";
+import {
+  HDFC_UPI_DEBIT,
+  IDFC_CREDIT_CARD_PURCHASE,
+  GENERIC_UPI_DEBIT,
+  NEFT_CREDIT,
+  IMPS_TRANSFER,
+  ATM_WITHDRAWAL,
+  CREDIT_CARD_REPAYMENT,
+  REFUND,
+  REVERSAL,
+  FAILED_PAYMENT,
+  BALANCE_ONLY,
+  STATEMENT,
+  LOAN_EMI,
+  BILL_REMINDER,
+  MARKETING,
+  OTP_WITH_AMOUNT,
+  AMBIGUOUS_AMOUNT_ONLY,
+  CONFLICTING_AMOUNTS,
+  AMBIGUOUS_DATE,
+  USD_PAYMENT,
+  MASKED_ACCOUNT,
+  DUPLICATE_NOTIFICATION_A,
+  DUPLICATE_NOTIFICATION_B,
+  MALFORMED,
+} from "./fixtures.js";
+import { GMAIL_TEMPLATE_REGISTRY, SUPPORTED_INSTITUTION_TEMPLATE_IDS } from "./templates.js";
+import { decimalToMinorUnits } from "./amount.js";
+import { findDates } from "./dates.js";
+
+describe("extractFinancialEmail — documented institution templates", () => {
+  it("extracts the HDFC UPI debit with institution-specific support", () => {
+    const r = extractFinancialEmail(HDFC_UPI_DEBIT);
+    expect(r.eventType).toBe("upi_payment");
+    expect(r.templateId).toBe("hdfc-bank-upi-debit");
+    expect(r.templateSupport).toBe("institution_specific");
+    expect(r.institution).toBe("HDFC Bank");
+    expect(r.direction).toBe("debit");
+    expect(r.rail).toBe("upi");
+    expect(r.amount.kind).toBe("present");
+    if (r.amount.kind === "present") {
+      expect(r.amount.value.minorUnits).toBe(2000n);
+      expect(r.amount.value.currency).toBe("INR");
+      expect(typeof r.amount.value.minorUnits).toBe("bigint");
+    }
+    expect(r.instrument.kind).toBe("present");
+    if (r.instrument.kind === "present") {
+      expect(r.instrument.value.type).toBe("bank_account");
+      expect(r.instrument.value.last4).toBe("8584");
+    }
+    expect(r.identifiers).toContainEqual({ type: "upi_ref", value: "123456789012" });
+    expect(r.counterparty.kind).toBe("present");
+    if (r.counterparty.kind === "present") expect(r.counterparty.value).toBe("asrin.store@ybl");
+    expect(r.occurredAt.kind).toBe("present");
+    if (r.occurredAt.kind === "present") expect(r.occurredAt.value).toBe("2026-12-11");
+    expect(r.lifecycleStatus).not.toBe("failed");
+  });
+
+  it("extracts the IDFC credit-card purchase with a credit-limit snapshot", () => {
+    const r = extractFinancialEmail(IDFC_CREDIT_CARD_PURCHASE);
+    expect(r.eventType).toBe("credit_card_purchase");
+    expect(r.templateId).toBe("idfc-credit-card");
+    expect(r.institution).toBe("IDFC FIRST Bank");
+    expect(r.lifecycleStatus).toBe("successful");
+    expect(r.amount.kind).toBe("present");
+    if (r.amount.kind === "present") expect(r.amount.value.minorUnits).toBe(8500n);
+    expect(r.instrument.kind).toBe("present");
+    if (r.instrument.kind === "present") {
+      expect(r.instrument.value.type).toBe("credit_card");
+      expect(r.instrument.value.last4).toBe("2168");
+    }
+    // Available credit is a snapshot, never the purchase amount.
+    expect(r.accountSnapshot).not.toBeNull();
+    expect(r.accountSnapshot?.kind).toBe("available_credit_limit");
+    expect(r.accountSnapshot?.amount.minorUnits).toBe(1401920n);
+    // Opaque descriptor preserved verbatim, not turned into a merchant name.
+    expect(r.descriptor.kind).toBe("present");
+    if (r.descriptor.kind === "present") expect(r.descriptor.value).toBe("DM Z1QF5ZZUR");
+    // Time stated in source -> IST assumed and flagged.
+    expect(r.warnings).toContain("timezone_assumed_ist");
+  });
+
+  it("registry support list matches the implemented institution templates", () => {
+    const institutionTemplates = GMAIL_TEMPLATE_REGISTRY.filter(
+      (t) => t.evidence === "documented",
+    ).map((t) => t.id);
+    expect(institutionTemplates.sort()).toEqual([...SUPPORTED_INSTITUTION_TEMPLATE_IDS].sort());
+    // The generic recognizer is always last.
+    expect(GMAIL_TEMPLATE_REGISTRY.at(-1)?.id).toBe("generic-financial-alert");
+  });
+});
+
+describe("extractFinancialEmail — event classification", () => {
+  it.each([
+    ["generic UPI debit", GENERIC_UPI_DEBIT, "upi_payment"],
+    ["NEFT credit", NEFT_CREDIT, "neft_transfer"],
+    ["IMPS transfer", IMPS_TRANSFER, "imps_transfer"],
+    ["ATM withdrawal", ATM_WITHDRAWAL, "atm_withdrawal"],
+    ["credit-card repayment", CREDIT_CARD_REPAYMENT, "credit_card_repayment"],
+    ["refund", REFUND, "refund"],
+    ["reversal", REVERSAL, "reversal"],
+    ["failed payment", FAILED_PAYMENT, "failed_payment"],
+    ["balance notification", BALANCE_ONLY, "balance_notification"],
+    ["statement notification", STATEMENT, "statement_notification"],
+    ["loan EMI", LOAN_EMI, "loan_emi"],
+    ["bill reminder", BILL_REMINDER, "bill_reminder"],
+    ["marketing email", MARKETING, "non_financial"],
+    ["OTP email", OTP_WITH_AMOUNT, "non_financial"],
+    ["amount without resolvable event", AMBIGUOUS_AMOUNT_ONLY, "ambiguous"],
+    ["malformed message", MALFORMED, "non_financial"],
+  ] as const)("classifies %s as %s", (_label, fixture, expected) => {
+    expect(extractFinancialEmail(fixture).eventType).toBe(expected);
+  });
+
+  it("never classifies a failed payment as successful", () => {
+    const r = extractFinancialEmail(FAILED_PAYMENT);
+    expect(r.eventType).toBe("failed_payment");
+    expect(["failed", "declined"]).toContain(r.lifecycleStatus);
+    expect(r.warnings).toContain("failed_payment_not_completed");
+  });
+
+  it("keeps transfers out of income/expense semantics", () => {
+    const r = extractFinancialEmail(NEFT_CREDIT);
+    expect(r.eventType).toBe("neft_transfer");
+    expect(r.warnings).toContain("transfer_not_income_or_expense");
+    expect(r.warnings).toContain("credit_is_not_income");
+  });
+
+  it("keeps credit-card repayment distinct from a purchase", () => {
+    const r = extractFinancialEmail(CREDIT_CARD_REPAYMENT);
+    expect(r.eventType).toBe("credit_card_repayment");
+    expect(r.warnings).toContain("liability_settlement_not_expense");
+  });
+
+  it("keeps refunds and reversals distinct from new credits", () => {
+    expect(extractFinancialEmail(REFUND).warnings).toContain("refund_not_income");
+    expect(extractFinancialEmail(REVERSAL).warnings).toContain("reversal_not_income");
+  });
+
+  it("treats an ATM withdrawal as cash movement with unknown purpose", () => {
+    const r = extractFinancialEmail(ATM_WITHDRAWAL);
+    expect(r.eventType).toBe("atm_withdrawal");
+    expect(r.warnings).toContain("cash_withdrawal_purpose_unknown");
+  });
+
+  it("keeps balance snapshots out of the transaction amount", () => {
+    const r = extractFinancialEmail(BALANCE_ONLY);
+    expect(r.amount.kind).toBe("missing");
+    expect(r.accountSnapshot?.kind).toBe("available_balance");
+    expect(r.accountSnapshot?.amount.minorUnits).toBe(2500000n);
+    expect(r.warnings).toContain("snapshot_is_not_transaction");
+  });
+
+  it("gives OTP content no transaction amount", () => {
+    const r = extractFinancialEmail(OTP_WITH_AMOUNT);
+    expect(r.eventType).toBe("non_financial");
+    expect(r.amount.kind).toBe("missing");
+    if (r.amount.kind === "missing") expect(r.amount.reason).toBe("not_supported");
+  });
+});
+
+describe("extractFinancialEmail — evidence quality", () => {
+  it("represents conflicting transaction amounts explicitly", () => {
+    const r = extractFinancialEmail(CONFLICTING_AMOUNTS);
+    expect(r.amount.kind).toBe("conflicting");
+    if (r.amount.kind === "conflicting") expect(r.amount.values.length).toBe(2);
+    expect(r.warnings).toContain("conflicting_transaction_amounts");
+  });
+
+  it("does not guess an ambiguous numeric date", () => {
+    const r = extractFinancialEmail(AMBIGUOUS_DATE);
+    expect(r.occurredAt.kind).toBe("missing");
+    if (r.occurredAt.kind === "missing") expect(r.occurredAt.reason).toBe("not_confidently_extracted");
+    expect(r.warnings).toContain("ambiguous_numeric_date");
+  });
+
+  it("preserves a non-INR currency", () => {
+    const r = extractFinancialEmail(USD_PAYMENT);
+    expect(r.amount.kind).toBe("present");
+    if (r.amount.kind === "present") {
+      expect(r.amount.value.currency).toBe("USD");
+      expect(r.amount.value.minorUnits).toBe(2500n);
+    }
+  });
+
+  it("captures only a masked account suffix", () => {
+    const r = extractFinancialEmail(MASKED_ACCOUNT);
+    expect(r.instrument.kind).toBe("present");
+    if (r.instrument.kind === "present") expect(r.instrument.value.last4).toBe("1234");
+  });
+
+  it("produces the same stable reference for duplicate notifications without claiming dedupe", () => {
+    const a = extractFinancialEmail(DUPLICATE_NOTIFICATION_A);
+    const b = extractFinancialEmail(DUPLICATE_NOTIFICATION_B);
+    expect(a.identifiers).toEqual(b.identifiers);
+    // Cross-email correlation is out of scope: both are returned as separate events.
+    expect(a.provenance.messageId).not.toBe(b.provenance.messageId);
+  });
+
+  it("is deterministic: same input yields an identical result", () => {
+    expect(extractFinancialEmail(HDFC_UPI_DEBIT)).toEqual(extractFinancialEmail(HDFC_UPI_DEBIT));
+  });
+
+  it("scores a documented institution template above the generic recognizer", () => {
+    const specific = extractFinancialEmail(HDFC_UPI_DEBIT);
+    const generic = extractFinancialEmail(GENERIC_UPI_DEBIT);
+    expect(specific.confidence.score).toBeGreaterThan(generic.confidence.score);
+    expect(specific.confidence.reasons).toContain("institution_template_matched(+30)");
+    expect(generic.confidence.reasons).toContain("generic_template(0)");
+  });
+
+  it("penalizes conflicting evidence in the confidence reasons", () => {
+    const r = extractFinancialEmail(CONFLICTING_AMOUNTS);
+    expect(r.confidence.reasons).toContain("amount_conflicting(-20)");
+  });
+});
+
+describe("money and date primitives", () => {
+  it("converts decimal strings to minor units exactly, never via float", () => {
+    expect(decimalToMinorUnits("1,234.56")).toBe(123456n);
+    expect(decimalToMinorUnits("20")).toBe(2000n);
+    expect(decimalToMinorUnits("0.5")).toBe(50n);
+    expect(decimalToMinorUnits("0.1")).toBe(10n);
+    expect(decimalToMinorUnits("0.2")).toBe(20n);
+    // 0.1 + 0.2 in minor units is exact.
+    expect(decimalToMinorUnits("0.1")! + decimalToMinorUnits("0.2")!).toBe(30n);
+    expect(decimalToMinorUnits("12.345")).toBeNull();
+    expect(decimalToMinorUnits("abc")).toBeNull();
+  });
+
+  it("parses explicit date forms", () => {
+    const one = (text: string) => findDates(text)[0]?.value;
+    expect(one("on 11 December 2026")).toBe("2026-12-11");
+    expect(one("on 2026-12-11")).toBe("2026-12-11");
+    expect(one("on December 11, 2026")).toBe("2026-12-11");
+    // Unambiguous numeric forms are resolved by the >12 component.
+    expect(one("on 25/12/2026")).toBe("2026-12-25");
+    expect(one("on 12/25/2026")).toBe("2026-12-25");
+    // Both components <= 12: never guessed.
+    const ambiguous = findDates("on 11/12/2026")[0];
+    expect(ambiguous?.ambiguous).toBe(true);
+  });
+
+  it("attaches a stated time and flags the assumed IST timezone", () => {
+    const d = findDates("01 Dec 2026 at 7:44 PM")[0];
+    expect(d?.value).toBe("2026-12-01T19:44+05:30");
+    expect(d?.timeAssumedIst).toBe(true);
+  });
+});
