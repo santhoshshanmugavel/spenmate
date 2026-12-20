@@ -71,7 +71,7 @@ export function GmailManager({ initialConnection, justConnected, connectError }:
   // Show a success toast when the page loads after a successful OAuth return.
   useEffect(() => {
     if (justConnected) {
-      toastConfirmed("Gmail connected. Spenmate can now read your financial alerts.");
+      toastConfirmed("Gmail connected. Email sync and financial-alert processing will be available in an upcoming update.");
     }
   }, [justConnected]);
 
@@ -182,11 +182,15 @@ export function GmailManager({ initialConnection, justConnected, connectError }:
 
       {/* Permissions explanation */}
       <div className="rounded-lg border border-border bg-card px-4 py-4 text-sm">
-        <p className="mb-2 font-medium text-foreground">What Spenmate can and cannot do</p>
+        <p className="mb-2 font-medium text-foreground">What this connection does</p>
         <ul className="space-y-1.5 text-muted-foreground" aria-label="Permission details">
           <li className="flex items-start gap-2">
             <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-            Read financial notification emails (bank alerts, card statements).
+            Read-only Gmail access granted — OAuth permission established securely.
+          </li>
+          <li className="flex items-start gap-2">
+            <XCircle className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/60" aria-hidden="true" />
+            Email sync is not yet active — no Gmail messages have been read.
           </li>
           <li className="flex items-start gap-2">
             <XCircle className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/60" aria-hidden="true" />
@@ -194,16 +198,12 @@ export function GmailManager({ initialConnection, justConnected, connectError }:
           </li>
           <li className="flex items-start gap-2">
             <XCircle className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/60" aria-hidden="true" />
-            Cannot read personal, non-financial emails.
-          </li>
-          <li className="flex items-start gap-2">
-            <XCircle className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/60" aria-hidden="true" />
-            Does not store raw email content — only extracted transaction details.
+            Will not store raw email content.
           </li>
         </ul>
         <p className="mt-3 text-muted-foreground">
-          Extracted transactions are always reviewed before they are added to your records. You remain in full control.
-          Disconnect Gmail at any time from this page.
+          When email sync launches, Spenmate will identify bank and card alert emails and suggest transactions for your
+          review. You confirm everything before it enters your records. Disconnect at any time from this page.
         </p>
       </div>
 
@@ -247,11 +247,10 @@ export function GmailManager({ initialConnection, justConnected, connectError }:
         open={confirmDisconnectOpen}
         onOpenChange={setConfirmDisconnectOpen}
         title="Disconnect Gmail?"
-        description="Spenmate will stop reading your bank alert emails. Any unreviewed transaction drafts will be deleted."
+        description="Your Gmail OAuth connection will be removed from Spenmate."
         consequences={[
-          "Gmail sync stops immediately.",
-          "Unreviewed transaction drafts are deleted.",
-          "Already-confirmed transactions are kept.",
+          "OAuth access is revoked at Google.",
+          "Your stored Gmail credentials are cleared from our database.",
           "You can reconnect Gmail at any time.",
         ]}
         confirmLabel="Disconnect Gmail"

@@ -131,6 +131,58 @@ describe("GmailManager — disconnect flow", () => {
   });
 });
 
+describe("GmailManager — Phase 1A accurate capability disclosure", () => {
+  it("connection success toast does not claim Gmail messages are actively being read", async () => {
+    const { toastConfirmed } = await import("@/lib/toast");
+    render(<GmailManager initialConnection={null} justConnected />);
+    await waitFor(() => {
+      expect(toastConfirmed).toHaveBeenCalled();
+    });
+    const message = vi.mocked(toastConfirmed).mock.calls[0][0] as string;
+    expect(message).not.toMatch(/can now read|read your.*alert|reading.*email/i);
+    expect(message).toMatch(/gmail connected/i);
+    expect(message).toMatch(/not yet active|upcoming update|email sync/i);
+  });
+
+  it("permissions section does not present email reading as a currently active capability", () => {
+    render(<GmailManager initialConnection={null} />);
+    const list = screen.getByRole("list", { name: /permission details/i });
+    const text = list.textContent ?? "";
+    expect(text).not.toMatch(/read financial notification emails/i);
+    expect(text).not.toMatch(/extracted transaction details/i);
+    expect(text).toMatch(/email sync is not yet active|not yet active/i);
+    expect(text).toMatch(/read-only.*gmail|gmail.*access.*granted/i);
+  });
+
+  it("permissions section paragraph does not claim extraction currently runs", () => {
+    render(<GmailManager initialConnection={null} />);
+    const text = document.body.textContent ?? "";
+    expect(text).not.toMatch(/extracted transactions are always reviewed/i);
+    expect(text).toMatch(/when email sync launches/i);
+  });
+
+  it("disconnect dialog does not claim active reading or deletion of nonexistent drafts", async () => {
+    render(<GmailManager initialConnection={connected()} />);
+    await userEvent.click(screen.getByRole("button", { name: /disconnect/i }));
+    const dialog = screen.getByRole("dialog");
+    const text = dialog.textContent ?? "";
+    expect(text).not.toMatch(/stop reading|reading.*email|sync stops/i);
+    expect(text).not.toMatch(/unreviewed.*draft|draft.*deleted/i);
+    expect(text).not.toMatch(/already-confirmed transactions are kept/i);
+    expect(text).toMatch(/oauth.*connection|credentials.*cleared|revoked/i);
+  });
+
+  it("passes accessibility check in not-connected state with corrected copy", async () => {
+    const { container } = render(<GmailManager initialConnection={null} />);
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("passes accessibility check in connected state with corrected copy", async () => {
+    const { container } = render(<GmailManager initialConnection={connected()} />);
+    expect(await axe(container)).toHaveNoViolations();
+  });
+});
+
 describe("GmailManager — error state from OAuth callback", () => {
   it("surfaces a human-readable error message for state_mismatch", async () => {
     const { toastError } = await import("@/lib/toast");
