@@ -27,9 +27,9 @@ import type { AiEvent, AiProviderAdapter, ChatMessage, ToolDefinition } from "..
  * and it carries no user-readable content).
  *
  * MANAGED-ONLY: instantiated exclusively by resolveManagedProviderSource
- * when MANAGED_AI_ENABLED === "true". The key comes from
- * process.env.SUBQ_API_KEY server-side only; never exposed to any client
- * bundle, log, telemetry, or error response.
+ * when SUBQ_API_KEY is present. The key comes from process.env.SUBQ_API_KEY
+ * server-side only; never exposed to any client bundle, log, telemetry,
+ * or error response.
  *
  * NOT WIRED: resolver.ts does not yet route to this adapter. That wiring
  * is Phase 3 of the managed-AI launch sequence, gated on SEC-14 closure

@@ -57,7 +57,7 @@ export function AiProviderManager({
   initialStatus: AiProviderStatus | null;
   providers: readonly AiProviderValue[];
   implementedProviders: readonly AiProviderValue[];
-  /** Server-side flag: true only when MANAGED_AI_ENABLED === "true". Never the actual key. */
+  /** Server-side availability: true only when SUBQ_API_KEY is configured. Never the actual key. */
   managedAiAvailable?: boolean;
   /** The user's persisted choice (`profiles.ai_provider_preference`). */
   initialPreference?: AiProviderPreference;

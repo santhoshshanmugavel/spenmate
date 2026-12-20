@@ -106,7 +106,6 @@ describe("buildAdapterForProvider", () => {
 const MANAGED_SECRET = "managed-key-sentinel-never-log";
 
 const managedEnv: ProviderSourceEnv = {
-  MANAGED_AI_ENABLED: "true",
   SUBQ_API_KEY: MANAGED_SECRET,
 };
 
@@ -170,24 +169,17 @@ describe("resolveProviderSource", () => {
     expect(result.adapter.provider).toBe("openai");
   });
 
-  it("never chooses managed when the flag is off, even with a platform key present", async () => {
+  it("resolves managed when SUBQ_API_KEY is present -- no extra flag required", async () => {
     const result = await resolveProviderSource(ctx, { SUBQ_API_KEY: MANAGED_SECRET }, "managed");
 
-    expect(result.source).toBe("none");
-    if (result.source !== "none") throw new Error("expected none");
-    expect(result.reason).toBe("managed_ai_disabled");
-    expect("adapter" in result).toBe(false);
+    expect(result.source).toBe("managed");
+    if (result.source !== "managed") throw new Error("expected managed");
+    expect(result.adapter).toBeInstanceOf(SubqAdapter);
+    expect("adapter" in result).toBe(true);
   });
 
-  it("treats only the exact string \"true\" as enabling managed AI", async () => {
-    for (const flag of ["1", "TRUE", "True", "yes", "false", ""]) {
-      const result = await resolveProviderSource(ctx, { MANAGED_AI_ENABLED: flag, SUBQ_API_KEY: MANAGED_SECRET }, "managed");
-      expect(result.source, `flag ${JSON.stringify(flag)}`).toBe("none");
-    }
-  });
-
-  it("returns a typed configuration error (no adapter) when the flag is on but the key is missing", async () => {
-    const result = await resolveProviderSource(ctx, { MANAGED_AI_ENABLED: "true" }, "managed");
+  it("returns a typed configuration error (no adapter) when the key is missing", async () => {
+    const result = await resolveProviderSource(ctx, {}, "managed");
 
     expect(result.source).toBe("none");
     if (result.source !== "none") throw new Error("expected none");
@@ -198,7 +190,7 @@ describe("resolveProviderSource", () => {
   });
 
   it("treats a whitespace-only platform key as missing", async () => {
-    const result = await resolveProviderSource(ctx, { MANAGED_AI_ENABLED: "true", SUBQ_API_KEY: "   " }, "managed");
+    const result = await resolveProviderSource(ctx, { SUBQ_API_KEY: "   " }, "managed");
 
     expect(result.source).toBe("none");
     if (result.source !== "none") throw new Error("expected none");
@@ -322,7 +314,7 @@ describe("resolveProviderSource", () => {
 
   it("never re-serializes a none resolution's typed error through any copy shape", async () => {
     const sentinel = "error-sentinel-never-serialize";
-    const result = await resolveProviderSource(ctx, { MANAGED_AI_ENABLED: "true" }, "managed");
+    const result = await resolveProviderSource(ctx, {}, "managed");
     expect(result.source).toBe("none");
     if (result.source !== "none") throw new Error("expected none");
     expect(result.error).toBeInstanceOf(ManagedAiConfigurationError);
@@ -350,7 +342,7 @@ describe("resolveProviderSource", () => {
     expect(resolved.adapter.provider).toBe("subq");
     expect(typeof resolved.adapter.chat).toBe("function");
 
-    const failed = await resolveProviderSource(ctx, { MANAGED_AI_ENABLED: "true" }, "managed");
+    const failed = await resolveProviderSource(ctx, {}, "managed");
     if (failed.source !== "none") throw new Error("expected none");
     const serialized = JSON.stringify(failed);
     expect(JSON.parse(serialized)).toEqual({ source: "none", reason: "managed_ai_misconfigured" });
@@ -454,36 +446,29 @@ describe("resolveProviderSource -- persisted provider preference", () => {
     expect(result.adapter).toBeInstanceOf(SubqAdapter);
   });
 
-  it("preference \"managed\" with managed disabled never falls back to a usable BYOK key", async () => {
+  it("preference \"managed\" with no key never falls back to a usable BYOK credential -- no_key is not a BYOK trigger", async () => {
     vi.mocked(getActiveEncryptedCredential).mockResolvedValue(storedCredential("anthropic"));
 
     const result = await resolveProviderSource(ctx, {}, "managed");
 
     expect(result.source).toBe("none");
     if (result.source !== "none") throw new Error("expected none");
-    expect(result.reason).toBe("managed_ai_disabled");
+    expect(result.reason).toBe("managed_ai_misconfigured");
     // BYOK is never even read under a managed preference.
     expect(getActiveEncryptedCredential).not.toHaveBeenCalled();
   });
 
-  it("preference \"managed\" with managed disabled and no credential reports managed_ai_disabled -- never managed active", async () => {
+  it("preference \"managed\" with no key reports managed_ai_misconfigured -- never managed active", async () => {
     const result = await resolveProviderSource(ctx, {}, "managed");
-
-    expect(result.source).toBe("none");
-    if (result.source !== "none") throw new Error("expected none");
-    expect(result.reason).toBe("managed_ai_disabled");
-  });
-
-  it("preference \"managed\" with a misconfigured managed source and no credential reports managed_ai_misconfigured", async () => {
-    const result = await resolveProviderSource(ctx, { MANAGED_AI_ENABLED: "true" }, "managed");
 
     expect(result.source).toBe("none");
     if (result.source !== "none") throw new Error("expected none");
     expect(result.reason).toBe("managed_ai_misconfigured");
     expect(result.error).toBeInstanceOf(ManagedAiConfigurationError);
+    expect((result.error as ManagedAiConfigurationError).code).toBe("missing_api_key");
   });
 
-  it("preference \"managed\" ignores an invalid BYOK credential entirely (managed disabled wins)", async () => {
+  it("preference \"managed\" ignores an invalid BYOK credential entirely when key is absent (managed failure wins)", async () => {
     vi.mocked(getActiveEncryptedCredential).mockResolvedValue(storedCredential("anthropic"));
     vi.mocked(decryptSecret).mockImplementation(() => {
       throw new Error("decrypt failed");
@@ -493,7 +478,8 @@ describe("resolveProviderSource -- persisted provider preference", () => {
 
     expect(result.source).toBe("none");
     if (result.source !== "none") throw new Error("expected none");
-    expect(result.reason).toBe("managed_ai_disabled");
+    expect(result.reason).toBe("managed_ai_misconfigured");
+    expect(getActiveEncryptedCredential).not.toHaveBeenCalled();
   });
 
   it("never reports managed active when it is unavailable, under any preference", async () => {

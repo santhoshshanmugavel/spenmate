@@ -113,7 +113,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   // Hermetic: a developer shell with managed-AI env configured must not make
   // tests take a different provider-source branch (or reach a real provider).
-  delete process.env.MANAGED_AI_ENABLED;
   delete process.env.SUBQ_API_KEY;
   delete process.env.SPENCARE_MANAGED_AI_PROVIDER;
 });
@@ -346,7 +345,7 @@ describe("sendMessage — no provider configured", () => {
     await setupBaseMocks();
     // No adapterOverride this time -- exercises the REAL resolver.ts. With no
     // persisted preference the database default ("managed") applies, and with
-    // MANAGED_AI_ENABLED unset the managed source is unavailable.
+    // SUBQ_API_KEY absent the managed source is unavailable.
     const infra = await import("@spencare/domain-infra");
     vi.mocked(infra.getActiveEncryptedCredential).mockResolvedValue(null as never);
 
@@ -377,7 +376,6 @@ describe("sendMessage — persisted provider preference is honored", () => {
     vi.mocked(app.getProfile).mockResolvedValue({ privacy_mode_enabled: false, preferred_currency: "INR", ai_provider_preference: "byok" } as never);
     const infra = await import("@spencare/domain-infra");
     vi.mocked(infra.getActiveEncryptedCredential).mockResolvedValue(null as never);
-    process.env.MANAGED_AI_ENABLED = "true";
     process.env.SUBQ_API_KEY = "managed-key-sentinel";
 
     const { sendMessage } = await import("./orchestrator.js");
@@ -401,7 +399,6 @@ describe("sendMessage — persisted provider preference is honored", () => {
     const infra = await import("@spencare/domain-infra");
     vi.mocked(infra.getActiveEncryptedCredential).mockResolvedValue({ provider: "anthropic", encryptedApiKey: Buffer.from([1]) } as never);
     vi.mocked(infra.decryptSecret).mockReturnValue("byok-test-key");
-    process.env.MANAGED_AI_ENABLED = "true";
     process.env.SUBQ_API_KEY = "managed-key-sentinel";
 
     const { sendMessage } = await import("./orchestrator.js");
@@ -434,10 +431,10 @@ describe("sendMessage — persisted provider preference is honored", () => {
     expect(persisted?.[3]).toMatchObject({ kind: "error", code: "no_provider" });
   });
 
-  it("persists provider_unavailable when the managed source is misconfigured", async () => {
+  it("persists no_provider when the managed source has no key (managed preference, key absent)", async () => {
     const { app } = await setupBaseMocks();
     vi.mocked(app.getProfile).mockResolvedValue({ privacy_mode_enabled: false, preferred_currency: "INR", ai_provider_preference: "managed" } as never);
-    process.env.MANAGED_AI_ENABLED = "true"; // flag on, platform key missing
+    // SUBQ_API_KEY absent → managed_ai_misconfigured with managed preference → no_provider code
 
     const { sendMessage } = await import("./orchestrator.js");
     const events: Array<{ type: string; code?: string }> = [];
@@ -445,7 +442,7 @@ describe("sendMessage — persisted provider preference is honored", () => {
       events.push(event as { type: string });
       if (event.type === "error") break;
     }
-    expect(events.find((e) => e.type === "error")?.code).toBe("provider_unavailable");
+    expect(events.find((e) => e.type === "error")?.code).toBe("no_provider");
   });
 
   it("persists no_provider when a stored BYOK key is unusable and BYOK is preferred", async () => {
@@ -1307,7 +1304,6 @@ describe("sendMessage — provider source attribution", () => {
 
   it("attributes the real managed resolution path when the flag and platform key are set", async () => {
     await setupBaseMocks();
-    process.env.MANAGED_AI_ENABLED = "true";
     process.env.SUBQ_API_KEY = "managed-test-key";
     const { sendMessage } = await import("./orchestrator.js");
 
@@ -1406,7 +1402,6 @@ describe("sendMessage — provider source attribution", () => {
   it("with the real resolver, emits provider_resolved exactly once before the first provider call -- managed", async () => {
     const { infra } = await setupBaseMocks();
     vi.mocked(infra.getActiveEncryptedCredential).mockResolvedValue(null as never);
-    process.env.MANAGED_AI_ENABLED = "true";
     process.env.SUBQ_API_KEY = "managed-test-key";
 
     const run = await firstEventWithRealResolver();

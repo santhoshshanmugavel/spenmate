@@ -166,10 +166,6 @@ function providerSourceFailure(
   switch (resolution.reason) {
     case "byok_preferred_no_credential":
       return { message: connectMessage, code: "no_provider" };
-    case "managed_ai_disabled":
-      return preference === "managed"
-        ? { message: "Spenmate AI is unavailable right now. Switch to your own API key in Settings to keep using Spensa.", code: "no_provider" }
-        : { message: connectMessage, code: "no_provider" };
     case "byok_failed":
       // A rejected stored key is fixable in Settings; a server-side failure
       // (e.g. decryption with a rotated key) is not.
@@ -177,7 +173,11 @@ function providerSourceFailure(
         ? { message: resolution.error.message, code: "no_provider" }
         : { message: "Spensa is unavailable right now.", code: "provider_unavailable" };
     case "managed_ai_misconfigured":
-      return { message: "Spensa is unavailable right now.", code: "provider_unavailable" };
+      // Key absent or misconfigured: a managed-preference user can switch to
+      // BYOK in Settings; a byok-preference user gets the standard connect message.
+      return preference === "managed"
+        ? { message: "Spenmate AI is unavailable right now. Switch to your own API key in Settings to keep using Spensa.", code: "no_provider" }
+        : { message: connectMessage, code: "no_provider" };
   }
 }
 

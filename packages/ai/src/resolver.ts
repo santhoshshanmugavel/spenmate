@@ -136,19 +136,17 @@ export async function resolveProviderAdapter(ctx: AuthContext): Promise<AiProvid
  * without mutating the real environment.
  */
 export interface ProviderSourceEnv {
-  /** Feature flag: managed AI is enabled ONLY for the exact string "true". */
-  readonly MANAGED_AI_ENABLED?: string;
   /**
    * Platform-funded SubQ API key (server-side only, never returned or logged).
-   * This is the canonical managed AI credential: `SUBQ_API_KEY` already exists
-   * in all Vercel environments (Production, Preview, Development). No duplicate
-   * credential name is introduced; `SPENCARE_MANAGED_AI_API_KEY` is not read.
+   * Presence of a non-blank value is the sole gate for Managed AI availability.
+   * `SUBQ_API_KEY` is already configured in all Vercel environments
+   * (Production, Preview, Development). No duplicate credential is introduced.
    */
   readonly SUBQ_API_KEY?: string;
   /**
    * Optional provider override for the platform key. Defaults to `"subq"`.
-   * Currently only `"subq"` is valid for managed; setting anything else makes
-   * managed unavailable (misconfigured) rather than silently falling back.
+   * An unrecognised value makes managed unavailable (misconfigured), never
+   * silently falls back to another provider.
    */
   readonly SPENCARE_MANAGED_AI_PROVIDER?: string;
 }
@@ -169,9 +167,7 @@ export type ProviderPreference = ActiveProviderSource;
 export type ProviderSourceNoneReason =
   /** A stored BYOK credential exists but is unusable -- surfaced, never replaced by managed. */
   | "byok_failed"
-  /** No BYOK credential and the managed feature flag is off (the default). */
-  | "managed_ai_disabled"
-  /** Managed is flagged on but its configuration is invalid -- typed error attached. */
+  /** Managed AI has no usable key or its configuration is invalid -- typed error attached. */
   | "managed_ai_misconfigured"
   /** The user prefers BYOK but has no stored credential -- managed is never used instead. */
   | "byok_preferred_no_credential";
@@ -234,16 +230,14 @@ function noneResolution(reason: ProviderSourceNoneReason, error?: Error): Provid
 
 type ManagedAttempt =
   | { readonly status: "resolved"; readonly adapter: AiProviderAdapter }
-  | { readonly status: "disabled" }
   | { readonly status: "misconfigured"; readonly error: ManagedAiConfigurationError };
 
 function resolveManagedProviderSource(env: ProviderSourceEnv): ManagedAttempt {
-  // Strict equality, and off when unset: "1", "TRUE", "yes" are all off.
-  if (env.MANAGED_AI_ENABLED !== "true") return { status: "disabled" };
-
-  // SubQ is the platform-managed provider. `SUBQ_API_KEY` is the canonical
-  // credential name already configured in all Vercel environments.
-  // No duplicate env var is introduced; SPENCARE_MANAGED_AI_API_KEY is unused.
+  // `SUBQ_API_KEY` presence is the sole gate for Managed AI. No separate
+  // feature flag: the credential IS the authorization, matching standard
+  // API-key-based feature activation. If the key is absent or blank, managed
+  // AI is unavailable with a clear misconfigured reason -- never silently
+  // active, never silently falling back to BYOK.
   const apiKey = env.SUBQ_API_KEY?.trim();
   if (!apiKey) {
     return { status: "misconfigured", error: new ManagedAiConfigurationError("missing_api_key") };
@@ -282,10 +276,10 @@ function resolveManagedProviderSource(env: ProviderSourceEnv): ManagedAttempt {
  *    `byok_preferred_no_credential`; an unusable one is `byok_failed` --
  *    managed is NEVER used as a fallback, in either direction.
  *
- * Managed counts as resolved only when `MANAGED_AI_ENABLED === "true"`, a
- * platform key is configured, and its adapter is constructible. That is a
- * configuration check, not proof of authentication or availability: provider
- * auth failures still surface later as typed provider errors.
+ * Managed counts as resolved when `SUBQ_API_KEY` is non-blank and its
+ * adapter is constructible. That is a configuration check, not proof of
+ * authentication or availability: provider auth failures surface later as
+ * typed provider errors.
  */
 export async function resolveProviderSource(
   ctx: AuthContext,
@@ -306,8 +300,7 @@ export async function resolveProviderSource(
     default: {
       const managed = resolveManagedProviderSource(env);
       if (managed.status === "resolved") return adapterResolution("managed", managed.adapter);
-      if (managed.status === "misconfigured") return noneResolution("managed_ai_misconfigured", managed.error);
-      return noneResolution("managed_ai_disabled");
+      return noneResolution("managed_ai_misconfigured", managed.error);
     }
   }
 }
