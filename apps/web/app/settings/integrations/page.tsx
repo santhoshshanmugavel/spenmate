@@ -5,7 +5,7 @@ import { PRIMARY_NAV_ITEMS } from "@/lib/nav-items";
 import { PrivacyModeToggle } from "@/components/spencare/privacy-mode-toggle";
 import { NotificationBell } from "@/components/spencare/notification-bell";
 import { SettingsShell } from "@/components/spencare/settings-nav";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 import { GmailManager } from "./gmail-manager";
@@ -67,10 +67,7 @@ export default async function IntegrationsSettingsPage({
         </p>
 
         <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Gmail</CardTitle>
-          </CardHeader>
-          <CardContent>
+          <CardContent className="pt-6">
             <GmailManager
               initialConnection={gmailConnection}
               justConnected={params.gmailConnected === "1"}
