@@ -15,16 +15,18 @@ export function isManagedAiEnabled(): boolean {
 }
 
 /**
- * True only when managed AI can actually serve a request: the flag is on, a
- * platform key is configured, and the configured managed provider has a real
- * adapter (the same three checks the resolver applies before building one).
- * Adapter construction failures remain runtime-only and cannot be predicted
- * here, so the UI must still treat managed as "available", not "proven".
+ * True only when managed AI can actually serve a request: the flag is on and
+ * the platform SubQ API key is configured. SubQ is the default managed
+ * provider and is always buildable when the key is present; adapter
+ * construction failures remain runtime-only and cannot be predicted here, so
+ * the UI must still treat managed as "available", not "proven".
  */
 export function isManagedAiAvailable(): boolean {
   if (!isManagedAiEnabled()) return false;
-  if (!process.env.SPENCARE_MANAGED_AI_API_KEY?.trim()) return false;
-  const requested = process.env.SPENCARE_MANAGED_AI_PROVIDER?.trim();
-  const provider = requested ? requested : "google";
-  return (IMPLEMENTED_PROVIDERS as readonly string[]).includes(provider);
+  // SUBQ_API_KEY is the canonical managed credential (matches the resolver).
+  if (!process.env.SUBQ_API_KEY?.trim()) return false;
+  // An explicit provider override must be buildable; unknown values → false.
+  const override = process.env.SPENCARE_MANAGED_AI_PROVIDER?.trim();
+  if (override && override !== "subq" && !(IMPLEMENTED_PROVIDERS as readonly string[]).includes(override)) return false;
+  return true;
 }

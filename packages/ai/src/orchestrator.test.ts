@@ -114,7 +114,7 @@ beforeEach(() => {
   // Hermetic: a developer shell with managed-AI env configured must not make
   // tests take a different provider-source branch (or reach a real provider).
   delete process.env.MANAGED_AI_ENABLED;
-  delete process.env.SPENCARE_MANAGED_AI_API_KEY;
+  delete process.env.SUBQ_API_KEY;
   delete process.env.SPENCARE_MANAGED_AI_PROVIDER;
 });
 
@@ -378,7 +378,7 @@ describe("sendMessage — persisted provider preference is honored", () => {
     const infra = await import("@spencare/domain-infra");
     vi.mocked(infra.getActiveEncryptedCredential).mockResolvedValue(null as never);
     process.env.MANAGED_AI_ENABLED = "true";
-    process.env.SPENCARE_MANAGED_AI_API_KEY = "managed-key-sentinel";
+    process.env.SUBQ_API_KEY = "managed-key-sentinel";
 
     const { sendMessage } = await import("./orchestrator.js");
     const events = [];
@@ -402,7 +402,7 @@ describe("sendMessage — persisted provider preference is honored", () => {
     vi.mocked(infra.getActiveEncryptedCredential).mockResolvedValue({ provider: "anthropic", encryptedApiKey: Buffer.from([1]) } as never);
     vi.mocked(infra.decryptSecret).mockReturnValue("byok-test-key");
     process.env.MANAGED_AI_ENABLED = "true";
-    process.env.SPENCARE_MANAGED_AI_API_KEY = "managed-key-sentinel";
+    process.env.SUBQ_API_KEY = "managed-key-sentinel";
 
     const { sendMessage } = await import("./orchestrator.js");
     const events = [];
@@ -411,7 +411,7 @@ describe("sendMessage — persisted provider preference is honored", () => {
       if (event.type === "provider_resolved") break;
     }
     // If the orchestrator dropped the preference, BYOK would win instead.
-    expect(events).toContainEqual({ type: "provider_resolved", providerSource: "managed", provider: "google" });
+    expect(events).toContainEqual({ type: "provider_resolved", providerSource: "managed", provider: "subq" });
   });
 
   it("persists a typed no_provider code with the managed-unavailable message", async () => {
@@ -1308,13 +1308,13 @@ describe("sendMessage — provider source attribution", () => {
   it("attributes the real managed resolution path when the flag and platform key are set", async () => {
     await setupBaseMocks();
     process.env.MANAGED_AI_ENABLED = "true";
-    process.env.SPENCARE_MANAGED_AI_API_KEY = "managed-test-key";
+    process.env.SUBQ_API_KEY = "managed-test-key";
     const { sendMessage } = await import("./orchestrator.js");
 
     const generator = sendMessage(ctx, { conversationId, content: "hi" });
     try {
       const first = await generator.next();
-      expect(first.value).toEqual({ type: "provider_resolved", providerSource: "managed", provider: "google" });
+      expect(first.value).toEqual({ type: "provider_resolved", providerSource: "managed", provider: "subq" });
     } finally {
       await generator.return(undefined);
     }
@@ -1407,11 +1407,11 @@ describe("sendMessage — provider source attribution", () => {
     const { infra } = await setupBaseMocks();
     vi.mocked(infra.getActiveEncryptedCredential).mockResolvedValue(null as never);
     process.env.MANAGED_AI_ENABLED = "true";
-    process.env.SPENCARE_MANAGED_AI_API_KEY = "managed-test-key";
+    process.env.SUBQ_API_KEY = "managed-test-key";
 
     const run = await firstEventWithRealResolver();
     try {
-      expect(run.first).toEqual({ type: "provider_resolved", providerSource: "managed", provider: "google" });
+      expect(run.first).toEqual({ type: "provider_resolved", providerSource: "managed", provider: "subq" });
       expect(run.guardedCalls).toBe(0);
     } finally {
       await run.stop();

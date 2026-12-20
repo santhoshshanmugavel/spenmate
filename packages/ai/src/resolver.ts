@@ -3,8 +3,9 @@ import type { AuthContext } from "@spencare/domain-application";
 import { AnthropicAdapter } from "./adapters/anthropicAdapter.js";
 import { OpenAiAdapter } from "./adapters/openaiAdapter.js";
 import { GeminiAdapter } from "./adapters/geminiAdapter.js";
+import { SubqAdapter } from "./adapters/subqAdapter.js";
 import { ManagedAiConfigurationError, NoProviderConfiguredError, ProviderNotImplementedError } from "./provider.js";
-import type { AiProviderAdapter } from "./provider.js";
+import type { AiProviderAdapter, AiProviderName } from "./provider.js";
 
 /**
  * Providers with a real, working adapter today (Phase 17 locked decision
@@ -17,6 +18,10 @@ import type { AiProviderAdapter } from "./provider.js";
  * file plus one entry here, no orchestration change (ADR-0008) -- exactly
  * how openai/google were just added, with zero changes to
  * orchestrator.ts, context.ts, or any tool.
+ *
+ * `subq` is the platform-managed provider (Managed AI). It is intentionally
+ * NOT on the BYOK connectable list in the UI; it is wired only through
+ * `resolveManagedProviderSource` using the server-side `SUBQ_API_KEY`.
  */
 export const IMPLEMENTED_PROVIDERS: readonly AiProvider[] = ["anthropic", "openai", "google"];
 
@@ -33,7 +38,7 @@ export function isProviderImplemented(provider: AiProvider): boolean {
  * which reads the user's already-stored, already-validated credential --
  * this function never touches the database at all.
  */
-export function buildAdapterForProvider(provider: AiProvider, apiKey: string): AiProviderAdapter {
+export function buildAdapterForProvider(provider: AiProviderName, apiKey: string): AiProviderAdapter {
   switch (provider) {
     case "anthropic":
       return new AnthropicAdapter(apiKey);
@@ -41,6 +46,8 @@ export function buildAdapterForProvider(provider: AiProvider, apiKey: string): A
       return new OpenAiAdapter(apiKey);
     case "google":
       return new GeminiAdapter(apiKey);
+    case "subq":
+      return new SubqAdapter(apiKey);
     case "openrouter":
     case "other":
       throw new ProviderNotImplementedError(provider);
@@ -131,9 +138,18 @@ export async function resolveProviderAdapter(ctx: AuthContext): Promise<AiProvid
 export interface ProviderSourceEnv {
   /** Feature flag: managed AI is enabled ONLY for the exact string "true". */
   readonly MANAGED_AI_ENABLED?: string;
-  /** Platform-funded API key. Never returned, logged or embedded in an error. */
-  readonly SPENCARE_MANAGED_AI_API_KEY?: string;
-  /** Optional provider for the platform key; defaults to Gemini (the app default). */
+  /**
+   * Platform-funded SubQ API key (server-side only, never returned or logged).
+   * This is the canonical managed AI credential: `SUBQ_API_KEY` already exists
+   * in all Vercel environments (Production, Preview, Development). No duplicate
+   * credential name is introduced; `SPENCARE_MANAGED_AI_API_KEY` is not read.
+   */
+  readonly SUBQ_API_KEY?: string;
+  /**
+   * Optional provider override for the platform key. Defaults to `"subq"`.
+   * Currently only `"subq"` is valid for managed; setting anything else makes
+   * managed unavailable (misconfigured) rather than silently falling back.
+   */
   readonly SPENCARE_MANAGED_AI_PROVIDER?: string;
 }
 
@@ -225,22 +241,26 @@ function resolveManagedProviderSource(env: ProviderSourceEnv): ManagedAttempt {
   // Strict equality, and off when unset: "1", "TRUE", "yes" are all off.
   if (env.MANAGED_AI_ENABLED !== "true") return { status: "disabled" };
 
-  const apiKey = env.SPENCARE_MANAGED_AI_API_KEY?.trim();
+  // SubQ is the platform-managed provider. `SUBQ_API_KEY` is the canonical
+  // credential name already configured in all Vercel environments.
+  // No duplicate env var is introduced; SPENCARE_MANAGED_AI_API_KEY is unused.
+  const apiKey = env.SUBQ_API_KEY?.trim();
   if (!apiKey) {
     return { status: "misconfigured", error: new ManagedAiConfigurationError("missing_api_key") };
   }
 
-  // Gemini is the documented default provider; an explicit env value must
-  // still name a provider that has a real adapter.
-  const requested = env.SPENCARE_MANAGED_AI_PROVIDER?.trim();
-  const provider = (requested ? requested : "google") as AiProvider;
-  if (!isProviderImplemented(provider)) {
-    return { status: "misconfigured", error: new ManagedAiConfigurationError("unsupported_provider") };
-  }
+  // Default to SubQ. An explicit SPENCARE_MANAGED_AI_PROVIDER override is
+  // accepted only if buildAdapterForProvider can construct it; unknown values
+  // are configuration failures, never silent fallbacks.
+  const override = env.SPENCARE_MANAGED_AI_PROVIDER?.trim();
+  const provider: AiProviderName = (override || "subq") as AiProviderName;
 
   try {
     return { status: "resolved", adapter: buildAdapterForProvider(provider, apiKey) };
-  } catch {
+  } catch (err) {
+    if (err instanceof ProviderNotImplementedError) {
+      return { status: "misconfigured", error: new ManagedAiConfigurationError("unsupported_provider") };
+    }
     // A constructor failure (SDK init error, malformed key) is a managed
     // configuration failure: never leak the raw SDK message, never fall back
     // to BYOK, and never return a successful managed resolution.

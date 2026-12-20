@@ -12,6 +12,7 @@ import { ManagedAiConfigurationError, NoProviderConfiguredError, ProviderNotImpl
 import { AnthropicAdapter } from "./adapters/anthropicAdapter.js";
 import { OpenAiAdapter } from "./adapters/openaiAdapter.js";
 import { GeminiAdapter } from "./adapters/geminiAdapter.js";
+import { SubqAdapter } from "./adapters/subqAdapter.js";
 
 // Only the two credential functions the resolver reads are replaced; the
 // real adapters stay real, so a resolution test proves the actual adapter
@@ -21,20 +22,20 @@ vi.mock("@spencare/domain-infra", () => ({
   decryptSecret: vi.fn(),
 }));
 
-// A subclass wrapper so a test can synthesize a constructor failure while
+// Subclass wrappers so a test can synthesize a constructor failure while
 // every other test still gets the real adapter (and `instanceof` keeps
 // working: a subclass instance is an instance of the subclass).
-const geminiConstruction = vi.hoisted(() => ({ fail: false }));
+const subqConstruction = vi.hoisted(() => ({ fail: false }));
 
-vi.mock("./adapters/geminiAdapter.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./adapters/geminiAdapter.js")>();
-  class GeminiAdapter extends actual.GeminiAdapter {
+vi.mock("./adapters/subqAdapter.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./adapters/subqAdapter.js")>();
+  class SubqAdapter extends actual.SubqAdapter {
     constructor(apiKey: string) {
-      if (geminiConstruction.fail) throw new Error("synthetic SDK constructor failure");
+      if (subqConstruction.fail) throw new Error("synthetic SDK constructor failure");
       super(apiKey);
     }
   }
-  return { ...actual, GeminiAdapter };
+  return { ...actual, SubqAdapter };
 });
 
 const ctx = { userId: "u1", email: "a@b.com", supabase: {} as never, serviceRoleSupabase: {} as never };
@@ -80,6 +81,10 @@ describe("buildAdapterForProvider", () => {
     expect(buildAdapterForProvider("google", "test-key")).toBeInstanceOf(GeminiAdapter);
   });
 
+  it("builds a real SubqAdapter for 'subq' (managed provider)", () => {
+    expect(buildAdapterForProvider("subq", "test-key")).toBeInstanceOf(SubqAdapter);
+  });
+
   it("still throws ProviderNotImplementedError for openrouter/other -- never silently returns something", () => {
     expect(() => buildAdapterForProvider("openrouter", "key")).toThrow(ProviderNotImplementedError);
     expect(() => buildAdapterForProvider("other", "key")).toThrow(ProviderNotImplementedError);
@@ -89,6 +94,7 @@ describe("buildAdapterForProvider", () => {
     expect(buildAdapterForProvider("anthropic", "k").provider).toBe("anthropic");
     expect(buildAdapterForProvider("openai", "k").provider).toBe("openai");
     expect(buildAdapterForProvider("google", "k").provider).toBe("google");
+    expect(buildAdapterForProvider("subq", "k").provider).toBe("subq");
   });
 });
 
@@ -101,8 +107,11 @@ const MANAGED_SECRET = "managed-key-sentinel-never-log";
 
 const managedEnv: ProviderSourceEnv = {
   MANAGED_AI_ENABLED: "true",
-  SPENCARE_MANAGED_AI_API_KEY: MANAGED_SECRET,
+  SUBQ_API_KEY: MANAGED_SECRET,
 };
+
+// buildAdapterForProvider also supports "subq" (managed provider)
+// IMPLEMENTED_PROVIDERS intentionally excludes "subq" (not a BYOK option)
 
 /**
  * Every shape a caller might hand to a serializer. `direct` uses the
@@ -143,8 +152,8 @@ describe("resolveProviderSource", () => {
 
     expect(result.source).toBe("managed");
     if (result.source !== "managed") throw new Error("expected managed");
-    expect(result.adapter).toBeInstanceOf(GeminiAdapter);
-    expect(result.adapter.provider).toBe("google");
+    expect(result.adapter).toBeInstanceOf(SubqAdapter);
+    expect(result.adapter.provider).toBe("subq");
     // Under a managed preference BYOK is never consulted -- not even to check
     // whether a user credential exists -- and the platform key never passes
     // through the user-credential decrypt path.
@@ -152,7 +161,7 @@ describe("resolveProviderSource", () => {
     expect(decryptSecret).not.toHaveBeenCalled();
   });
 
-  it("honors an explicit supported managed provider instead of the Gemini default", async () => {
+  it("honors an explicit supported managed provider instead of the SubQ default", async () => {
     const result = await resolveProviderSource(ctx, { ...managedEnv, SPENCARE_MANAGED_AI_PROVIDER: "openai" }, "managed");
 
     expect(result.source).toBe("managed");
@@ -162,7 +171,7 @@ describe("resolveProviderSource", () => {
   });
 
   it("never chooses managed when the flag is off, even with a platform key present", async () => {
-    const result = await resolveProviderSource(ctx, { SPENCARE_MANAGED_AI_API_KEY: MANAGED_SECRET }, "managed");
+    const result = await resolveProviderSource(ctx, { SUBQ_API_KEY: MANAGED_SECRET }, "managed");
 
     expect(result.source).toBe("none");
     if (result.source !== "none") throw new Error("expected none");
@@ -172,7 +181,7 @@ describe("resolveProviderSource", () => {
 
   it("treats only the exact string \"true\" as enabling managed AI", async () => {
     for (const flag of ["1", "TRUE", "True", "yes", "false", ""]) {
-      const result = await resolveProviderSource(ctx, { MANAGED_AI_ENABLED: flag, SPENCARE_MANAGED_AI_API_KEY: MANAGED_SECRET }, "managed");
+      const result = await resolveProviderSource(ctx, { MANAGED_AI_ENABLED: flag, SUBQ_API_KEY: MANAGED_SECRET }, "managed");
       expect(result.source, `flag ${JSON.stringify(flag)}`).toBe("none");
     }
   });
@@ -189,7 +198,7 @@ describe("resolveProviderSource", () => {
   });
 
   it("treats a whitespace-only platform key as missing", async () => {
-    const result = await resolveProviderSource(ctx, { MANAGED_AI_ENABLED: "true", SPENCARE_MANAGED_AI_API_KEY: "   " }, "managed");
+    const result = await resolveProviderSource(ctx, { MANAGED_AI_ENABLED: "true", SUBQ_API_KEY: "   " }, "managed");
 
     expect(result.source).toBe("none");
     if (result.source !== "none") throw new Error("expected none");
@@ -338,7 +347,7 @@ describe("resolveProviderSource", () => {
     if (resolved.source === "none") throw new Error("expected managed");
     expect("adapter" in resolved).toBe(true);
     expect(Object.keys(resolved)).not.toContain("adapter");
-    expect(resolved.adapter.provider).toBe("google");
+    expect(resolved.adapter.provider).toBe("subq");
     expect(typeof resolved.adapter.chat).toBe("function");
 
     const failed = await resolveProviderSource(ctx, { MANAGED_AI_ENABLED: "true" }, "managed");
@@ -349,7 +358,7 @@ describe("resolveProviderSource", () => {
   });
 
   it("returns a typed adapter_construction_failed error when the managed adapter constructor throws -- no raw SDK message, no BYOK fallback", async () => {
-    geminiConstruction.fail = true;
+    subqConstruction.fail = true;
     try {
       const result = await resolveProviderSource(ctx, managedEnv, "managed");
 
@@ -363,7 +372,7 @@ describe("resolveProviderSource", () => {
       // A managed failure never triggers a fallback resolution.
       expect(getActiveEncryptedCredential).not.toHaveBeenCalled();
     } finally {
-      geminiConstruction.fail = false;
+      subqConstruction.fail = false;
     }
   });
 });
@@ -442,7 +451,7 @@ describe("resolveProviderSource -- persisted provider preference", () => {
 
     expect(result.source).toBe("managed");
     if (result.source !== "managed") throw new Error("expected managed");
-    expect(result.adapter).toBeInstanceOf(GeminiAdapter);
+    expect(result.adapter).toBeInstanceOf(SubqAdapter);
   });
 
   it("preference \"managed\" with managed disabled never falls back to a usable BYOK key", async () => {

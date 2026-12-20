@@ -3,7 +3,7 @@ import { isManagedAiAvailable, isManagedAiEnabled } from "./managed-ai";
 
 function setEnv(flag: string, key: string, provider?: string) {
   vi.stubEnv("MANAGED_AI_ENABLED", flag);
-  vi.stubEnv("SPENCARE_MANAGED_AI_API_KEY", key);
+  vi.stubEnv("SUBQ_API_KEY", key);
   vi.stubEnv("SPENCARE_MANAGED_AI_PROVIDER", provider ?? "");
 }
 
@@ -26,21 +26,40 @@ describe("isManagedAiEnabled", () => {
 });
 
 describe("isManagedAiAvailable", () => {
-  it("requires the flag, a non-blank key and an implemented provider", () => {
-    setEnv("true", "key");
+  it("is true when flag=true and SUBQ_API_KEY is set (default subq provider)", () => {
+    setEnv("true", "subq-key-1234");
     expect(isManagedAiAvailable()).toBe(true);
+  });
 
+  it("is false when SUBQ_API_KEY is blank", () => {
     setEnv("true", "   ");
     expect(isManagedAiAvailable()).toBe(false);
+  });
 
-    setEnv("false", "key");
+  it("is false when flag is not exactly 'true'", () => {
+    setEnv("false", "subq-key-1234");
     expect(isManagedAiAvailable()).toBe(false);
-
-    // The resolver would reject this provider, so the UI must not claim availability.
-    setEnv("true", "key", "openrouter");
+    setEnv("1", "subq-key-1234");
     expect(isManagedAiAvailable()).toBe(false);
+  });
 
-    setEnv("true", "key", "openai");
+  it("accepts an explicit 'subq' provider override", () => {
+    setEnv("true", "subq-key-1234", "subq");
     expect(isManagedAiAvailable()).toBe(true);
+  });
+
+  it("accepts an explicit BYOK provider override when it has a real adapter", () => {
+    setEnv("true", "subq-key-1234", "openai");
+    expect(isManagedAiAvailable()).toBe(true);
+  });
+
+  it("rejects an unimplemented provider override", () => {
+    setEnv("true", "subq-key-1234", "openrouter");
+    expect(isManagedAiAvailable()).toBe(false);
+  });
+
+  it("requires the flag to be off when MANAGED_AI_ENABLED is unset", () => {
+    setEnv("", "subq-key-1234");
+    expect(isManagedAiAvailable()).toBe(false);
   });
 });
