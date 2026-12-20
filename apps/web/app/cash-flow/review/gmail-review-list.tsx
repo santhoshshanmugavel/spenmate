@@ -15,6 +15,7 @@ interface GmailReviewListProps {
   candidates: GmailCandidateRow[];
   accounts: AccountRow[];
   categories: CategoryRow[];
+  masked?: boolean;
 }
 
 function confidenceBand(score: number): { label: string; className: string } {
@@ -57,11 +58,13 @@ function CandidateCard({
   candidate,
   accounts,
   categories,
+  masked,
   onRemove,
 }: {
   candidate: GmailCandidateRow;
   accounts: AccountRow[];
   categories: CategoryRow[];
+  masked?: boolean;
   onRemove: (id: string) => void;
 }) {
   const [detailOpen, setDetailOpen] = useState(false);
@@ -103,7 +106,9 @@ function CandidateCard({
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            {amount ? (
+            {masked ? (
+              <span className="font-semibold tabular-nums text-sm text-muted-foreground" aria-label="Amount hidden">••••</span>
+            ) : amount ? (
               <span className="font-semibold tabular-nums text-sm">{amount}</span>
             ) : (
               <span className="text-muted-foreground text-sm">Amount unknown</span>
@@ -176,6 +181,7 @@ function CandidateCard({
         candidate={candidate}
         accounts={accounts}
         categories={categories}
+        masked={masked}
         open={detailOpen}
         onOpenChange={setDetailOpen}
         onAccepted={() => {
@@ -211,7 +217,7 @@ function toTitleCase(str: string): string {
   return str.replace(/\w\S*/g, (txt) => txt.charAt(0).toUpperCase() + txt.slice(1).toLowerCase());
 }
 
-export function GmailReviewList({ candidates, accounts, categories }: GmailReviewListProps) {
+export function GmailReviewList({ candidates, accounts, categories, masked }: GmailReviewListProps) {
   const [visible, setVisible] = useState<GmailCandidateRow[]>(candidates);
 
   function remove(id: string) {
@@ -224,7 +230,7 @@ export function GmailReviewList({ candidates, accounts, categories }: GmailRevie
         <CheckCircle2 className="h-10 w-10 text-emerald-500" aria-hidden />
         <p className="font-medium">All caught up</p>
         <p className="text-sm max-w-xs">
-          No pending transactions detected from Gmail. Connect Gmail in Settings to start reviewing detected transactions.
+          No pending transactions to review from Gmail right now.
         </p>
       </div>
     );
@@ -242,6 +248,7 @@ export function GmailReviewList({ candidates, accounts, categories }: GmailRevie
           candidate={candidate}
           accounts={accounts}
           categories={categories}
+          masked={masked}
           onRemove={remove}
         />
       ))}

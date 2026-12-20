@@ -56,17 +56,14 @@ export async function acceptGmailCandidateAction(
       revalidatePath("/cash-flow");
       return { ok: true, result };
     }
-    if (result.status === "already_accepted") {
-      return { ok: true, result };
-    }
     const errorMessage =
       result.status === "create_failed"
         ? result.message
         : result.status === "not_acceptable"
           ? result.reason
-          : "Could not save.";
+          : "Candidate not found.";
     return { ok: false, result, message: errorMessage };
-  } catch (e) {
-    return { ok: false, message: e instanceof Error ? e.message : "An error occurred." };
+  } catch {
+    return { ok: false, message: "An unexpected error occurred. Please try again." };
   }
 }

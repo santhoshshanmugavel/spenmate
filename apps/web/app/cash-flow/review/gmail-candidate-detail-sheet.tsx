@@ -59,6 +59,7 @@ export interface GmailCandidateDetailSheetProps {
   candidate: GmailCandidateRow;
   accounts: AccountRow[];
   categories: CategoryRow[];
+  masked?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onAccepted: () => void;
@@ -69,6 +70,7 @@ export function GmailCandidateDetailSheet({
   candidate,
   accounts,
   categories,
+  masked,
   open,
   onOpenChange,
   onAccepted,
@@ -85,13 +87,20 @@ export function GmailCandidateDetailSheet({
   const warningList: string[] = Array.isArray(warnings?.warnings)
     ? (warnings!.warnings as string[])
     : [];
-  const fieldUncertainty = (warnings?.fieldUncertainty as Record<string, boolean> | null) ?? {};
+  // Stored as { amount, occurredAt, instrument, ... } where "present" = confident, anything else = uncertain.
+  const uncertainty = (warnings?.uncertainty as Record<string, string> | null) ?? {};
+  const isUncertain = (key: string) => !!uncertainty[key] && uncertainty[key] !== "present";
 
-  const eligibleAccounts = isAcceptable
+  const capabilityFiltered = isAcceptable
     ? candidate.direction === "income"
       ? filterByCapability(accounts, "incomeTarget")
       : filterByCapability(accounts, "expenseSource")
     : accounts;
+  // Also filter by candidate currency when known — saving an INR-extracted amount
+  // into a USD account would silently produce a wrong figure (no conversion exists).
+  const eligibleAccounts = candidate.currency
+    ? capabilityFiltered.filter((a) => a.currency === candidate.currency)
+    : capabilityFiltered;
 
   const defaultAmount =
     candidate.normalized_amount_minor != null
@@ -182,28 +191,30 @@ export function GmailCandidateDetailSheet({
               <EvidenceRow
                 label="Amount"
                 value={
-                  candidate.normalized_amount_minor != null && candidate.currency
-                    ? (() => {
-                        try {
-                          const f = formatMinorUnits(BigInt(candidate.normalized_amount_minor), candidate.currency);
-                          return `${f.symbol}${f.integerPart}${f.decimalPart ? `.${f.decimalPart}` : ""}`;
-                        } catch {
-                          return null;
-                        }
-                      })()
-                    : null
+                  masked
+                    ? "••••"
+                    : candidate.normalized_amount_minor != null && candidate.currency
+                      ? (() => {
+                          try {
+                            const f = formatMinorUnits(BigInt(candidate.normalized_amount_minor), candidate.currency);
+                            return `${f.symbol}${f.integerPart}${f.decimalPart ? `.${f.decimalPart}` : ""}`;
+                          } catch {
+                            return null;
+                          }
+                        })()
+                      : null
                 }
-                uncertain={fieldUncertainty.amount}
+                uncertain={isUncertain("amount")}
               />
               <EvidenceRow
                 label="Date"
                 value={candidate.normalized_date}
-                uncertain={fieldUncertainty.date}
+                uncertain={isUncertain("occurredAt")}
               />
               <EvidenceRow
                 label="Merchant"
-                value={candidate.normalized_merchant}
-                uncertain={fieldUncertainty.merchant}
+                value={masked ? "••••" : candidate.normalized_merchant}
+                uncertain={isUncertain("descriptor")}
               />
               <EvidenceRow
                 label="Type"

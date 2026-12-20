@@ -68,6 +68,7 @@ export default async function GmailReviewPage() {
           candidates={pendingCandidates}
           accounts={accounts}
           categories={categories}
+          masked={profile?.privacy_mode_enabled ?? false}
         />
       </div>
     </AppShell>

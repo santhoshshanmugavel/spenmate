@@ -380,7 +380,6 @@ export interface AcceptGmailCandidateInput {
 
 export type AcceptGmailCandidateResult =
   | { status: "created"; transaction: TransactionRow; candidate: GmailCandidateRow }
-  | { status: "already_accepted"; candidate: GmailCandidateRow }
   | { status: "not_found" }
   | { status: "not_acceptable"; reason: string }
   | { status: "create_failed"; message: string };
@@ -414,15 +413,6 @@ export async function acceptGmailCandidate(
   if (!row) return { status: "not_found" };
 
   if (row.review_status !== "pending") {
-    if (row.review_status === "accepted" && row.created_transaction_id) {
-      const resolved = await resolvePendingGmailCandidate(
-        ctx.serviceRoleSupabase,
-        ctx.userId,
-        input.candidateId,
-        "accepted",
-      );
-      return { status: "already_accepted", candidate: resolved ?? (row as unknown as GmailCandidateRow) };
-    }
     return { status: "not_acceptable", reason: `Candidate is already ${row.review_status}.` };
   }
 
