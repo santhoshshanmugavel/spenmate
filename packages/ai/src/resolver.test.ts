@@ -403,14 +403,14 @@ describe("resolveProviderAdapter (BYOK-only behavior unchanged)", () => {
  * managed is never reported active when disabled or misconfigured.
  */
 describe("resolveProviderSource -- persisted provider preference", () => {
-  it("an omitted preference uses the database default (managed), not a second code default", async () => {
+  it("an omitted preference uses the BYOK default for this release, never managed", async () => {
     vi.mocked(getActiveEncryptedCredential).mockResolvedValue(storedCredential("anthropic"));
 
     const omitted = await resolveProviderSource(ctx, managedEnv);
-    const explicitManaged = await resolveProviderSource(ctx, managedEnv, "managed");
 
-    expect(omitted.source).toBe("managed");
-    expect(explicitManaged.source).toBe("managed");
+    expect(omitted.source).toBe("byok");
+    if (omitted.source !== "byok") throw new Error("expected byok");
+    expect(omitted.adapter).toBeInstanceOf(AnthropicAdapter);
   });
 
   it("preference \"byok\" with a usable credential uses BYOK even when managed is configured", async () => {

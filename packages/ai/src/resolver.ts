@@ -272,8 +272,9 @@ function resolveManagedProviderSource(env: ProviderSourceEnv): ManagedAttempt {
  * Resolves which provider source funds this request:
  *
  * The persisted preference (`profiles.ai_provider_preference`) decides the
- * source. `undefined` means "no preference available" and uses the database
- * default, "managed" -- there is no second, conflicting default in code.
+ * source. `undefined` means "no preference available" and uses this release's
+ * BYOK default -- Managed AI is not offered, so no omitted or unknown value
+ * can silently select it.
  *
  *  - "managed": only the managed source is attempted. When it is disabled or
  *    misconfigured the result is an explicit `none` with that reason -- BYOK
@@ -290,24 +291,25 @@ function resolveManagedProviderSource(env: ProviderSourceEnv): ManagedAttempt {
 export async function resolveProviderSource(
   ctx: AuthContext,
   env: ProviderSourceEnv = process.env,
-  preference: ProviderPreference = "managed",
+  preference: ProviderPreference = "byok",
 ): Promise<ProviderSourceResolution> {
   // An unexpected runtime value (the column is typed `string`) falls into the
-  // managed default -- matching the database default and never reading user
-  // credentials on a value we don't understand.
+  // BYOK default -- the only execution path offered in this release. Managed
+  // resolution is reachable only by an explicit "managed" argument, which no
+  // production caller passes.
   switch (preference) {
-    case "byok": {
-      const byok = await attemptByokResolution(ctx);
-      if (byok.status === "resolved") return adapterResolution("byok", byok.adapter);
-      if (byok.status === "failed") return noneResolution("byok_failed", byok.error);
-      return noneResolution("byok_preferred_no_credential");
-    }
-    case "managed":
-    default: {
+    case "managed": {
       const managed = resolveManagedProviderSource(env);
       if (managed.status === "resolved") return adapterResolution("managed", managed.adapter);
       if (managed.status === "misconfigured") return noneResolution("managed_ai_misconfigured", managed.error);
       return noneResolution("managed_ai_disabled");
+    }
+    case "byok":
+    default: {
+      const byok = await attemptByokResolution(ctx);
+      if (byok.status === "resolved") return adapterResolution("byok", byok.adapter);
+      if (byok.status === "failed") return noneResolution("byok_failed", byok.error);
+      return noneResolution("byok_preferred_no_credential");
     }
   }
 }

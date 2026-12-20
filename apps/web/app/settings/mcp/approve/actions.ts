@@ -85,6 +85,26 @@ function userScopedContext(
 }
 
 /**
+ * Privacy gate shared by both approval paths. Fails closed: an unreadable
+ * profile is treated like an unavailable proposal, and Privacy Mode blocks
+ * approval outright. One implementation so the transfer and generic paths
+ * cannot drift apart.
+ */
+async function privacyApprovalError(
+  supabase: AuthContext["supabase"],
+  userId: string,
+): Promise<"proposal_unavailable" | "privacy_mode_enabled" | null> {
+  const { data: profile, error } = await supabase
+    .from("profiles")
+    .select("privacy_mode_enabled")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (error || !profile) return "proposal_unavailable";
+  if (profile.privacy_mode_enabled) return "privacy_mode_enabled";
+  return null;
+}
+
+/**
  * Transfer approval keeps the existing two-step design: the signed-in user
  * approves the exact stored payload through `approve_mcp_transfer` (which
  * writes a single-use, five-minute `mcp_transfer_approvals` row), then the
@@ -98,6 +118,9 @@ export async function approveMcpTransferAction(
   displayedPayload: Payload,
 ) {
   const { supabase, user } = await requireSignedInUser();
+
+  const privacyError = await privacyApprovalError(supabase, user.id);
+  if (privacyError) return redirect(errorPath(privacyError));
 
   const { error } = await supabase.rpc("approve_mcp_transfer", {
     p_confirmation_id: confirmationId,
@@ -131,14 +154,8 @@ export async function confirmMcpProposalAction(
 ) {
   const { supabase, user } = await requireSignedInUser();
 
-  const { data: profile, error: profileError } = await supabase
-    .from("profiles")
-    .select("privacy_mode_enabled")
-    .eq("user_id", user.id)
-    .maybeSingle();
-  // Fail closed: an unreadable profile is treated like an unavailable proposal.
-  if (profileError || !profile) return redirect(errorPath("proposal_unavailable"));
-  if (profile.privacy_mode_enabled) return redirect(errorPath("privacy_mode_enabled"));
+  const privacyError = await privacyApprovalError(supabase, user.id);
+  if (privacyError) return redirect(errorPath(privacyError));
 
   const userCtx = userScopedContext(supabase, user.id, user.email ?? "");
   try {
