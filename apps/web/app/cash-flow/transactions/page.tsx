@@ -1,4 +1,4 @@
-import { getProfile, listAccounts, listCategories, searchTransactions, listTransactionItemSummaries, type AuthContext, getProfileForDisplay, listCaptureCandidatesQuery,
+import { getProfile, listAccounts, listCategories, searchTransactions, listTransactionItemSummaries, type AuthContext, getProfileForDisplay,
 } from "@spencare/domain-application";
 import { hasCapability } from "@spencare/domain-core";
 import { listSmartSaveAllocationsByTransactionIds } from "@spencare/domain-infra";
@@ -12,7 +12,6 @@ import { CashFlowTabs } from "@/components/spencare/cash-flow-tabs";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 import { TransactionList } from "./transaction-list";
-import { CaptureCandidatesSection } from "./capture-candidates-section";
 
 /**
  * Route matches SP-089/090's OBSERVED `/cash-flow/transactions`. This page
@@ -43,12 +42,11 @@ export default async function TransactionsPage() {
   // search function is the same one the toolbar hits later for text
   // queries and filters, so the first page and every subsequent page
   // come from one consistent server-side implementation.
-  const [initialPage, accounts, categories, profile, captureCandidates, displayProfile] = await Promise.all([
+  const [initialPage, accounts, categories, profile, displayProfile] = await Promise.all([
     searchTransactions(ctx, {}),
     listAccounts(ctx),
     listCategories(ctx),
     getProfile(ctx),
-    listCaptureCandidatesQuery(ctx, "pending").catch(() => []),
     getProfileForDisplay(ctx).catch(() => null),
   ]);
   const [ssAllocations, initialMerchantById] = await Promise.all([
@@ -96,14 +94,6 @@ export default async function TransactionsPage() {
         <CashFlowTabs active="transactions" />
       </div>
       <div className="mx-auto max-w-2xl py-8">
-        {captureCandidates.length > 0 && (
-          <CaptureCandidatesSection
-            candidates={captureCandidates}
-            accounts={spendEligibleAccounts}
-            categories={categories}
-            masked={profile?.privacy_mode_enabled ?? false}
-          />
-        )}
         <TransactionList
           initialTransactions={initialPage.transactions}
           initialNextCursor={initialPage.nextCursor}

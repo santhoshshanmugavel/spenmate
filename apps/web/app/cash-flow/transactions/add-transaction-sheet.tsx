@@ -68,7 +68,7 @@ function AccountSelect({
   return (
     <FormField id={id} label={label}>
       <Select value={value} onValueChange={onChange}>
-        <SelectTrigger id={id}>
+        <SelectTrigger id={id} className="w-full min-w-0">
           <SelectValue placeholder="Choose an account" />
         </SelectTrigger>
         <SelectContent>
@@ -131,7 +131,7 @@ function CategorySelect({
   return (
     <FormField id={id} label="Category">
       <Select value={value} onValueChange={handleChange}>
-        <SelectTrigger id={id}>
+        <SelectTrigger id={id} className="w-full min-w-0">
           <SelectValue placeholder="Choose a category" />
         </SelectTrigger>
         <SelectContent>
@@ -409,7 +409,20 @@ function ExpenseIncomeForm({
             {items.length === 0 ? <p className="text-xs text-muted-foreground">Add at least one item to split this purchase by category.</p> : null}
             {errors.categoryId ? <p role="alert" className="text-xs text-destructive">Choose a category for the first item.</p> : null}
             {items.map((item, index) => (
-              <div key={item.key} className="grid grid-cols-1 gap-2 rounded-lg bg-muted/40 p-2 sm:grid-cols-2">
+              <div key={item.key} className="grid min-w-0 grid-cols-1 gap-3 rounded-lg bg-muted/40 p-3 sm:grid-cols-2 [&>div]:min-w-0">
+                <div className="flex items-center justify-between gap-3 sm:col-span-2">
+                  <p className="text-sm font-medium">Product {index + 1}</p>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-11 shrink-0"
+                    aria-label={`Remove item ${item.name || index + 1}`}
+                    onClick={() => setItems((current) => current.filter((row) => row.key !== item.key))}
+                  >
+                    <Trash2 className="size-4 text-destructive" aria-hidden="true" />
+                  </Button>
+                </div>
                 <FormField id={`txn-item-${item.key}-name`} label={`Item ${index + 1}`}>
                   <Input
                     id={`txn-item-${item.key}-name`}
@@ -453,7 +466,7 @@ function ExpenseIncomeForm({
                     }}
                   />
                 </FormField>
-                <div className="flex items-end gap-2">
+                <div className="min-w-0">
                   <div className="min-w-0 flex-1">
                     <CategorySelect
                       id={`txn-item-${item.key}-category`}
@@ -471,16 +484,6 @@ function ExpenseIncomeForm({
                       }}
                     />
                   </div>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="h-12 w-12 shrink-0"
-                    aria-label={`Remove item ${item.name || index + 1}`}
-                    onClick={() => setItems((current) => current.filter((row) => row.key !== item.key))}
-                  >
-                    <Trash2 className="size-4 text-destructive" aria-hidden="true" />
-                  </Button>
                 </div>
               </div>
             ))}
@@ -542,9 +545,11 @@ function ExpenseIncomeForm({
       <FormField id="txn-date" label="Date & time" error={errors.occurredAt?.message}>
         <Input id="txn-date" type="datetime-local" aria-describedby={errors.occurredAt ? errorId("txn-date") : undefined} {...register("occurredAt")} />
       </FormField>
-      <Button type="submit" size="touch" className="w-full" disabled={isSubmitting}>
-        {isSubmitting ? "Adding…" : kind === "expense" ? "Add expense" : "Add income"}
-      </Button>
+      <div className="sticky bottom-0 z-10 border-t border-border bg-popover pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <Button type="submit" size="touch" className="w-full" disabled={isSubmitting}>
+          {isSubmitting ? "Adding…" : kind === "expense" ? "Add expense" : "Add income"}
+        </Button>
+      </div>
       <CreateCategorySheet
         open={createCatOpen}
         onOpenChange={setCreateCatOpen}
@@ -679,12 +684,12 @@ export function AddTransactionSheet({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="w-full pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:w-3/4 sm:pb-6">
+      <SheetContent className="h-dvh w-full overflow-hidden sm:w-full sm:max-w-xl">
         <SheetHeader>
           <SheetTitle>Add transaction</SheetTitle>
           <SheetDescription>Record an expense, income, or transfer between accounts.</SheetDescription>
         </SheetHeader>
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4">
+        <div className="min-h-0 flex-1 space-y-4 overflow-x-hidden overflow-y-auto overscroll-contain px-4">
           <Tabs value={kind} onValueChange={(v) => setKind(v as typeof kind)}>
             <TabsList className="w-full">
               <TabsTrigger value="expense">Expense</TabsTrigger>

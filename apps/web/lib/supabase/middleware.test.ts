@@ -98,9 +98,9 @@ describe("updateSession — self-authenticating API paths bypass the session/red
     expect(response.headers.get("location")).toBeNull();
   });
 
-  it("passes an unauthenticated /api/cron/gmail-sync request through instead of redirecting to /login", async () => {
+  it("passes an unauthenticated /api/cron/* request through instead of redirecting to /login", async () => {
     const { updateSession } = await import("./middleware.js");
-    const request = new NextRequest("http://localhost:3000/api/cron/gmail-sync", { headers: { authorization: "Bearer some-cron-secret" } });
+    const request = new NextRequest("http://localhost:3000/api/cron/daily-summary", { headers: { authorization: "Bearer some-cron-secret" } });
     const response = await updateSession(request);
     expect(response.headers.get("location")).toBeNull();
   });
@@ -111,6 +111,22 @@ describe("updateSession — self-authenticating API paths bypass the session/red
     const response = await updateSession(request);
     expect(response.status).toBe(307);
     expect(response.headers.get("location")).toContain("/login");
+  });
+
+  it("passes an unauthenticated request to / through so signed-out visitors see the public landing page", async () => {
+    const { updateSession } = await import("./middleware.js");
+    const request = new NextRequest("http://localhost:3000/");
+    const response = await updateSession(request);
+    expect(response.status).not.toBe(307);
+    expect(response.headers.get("location")).toBeNull();
+  });
+
+  it("passes an unauthenticated request to /manifest.webmanifest through for PWA installability", async () => {
+    const { updateSession } = await import("./middleware.js");
+    const request = new NextRequest("http://localhost:3000/manifest.webmanifest");
+    const response = await updateSession(request);
+    expect(response.status).not.toBe(307);
+    expect(response.headers.get("location")).toBeNull();
   });
 
   it("still redirects an unauthenticated request to another api route that is NOT self-authenticating (e.g. /api/spensa/chat, which needs a real browser session)", async () => {

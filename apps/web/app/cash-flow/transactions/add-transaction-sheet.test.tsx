@@ -143,6 +143,20 @@ describe("<AddTransactionSheet> — accessibility", () => {
 });
 
 describe("<AddTransactionSheet> — expense tab (default)", () => {
+  it("keeps removal outside category fields and constrains the scrolling sheet", async () => {
+    const user = userEvent.setup();
+    render(<AddTransactionSheet open onOpenChange={() => {}} onCreated={() => {}} accounts={accounts} categories={categories} />);
+    await user.click(screen.getByRole("button", { name: "Add multiple items" }));
+    await user.click(screen.getByRole("button", { name: "Add item" }));
+    const remove = screen.getByRole("button", { name: "Remove item 1" });
+    const category = screen.getByRole("combobox", { name: "Category" });
+    expect(remove.parentElement).not.toContainElement(category);
+    expect(category).toHaveClass("w-full", "min-w-0");
+    expect(screen.getByRole("combobox", { name: "Paid from" })).toHaveClass("w-full");
+    expect(screen.getByRole("dialog")).toHaveClass("h-dvh", "overflow-hidden");
+    expect(screen.getByRole("button", { name: "Add expense" }).parentElement).toHaveClass("sticky", "bottom-0");
+  });
+
   it("opens extracted items for correction and saves one categorized purchase", async () => {
     const { createItemizedTransactionAction } = await import("./actions");
     const user = userEvent.setup();

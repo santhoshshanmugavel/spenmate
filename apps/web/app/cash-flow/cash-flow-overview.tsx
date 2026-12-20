@@ -3,7 +3,8 @@
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowDownLeft, ArrowUpRight, ArrowLeftRight, CalendarClock, CreditCard, Search, Sparkles, Target } from "lucide-react";
+import { CalendarClock, CreditCard, Search, Sparkles, Target } from "lucide-react";
+import { transactionTypeIcon } from "@/lib/transaction-type-icon";
 import { Money as DomainMoney, ACCOUNT_TYPE_LABELS, filterByCapability, getSpendableMinor, getTransactionDisplay } from "@spencare/domain-core";
 import type {
   AccountRow,
@@ -90,14 +91,6 @@ function toneFor(status: BudgetWithUsage["status"]): ProgressTone {
   return "success";
 }
 
-function iconForTransaction(type: TransactionRow["type"]) {
-  const base = "flex size-9 shrink-0 items-center justify-center rounded-xl";
-  if (type === "income")
-    return <div className={`${base} bg-income-subtle`} aria-hidden="true"><ArrowDownLeft className="size-4 text-income" /></div>;
-  if (type === "expense")
-    return <div className={`${base} bg-expense-subtle`} aria-hidden="true"><ArrowUpRight className="size-4 text-expense" /></div>;
-  return <div className={`${base} bg-transfer-subtle`} aria-hidden="true"><ArrowLeftRight className="size-4 text-transfer" /></div>;
-}
 
 function trailingForTransaction(t: TransactionRow, masked: boolean) {
   const value = DomainMoney.fromMinorUnits(BigInt(t.amount_minor), t.currency as never);
@@ -457,8 +450,8 @@ export function CashFlowOverview({
                                 key={t.id}
                                 icon={
                                   t.type === "transfer" || t.type === "goal_contribution" || t.type === "goal_withdrawal"
-                                    ? iconForTransaction(t.type)
-                                    : <MerchantIdentity canonicalName={merchantDisplay?.canonical_name || displayMerchant || displayTitle} logoUrl={merchantDisplay?.logo_url} size="sm" categoryIconName={category?.icon} />
+                                    ? transactionTypeIcon(t.type)
+                                    : <MerchantIdentity canonicalName={merchantDisplay?.canonical_name || displayMerchant || displayTitle} logoUrl={merchantDisplay?.logo_url} size="sm" categoryIconName={category?.icon} categoryName={category?.name} />
                                 }
                                 title={displayTitle}
                                 subtitle={effectiveItemName && merchantName ? merchantName : transactionHint(t, category)}
@@ -555,7 +548,7 @@ export function CashFlowOverview({
                                 return (
                                   <ListRow
                                     key={e.id}
-                                    icon={<MerchantIdentity canonicalName={e.title} logoUrl={merchantById[commitment?.merchant_identity_id ?? (commitment?.id ?? "")]?.logo_url ?? null} size="sm" categoryIconName={category?.icon} />}
+                                    icon={<MerchantIdentity canonicalName={e.title} logoUrl={merchantById[commitment?.merchant_identity_id ?? (commitment?.id ?? "")]?.logo_url ?? null} size="sm" categoryIconName={category?.icon} categoryName={category?.name} />}
                                     title={e.title}
                                     subtitle={e.subtitle ?? undefined}
                                     metadata={[category ? <span key="cat">{category.name}</span> : null].filter(Boolean)}
@@ -590,7 +583,7 @@ export function CashFlowOverview({
                                 return (
                                   <ListRow
                                     key={e.id}
-                                    icon={<MerchantIdentity canonicalName={e.title} logoUrl={merchantById[prepCommitment?.merchant_identity_id ?? (prepCommitment?.id ?? "")]?.logo_url ?? null} size="sm" categoryIconName={prepCategory?.icon} />}
+                                    icon={<MerchantIdentity canonicalName={e.title} logoUrl={merchantById[prepCommitment?.merchant_identity_id ?? (prepCommitment?.id ?? "")]?.logo_url ?? null} size="sm" categoryIconName={prepCategory?.icon} categoryName={prepCategory?.name} />}
                                     title={e.title}
                                     subtitle={e.subtitle ?? undefined}
                                     trailing={<Money value={DomainMoney.fromMinorUnits(BigInt(e.amountMinor), e.currency as never)} masked={masked} size="numeric" tone="positive" />}

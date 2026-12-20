@@ -52,12 +52,11 @@ describe("MerchantIdentity", () => {
     expect(container.querySelector("span")?.className).toBe(firstClass);
   });
 
-  it("uses the merchant fallback rather than a category-dependent icon when no logo exists", () => {
+  it("renders the category icon when a canonical name exists but no logo", () => {
     const { container } = render(<MerchantIdentity canonicalName="Swiggy" categoryIconName="Utensils" />);
-    // No initials text — icon replaces them
     expect(container.querySelector("svg")).toBeInTheDocument();
-    expect(container.querySelector("svg")?.getAttribute("class")).toContain("lucide-store");
-    expect(container.querySelector("span")).not.toHaveTextContent("S");
+    // Should NOT be the Store fallback — the category icon (Utensils/lucide-utensils) is shown
+    expect(container.querySelector("svg")?.getAttribute("class")).not.toContain("lucide-store");
   });
 
   it("renders logo over category icon when both are provided", () => {
@@ -90,13 +89,18 @@ describe("MerchantIdentity", () => {
     expect(a.querySelector("span")?.className).toBe(b.querySelector("span")?.className);
   });
 
-  it("merchant fallback stays identical across categories and capitalization", () => {
-    const { container: withCategory } = render(
+  it("category icon color differs for different categories even when canonical name is provided", () => {
+    const { container: withUtensils } = render(
       <MerchantIdentity canonicalName="SomeMerchant" categoryIconName="Utensils" />,
     );
-    const { container: withoutCategory } = render(<MerchantIdentity canonicalName="  SOMEMERCHANT  " categoryIconName="Car" />);
-    expect(withCategory.querySelector("span")?.className).toBe(withoutCategory.querySelector("span")?.className);
-    expect(withCategory.querySelector("svg")?.getAttribute("class")).toContain("lucide-store");
+    const { container: withCar } = render(
+      <MerchantIdentity canonicalName="SomeMerchant" categoryIconName="Car" />,
+    );
+    // Different icons → different category colors
+    expect(withUtensils.querySelector("span")?.className).not.toBe(withCar.querySelector("span")?.className);
+    // Neither should fall back to the Store icon
+    expect(withUtensils.querySelector("svg")?.getAttribute("class")).not.toContain("lucide-store");
+    expect(withCar.querySelector("svg")?.getAttribute("class")).not.toContain("lucide-store");
   });
 
   it("passes accessibility check", async () => {

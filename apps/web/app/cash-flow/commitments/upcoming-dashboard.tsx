@@ -342,6 +342,7 @@ export function UpcomingDashboard({
               canonicalName={b.bill_definitions.merchant_pattern}
               logoUrl={merchantById[b.bill_definitions.merchant_identity_id ?? b.id]?.logo_url ?? null}
               categoryIconName={b.bill_definitions.category_id ? (categoryById.get(b.bill_definitions.category_id)?.icon ?? null) : null}
+              categoryName={b.bill_definitions.category_id ? (categoryById.get(b.bill_definitions.category_id)?.name ?? null) : null}
               size="sm"
             />
           }
@@ -425,6 +426,7 @@ export function UpcomingDashboard({
               canonicalName={ev.title}
               logoUrl={merchantById[commitment?.merchant_identity_id ?? commitment?.id ?? ""]?.logo_url ?? null}
               categoryIconName={category?.icon ?? null}
+              categoryName={category?.name ?? null}
               size="sm"
             />
           }
@@ -545,7 +547,7 @@ export function UpcomingDashboard({
       return (
         <ListRow
           key={ev.id}
-          icon={<MerchantIdentity canonicalName={ev.title} logoUrl={merchantById[commitment?.merchant_identity_id ?? (commitment?.id ?? "")]?.logo_url ?? null} size="sm" categoryIconName={category?.icon} />}
+          icon={<MerchantIdentity canonicalName={ev.title} logoUrl={merchantById[commitment?.merchant_identity_id ?? (commitment?.id ?? "")]?.logo_url ?? null} size="sm" categoryIconName={category?.icon} categoryName={category?.name} />}
           title={
             <span className="flex items-center gap-1.5">
               <span>{ev.title}</span>
@@ -599,7 +601,11 @@ export function UpcomingDashboard({
       return (
         <ListRow
           key={ev.id}
-          icon={<Target className="size-4 text-muted-foreground" />}
+          icon={
+            <div className="flex size-9 items-center justify-center rounded-xl bg-emerald-100 dark:bg-emerald-900/40" aria-hidden="true">
+              <Target className="size-4 text-emerald-700 dark:text-emerald-300" />
+            </div>
+          }
           title={ev.title}
           subtitle={
             <span className="flex flex-wrap items-center gap-2">
@@ -740,6 +746,8 @@ export function UpcomingDashboard({
           <MerchantIdentity
             canonicalName={commitmentMerchant?.canonical_name ?? c.name}
             logoUrl={commitmentMerchant?.logo_url ?? null}
+            categoryIconName={c.category_id ? (categoryById.get(c.category_id)?.icon ?? null) : null}
+            categoryName={c.category_id ? (categoryById.get(c.category_id)?.name ?? null) : null}
             size="sm"
           />
           <span className="flex-1 min-w-0 text-sm font-medium text-foreground truncate">{c.name}</span>

@@ -25,8 +25,6 @@ import {
   proposeWithdrawContributionSchema,
   proposeUpdateProfileSchema,
   proposeUpdatePrivacyModeSchema,
-  proposeAcceptGmailCandidateSchema,
-  proposeRejectGmailCandidateSchema,
   proposeRevokeMcpSessionSchema,
   createGoalContributionPlanSchema,
   updateGoalContributionPlanSchema,
@@ -58,7 +56,7 @@ import {
   getTransactionItems,
   getAccount,
   getGoal,
-  getGmailCandidateQuery,
+
   proposeCommand,
   cancelPendingCommand,
   describeAmountForProvider,
@@ -275,7 +273,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
     "proposeUpdateTransaction",
     {
       description:
-        "Propose editing an existing income or expense transaction. PATCH semantics: only supply the fields you want to change — everything else is preserved from the existing transaction. Only transactionId is required. Transfers cannot be edited; delete and recreate them. occurredAt: use a full ISO 8601 timestamp with timezone offset to preserve time-of-day, e.g. '2026-09-12T20:20:00+05:30'. Never default to the current time; omit occurredAt entirely if the user did not mention a new time.",
+        "Propose editing an existing income or expense transaction, including multi-item purchases. For an itemized purchase, omit items to preserve all products; when supplying items, provide the complete replacement list with existing item IDs retained. Item amounts must sum to the total. PATCH semantics: only supply the fields you want to change — everything else is preserved from the existing transaction. Only transactionId is required. Transfers cannot be edited; delete and recreate them. occurredAt: use a full ISO 8601 timestamp with timezone offset to preserve time-of-day, e.g. '2026-09-12T20:20:00+05:30'. Never default to the current time; omit occurredAt entirely if the user did not mention a new time.",
       inputSchema: proposeUpdateTransactionSchema.shape,
     },
     async (rawInput: unknown) =>
@@ -308,7 +306,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
           const account = await accountName(ctx, merged.accountId);
           const categories = await listCategories(ctx);
           const categoryNames = new Map(categories.map((category) => [category.id, category.name]));
-          const amountText = describeAmountForProvider(merged.amountMinor, "INR", privacyModeEnabled);
+          const amountText = describeAmountForProvider(merged.amountMinor, txn.currency, privacyModeEnabled);
           const label = txn.merchant ?? txn.item_name ?? txn.id;
           return proposeCommand(ctx, "mcp", "updateTransaction", {
             transactionId: input.transactionId,
@@ -320,7 +318,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
               { label: "Account", value: account },
               ...merged.items.map((item, index) => ({
                 label: `${index + 1}. ${item.name}${item.brand ? ` · ${item.brand}` : ""}`,
-                value: `${describeAmountForProvider(item.amountMinor, "INR", privacyModeEnabled)} · ${categoryNames.get(item.categoryId) ?? "Category"}`,
+                value: `${describeAmountForProvider(item.amountMinor, txn.currency, privacyModeEnabled)} · ${categoryNames.get(item.categoryId) ?? "Category"}`,
               })),
               { label: "Total", value: amountText },
               { label: "Date & time", value: merged.occurredAt },
@@ -696,57 +694,6 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
         return proposeCommand(ctx, "mcp", "updatePrivacyMode", input, {
           summary: `${input.enabled ? "Enable" : "Disable"} Privacy Mode.`,
           fields: [{ label: "Privacy Mode", value: input.enabled ? "ON" : "OFF" }],
-        });
-      }),
-  );
-
-  server.registerTool(
-    "proposeAcceptGmailCandidate",
-    {
-      description:
-        "Propose accepting a Gmail-extracted financial candidate as a real transaction. The candidate must already have an account, category, amount, date, and direction set (use listGmailCandidates to check). Does NOT create the transaction -- creates a proposal; the user must approve it in Spencare (MCP cannot confirm).",
-      inputSchema: proposeAcceptGmailCandidateSchema.shape,
-    },
-    async (rawInput: unknown) =>
-      runScopedTool(ctx, "proposeAcceptGmailCandidate", "write", async () => {
-        const input = proposeAcceptGmailCandidateSchema.parse(rawInput);
-        const candidate = await getGmailCandidateQuery(ctx, input.candidateId);
-        if (!candidate) throw new Error("Gmail candidate not found.");
-        if (candidate.reviewStatus !== "pending" && candidate.reviewStatus !== "edited") throw new Error("This Gmail candidate has already been reviewed.");
-        if (!candidate.direction || candidate.direction === "transfer") throw new Error("Set the direction (income or expense) before accepting.");
-        if (!candidate.accountId) throw new Error("Set the account before accepting.");
-        if (!candidate.suggestedCategoryId) throw new Error("Set the category before accepting.");
-        if (!candidate.normalizedAmountMinor || !candidate.normalizedDate) throw new Error("The candidate is missing an amount or date.");
-        const privacyModeEnabled = await isPrivacyModeEnabled(ctx);
-        const [accName, catName] = await Promise.all([accountName(ctx, candidate.accountId), categoryName(ctx, candidate.suggestedCategoryId)]);
-        const amountText = describeAmountForProvider(candidate.normalizedAmountMinor, "INR", privacyModeEnabled);
-        return proposeCommand(ctx, "mcp", "acceptGmailCandidate", { ...input, accountId: candidate.accountId, categoryId: candidate.suggestedCategoryId }, {
-          summary: `Accept Gmail candidate as a ${candidate.direction}${candidate.normalizedMerchant ? ` at "${candidate.normalizedMerchant}"` : ""}: ${amountText} on ${accName}, category ${catName}.`,
-          fields: [
-            { label: "Type", value: candidate.direction },
-            { label: "Account", value: accName },
-            { label: "Category", value: catName },
-            { label: "Amount", value: amountText },
-            { label: "Date", value: candidate.normalizedDate },
-          ],
-        });
-      }),
-  );
-
-  server.registerTool(
-    "proposeRejectGmailCandidate",
-    {
-      description: "Propose rejecting a Gmail-extracted financial candidate (mark it as not a real transaction). Does NOT reject -- creates a proposal; the user must approve it in Spencare (MCP cannot confirm).",
-      inputSchema: proposeRejectGmailCandidateSchema.shape,
-    },
-    async (rawInput: unknown) =>
-      runScopedTool(ctx, "proposeRejectGmailCandidate", "write", async () => {
-        const input = proposeRejectGmailCandidateSchema.parse(rawInput);
-        const candidate = await getGmailCandidateQuery(ctx, input.candidateId);
-        if (!candidate) throw new Error("Gmail candidate not found.");
-        return proposeCommand(ctx, "mcp", "rejectGmailCandidate", input, {
-          summary: `Reject Gmail candidate${candidate.normalizedMerchant ? ` "${candidate.normalizedMerchant}"` : ""} as not a real transaction.`,
-          fields: [{ label: "Candidate", value: candidate.normalizedMerchant ?? input.candidateId }],
         });
       }),
   );

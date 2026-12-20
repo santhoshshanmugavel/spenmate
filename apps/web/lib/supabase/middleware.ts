@@ -7,8 +7,8 @@ import type { Database } from "@spencare/domain-infra";
  * (an `Authorization: Bearer <token>` MCP session token; a `CRON_SECRET`
  * bearer token) and never carry a browser session cookie at all -- a real
  * caller (Vercel Cron, a remote MCP client) has no Spencare login session
- * to present. Phase 22 forensic finding: `/api/cron/gmail-sync` (built in
- * Phase 21) and `/api/mcp` (built in Phase 22) were BOTH silently broken
+ * to present. Phase 22 forensic finding: scheduled `/api/cron/*` routes
+ * and `/api/mcp` (built in Phase 22) were BOTH silently broken
  * by this middleware's default "redirect to /login when there's no user"
  * behavior -- a real Vercel Cron invocation or MCP client request would
  * have been 307-redirected to `/login` before ever reaching either
@@ -29,11 +29,14 @@ import type { Database } from "@spencare/domain-infra";
 // Phase 39 (mobile): `/api/mobile` uses its own Bearer-token auth (Supabase
 // JWT for authenticated endpoints, no token for sign-in) -- it must never
 // be redirected to `/login` by the browser-session middleware.
-// ATC Phase 2: `/api/capture` uses the same JWT Bearer pattern as `/api/mobile`.
 // Phase 5 (merchant logos): `/api/admin` uses CRON_SECRET Bearer auth — same
 // pattern as `/api/cron`. Without this exemption, the middleware redirects it
 // to /login before the route's own auth check is ever reached.
-const SELF_AUTHENTICATING_API_PATHS = ["/api/cron", "/api/admin", "/api/mcp", "/api/telegram", "/api/mobile", "/api/capture", "/oauth/token", "/oauth/register", "/.well-known"];
+const SELF_AUTHENTICATING_API_PATHS = ["/api/cron", "/api/admin", "/api/mcp", "/api/telegram", "/api/mobile", "/oauth/token", "/oauth/register", "/.well-known"];
+
+// Public legal pages are linked from the signed-out landing page and must
+// remain reachable without a browser session.
+const PUBLIC_LEGAL_PATHS = ["/privacy-policy", "/terms"];
 
 const PUBLIC_PATHS = ["/login", "/signup", "/forgot-password", "/reset-password", "/auth"];
 const MFA_EXEMPT_PATHS = ["/verify-2fa", "/auth", "/logout"];
@@ -56,7 +59,17 @@ function safeRedirectTarget(candidate: string | null): string | null {
 
 export async function updateSession(request: NextRequest): Promise<NextResponse> {
   const path = request.nextUrl.pathname;
-  if (SELF_AUTHENTICATING_API_PATHS.some((p) => path === p || path.startsWith(`${p}/`))) {
+  if (
+    path === "/manifest.webmanifest" ||
+    path === "/robots.txt" ||
+    path === "/sitemap.xml" ||
+    path === "/opengraph-image" ||
+    path === "/twitter-image" ||
+    SELF_AUTHENTICATING_API_PATHS.some((p) => path === p || path.startsWith(`${p}/`))
+  ) {
+    return NextResponse.next({ request });
+  }
+  if (PUBLIC_LEGAL_PATHS.includes(path)) {
     return NextResponse.next({ request });
   }
 
@@ -89,13 +102,14 @@ export async function updateSession(request: NextRequest): Promise<NextResponse>
   } = await supabase.auth.getUser();
 
   const isPublicPath = PUBLIC_PATHS.some((p) => path === p || path.startsWith(`${p}/`));
+  const isLandingPath = path === "/";
   const isMfaExempt = MFA_EXEMPT_PATHS.some((p) => path === p || path.startsWith(`${p}/`));
   const isOnboardingExempt = ONBOARDING_EXEMPT_PATHS.some(
     (p) => path === p || path.startsWith(`${p}/`),
   );
   const mfaPending = request.cookies.get("spencare_mfa_pending")?.value === "1";
 
-  if (!user && !isPublicPath) {
+  if (!user && !isPublicPath && !isLandingPath) {
     const url = request.nextUrl.clone();
     // Encode the full path+query so OAuth params survive the login round-trip
     // (e.g. /oauth/authorize?response_type=code&client_id=...&state=... must
@@ -130,14 +144,14 @@ export async function updateSession(request: NextRequest): Promise<NextResponse>
     onboardingComplete = data?.onboarding_completed_at != null;
   }
 
-  if (user && !mfaPending && isPublicPath && path !== "/reset-password" && !path.startsWith("/auth")) {
+  if (user && !mfaPending && (isPublicPath || isLandingPath) && path !== "/reset-password" && !path.startsWith("/auth")) {
     if (!onboardingComplete) {
       const url = request.nextUrl.clone();
       url.pathname = "/onboarding";
       url.search = "";
       return NextResponse.redirect(url);
     }
-    const target = safeRedirectTarget(request.nextUrl.searchParams.get("redirect"));
+    const target = isLandingPath ? null : safeRedirectTarget(request.nextUrl.searchParams.get("redirect"));
     // target may include a query string (e.g. /oauth/authorize?response_type=code&...)
     // -- use URL to reconstruct it rather than setting pathname + clearing search,
     // which would strip the query params the OAuth flow needs.

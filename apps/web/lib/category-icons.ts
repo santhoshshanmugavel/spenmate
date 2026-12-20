@@ -111,3 +111,108 @@ export function getCategoryIcon(name: string | null | undefined): LucideIcon | n
   if (!name) return null;
   return CATEGORY_ICON_MAP.get(name) ?? null;
 }
+
+// Semantic color classes per icon — shared by all surfaces (transactions, budgets, settings).
+export const CATEGORY_ICON_COLORS: Record<string, string> = {
+  Utensils:      "bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300",
+  UtensilsCrossed: "bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300",
+  Coffee:        "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300",
+  Apple:         "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300",
+  Car:           "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300",
+  Bus:           "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300",
+  Train:         "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300",
+  Plane:         "bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300",
+  Globe:         "bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300",
+  MapPin:        "bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300",
+  Hotel:         "bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300",
+  ShoppingBag:   "bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300",
+  ShoppingCart:  "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300",
+  Shirt:         "bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300",
+  Home:          "bg-teal-100 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300",
+  Sofa:          "bg-teal-100 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300",
+  Lightbulb:     "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/40 dark:text-yellow-300",
+  Droplets:      "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300",
+  Wifi:          "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300",
+  Flame:         "bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300",
+  Zap:           "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/40 dark:text-yellow-300",
+  Fuel:          "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300",
+  Heart:         "bg-pink-100 text-pink-700 dark:bg-pink-900/40 dark:text-pink-300",
+  Activity:      "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300",
+  Pill:          "bg-pink-100 text-pink-700 dark:bg-pink-900/40 dark:text-pink-300",
+  Dumbbell:      "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300",
+  Wallet:        "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300",
+  CreditCard:    "bg-slate-100 text-slate-700 dark:bg-slate-800/60 dark:text-slate-300",
+  PiggyBank:     "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300",
+  Banknote:      "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300",
+  Receipt:       "bg-slate-100 text-slate-700 dark:bg-slate-800/60 dark:text-slate-300",
+  BookOpen:      "bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300",
+  GraduationCap: "bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300",
+  Briefcase:     "bg-slate-100 text-slate-700 dark:bg-slate-800/60 dark:text-slate-300",
+  Building2:     "bg-slate-100 text-slate-700 dark:bg-slate-800/60 dark:text-slate-300",
+  Monitor:       "bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300",
+  Smartphone:    "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300",
+  Tv:            "bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300",
+  Film:          "bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300",
+  Music:         "bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300",
+  Gift:          "bg-pink-100 text-pink-700 dark:bg-pink-900/40 dark:text-pink-300",
+  Scissors:      "bg-pink-100 text-pink-700 dark:bg-pink-900/40 dark:text-pink-300",
+  Baby:          "bg-pink-100 text-pink-700 dark:bg-pink-900/40 dark:text-pink-300",
+  Dog:           "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300",
+  Package:       "bg-slate-100 text-slate-700 dark:bg-slate-800/60 dark:text-slate-300",
+  Wrench:        "bg-slate-100 text-slate-700 dark:bg-slate-800/60 dark:text-slate-300",
+};
+
+// Fallback: map well-known category names to an icon name when category.icon is null.
+// Used for system categories that have no stored icon.
+export const CATEGORY_NAME_TO_ICON: Record<string, string> = {
+  "Health":             "Heart",
+  "Medical":            "Pill",
+  "Transport":          "Car",
+  "Transportation":     "Car",
+  "Dining":             "Utensils",
+  "Groceries":          "ShoppingCart",
+  "Grocery":            "ShoppingCart",
+  "Entertainment":      "Film",
+  "Shopping":           "ShoppingBag",
+  "Bills & Utilities":  "Receipt",
+  "Bills":              "Receipt",
+  "Utilities":          "Zap",
+  "Insurance":          "Heart",
+  "Loan":               "Banknote",
+  "Housing":            "Home",
+  "Rent":               "Home",
+  "Education":          "BookOpen",
+  "Travel":             "Plane",
+  "Travel & Accommodation": "Plane",
+  "Accommodation":      "Hotel",
+  "Fuel":               "Fuel",
+  "Personal Care":      "Scissors",
+  "Subscriptions":      "CreditCard",
+  "Income":             "Banknote",
+  "Salary":             "Briefcase",
+  "Gifts":              "Gift",
+  "Give":               "Gift",
+  "Snacks":             "Coffee",
+  "Borrow":             "CreditCard",
+  "Intrest":            "Banknote",
+  "Interest":           "Banknote",
+  "EPFO":               "PiggyBank",
+  "Miscellaneous":      "Package",
+  "Receive on Give":    "Banknote",
+};
+
+export function getCategoryIconByName(name: string | null | undefined): LucideIcon | null {
+  if (!name) return null;
+  const iconName = CATEGORY_NAME_TO_ICON[name];
+  return iconName ? (getCategoryIcon(iconName) ?? null) : null;
+}
+
+export function getCategoryColor(
+  iconName: string | null | undefined,
+  categoryName?: string | null,
+): string {
+  const resolvedIconName = iconName ?? (categoryName ? CATEGORY_NAME_TO_ICON[categoryName] : undefined);
+  return resolvedIconName
+    ? (CATEGORY_ICON_COLORS[resolvedIconName] ?? "")
+    : "";
+}

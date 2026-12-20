@@ -114,26 +114,7 @@ export {
   type ImportSummary,
 } from "./imports.js";
 
-export { classifyEmailRelevance, isKnownFinancialSenderDomain, type EmailRelevance, type EmailRelevanceInput } from "./gmailClassification.js";
-
-export {
-  extractAmount,
-  extractCardOrAccountLastFour,
-  extractDirection,
-  extractMerchant,
-  extractItemName,
-  extractDate,
-  extractReferenceId,
-  classifyCandidateType,
-  type ExtractedAmount,
-  type GmailCandidateType,
-} from "./gmailExtraction.js";
-
-export { scoreGmailConfidence, GMAIL_LOW_CONFIDENCE_THRESHOLD, type GmailConfidenceInput } from "./gmailConfidence.js";
-
 export { findTransferPairs, type TransferMatchCandidate, type TransferPairMatch } from "./transferMatching.js";
-
-export { matchGmailAccount, type AccountMatchCandidate, type GmailAccountMatchInput, type GmailAccountMatchResult } from "./gmailAccountMatching.js";
 
 export {
   reportingTransactionType,
@@ -412,27 +393,6 @@ export {
   type RefundValidationResult,
   type TransactionRefundStatus,
 } from "./refunds.js";
-
-// ATC Phase 2
-export {
-  containsOtp,
-  extractAmount as extractNotifAmount,
-  extractDirection as extractNotifDirection,
-  extractMerchant as extractNotifMerchant,
-  extractReferenceId as extractNotifReferenceId,
-  extractAccountHint,
-  extractDate as extractNotifDate,
-  extractBank,
-  classifyNotification,
-  extractNotification,
-  isFailedTransaction,
-  scoreNotificationConfidence,
-  KNOWN_FINANCIAL_PACKAGES,
-  NOTIFICATION_PARSER_VERSION,
-  type NotificationClass,
-  type NotificationExtractionResult,
-  type NotificationConfidenceInput,
-} from "./notificationParser.js";
 export * from "./providerBoundary.js";
 export * from "./providerPolicy.js";
 export * from "./secretScan.js";

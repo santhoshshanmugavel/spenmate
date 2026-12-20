@@ -1,8 +1,6 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
 import QRCode from "qrcode";
 import {
   confirmTotpEnrollment,
@@ -18,17 +16,6 @@ import {
   createMcpSession,
   listMcpSessions,
   revokeMcpSession,
-  beginGmailConnect,
-  getGmailStatus,
-  disconnectGmail,
-  runGmailSync,
-  listGmailCandidatesQuery,
-  acceptGmailCandidate,
-  rejectGmailCandidate,
-  markGmailCandidateMatchedExisting,
-  editGmailCandidate,
-  MissingGmailOAuthConfigError,
-  listAccounts,
   listCategories,
   createCategory,
   updateCategory,
@@ -37,8 +24,6 @@ import {
   deleteAccount,
   type AuthContext,
   type McpScope,
-  type GmailCandidateReviewStatus,
-  type EditGmailCandidateInput,
   type DeleteAccountInput,
   type UpdateCategoryInput,
   type DeleteCategoryInput,
@@ -48,7 +33,6 @@ import { connectProvider, switchProvider, updateProviderKey, disconnectProvider,
 import type { ConnectProviderInput, SwitchProviderInput, UpdateProviderKeyInput } from "@spencare/validation";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
-import { requestOrigin } from "@/lib/request-origin";
 
 /** Every settings action resolves AuthContext from the verified session -- never a client-supplied user id (system model §22). */
 async function requireAuthContext(): Promise<AuthContext> {
@@ -219,108 +203,14 @@ export async function revokeMcpSessionAction(sessionId: string) {
 }
 
 /**
- * Gmail financial ingestion (Phase 19). Every action resolves AuthContext
- * from the verified session exactly like every action above -- no
- * exception for Gmail's OAuth-adjacent actions. `beginGmailConnectAction`
- * is a DEDICATED flow from Google Sign-In (locked decision #5): it never
- * touches Supabase Auth, only Google's own OAuth endpoints via
- * `domain-application`'s `beginGmailConnect`/`completeGmailConnect`.
- */
-const GMAIL_OAUTH_STATE_COOKIE = "spencare_gmail_oauth_state";
-
-export async function beginGmailConnectAction(): Promise<void> {
-  await requireAuthContext();
-  const redirectUri = `${await requestOrigin()}/auth/gmail/callback`;
-
-  let initiation: { authUrl: string; state: string } | null;
-  try {
-    initiation = beginGmailConnect(redirectUri);
-  } catch (e) {
-    const message = e instanceof MissingGmailOAuthConfigError ? "Gmail isn't configured in this environment yet." : "Couldn't start connecting Gmail.";
-    redirect(`/settings/gmail?error=${encodeURIComponent(message)}`);
-  }
-
-  const cookieStore = await cookies();
-  cookieStore.set(GMAIL_OAUTH_STATE_COOKIE, initiation.state, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: "/",
-    maxAge: 600,
-  });
-  redirect(initiation.authUrl);
-}
-
-export async function getGmailStatusAction() {
-  const ctx = await requireAuthContext();
-  return getGmailStatus(ctx);
-}
-
-export async function disconnectGmailAction() {
-  const ctx = await requireAuthContext();
-  await disconnectGmail(ctx);
-  revalidatePath("/settings/gmail");
-}
-
-export async function syncGmailNowAction() {
-  const ctx = await requireAuthContext();
-  const result = await runGmailSync(ctx);
-  revalidatePath("/settings/gmail");
-  return result;
-}
-
-export async function listGmailCandidatesAction(reviewStatus?: GmailCandidateReviewStatus) {
-  const ctx = await requireAuthContext();
-  return listGmailCandidatesQuery(ctx, reviewStatus);
-}
-
-export async function acceptGmailCandidateAction(candidateId: string) {
-  const ctx = await requireAuthContext();
-  const result = await acceptGmailCandidate(ctx, candidateId);
-  revalidatePath("/settings/gmail");
-  return result;
-}
-
-export async function rejectGmailCandidateAction(candidateId: string) {
-  const ctx = await requireAuthContext();
-  const result = await rejectGmailCandidate(ctx, candidateId);
-  revalidatePath("/settings/gmail");
-  return result;
-}
-
-export async function markGmailCandidateDuplicateAction(candidateId: string) {
-  const ctx = await requireAuthContext();
-  const result = await markGmailCandidateMatchedExisting(ctx, candidateId);
-  revalidatePath("/settings/gmail");
-  return result;
-}
-
-export async function editGmailCandidateAction(candidateId: string, input: EditGmailCandidateInput) {
-  const ctx = await requireAuthContext();
-  const result = await editGmailCandidate(ctx, candidateId, input);
-  revalidatePath("/settings/gmail");
-  return result;
-}
-
-export async function listAccountsForGmailReviewAction() {
-  const ctx = await requireAuthContext();
-  return listAccounts(ctx);
-}
-
-export async function listCategoriesForGmailReviewAction() {
-  const ctx = await requireAuthContext();
-  return listCategories(ctx);
-}
-
-/**
  * Data & Backup (Phase 20, SP-317/SP-319/SP-320). `exportUserDataAction`
  * returns the bundle directly to the browser for an immediate download --
  * a deliberate, disclosed deviation from SP-320's "email in 5-6 days"
  * async design (see exportData.ts's own doc comment for why: no
  * background-job/email-attachment infrastructure exists anywhere in this
  * deployment, and fabricating that promise would violate the same
- * "never claim infrastructure that doesn't exist" rule Phase 19 already
- * established for Gmail sync).
+ * "never claim infrastructure that doesn't exist" rule used throughout
+ * this application).
  *
  * `deleteAccountAction` signs the browser out immediately after a
  * successful deletion -- the `auth.users` row is gone, so any lingering

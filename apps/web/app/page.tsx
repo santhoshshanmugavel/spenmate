@@ -1,18 +1,86 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { landingContent } from "@/lib/landing-content";
+import { SpenmateLandingPage } from "@/components/landing/spenmate-landing-page";
+
+export const metadata: Metadata = {
+  metadataBase: new URL("https://spenmate.com"),
+  title: {
+    absolute: landingContent.metadata.title,
+  },
+  description: landingContent.metadata.description,
+  applicationName: landingContent.brandName,
+  keywords: [
+    "Spenmate",
+    "Safe to Spend calculator",
+    "personal finance planner",
+    "budget and upcoming bills tracker",
+    "Smart Save round up",
+    "vehicle fuel mileage tracker",
+    "AI personal finance assistant",
+    "personal finance web app PWA",
+  ],
+  authors: [{ name: "Santhosh", url: "https://santhoshdesign.com" }],
+  creator: "Spenmate",
+  publisher: "Spenmate",
+  alternates: {
+    canonical: "/",
+  },
+  icons: {
+    icon: [
+      { url: "/images/brand/spenmate-icon-bg.png", sizes: "55x55", type: "image/png" },
+      { url: "/favicon.svg", type: "image/svg+xml" },
+    ],
+    apple: [{ url: "/images/brand/spenmate-icon-bg.png" }],
+    shortcut: ["/favicon.png"],
+  },
+  openGraph: {
+    type: "website",
+    locale: "en_IN",
+    url: "https://spenmate.com",
+    siteName: "Spenmate",
+    title: landingContent.metadata.title,
+    description: landingContent.metadata.description,
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: landingContent.metadata.title,
+    description: landingContent.metadata.description,
+  },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      "max-image-preview": "large",
+      "max-snippet": -1,
+      "max-video-preview": -1,
+    },
+  },
+};
 
 /**
- * Replaces the create-next-app scaffold (flagged as stale/dead content in
- * the Phase 4B/4C Foundation audits) now that Auth exists to route
- * against. Not itself a page -- routes to /home if signed in, /login
- * otherwise. Middleware's own redirect handles the unauthenticated case
- * for every other protected route; this is the one root path middleware
- * doesn't specially rewrite, so it needs an explicit decision here.
+ * Public Spenmate landing page for signed-out visitors.
+ * Signed-in visitors continue directly to `/home` (while middleware
+ * also preserves `/onboarding` and `/verify-2fa` gates when applicable).
  */
 export default async function RootPage() {
-  const supabase = await createServerSupabaseClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  redirect(user ? "/home" : "/login");
+  let isSignedIn = false;
+  try {
+    const supabase = await createServerSupabaseClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    isSignedIn = Boolean(user);
+  } catch {
+    isSignedIn = false;
+  }
+
+  if (isSignedIn) {
+    redirect("/home");
+  }
+
+  return <SpenmateLandingPage content={landingContent} />;
 }

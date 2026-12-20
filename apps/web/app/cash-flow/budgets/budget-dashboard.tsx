@@ -1,11 +1,10 @@
 "use client";
 
-import { useState, type ComponentType } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Tag } from "lucide-react";
-import * as LucideIcons from "lucide-react";
 import { Money as DomainMoney } from "@spencare/domain-core";
 import type { BudgetWithUsage, CategoryRow } from "@spencare/domain-application";
+import { MerchantIdentity } from "@/components/spencare/merchant-identity";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Progress, type ProgressTone } from "@/components/ui/progress";
@@ -45,22 +44,6 @@ function toneFor(status: BudgetWithUsage["status"]): ProgressTone {
   return "success";
 }
 
-function iconFor(iconName: string | null) {
-  let IconComp: ComponentType<{ className?: string }> = Tag;
-  if (iconName) {
-    const pascal = iconName
-      .split("-")
-      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-      .join("");
-    const found = (LucideIcons as unknown as Record<string, ComponentType<{ className?: string }>>)[pascal];
-    if (found) IconComp = found;
-  }
-  return (
-    <div className="flex size-9 items-center justify-center rounded-xl bg-muted" aria-hidden="true">
-      <IconComp className="size-4 text-muted-foreground" />
-    </div>
-  );
-}
 
 function shiftMonth(periodStart: string, delta: number): string {
   const [year, month] = periodStart.split("-").map(Number);
@@ -206,7 +189,14 @@ export function BudgetDashboard({
                 return (
                   <div key={u.id} className="space-y-1.5 px-1 py-1">
                     <ListRow
-                      icon={iconFor(category?.icon ?? null)}
+                      icon={
+                        <MerchantIdentity
+                          canonicalName={category?.name ?? "Category"}
+                          categoryIconName={category?.icon ?? null}
+                          categoryName={category?.name ?? null}
+                          size="sm"
+                        />
+                      }
                       title={category?.name ?? "Category"}
                       subtitle={
                         masked ? "Amount hidden" : `${formatAmount(u.spentMinor)} spent / ${formatAmount(u.limitMinor)} budget`

@@ -418,37 +418,6 @@ export {
 // apps/web's own lib/supabase/service.ts already does.
 export { createServiceRoleClient, type TypedSupabaseClient } from "@spencare/domain-infra";
 
-export {
-  beginGmailConnect,
-  completeGmailConnect,
-  getGmailStatus,
-  disconnectGmail,
-  MissingGmailOAuthConfigError,
-  type GmailConnectInitiation,
-  type CompleteGmailConnectInput,
-} from "./commands/gmailConnection.js";
-
-export { runGmailSync, safeSyncErrorMessage, type GmailSyncSummary } from "./commands/gmailSync.js";
-export { runGmailSyncForAllConnectedUsers, type ScheduledSyncOutcome } from "./commands/gmailScheduledSync.js";
-
-export {
-  listGmailCandidatesQuery,
-  getGmailCandidateQuery,
-  editGmailCandidate,
-  rejectGmailCandidate,
-  markGmailCandidateMatchedExisting,
-  acceptGmailCandidate,
-  type EditGmailCandidateInput,
-} from "./commands/gmailCandidates.js";
-
-export {
-  type GmailConnectionStatus,
-  type GmailSyncStatus,
-  type GmailCandidateRow,
-  type GmailCandidateType,
-  type GmailCandidateReviewStatus,
-  type GmailCandidateDirection,
-} from "@spencare/domain-infra";
 
 export { exportUserData, type ExportBundle } from "./commands/exportData.js";
 export { calculateNextOccurrence, FREQUENCY_LABELS, type GoalContributionFrequency } from "@spencare/domain-core";
@@ -751,31 +720,6 @@ export {
 } from "./commands/vehiclePhoto.js";
 
 export { getVehiclePhotoSignedUrl } from "@spencare/domain-infra";
-
-// ATC Phase 2
-export {
-  processCaptureEvent,
-  type IncomingCaptureEventPayload,
-  type ProcessCaptureEventResult,
-} from "./commands/captureEvent.js";
-
-// ATC Phase 3
-export {
-  listCaptureCandidatesQuery,
-  editCaptureCandidate,
-  dismissCaptureCandidate,
-  acceptCaptureCandidate,
-  reconcileAcceptedCandidates,
-  type EditCaptureCandidateInput,
-  type ReconciliationOutcome,
-  type ReconciliationStatus,
-  type ReconciliationResult,
-} from "./commands/captureReview.js";
-export type {
-  CaptureCandidateRow,
-  CaptureCandidateReviewStatus,
-  CaptureDateSource,
-} from "@spencare/domain-infra";
 export { classifyProviderValue, serializeForProvider, PROVIDER_MASK, ALL_ROLES, PROVIDER_FIELD_POLICY, PROVIDER_SENSITIVE_GROUPS } from "@spencare/domain-core";
 export { containsSecret, scanSecretText, formatSecretFinding, SECRET_RULES } from "@spencare/domain-core";
 export type { FinancialRole, FieldPolicy } from "@spencare/domain-core";

@@ -1,0 +1,167 @@
+.landingRoot {
+  font-family:
+    var(--font-landing-sans),
+    var(--font-sans),
+    "Instrument Sans",
+    -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
+  background-color: #fafafc;
+  color: #0b0d1f;
+  overflow-x: clip;
+}
+
+.heroDisplay {
+  font-family:
+    var(--font-sans),
+    var(--font-landing-sans),
+    "Instrument Sans",
+    -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
+  font-weight: 700;
+  font-size: clamp(2.45rem, 1.45rem + 3.1vw, 3.85rem);
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+}
+
+.sectionTitle {
+  font-family:
+    var(--font-sans),
+    var(--font-landing-sans),
+    "Instrument Sans",
+    -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
+  font-weight: 600;
+  font-size: clamp(1.9rem, 1.25rem + 2.05vw, 2.95rem);
+  line-height: 1.08;
+  letter-spacing: -0.026em;
+}
+
+.closingTitle {
+  font-family:
+    var(--font-sans),
+    var(--font-landing-sans),
+    "Instrument Sans",
+    -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
+  font-weight: 700;
+  font-size: clamp(2.15rem, 1.35rem + 2.55vw, 3.45rem);
+  line-height: 1.06;
+  letter-spacing: -0.028em;
+}
+
+.pageGutter {
+  padding-left: clamp(1.25rem, 0.75rem + 3.2vw, 4.75rem);
+  padding-right: clamp(1.25rem, 0.75rem + 3.2vw, 4.75rem);
+}
+
+.surfaceLight {
+  background-color: #fafafc;
+  color: #0b0d1f;
+}
+
+.surfaceAlt {
+  background-color: #f3f0fa;
+  color: #0b0d1f;
+}
+
+.surfaceDark {
+  background-color: #0b0d1f;
+  color: #fafafc;
+}
+
+/* Smart header glass + scroll-theme transitions */
+.smartHeader {
+  transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.smartHeaderHidden {
+  transform: translateY(-105%);
+}
+
+/* Never hide header while a keyboard or assistive user has focus inside it */
+.smartHeader:focus-within {
+  transform: translateY(0);
+}
+
+.smartHeaderGlassLight {
+  background-color: rgba(250, 250, 252, 0.96);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid rgba(11, 13, 31, 0.08);
+  box-shadow: 0 4px 20px rgba(11, 13, 31, 0.05);
+}
+
+.smartHeaderGlassDark {
+  background-color: rgba(11, 13, 31, 0.95);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.32);
+}
+
+/* Progressive scroll-entry reveal (only animates when opted-in via JS & motion allowed) */
+.revealTarget {
+  @media (prefers-reduced-motion: no-preference) {
+    transition:
+      opacity 0.5s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .revealPending {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+
+.revealVisible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes upcomingCardTurn {
+    0% {
+      opacity: 0;
+      transform: perspective(900px) rotateX(-12deg) translateY(10px) scale(0.985);
+    }
+    100% {
+      opacity: 1;
+      transform: perspective(900px) rotateX(0deg) translateY(0) scale(1);
+    }
+  }
+
+  .upcomingCardTurn {
+    animation: upcomingCardTurn 0.48s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  @keyframes heroLineSwap {
+    0% {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    100% {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .heroLineSwap {
+    animation: heroLineSwap 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .smartHeader,
+  .revealTarget {
+    transition: none;
+  }
+  .smartHeaderHidden {
+    transform: translateY(0);
+  }
+}

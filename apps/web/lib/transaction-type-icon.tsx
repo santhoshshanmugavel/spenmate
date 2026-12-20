@@ -1,8 +1,8 @@
 import type { TransactionRow } from "@spencare/domain-application";
-import { ArrowDownLeft, ArrowUpRight, ArrowLeftRight } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, ArrowLeftRight, Target } from "lucide-react";
 
 /**
- * The colored type icon (income/expense/transfer) shown on every
+ * The colored type icon (income/expense/transfer/goal) shown on every
  * transaction row across the app. Lives in its own `.tsx` file (rather
  * than inside `transaction-presentation.ts`, which is plain `.ts` and
  * shared by non-JSX callers too) so `/cash-flow/transactions` and the
@@ -20,6 +20,12 @@ export function transactionTypeIcon(type: TransactionRow["type"]) {
     return (
       <div className="flex size-9 items-center justify-center rounded-xl bg-expense-subtle" aria-hidden="true">
         <ArrowUpRight className="size-4 text-expense" />
+      </div>
+    );
+  if (type === "goal_contribution" || type === "goal_withdrawal")
+    return (
+      <div className="flex size-9 items-center justify-center rounded-xl bg-emerald-100 dark:bg-emerald-900/40" aria-hidden="true">
+        <Target className="size-4 text-emerald-700 dark:text-emerald-300" />
       </div>
     );
   return (
