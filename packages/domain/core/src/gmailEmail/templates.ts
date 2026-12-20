@@ -135,7 +135,10 @@ export const HDFC_BANK_UPI_DEBIT_TEMPLATE: GmailEmailTemplate = {
   matches: (email) =>
     senderMatches(email, ["hdfcbank.com"]) &&
     /\bUPI\b/i.test(email.combinedText) &&
-    /\bdebit(?:ed)?\b/i.test(email.combinedText),
+    /\bdebit(?:ed)?\b/i.test(email.combinedText) &&
+    // Marketing mail must never be claimed as an institution transaction
+    // template just because it mentions UPI and debit.
+    !extractHints(email.combinedText).includes("marketing"),
   parse: (email) =>
     parseFacts(email, {
       templateId: "hdfc-bank-upi-debit",

@@ -199,3 +199,59 @@ export const FULL_CARD_NUMBER = message({
   messageId: "fixture-full-card",
   bodyText: "Card 4111 1111 1111 1111 was used. Rs.100.00 debited on 18 Dec 2026.",
 });
+
+// ---------------------------------------------------------------------------
+// Review-driven regression fixtures (see independent review of e8ee23d)
+// ---------------------------------------------------------------------------
+
+// 26. Ordinary email containing an email address must not become a UPI event.
+export const PLAIN_EMAIL_WITH_ADDRESS = message({
+  messageId: "fixture-plain-address",
+  senderAddress: "hello@example-shop.test",
+  subject: "Your order",
+  bodyText: "Thanks for your order. Contact support@example-shop.test for help.",
+});
+
+// 27. A balance notification that happens to mention UPI stays a notification.
+export const BALANCE_WITH_UPI_MENTION = message({
+  messageId: "fixture-balance-upi",
+  bodyText: "Available balance is INR 8,000.00. You can also pay via UPI.",
+});
+
+// 28. Merchant "payment received" phrasing on a card purchase.
+export const CARD_PURCHASE_PAYMENT_RECEIVED = message({
+  messageId: "fixture-purchase-received",
+  bodyText:
+    "Payment of INR 500.00 received by the merchant for your credit card ending 5678 purchase on 19 Dec 2026.",
+});
+
+// 29. A message stating both debit and credit.
+export const DIRECTION_CONFLICT = message({
+  messageId: "fixture-direction-conflict",
+  bodyText: "INR 300.00 debited and INR 300.00 credited via NEFT on 19 Dec 2026.",
+});
+
+// 30. Three-decimal amount is malformed and must not be truncated.
+export const THREE_DECIMAL_AMOUNT = message({
+  messageId: "fixture-3-decimal",
+  bodyText: "Rs. 1.234 debited from your account on 19 Dec 2026.",
+});
+
+// 31. Mask prefix followed by a full spaced card number.
+export const MASK_THEN_FULL_CARD = message({
+  messageId: "fixture-mask-full-card",
+  bodyText: "Your card ending 4111 1111 1111 1111 was charged. Rs.50.00 debited on 19 Dec 2026.",
+});
+
+// 32. A pending payment is not a non-financial email.
+export const PENDING_PAYMENT = message({
+  messageId: "fixture-pending",
+  bodyText: "Payment of INR 999.00 is pending on 19 Dec 2026.",
+});
+
+// 33. Marketing from a documented bank domain.
+export const HDFC_MARKETING = message({
+  messageId: "fixture-hdfc-marketing",
+  senderAddress: "offers@hdfcbank.com",
+  bodyText: "Use UPI and get 5% cashback on debit card spends. Apply now, limited period offer!",
+});

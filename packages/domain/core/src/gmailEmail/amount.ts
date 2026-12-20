@@ -52,9 +52,11 @@ function currencyFromToken(token: string): string | null {
 export function findAmounts(text: string): ParsedAmount[] {
   const results: ParsedAmount[] = [];
   // Prefix form:  ₹1,234.56 | INR 85 | Rs. 20 | $25
-  const prefix = /(₹|INR|Rs\.?|USD|\$|EUR|€)\s*(\d[\d,]*(?:\.\d{1,2})?)/gi;
+  // The trailing lookaheads reject a partial match of a malformed amount
+  // (e.g. "Rs. 1.234" must not silently become 123 paise).
+  const prefix = /(₹|INR|Rs\.?|USD|\$|EUR|€)\s*(\d[\d,]*(?:\.\d{1,2})?)(?!\d)(?!\.\d)/gi;
   // Suffix form:  1,234.56 INR | 20 Rs
-  const suffix = /(\d[\d,]*(?:\.\d{1,2})?)\s*(₹|INR|Rs\.?|USD|\$|EUR|€)/gi;
+  const suffix = /(\d[\d,]*(?:\.\d{1,2})?)(?!\d)(?!\.\d)\s*(₹|INR|Rs\.?|USD|\$|EUR|€)/gi;
 
   const consider = (raw: string, decimal: string, index: number, currencyToken: string) => {
     const currency = currencyFromToken(currencyToken);
@@ -96,14 +98,14 @@ export function findAmounts(text: string): ParsedAmount[] {
 }
 
 const SNAPSHOT_LABEL = /(?:available\s+(?:balance|credit|limit)|balance|bal\.?|outstanding|credit\s+limit|limit|reward\s+points)/i;
-const TRANSACTION_CONTEXT = /\b(?:debited|credited|paid|spent|withdrawn|transferred|received|refunded|reversed|charged|purchase|transaction|txn|amount|declined|failed)\b/i;
+const TRANSACTION_CONTEXT = /\b(?:debited|credited|paid|spent|withdrawn|transferred|received|refunded|reversed|charged|purchase|transaction|txn|amount|declined|failed|pending)\b/i;
 
 function inferRole(text: string, index: number): ParsedAmount["role"] {
   const before = text.slice(Math.max(0, index - 50), index);
   // Short forward window: the verb must be adjacent to THIS amount, not
   // merely somewhere later in a long line (untrusted text could otherwise
   // pull distant verbs onto an injected number).
-  const after = text.slice(index, index + 20);
+  const after = text.slice(index, index + 24);
   const transactionNear = TRANSACTION_CONTEXT.test(after) || TRANSACTION_CONTEXT.test(before);
   if (transactionNear && !/\b(?:balance|limit|outstanding)\b[^\n]{0,20}$/i.test(before)) {
     return "transaction";

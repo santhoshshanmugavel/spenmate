@@ -182,6 +182,8 @@ export interface FinancialEmailExtraction {
   readonly eventType: GmailExtractionEventType;
   readonly lifecycleStatus: GmailEventLifecycleStatus;
   readonly direction: GmailDirection;
+  /** Raw direction evidence, preserving conflicting states. */
+  readonly directionEvidence: ExtractedValue<GmailDirection>;
   readonly rail: GmailPaymentRail;
   readonly amount: ExtractedValue<AmountEvidence>;
   /** Transaction date/time. Date-only stays YYYY-MM-DD. */

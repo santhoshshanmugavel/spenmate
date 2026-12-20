@@ -54,13 +54,15 @@ export function normalizeEmailEvidence(input: GmailMessageEvidence): NormalizedE
   const body = decodeBasicEntities(input.bodyText).replace(/\r\n/g, "\n");
   const truncated = body.length > MAX_BODY_LENGTH;
   const bodyText = truncated ? body.slice(0, MAX_BODY_LENGTH) : body;
+  // Subject is attacker-controlled text too: cap it like the body.
+  const subject = input.subject.slice(0, 1000);
   return {
     senderAddress,
     senderDomain,
-    subject: input.subject,
+    subject,
     bodyText,
     receivedAt: input.receivedAt,
-    combinedText: `${input.subject}\n${bodyText}`,
+    combinedText: `${subject}\n${bodyText}`,
     truncated,
   };
 }
@@ -146,7 +148,12 @@ export function extractStatus(text: string): ExtractedValue<GmailEventLifecycleS
 }
 
 export function extractRail(text: string): GmailPaymentRail {
-  if (/\bUPI\b|@[a-z]{2,}\b|\bVPA\b/i.test(text)) return "upi";
+  // A bare email address is NOT UPI evidence (it could be a support address).
+  // UPI requires an explicit UPI/VPA mention, or a VPA-shaped handle in a
+  // payment context.
+  const vpaShaped = /[a-z0-9][a-z0-9._-]*@[a-z][a-z0-9.-]+/i.test(text);
+  const paymentContext = /\b(?:paid|debited|credited|transaction|payment|transfer)\b/i.test(text);
+  if (/\bUPI\b|\bVPA\b/i.test(text) || (vpaShaped && paymentContext)) return "upi";
   if (/\bNEFT\b/i.test(text)) return "neft";
   if (/\bIMPS\b/i.test(text)) return "imps";
   if (/\bRTGS\b/i.test(text)) return "rtgs";
@@ -176,6 +183,10 @@ export function extractInstrument(text: string): ExtractedValue<{
   ];
   for (const pattern of patterns) {
     for (const m of text.matchAll(pattern)) {
+      // Reject a 4-digit group that is only the start of a full spaced card
+      // number ("ending 4111 1111 1111 1111"): the suffix would be fabricated.
+      const tail = text.slice((m.index ?? 0) + m[0].length);
+      if (/^\s\d{4}(?:\s\d{4})+/.test(tail)) continue;
       last4Matches.set(m[1]!, m[1]!);
     }
   }
@@ -312,7 +323,7 @@ export function extractHints(text: string): readonly EmailHint[] {
   add("debit_card", /\bdebit\s+card\b/i.test(text));
   add(
     "repayment",
-    /\bpayment\b[^\n]{0,40}\breceived\b|\brepayment\b|\bcard\s+payment\b|\bbill\s+paid\b|\bautopay\b/i.test(text),
+    /\bpayment\b[^\n]{0,30}\breceived\s+(?:towards|for|against)\b|\bcard\s+payment\b|\bbill\s+paid\b|\brepayment\b|\bautopay\b/i.test(text),
   );
   add("refund", /\brefund(?:ed)?\b/i.test(text));
   add("reversal", /\brevers(?:ed|al)\b/i.test(text));

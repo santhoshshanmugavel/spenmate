@@ -91,7 +91,17 @@ export function classifyParsedEmail(parsed: ParsedEmail): ClassificationResult {
     return { eventType: "bill_reminder", reasons: ["bill_due_without_direction"] };
   }
 
-  // 10. Payment rails. Direction is preserved on the event; transfers are
+  // 10. Balance/statement notifications without transaction evidence come
+  //     BEFORE rail detection: a statement mentioning "UPI" is still a
+  //     statement, not a payment.
+  if (!hasAmount && (parsed.snapshot || hints.has("statement") || hints.has("balance"))) {
+    if (hints.has("statement")) {
+      return { eventType: "statement_notification", reasons: ["statement_content"] };
+    }
+    return { eventType: "balance_notification", reasons: ["balance_content_without_transaction"] };
+  }
+
+  // 11. Payment rails. Direction is preserved on the event; transfers are
   //     never income or expense.
   if (parsed.rail === "upi") {
     return { eventType: "upi_payment", reasons: ["upi_rail_evidence"] };

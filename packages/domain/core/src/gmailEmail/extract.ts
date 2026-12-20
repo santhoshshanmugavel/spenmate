@@ -123,6 +123,7 @@ export function extractFinancialEmail(input: GmailMessageEvidence): FinancialEma
   if (eventType === "balance_notification" || eventType === "statement_notification") {
     warnings.add("snapshot_is_not_transaction");
   }
+  if (parsed.direction.kind === "conflicting") warnings.add("direction_conflicting");
   if (parsed.snapshot && eventType !== "balance_notification" && eventType !== "statement_notification") {
     warnings.add("account_snapshot_present");
   }
@@ -148,6 +149,7 @@ export function extractFinancialEmail(input: GmailMessageEvidence): FinancialEma
     eventType,
     lifecycleStatus,
     direction,
+    directionEvidence: parsed.direction,
     rail: parsed.rail,
     amount,
     occurredAt: parsed.occurredAt,

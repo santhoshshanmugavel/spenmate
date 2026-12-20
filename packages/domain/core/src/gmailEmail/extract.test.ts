@@ -25,6 +25,14 @@ import {
   DUPLICATE_NOTIFICATION_A,
   DUPLICATE_NOTIFICATION_B,
   MALFORMED,
+  PLAIN_EMAIL_WITH_ADDRESS,
+  BALANCE_WITH_UPI_MENTION,
+  CARD_PURCHASE_PAYMENT_RECEIVED,
+  DIRECTION_CONFLICT,
+  THREE_DECIMAL_AMOUNT,
+  MASK_THEN_FULL_CARD,
+  PENDING_PAYMENT,
+  HDFC_MARKETING,
 } from "./fixtures.js";
 import { GMAIL_TEMPLATE_REGISTRY, SUPPORTED_INSTITUTION_TEMPLATE_IDS } from "./templates.js";
 import { decimalToMinorUnits } from "./amount.js";
@@ -214,6 +222,62 @@ describe("extractFinancialEmail — evidence quality", () => {
   it("penalizes conflicting evidence in the confidence reasons", () => {
     const r = extractFinancialEmail(CONFLICTING_AMOUNTS);
     expect(r.confidence.reasons).toContain("amount_conflicting(-20)");
+  });
+});
+
+describe("extractFinancialEmail — review-driven regressions", () => {
+  it("does not treat a bare email address as a UPI payment", () => {
+    const r = extractFinancialEmail(PLAIN_EMAIL_WITH_ADDRESS);
+    expect(r.rail).not.toBe("upi");
+    expect(r.eventType).toBe("non_financial");
+  });
+
+  it("keeps a balance notice with a UPI mention as a notification", () => {
+    const r = extractFinancialEmail(BALANCE_WITH_UPI_MENTION);
+    expect(r.eventType).toBe("balance_notification");
+  });
+
+  it("does not misread a merchant-received purchase payment as a card repayment", () => {
+    const r = extractFinancialEmail(CARD_PURCHASE_PAYMENT_RECEIVED);
+    expect(r.eventType).toBe("credit_card_purchase");
+    expect(r.eventType).not.toBe("credit_card_repayment");
+  });
+
+  it("preserves a conflicting direction as evidence instead of flattening it", () => {
+    const r = extractFinancialEmail(DIRECTION_CONFLICT);
+    expect(r.directionEvidence.kind).toBe("conflicting");
+    expect(r.warnings).toContain("direction_conflicting");
+  });
+
+  it("rejects a malformed three-decimal amount rather than truncating it", () => {
+    const r = extractFinancialEmail(THREE_DECIMAL_AMOUNT);
+    expect(r.amount.kind).toBe("missing");
+    if (r.amount.kind === "missing") expect(r.amount.reason).toBe("not_present_in_source");
+  });
+
+  it("never fabricates a suffix from a full spaced card number after a mask", () => {
+    const r = extractFinancialEmail(MASK_THEN_FULL_CARD);
+    expect(r.instrument.kind).toBe("missing");
+  });
+
+  it("treats a pending payment as unresolved, not non-financial", () => {
+    const r = extractFinancialEmail(PENDING_PAYMENT);
+    expect(r.eventType).toBe("ambiguous");
+  });
+
+  it("does not claim an institution template for marketing from that bank", () => {
+    const r = extractFinancialEmail(HDFC_MARKETING);
+    expect(r.templateSupport).toBe("generic");
+    expect(r.eventType).toBe("non_financial");
+  });
+
+  it("captures the amount on NEFT and IMPS movements", () => {
+    const neft = extractFinancialEmail(NEFT_CREDIT);
+    expect(neft.amount.kind).toBe("present");
+    if (neft.amount.kind === "present") expect(neft.amount.value.minorUnits).toBe(500000n);
+    const imps = extractFinancialEmail(IMPS_TRANSFER);
+    expect(imps.amount.kind).toBe("present");
+    if (imps.amount.kind === "present") expect(imps.amount.value.minorUnits).toBe(75000n);
   });
 });
 
