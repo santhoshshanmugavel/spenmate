@@ -29,6 +29,10 @@ export function currencyFractionDigits(currencyCode: string): number {
   return CURRENCY_FRACTION_DIGITS[currencyCode] ?? 2;
 }
 
+export function isSupportedCurrency(code: string | null | undefined): code is string {
+  return typeof code === "string" && Object.hasOwn(CURRENCY_FRACTION_DIGITS, code);
+}
+
 export function currencySymbol(currencyCode: string): string {
   return CURRENCY_SYMBOLS[currencyCode] ?? currencyCode;
 }

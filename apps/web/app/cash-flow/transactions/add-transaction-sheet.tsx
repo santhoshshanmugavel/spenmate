@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useRef, useEffect, useState } from "react";
 import Link from "next/link";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -31,7 +31,8 @@ import { FormField, errorId } from "@/components/spencare/form-field";
 import { toastConfirmed, toastError } from "@/lib/toast";
 import { CreateCategorySheet } from "@/components/spencare/create-category-sheet";
 import { minorUnitsToDisplay, parseMoneyInput } from "@/lib/money-input";
-import { formatMinorUnits } from "@/lib/currency-format";
+import { useMoneyField } from "./use-money-field";
+import { formatMinorUnits, currencySymbol, isSupportedCurrency } from "@/lib/currency-format";
 import { createTransactionAction, createItemizedTransactionAction, transferAction, confirmMerchantForTransactionAction, createPrivateMerchantAction } from "./actions";
 import { MerchantIdentityField } from "@/components/spencare/merchant-identity-field";
 import { createItemizedExpenseSchema } from "@spencare/validation";
@@ -50,20 +51,6 @@ const nowLocalIso = () => {
   const d = new Date();
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 };
-
-function useMoneyField(initial = "", currency = "INR") {
-  const [display, setDisplay] = useState(initial);
-  function onChange(raw: string, set: (minor: number) => void) {
-    const cleaned = raw.replace(/[^0-9.]/g, "");
-    const parts = cleaned.split(".");
-    const normalized = parts.length > 2 ? parts[0] + "." + parts.slice(1).join("") : cleaned;
-    setDisplay(normalized);
-    if (normalized === "" || normalized === ".") { set(0); return; }
-    const { minor } = parseMoneyInput(normalized, currency);
-    set(minor);
-  }
-  return { display, onChange, setDisplay };
-}
 
 function AccountSelect({
   id,
@@ -193,6 +180,7 @@ function ExpenseIncomeForm({
     brand: string;
     amountText: string;
     amountMinor: number;
+    amountError?: string;
     categoryId: string;
   }>>(() => (initialReceipt?.items ?? []).map((item, index) => ({
     key: `receipt-${index}`,
@@ -212,8 +200,6 @@ function ExpenseIncomeForm({
   // normal-transaction account).
   const eligibleAccounts = filterByCapability(accounts, kind === "expense" ? "expenseSource" : "incomeTarget");
   const receiptCurrency = initialReceipt?.currency;
-  const money = useMoneyField(initialReceipt?.amountMinor && receiptCurrency
-    ? minorUnitsToDisplay(initialReceipt.amountMinor, receiptCurrency) : "", receiptCurrency ?? "INR");
   const noEligibleAccountsMessage =
     kind === "expense"
       ? "You need a bank, cash, or credit card account to record an expense."
@@ -241,6 +227,29 @@ function ExpenseIncomeForm({
   });
   const selectedAccountId = useWatch({ control, name: "accountId" });
   const selectedAccount = eligibleAccounts.find((a) => a.id === selectedAccountId);
+  const supportedCurrency = selectedAccount && isSupportedCurrency(selectedAccount.currency) ? selectedAccount.currency : null;
+  const amountCurrency = receiptCurrency ?? supportedCurrency ?? "INR";
+  const amountLabel = `Amount (${amountCurrency} ${currencySymbol(amountCurrency)})`;
+  const money = useMoneyField(initialReceipt?.amountMinor && receiptCurrency ? minorUnitsToDisplay(initialReceipt.amountMinor, receiptCurrency) : "", amountCurrency);
+  const prevCurrencyRef = useRef<string | null>(amountCurrency);
+  useEffect(() => {
+    const previous = prevCurrencyRef.current;
+    prevCurrencyRef.current = amountCurrency;
+    if (previous === null) return;
+    if (previous !== amountCurrency && !receiptCurrency) {
+      money.setDisplay("");
+      setValue("amountMinor", 0, { shouldValidate: false });
+      // Itemized rows are parsed at edit time with the then-current currency;
+      // reparse them from their entered text so no stale minor units survive
+      // a currency change (mixed-currency total must be impossible).
+      setItems((prev) => prev.map((item) => {
+        const parsed = item.amountText
+          ? parseMoneyInput(item.amountText, amountCurrency)
+          : { minor: 0, error: undefined as string | undefined };
+        return { ...item, amountMinor: parsed.error ? 0 : parsed.minor, amountError: parsed.error };
+      }));
+    }
+  }, [amountCurrency, receiptCurrency, money.setDisplay, setValue, setItems]);
   const selectedCategoryId = useWatch({ control, name: "categoryId" });
   const categoryIcon = categories.find((c) => c.id === selectedCategoryId)?.icon ?? null;
   const itemTotalMinor = items.reduce((sum, item) => sum + item.amountMinor, 0);
@@ -252,8 +261,13 @@ function ExpenseIncomeForm({
   }, [itemized, kind, itemTotalMinor, items, setValue]);
 
   async function onSubmit(data: Extract<CreateTransactionInput, { kind: "expense" | "income" }>) {
+    if (selectedAccount && !supportedCurrency) { toastError("This account's currency isn't supported for transaction entry."); return; }
     if (initialReceipt?.currency && selectedAccount?.currency !== initialReceipt.currency) {
       toastError(`Choose an account in ${initialReceipt.currency} to review these extracted amounts.`);
+      return;
+    }
+    if (items.some((i) => i.amountError)) {
+      toastError("Fix the invalid item amounts before saving.");
       return;
     }
     const occurredAt = new Date(data.occurredAt).toISOString();
@@ -363,7 +377,7 @@ function ExpenseIncomeForm({
       {itemized && kind === "expense" ? (
         <>
           <input type="hidden" {...register("categoryId")} />
-          <FormField id="txn-itemized-total" label={`Purchase total (${selectedAccount?.currency ?? "INR"})`} error={errors.amountMinor?.message}>
+          <FormField id="txn-itemized-total" label={`Purchase total (${selectedAccount?.currency ?? "INR"})`} error={items.some((i) => i.amountError) ? "Fix the invalid item amounts." : errors.amountMinor?.message}>
             <Controller
               control={control}
               name="amountMinor"
@@ -418,7 +432,7 @@ function ExpenseIncomeForm({
                     ))}
                   />
                 </FormField>
-                <FormField id={`txn-item-${item.key}-amount`} label={`Amount (${selectedAccount?.currency ?? "INR"})`}>
+                <FormField id={`txn-item-${item.key}-amount`} label={`Amount (${selectedAccount?.currency ?? "INR"})`} error={item.amountError}>
                   <Input
                     id={`txn-item-${item.key}-amount`}
                     inputMode="decimal"
@@ -428,11 +442,13 @@ function ExpenseIncomeForm({
                       const raw = event.target.value.replace(/[^0-9.]/g, "");
                       const parts = raw.split(".");
                       const normalized = parts.length > 2 ? parts[0] + "." + parts.slice(1).join("") : raw;
-                      const amountMinor = normalized === "" || normalized === "."
-                        ? 0
-                        : parseMoneyInput(normalized, selectedAccount?.currency ?? "INR").minor;
+                      const parsed = normalized === "" || normalized === "."
+                        ? { minor: 0, error: undefined as string | undefined }
+                        : parseMoneyInput(normalized, selectedAccount?.currency ?? "INR");
                       setItems((current) => current.map((row) =>
-                        row.key === item.key ? { ...row, amountText: normalized, amountMinor } : row,
+                        row.key === item.key
+                          ? { ...row, amountText: normalized, amountMinor: parsed.error ? 0 : parsed.minor, amountError: parsed.error }
+                          : row,
                       ));
                     }}
                   />
@@ -487,7 +503,7 @@ function ExpenseIncomeForm({
               />
             )}
           />
-          <FormField id="txn-amount" label="Amount (INR ₹)" error={errors.amountMinor?.message}>
+          <FormField id="txn-amount" label={amountLabel} error={selectedAccount && !supportedCurrency ? "This account's currency isn't supported for transaction entry." : errors.amountMinor?.message}>
             <Controller
               control={control}
               name="amountMinor"
@@ -495,6 +511,9 @@ function ExpenseIncomeForm({
                 <Input
                   id="txn-amount"
                   inputMode="decimal"
+                  disabled={Boolean(selectedAccount) && !supportedCurrency}
+                  aria-invalid={Boolean(errors.amountMinor?.message || (selectedAccount && !supportedCurrency))}
+                  aria-describedby={errors.amountMinor?.message || (selectedAccount && !supportedCurrency) ? errorId("txn-amount") : undefined}
                   placeholder="500"
                   value={money.display}
                   onChange={(e) => money.onChange(e.target.value, field.onChange)}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { currencySymbol, formatMinorUnits, groupIndianDigits } from "./currency-format";
+import { currencySymbol, formatMinorUnits, groupIndianDigits, isSupportedCurrency } from "./currency-format";
 
 describe("currencySymbol", () => {
   it("maps known ISO codes to their symbol", () => {
@@ -55,5 +55,19 @@ describe("formatMinorUnits", () => {
     expect(f.integerPart).toBe("0");
     expect(f.decimalPart).toBe("00");
     expect(f.isNegative).toBe(false);
+  });
+});
+
+describe("isSupportedCurrency", () => {
+  it("accepts supported codes and rejects missing/unknown/prototype keys", () => {
+    expect(isSupportedCurrency("INR")).toBe(true);
+    expect(isSupportedCurrency("USD")).toBe(true);
+    expect(isSupportedCurrency("JPY")).toBe(true);
+    expect(isSupportedCurrency("KWD")).toBe(true);
+    expect(isSupportedCurrency("XYZ")).toBe(false);
+    expect(isSupportedCurrency("")).toBe(false);
+    expect(isSupportedCurrency(null)).toBe(false);
+    expect(isSupportedCurrency(undefined)).toBe(false);
+    expect(isSupportedCurrency("toString")).toBe(false);
   });
 });

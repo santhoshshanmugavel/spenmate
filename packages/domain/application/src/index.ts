@@ -668,6 +668,8 @@ export {
 
 export {
   createCreditRelationship,
+  createCreditRelationshipWithCards,
+  createCreditRelationshipWithNewCards,
   updateCreditRelationship,
   listCreditRelationships,
   getRelationshipForAccount,
@@ -675,10 +677,21 @@ export {
   removeCardFromRelationship,
   listRelationshipMembers,
   getCreditRelationshipAccounting,
+  setRelationshipPaymentSource,
+  closeCreditRelationship,
   type CreditRelationship,
   type CreditRelationshipInput,
   type CreditRelationshipAccounting,
+  type NewPhysicalCardInput,
+  type CreateRelationshipWithNewCardsInput,
 } from "./commands/creditRelationships.js";
+
+export {
+  summarizeCreditLimits,
+  utilizationPercent,
+  type CreditLimitSummary,
+  type LimitBearingAccount,
+} from "./queries/creditFacility.js";
 
 export {
   createVehicle,
@@ -763,12 +776,6 @@ export type {
   CaptureCandidateReviewStatus,
   CaptureDateSource,
 } from "@spencare/domain-infra";
-export { containsSecret, scanSecretText, formatSecretFinding, SECRET_RULES } from "@spencare/domain-core";
-  createCreditRelationshipWithCards,
-  createCreditRelationshipWithNewCards,
-  setRelationshipPaymentSource,
-  closeCreditRelationship,
-  type NewPhysicalCardInput,
-  type CreateRelationshipWithNewCardsInput,
 export { classifyProviderValue, serializeForProvider, PROVIDER_MASK, ALL_ROLES, PROVIDER_FIELD_POLICY, PROVIDER_SENSITIVE_GROUPS } from "@spencare/domain-core";
+export { containsSecret, scanSecretText, formatSecretFinding, SECRET_RULES } from "@spencare/domain-core";
 export type { FinancialRole, FieldPolicy } from "@spencare/domain-core";

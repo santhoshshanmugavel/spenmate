@@ -880,8 +880,11 @@ export function UpcomingDashboard({
       </div>
 
       {/* Upcoming | Manage sub-tabs */}
-      <div className="flex gap-1 border-b border-border">
+      <div className="flex gap-1 border-b border-border" role="tablist" aria-label="Commitment views">
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeView === "upcoming"}
           onClick={() => setActiveView("upcoming")}
           className={[
             "px-3 py-2 text-sm font-medium transition-colors",
@@ -893,6 +896,9 @@ export function UpcomingDashboard({
           Upcoming
         </button>
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeView === "manage"}
           onClick={() => setActiveView("manage")}
           className={[
             "px-3 py-2 text-sm font-medium transition-colors",
@@ -911,7 +917,7 @@ export function UpcomingDashboard({
       </div>
 
       {activeView === "manage" && (
-        <div className="pt-2">{manageView}</div>
+        <div role="tabpanel" className="pt-2">{manageView}</div>
       )}
 
       {activeView === "upcoming" && (

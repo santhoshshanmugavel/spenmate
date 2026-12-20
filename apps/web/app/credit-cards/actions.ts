@@ -37,13 +37,15 @@ export async function addCardToRelationshipAction(relationshipId: string, accoun
   await addCardToRelationship(ctx, relationshipId, accountId);
   revalidatePath("/credit-cards");
   revalidatePath(`/credit-cards/${accountId}`);
+  revalidatePath("/settings/accounts");
 }
 
-export async function removeCardFromRelationshipAction(relationshipId: string, accountId: string) {
+export async function removeCardFromRelationshipAction(relationshipId: string, accountId: string, individualLimitMinor: number) {
   const ctx = await requireAuthContext();
-  await removeCardFromRelationship(ctx, relationshipId, accountId);
+  await removeCardFromRelationship(ctx, relationshipId, accountId, individualLimitMinor);
   revalidatePath("/credit-cards");
   revalidatePath(`/credit-cards/${accountId}`);
+  revalidatePath("/settings/accounts");
 }
 
 export async function getStatementTransactionsAction(obligationId: string) {

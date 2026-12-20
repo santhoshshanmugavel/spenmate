@@ -1,4 +1,4 @@
-import { Home as HomeIcon, Sparkles, ArrowLeftRight, MapPinned, Target, Settings as SettingsIcon, Car, PiggyBank, CreditCard } from "lucide-react";
+import { Home as HomeIcon, Sparkles, ArrowLeftRight, MapPinned, Target, Settings as SettingsIcon, Car, PiggyBank } from "lucide-react";
 import type { NavigationRailItem } from "@/components/spencare/navigation-rail";
 
 /**
@@ -15,6 +15,9 @@ import type { NavigationRailItem } from "@/components/spencare/navigation-rail";
  * (Goals, and Budgets/Accounts which remain nested under Cash Flow/
  * Settings respectively and are not promoted to top-level nav by this
  * gate -- only Plans was asked for).
+ *
+ * Credit card management lives under Settings → Accounts and is not a
+ * primary nav destination.
  */
 export const PRIMARY_NAV_ITEMS: NavigationRailItem[] = [
   { key: "home", label: "Home", icon: <HomeIcon className="size-5" />, href: "/home" },
@@ -23,7 +26,6 @@ export const PRIMARY_NAV_ITEMS: NavigationRailItem[] = [
   { key: "plans", label: "Plans", icon: <MapPinned className="size-5" />, href: "/plans" },
   { key: "goals", label: "Goals", icon: <Target className="size-5" />, href: "/goals" },
   { key: "smart-save", label: "Smart Save", icon: <PiggyBank className="size-5" />, href: "/smart-save" },
-  { key: "credit-cards", label: "Credit Cards", icon: <CreditCard className="size-5" />, href: "/credit-cards" },
   { key: "vehicles", label: "Vehicles", icon: <Car className="size-5" />, href: "/vehicles" },
   { key: "settings", label: "Settings", icon: <SettingsIcon className="size-5" />, href: "/settings/profile" },
 ];

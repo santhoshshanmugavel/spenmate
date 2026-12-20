@@ -141,7 +141,8 @@ describe("CardDetail", () => {
       />,
     );
     await user.click(screen.getByRole("button", { name: /Remove from group/i }));
-    expect(screen.getByText(/will become an independent card/i)).toBeInTheDocument();
+    expect(screen.getByText(/must enter a confirmed individual limit/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/individual limit/i)).toBeInTheDocument();
   });
 
   it("confirms removal calls removeCardFromRelationshipAction", async () => {
@@ -154,6 +155,7 @@ describe("CardDetail", () => {
       />,
     );
     await user.click(screen.getByRole("button", { name: /Remove from group/i }));
+    await user.type(screen.getByLabelText(/individual limit/i), "250000");
     const confirmBtn = screen.getByRole("button", { name: /Remove from group/i, hidden: false });
     // The dialog's confirm button should be the one inside the dialog
     const dialogEl = screen.getByRole("dialog");
@@ -162,14 +164,14 @@ describe("CardDetail", () => {
     if (confirmInDialog) {
       await user.click(confirmInDialog as HTMLElement);
       await waitFor(() => {
-        expect(mockRemove).toHaveBeenCalledWith("rel-1", "acc-cc-1");
+        expect(mockRemove).toHaveBeenCalledWith("rel-1", "acc-cc-1", 25_000_000);
       });
     } else {
       // Click the last button with matching text (the outline/confirm one)
       const allButtons = screen.getAllByRole("button", { name: /Remove from group/i });
       await user.click(allButtons[allButtons.length - 1]);
       await waitFor(() => {
-        expect(mockRemove).toHaveBeenCalledWith("rel-1", "acc-cc-1");
+        expect(mockRemove).toHaveBeenCalledWith("rel-1", "acc-cc-1", 25_000_000);
       });
     }
   });

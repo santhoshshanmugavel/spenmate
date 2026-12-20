@@ -70,7 +70,7 @@ function CardRow({
 }) {
   const hasStatement = !!billingStatus && billingStatus.statementBalanceMinor > 0;
   const remaining = billingStatus?.remainingMinor ?? billingStatus?.statementBalanceMinor ?? 0;
-  const util = account.utilization_percent ?? null;
+  const util = account.credit_relationship_id ? null : account.utilization_percent ?? null;
 
   return (
     <Link

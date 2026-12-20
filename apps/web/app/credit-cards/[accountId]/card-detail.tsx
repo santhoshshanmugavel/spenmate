@@ -271,12 +271,16 @@ export function CardDetail({
   const [payOpen, setPayOpen] = useState(false);
   const [madOpen, setMadOpen] = useState(false);
   const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
+  const [removeLimit, setRemoveLimit] = useState("");
+  const [removeError, setRemoveError] = useState<string | null>(null);
   const [removeRelPending, startRemoveRel] = useTransition();
 
   const util = account.utilization_percent ?? null;
   const debt = account.card_debt_minor ?? 0;
-  const limit = account.credit_limit_minor ?? 0;
-  const available = account.available_credit_minor ?? Math.max(0, limit - debt);
+  const sharedCard = Boolean(relationship);
+  const limit = sharedCard ? 0 : account.credit_limit_minor ?? 0;
+  const available = sharedCard ? 0 : account.available_credit_minor ?? Math.max(0, limit - debt);
+  const cardUtil = sharedCard ? null : util;
 
   const statusConfig =
     billingStatus
@@ -285,9 +289,17 @@ export function CardDetail({
 
   function handleConfirmRemove() {
     if (!relationship) return;
+    const limitMajor = Number(removeLimit.replace(/,/g, ""));
+    if (!Number.isFinite(limitMajor) || limitMajor <= 0) {
+      setRemoveError("Enter the issuer-confirmed individual limit before removing this card.");
+      return;
+    }
+    setRemoveError(null);
     startRemoveRel(async () => {
-      await removeCardFromRelationshipAction(relationship.id, account.id);
+      await removeCardFromRelationshipAction(relationship.id, account.id, Math.round(limitMajor * 100));
       setConfirmRemoveOpen(false);
+      setRemoveLimit("");
+      setRemoveError(null);
     });
   }
 
@@ -295,10 +307,10 @@ export function CardDetail({
     <div className="space-y-6">
       {/* Back link */}
       <Link
-        href="/credit-cards"
+        href="/settings/accounts"
         className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground transition-colors"
       >
-        <ArrowLeft className="size-3.5" />Back to credit cards
+        <ArrowLeft className="size-3.5" />Back to accounts
       </Link>
 
       {/* Card header */}
@@ -317,7 +329,8 @@ export function CardDetail({
         )}
       </div>
 
-      {/* Credit summary card */}
+      {/* Individual facility summary is only valid for a standalone card. */}
+      {!sharedCard ? (
       <div className="rounded-xl border border-border p-4 space-y-3">
         <div className="grid grid-cols-3 gap-4">
           <div>
@@ -343,10 +356,10 @@ export function CardDetail({
             </p>
           </div>
         </div>
-        {util !== null && (
+        {cardUtil !== null && (
           <div className="space-y-1">
-            <UtilizationBar percent={util} />
-            <p className="text-xs text-muted-foreground tabular-nums">{util.toFixed(1)}% utilized</p>
+            <UtilizationBar percent={cardUtil} />
+            <p className="text-xs text-muted-foreground tabular-nums">{cardUtil.toFixed(1)}% utilized</p>
           </div>
         )}
 
@@ -397,6 +410,17 @@ export function CardDetail({
           </>
         )}
       </div>
+      ) : (
+        <div className="rounded-xl border border-border p-4">
+          <p className="text-xs text-muted-foreground">Card outstanding</p>
+          <p className="mt-1 text-lg font-semibold tabular-nums">
+            <Money value={money(debt, currency)} masked={masked} size="body" />
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            This card uses the shared facility below. It does not have a separate credit limit.
+          </p>
+        </div>
+      )}
 
       {/* Shared group */}
       {relationship && accounting && (
@@ -405,6 +429,9 @@ export function CardDetail({
             <div>
               <p className="text-xs text-muted-foreground uppercase tracking-wide font-semibold">Shared group</p>
               <p className="text-sm font-medium mt-0.5">{relationship.name}</p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Shared limit · {accounting.memberCount} physical {accounting.memberCount === 1 ? "card" : "cards"}
+              </p>
             </div>
             <Button
               variant="ghost"
@@ -531,12 +558,21 @@ export function CardDetail({
           open={confirmRemoveOpen}
           onOpenChange={setConfirmRemoveOpen}
           title="Remove from shared group?"
-          description={`This card will leave the "${relationship.name}" shared credit relationship.`}
           consequences={[
             "The card's account, transactions, statements, and payment history are preserved.",
             "Its debt will no longer contribute to the group's shared utilization.",
-            "The card will become an independent card with its own credit limit.",
+            "You must enter a confirmed individual limit for the card to become independent.",
           ]}
+          description={
+            <span className="space-y-2">
+              <span className="block">{relationship.name} remains shared by the other cards. Enter the issuer-confirmed limit to continue.</span>
+              <span className="block">
+                <Label htmlFor="remove-shared-limit">Individual limit ({currency})</Label>
+                <Input id="remove-shared-limit" inputMode="decimal" value={removeLimit} onChange={(event) => setRemoveLimit(event.target.value)} />
+                {removeError && <span className="mt-1 block text-destructive">{removeError}</span>}
+              </span>
+            </span>
+          }
           confirmLabel={removeRelPending ? "Removing…" : "Remove from group"}
           confirmDisabled={removeRelPending}
           onConfirm={handleConfirmRemove}

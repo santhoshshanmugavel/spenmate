@@ -128,3 +128,17 @@ describe("safe-integer boundary (C4 remediation)", () => {
     expect(result.error).toBeUndefined();
   });
 });
+
+describe("USD (2 fraction digits) — A26 characterization", () => {
+  it("CUR-02 parses whole and decimal dollar amounts into exact cents", () => {
+    expect(parseMoneyInput("5000", "USD")).toEqual({ minor: 500000 });
+    expect(parseMoneyInput("5000.50", "USD")).toEqual({ minor: 500050 });
+    expect(parseMoneyInput("$1,234.56", "USD")).toEqual({ minor: 123456 });
+  });
+  it("rejects more than 2 decimal places for USD", () => {
+    expect(parseMoneyInput("1.234", "USD").error).toBeDefined();
+  });
+  it("JPY whole-unit amount is not scaled by 100 (CUR-03/CUR-04)", () => {
+    expect(parseMoneyInput("5000", "JPY")).toEqual({ minor: 5000 });
+  });
+});
