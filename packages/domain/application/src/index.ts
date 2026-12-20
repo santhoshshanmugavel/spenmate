@@ -707,6 +707,17 @@ export {
 } from "./commands/gmailSync.js";
 
 export {
+  persistGmailCandidate,
+  processGmailMessageForCandidates,
+  rejectGmailCandidate,
+  mapEventToCandidateType,
+  mapEventToDirection,
+  isAllowedGmailCandidateTransition,
+  type PersistGmailCandidateInput,
+  type PersistGmailCandidateResult,
+} from "./commands/gmailCandidates.js";
+
+export {
   getGmailConnection,
   type GmailConnectionStatus,
 } from "@spencare/domain-infra";

@@ -1,0 +1,271 @@
+import type { Json, Database } from "./generated/database.types.js";
+import type { TypedSupabaseClient } from "./supabaseClients.js";
+
+/**
+ * gmail_financial_candidates repository.
+ *
+ * Candidates are UNCONFIRMED evidence awaiting review. This repo never
+ * creates transactions and never touches the confirmation cascade.
+ *
+ * Security discipline:
+ *  - Writes use the service-role client and always filter user_id
+ *    explicitly (RLS does not apply to service role).
+ *  - Review-state writes are conditional on review_status='pending', so a
+ *    user-reviewed decision can never be silently overwritten by a
+ *    re-processed message.
+ *  - No raw email body or attachment content is stored here; `sender` is
+ *    the sender domain and provenance lives in `extraction_warnings`.
+ *
+ * Idempotency: the table's unique constraint
+ * (user_id, gmail_message_id, gmail_attachment_id) is the dedupe key.
+ * `gmail_attachment_id` uses the '' sentinel for body-derived candidates.
+ */
+
+export type GmailCandidateReviewStatus =
+  | "pending"
+  | "accepted"
+  | "edited"
+  | "rejected"
+  | "matched_existing";
+
+export type GmailCandidateType = "transaction" | "bill" | "statement" | "other";
+
+export type GmailCandidateDirection = "income" | "expense" | "transfer" | null;
+
+export interface GmailCandidateRow {
+  id: string;
+  user_id: string;
+  gmail_message_id: string;
+  gmail_thread_id: string | null;
+  gmail_attachment_id: string;
+  sender: string | null;
+  received_at: string | null;
+  extracted_at: string;
+  parser_version: string;
+  candidate_type: GmailCandidateType;
+  direction: GmailCandidateDirection;
+  account_id: string | null;
+  normalized_amount_minor: number | null;
+  currency: string | null;
+  normalized_date: string | null;
+  normalized_merchant: string | null;
+  reference_id: string | null;
+  confidence_score: number;
+  account_match_required: boolean;
+  extraction_warnings: unknown;
+  review_status: GmailCandidateReviewStatus;
+  created_transaction_id: string | null;
+  duplicate_of_transaction_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+const CANDIDATE_COLUMNS =
+  "id, user_id, gmail_message_id, gmail_thread_id, gmail_attachment_id, sender, received_at, extracted_at, parser_version, candidate_type, direction, account_id, normalized_amount_minor, currency, normalized_date, normalized_merchant, reference_id, confidence_score, account_match_required, extraction_warnings, review_status, created_transaction_id, duplicate_of_transaction_id, created_at, updated_at";
+
+export interface InsertGmailCandidateInput {
+  userId: string;
+  gmailMessageId: string;
+  gmailThreadId: string | null;
+  /** '' for body-derived candidates (schema sentinel). */
+  gmailAttachmentId: string;
+  senderDomain: string | null;
+  receivedAt: string | null;
+  parserVersion: string;
+  candidateType: GmailCandidateType;
+  direction: GmailCandidateDirection;
+  accountId: string | null;
+  normalizedAmountMinor: number | null;
+  currency: string | null;
+  normalizedDate: string | null;
+  normalizedMerchant: string | null;
+  referenceId: string | null;
+  /** 0.000 - 1.000, stored in numeric(4,3). */
+  confidenceScore: number;
+  accountMatchRequired: boolean;
+  extractionWarnings: Record<string, unknown>;
+}
+
+export interface InsertGmailCandidateResult {
+  /** True when this call created the row; false when it already existed. */
+  inserted: boolean;
+  row: GmailCandidateRow | null;
+}
+
+/**
+ * Inserts a candidate unless the (user, message, attachment) key exists.
+ * Concurrency-safe: the unique constraint decides; the loser reads the
+ * existing row instead of duplicating.
+ * Service-role ONLY.
+ */
+export async function insertGmailCandidateIfAbsent(
+  serviceClient: TypedSupabaseClient,
+  input: InsertGmailCandidateInput,
+): Promise<InsertGmailCandidateResult> {
+  const { data, error } = await serviceClient
+    .from("gmail_financial_candidates")
+    .upsert(
+      {
+        user_id: input.userId,
+        gmail_message_id: input.gmailMessageId,
+        gmail_thread_id: input.gmailThreadId,
+        gmail_attachment_id: input.gmailAttachmentId,
+        sender: input.senderDomain,
+        received_at: input.receivedAt,
+        parser_version: input.parserVersion,
+        candidate_type: input.candidateType,
+        direction: input.direction,
+        account_id: input.accountId,
+        normalized_amount_minor: input.normalizedAmountMinor,
+        currency: input.currency,
+        normalized_date: input.normalizedDate,
+        normalized_merchant: input.normalizedMerchant,
+        reference_id: input.referenceId,
+        confidence_score: input.confidenceScore,
+        account_match_required: input.accountMatchRequired,
+        extraction_warnings: input.extractionWarnings as Json,
+      },
+      {
+        onConflict: "user_id,gmail_message_id,gmail_attachment_id",
+        ignoreDuplicates: true,
+      },
+    )
+    .select(CANDIDATE_COLUMNS);
+
+  if (error) throw error;
+
+  if (data && data.length > 0) {
+    return { inserted: true, row: data[0] as unknown as GmailCandidateRow };
+  }
+
+  const existing = await getGmailCandidateByMessageKey(
+    serviceClient,
+    input.userId,
+    input.gmailMessageId,
+    input.gmailAttachmentId,
+  );
+  return { inserted: false, row: existing };
+}
+
+/** Fetches a candidate by its idempotency key. Service-role ONLY. */
+export async function getGmailCandidateByMessageKey(
+  serviceClient: TypedSupabaseClient,
+  userId: string,
+  gmailMessageId: string,
+  gmailAttachmentId: string,
+): Promise<GmailCandidateRow | null> {
+  const { data, error } = await serviceClient
+    .from("gmail_financial_candidates")
+    .select(CANDIDATE_COLUMNS)
+    .eq("user_id", userId)
+    .eq("gmail_message_id", gmailMessageId)
+    .eq("gmail_attachment_id", gmailAttachmentId)
+    .maybeSingle();
+  if (error) throw error;
+  return (data as unknown as GmailCandidateRow) ?? null;
+}
+
+export interface UpdatePendingGmailCandidateInput {
+  parserVersion?: string;
+  candidateType?: GmailCandidateType;
+  direction?: GmailCandidateDirection;
+  accountId?: string | null;
+  normalizedAmountMinor?: number | null;
+  currency?: string | null;
+  normalizedDate?: string | null;
+  normalizedMerchant?: string | null;
+  referenceId?: string | null;
+  confidenceScore?: number;
+  accountMatchRequired?: boolean;
+  extractionWarnings?: Record<string, unknown>;
+}
+
+/**
+ * Updates an existing candidate ONLY while it is still pending.
+ * Returns the updated row, or null when the candidate is absent, owned by
+ * another user, or already reviewed (the reviewed decision is preserved).
+ * Service-role ONLY.
+ */
+export async function updatePendingGmailCandidate(
+  serviceClient: TypedSupabaseClient,
+  userId: string,
+  candidateId: string,
+  patch: UpdatePendingGmailCandidateInput,
+): Promise<GmailCandidateRow | null> {
+  type CandidateUpdate = Database["public"]["Tables"]["gmail_financial_candidates"]["Update"];
+  const update: CandidateUpdate = {};
+  if (patch.parserVersion !== undefined) update.parser_version = patch.parserVersion;
+  if (patch.candidateType !== undefined) update.candidate_type = patch.candidateType;
+  if (patch.direction !== undefined) update.direction = patch.direction;
+  if ("accountId" in patch) update.account_id = patch.accountId;
+  if ("normalizedAmountMinor" in patch) update.normalized_amount_minor = patch.normalizedAmountMinor;
+  if ("currency" in patch) update.currency = patch.currency;
+  if ("normalizedDate" in patch) update.normalized_date = patch.normalizedDate;
+  if ("normalizedMerchant" in patch) update.normalized_merchant = patch.normalizedMerchant;
+  if ("referenceId" in patch) update.reference_id = patch.referenceId;
+  if (patch.confidenceScore !== undefined) update.confidence_score = patch.confidenceScore;
+  if (patch.accountMatchRequired !== undefined) update.account_match_required = patch.accountMatchRequired;
+  if (patch.extractionWarnings !== undefined) update.extraction_warnings = patch.extractionWarnings as Json;
+
+  if (Object.keys(update).length === 0) return null;
+
+  const { data, error } = await serviceClient
+    .from("gmail_financial_candidates")
+    .update(update)
+    .eq("id", candidateId)
+    .eq("user_id", userId)
+    .eq("review_status", "pending")
+    .select(CANDIDATE_COLUMNS);
+  if (error) throw error;
+  if (!data || data.length === 0) return null;
+  return data[0] as unknown as GmailCandidateRow;
+}
+
+/**
+ * Transitions a pending candidate to a terminal review state.
+ * The conditional filter makes reviewed rows immutable and prevents a
+ * terminal state from returning to pending.
+ * Service-role ONLY.
+ */
+export async function resolvePendingGmailCandidate(
+  serviceClient: TypedSupabaseClient,
+  userId: string,
+  candidateId: string,
+  nextStatus: Exclude<GmailCandidateReviewStatus, "pending">,
+  links: { createdTransactionId?: string | null; duplicateOfTransactionId?: string | null } = {},
+): Promise<GmailCandidateRow | null> {
+  type CandidateUpdate = Database["public"]["Tables"]["gmail_financial_candidates"]["Update"];
+  const update: CandidateUpdate = { review_status: nextStatus };
+  if ("createdTransactionId" in links) update.created_transaction_id = links.createdTransactionId;
+  if ("duplicateOfTransactionId" in links) {
+    update.duplicate_of_transaction_id = links.duplicateOfTransactionId;
+  }
+
+  const { data, error } = await serviceClient
+    .from("gmail_financial_candidates")
+    .update(update)
+    .eq("id", candidateId)
+    .eq("user_id", userId)
+    .eq("review_status", "pending")
+    .select(CANDIDATE_COLUMNS);
+  if (error) throw error;
+  if (!data || data.length === 0) return null;
+  return data[0] as unknown as GmailCandidateRow;
+}
+
+/** Lists the user's candidates with the RLS-scoped client (future review UI). */
+export async function listGmailCandidates(
+  client: TypedSupabaseClient,
+  userId: string,
+  reviewStatus?: GmailCandidateReviewStatus,
+): Promise<GmailCandidateRow[]> {
+  let query = client
+    .from("gmail_financial_candidates")
+    .select(CANDIDATE_COLUMNS)
+    .eq("user_id", userId)
+    .order("created_at", { ascending: false });
+  if (reviewStatus) query = query.eq("review_status", reviewStatus);
+  const { data, error } = await query;
+  if (error) throw error;
+  return (data ?? []) as unknown as GmailCandidateRow[];
+}
