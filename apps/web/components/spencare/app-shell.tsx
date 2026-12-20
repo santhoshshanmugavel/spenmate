@@ -7,7 +7,7 @@ import { PRIMARY_NAV_ITEMS } from "@/lib/nav-items";
  * <AppShell> -- the global page composition every feature screen
  * mounts inside. Behaves responsively:
  *
- *   mobile  (< md)  ->  bottom navigation bar (BottomNavBar) + full-
+ *   mobile  (< md)  ->  floating pill bottom navigation (BottomNavBar) + full-
  *                       width main. The left rail is hidden; it would
  *                       otherwise steal 56-80px of horizontal space on
  *                       a 360px phone.
@@ -55,7 +55,7 @@ export function AppShell({ rail, header, children, panel, className }: AppShellP
               // Reserve clearance under the bottom nav + home-indicator
               // safe-area on mobile. The rail-based desktop layout needs
               // no extra bottom padding (no fixed footer).
-              "pb-[calc(5rem+env(safe-area-inset-bottom))] md:pb-6",
+              "pb-[calc(6.5rem+env(safe-area-inset-bottom))] md:pb-6",
             )}
           >
             {children}
