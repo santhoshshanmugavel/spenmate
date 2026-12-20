@@ -104,6 +104,29 @@ describe("MCP transfer approval action", () => {
     expect(mocks.redirect).toHaveBeenCalledWith("/settings/mcp/approve/complete?status=error&reason=not_authorized");
   });
 
+  it("rejects transfer approval while Privacy Mode is active", async () => {
+    mocks.createClient.mockResolvedValue(client({ profile: { privacy_mode_enabled: true } }));
+    await approveMcpTransferAction(confirmation, session, payload);
+    const userClient = await mocks.createClient.mock.results[0]!.value;
+    expect(userClient.rpc).not.toHaveBeenCalled();
+    expect(mocks.executeApprovedMcpTransfer).not.toHaveBeenCalled();
+    expect(mocks.redirect).toHaveBeenCalledWith("/settings/mcp/approve/complete?status=error&reason=privacy_mode_enabled");
+  });
+
+  it("fails closed when the transfer approval profile read errors", async () => {
+    mocks.createClient.mockResolvedValue(client({ profileError: { message: "boom" } }));
+    await approveMcpTransferAction(confirmation, session, payload);
+    expect(mocks.executeApprovedMcpTransfer).not.toHaveBeenCalled();
+    expect(mocks.redirect).toHaveBeenCalledWith("/settings/mcp/approve/complete?status=error&reason=proposal_unavailable");
+  });
+
+  it("fails closed when no profile row exists for transfer approval", async () => {
+    mocks.createClient.mockResolvedValue(client({ profile: null }));
+    await approveMcpTransferAction(confirmation, session, payload);
+    expect(mocks.executeApprovedMcpTransfer).not.toHaveBeenCalled();
+    expect(mocks.redirect).toHaveBeenCalledWith("/settings/mcp/approve/complete?status=error&reason=proposal_unavailable");
+  });
+
   it("does not approve without an authenticated user", async () => {
     mocks.createClient.mockResolvedValue(client({ user: null }));
     await expect(approveMcpTransferAction(confirmation, session, payload)).rejects.toThrow(/Not authenticated/);
