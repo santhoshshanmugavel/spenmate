@@ -57,22 +57,6 @@ const happySyncResult = {
   newHistoryId: "H99",
 };
 
-// ---------------------------------------------------------------------------
-// Env helpers — vi.stubEnv handles read-only NODE_ENV safely
-// ---------------------------------------------------------------------------
-function setEnv(vars: Record<string, string | undefined>) {
-  for (const [k, v] of Object.entries(vars)) {
-    if (v === undefined) {
-      vi.stubEnv(k, "");
-      // Vitest stubEnv does not support "delete"; set to empty then we check
-      // the action code for undefined vs empty. For VERCEL_ENV absence we
-      // need undefined — use a special sentinel approach below.
-    } else {
-      vi.stubEnv(k, v);
-    }
-  }
-}
-
 beforeEach(() => {
   vi.clearAllMocks();
   vi.unstubAllEnvs();
@@ -142,6 +126,26 @@ describe("testSyncGmailAction — production-deny gate (VERCEL_ENV)", () => {
     const result = await testSyncGmailAction();
 
     expect(result.status).toBe("completed");
+  });
+
+  it("denies when VERCEL_ENV is absent and NODE_ENV=production (non-Vercel production hosting)", async () => {
+    // vi.stubEnv cannot set to undefined; delete the custom env var directly.
+    // VERCEL_ENV is not a TypeScript-readonly property (unlike NODE_ENV),
+    // so delete is safe. Restore in afterEach via vi.unstubAllEnvs for NODE_ENV.
+    const saved = process.env.VERCEL_ENV;
+    delete (process.env as Record<string, string | undefined>).VERCEL_ENV;
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("GMAIL_SYNC_TEST_ENABLED", "true");
+
+    try {
+      const result = await testSyncGmailAction();
+
+      expect(result.status).toBe("disabled");
+      expect(result.error).toMatch(/production/i);
+      expect(mocks.syncGmailMessages).not.toHaveBeenCalled();
+    } finally {
+      if (saved !== undefined) process.env.VERCEL_ENV = saved;
+    }
   });
 });
 
