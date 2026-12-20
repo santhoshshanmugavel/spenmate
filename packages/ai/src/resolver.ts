@@ -243,11 +243,16 @@ function resolveManagedProviderSource(env: ProviderSourceEnv): ManagedAttempt {
     return { status: "misconfigured", error: new ManagedAiConfigurationError("missing_api_key") };
   }
 
-  // Default to SubQ. An explicit SPENCARE_MANAGED_AI_PROVIDER override is
-  // accepted only if buildAdapterForProvider can construct it; unknown values
-  // are configuration failures, never silent fallbacks.
+  // SubQ is the only valid managed provider: the platform credential is a
+  // SubQ API key, so pairing it with any other adapter would resolve
+  // "managed" successfully and then fail at request time with an auth error.
+  // An explicit override is therefore accepted only when it names SubQ;
+  // anything else is a configuration failure, never a silent switch.
   const override = env.SPENCARE_MANAGED_AI_PROVIDER?.trim();
-  const provider: AiProviderName = (override || "subq") as AiProviderName;
+  if (override && override !== "subq") {
+    return { status: "misconfigured", error: new ManagedAiConfigurationError("unsupported_provider") };
+  }
+  const provider: AiProviderName = "subq";
 
   try {
     return { status: "resolved", adapter: buildAdapterForProvider(provider, apiKey) };
@@ -269,7 +274,7 @@ function resolveManagedProviderSource(env: ProviderSourceEnv): ManagedAttempt {
  * source. `undefined` means "no preference available" and uses the database
  * default, "managed" -- there is no second, conflicting default in code.
  *
- *  - "managed": only the managed source is attempted. When it is disabled or
+ *  - "managed": only the managed source is attempted. When it is
  *    misconfigured the result is an explicit `none` with that reason -- BYOK
  *    is NEVER used as a fallback, even when a usable credential exists.
  *  - "byok": only the user's credential is attempted. A missing credential is

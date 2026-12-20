@@ -1,5 +1,3 @@
-import { IMPLEMENTED_PROVIDERS } from "@spencare/ai";
-
 /**
  * Server-only helpers for Managed AI availability.
  *
@@ -14,15 +12,16 @@ import { IMPLEMENTED_PROVIDERS } from "@spencare/ai";
 
 /**
  * True only when managed AI can actually serve a request: the platform
- * SubQ API key is configured and the provider is buildable. This is a
+ * SubQ API key is configured and the provider is SubQ. This is a
  * configuration check, not proof of authentication or availability:
  * provider auth failures still surface at request time.
  */
 export function isManagedAiAvailable(): boolean {
   // SUBQ_API_KEY is the canonical managed credential.
   if (!process.env.SUBQ_API_KEY?.trim()) return false;
-  // An explicit provider override must be buildable; "subq" always is.
+  // SubQ is the only managed provider -- the key is a SubQ key. Any other
+  // override would pair the key with an incompatible adapter and fail only
+  // at request time, so it is reported as unavailable here instead.
   const override = process.env.SPENCARE_MANAGED_AI_PROVIDER?.trim();
-  if (override && override !== "subq" && !(IMPLEMENTED_PROVIDERS as readonly string[]).includes(override)) return false;
-  return true;
+  return !override || override === "subq";
 }

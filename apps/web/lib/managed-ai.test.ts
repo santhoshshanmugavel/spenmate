@@ -30,9 +30,9 @@ describe("isManagedAiAvailable", () => {
     expect(isManagedAiAvailable()).toBe(true);
   });
 
-  it("accepts an explicit BYOK provider override when it has a real adapter", () => {
+  it("rejects a non-SubQ provider override (would pair the SubQ key with an incompatible adapter)", () => {
     setEnv("subq-key-1234", "openai");
-    expect(isManagedAiAvailable()).toBe(true);
+    expect(isManagedAiAvailable()).toBe(false);
   });
 
   it("rejects an unimplemented provider override", () => {

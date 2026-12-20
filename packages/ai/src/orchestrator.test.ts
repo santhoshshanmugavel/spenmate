@@ -1302,7 +1302,7 @@ describe("sendMessage — provider source attribution", () => {
     });
   });
 
-  it("attributes the real managed resolution path when the flag and platform key are set", async () => {
+  it("attributes the real managed resolution path when the platform key is set", async () => {
     await setupBaseMocks();
     process.env.SUBQ_API_KEY = "managed-test-key";
     const { sendMessage } = await import("./orchestrator.js");

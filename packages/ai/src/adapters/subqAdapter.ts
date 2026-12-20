@@ -31,9 +31,10 @@ import type { AiEvent, AiProviderAdapter, ChatMessage, ToolDefinition } from "..
  * server-side only; never exposed to any client bundle, log, telemetry,
  * or error response.
  *
- * NOT WIRED: resolver.ts does not yet route to this adapter. That wiring
- * is Phase 3 of the managed-AI launch sequence, gated on SEC-14 closure
- * and written legal permission to send customer financial data to SubQ.
+ * WIRED: resolveManagedProviderSource routes to this adapter whenever
+ * SUBQ_API_KEY is configured. Customer-data activation remains gated on
+ * independent SEC-14 sign-off and Subquadratic's written authorization for
+ * financial data.
  */
 
 const DEFAULT_SUBQ_MODEL = "subq-savant-1.4";

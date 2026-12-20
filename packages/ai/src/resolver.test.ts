@@ -146,7 +146,7 @@ describe("resolveProviderSource", () => {
     expect(result.adapter.provider).toBe("anthropic");
   });
 
-  it("chooses managed only when the flag is exactly \"true\" AND the platform key is set", async () => {
+  it("chooses managed when the platform key is set", async () => {
     const result = await resolveProviderSource(ctx, managedEnv, "managed");
 
     expect(result.source).toBe("managed");
@@ -160,13 +160,14 @@ describe("resolveProviderSource", () => {
     expect(decryptSecret).not.toHaveBeenCalled();
   });
 
-  it("honors an explicit supported managed provider instead of the SubQ default", async () => {
+  it("rejects a non-SubQ managed provider override instead of switching adapters", async () => {
     const result = await resolveProviderSource(ctx, { ...managedEnv, SPENCARE_MANAGED_AI_PROVIDER: "openai" }, "managed");
 
-    expect(result.source).toBe("managed");
-    if (result.source !== "managed") throw new Error("expected managed");
-    expect(result.adapter).toBeInstanceOf(OpenAiAdapter);
-    expect(result.adapter.provider).toBe("openai");
+    expect(result.source).toBe("none");
+    if (result.source !== "none") throw new Error("expected none");
+    expect(result.reason).toBe("managed_ai_misconfigured");
+    expect((result.error as ManagedAiConfigurationError).code).toBe("unsupported_provider");
+    expect("adapter" in result).toBe(false);
   });
 
   it("resolves managed when SUBQ_API_KEY is present -- no extra flag required", async () => {
@@ -244,14 +245,13 @@ describe("resolveProviderSource", () => {
     expect(getActiveEncryptedCredential).not.toHaveBeenCalled();
   });
 
-  it("attributes the source explicitly, independent of the adapter's provider name", async () => {
-    // A managed-funded OpenAI adapter: source is "managed", provider is
-    // "openai" -- the two fields are never derived from each other.
-    const result = await resolveProviderSource(ctx, { ...managedEnv, SPENCARE_MANAGED_AI_PROVIDER: "openai" }, "managed");
+  it("attributes the managed source explicitly for the SubQ provider", async () => {
+    const result = await resolveProviderSource(ctx, { ...managedEnv, SPENCARE_MANAGED_AI_PROVIDER: "subq" }, "managed");
 
     expect(result.source).toBe("managed");
     if (result.source !== "managed") throw new Error("expected managed");
-    expect(result.adapter.provider).toBe("openai");
+    expect(result.adapter).toBeInstanceOf(SubqAdapter);
+    expect(result.adapter.provider).toBe("subq");
   });
 
   it("never embeds the platform key in configuration errors", async () => {
