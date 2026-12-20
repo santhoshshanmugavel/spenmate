@@ -116,6 +116,185 @@ describe("currency classification", () => {
   );
 });
 
+describe("context-word amounts (currency-agnostic, deterministic)", () => {
+  it.each([
+    ["I spent 5000 on rent"],
+    ["paid 1,250.50"],
+    ["balance 999000"],
+    ["income 120000"],
+    ["salary 1850000"],
+    ["goal 250000"],
+    ["I owe 4200"],
+    ["cost 799"],
+    ["transfer 15000"],
+    ["5000 spent this month"],
+    ["₹500 paid"],
+  ])("masks the financial number in %s", (text) => {
+    const result = classify(text);
+    expect(result.action).toBe("mask");
+    expect(result.safeValue).toContain(MASKED_AMOUNT);
+    expect(result.safeValue).not.toMatch(/\d{3,}/);
+  });
+
+  it.each([
+    ["meeting on 2026-08-01"],
+    ["balance as of 2026-08-01"],
+    ["spent 25% of the budget"],
+    ["version 1.2.3 was paid"],
+    ["paid 2 bills"],
+    ["spent 3 hours"],
+    ["order 123456 shipped"],
+  ])("preserves non-financial shapes: %s", (text) => {
+    const result = classify(text);
+    expect(result.action).toBe("allow");
+    expect(result.safeValue).toBe(text);
+  });
+
+  it("documents known false positives: 3+ digit counts next to a context word are masked", () => {
+    expect(classify("cost 1000 calories").action).toBe("mask");
+  });
+
+  it("documents known false negatives: 1-2 digit bare amounts are preserved", () => {
+    expect(classify("spent 50").action).toBe("allow");
+  });
+
+  it.each([
+    ["paid version 1.2.3"],
+    ["version 1.2.3 paid"],
+    ["spent 25%"],
+    ["balance as of 2026-08-01"],
+  ])("preserves %s independently of word order", (text) => {
+    const result = classify(text);
+    expect(result.action).toBe("allow");
+    expect(result.safeValue).toBe(text);
+  });
+
+  it.each([
+    ["I paid. 5000 people came"],
+    ["I paid! 5000 people came"],
+    ["I paid? 5000 people came"],
+    ["paid.\n5000 people came"],
+    ["spent\n\n5000 on rent"],
+    ["spent\n \n5000 on rent"],
+    ["spent\n\t\n5000 on rent"],
+    ["5000\n\nspent"],
+    ["5000\n \nspent"],
+  ])(
+    "never binds a context word across a sentence terminator, blank line or multiple newlines: %j",
+    (text) => {
+      const result = classify(text);
+      expect(result.action).toBe("allow");
+      expect(result.safeValue).toBe(text);
+    },
+  );
+
+  it.each([
+    ["salary\n185000", "salary\n[MASKED_AMOUNT]"],
+    ["salary \n 185000", "salary \n [MASKED_AMOUNT]"],
+    ["salary\r\n185000", "salary\r\n[MASKED_AMOUNT]"],
+    ["balance\n12,500.50", "balance\n[MASKED_AMOUNT]"],
+    ["185000\nsalary", "[MASKED_AMOUNT]\nsalary"],
+    ["185000 \n salary", "[MASKED_AMOUNT] \n salary"],
+    ["185000\r\nsalary", "[MASKED_AMOUNT]\r\nsalary"],
+  ])("crosses a SINGLE newline between a context word and the number: %j", (text, expected) => {
+    const result = classify(text);
+    expect(result.action).toBe("mask");
+    expect(result.safeValue).toBe(expected);
+  });
+
+  it("keeps the 12-character filler budget on each side of the newline", () => {
+    // 10 characters before the newline: still within budget.
+    expect(classify("salary is really\n185000").safeValue).toBe(
+      "salary is really\n[MASKED_AMOUNT]",
+    );
+    // 14 characters before the newline: beyond the budget, so no binding.
+    const beyond = "salary is definitely\n185000";
+    const result = classify(beyond);
+    expect(result.action).toBe("allow");
+    expect(result.safeValue).toBe(beyond);
+  });
+
+  it("caps the post-newline whitespace budget in both directions", () => {
+    // 13 spaces after the newline: beyond the budget, so no binding.
+    const before = "salary\n" + " ".repeat(13) + "185000";
+    expect(classify(before).action).toBe("allow");
+    const after = "185000\n" + " ".repeat(13) + "salary";
+    const result = classify(after);
+    expect(result.action).toBe("allow");
+    expect(result.safeValue).toBe(after);
+  });
+
+  it("masks a repeated digit run whole instead of leaving the earlier copy raw", () => {
+    const input = "1".repeat(20) + " " + "1".repeat(20) + " paid";
+    const result = classify(input);
+    expect(result.action).toBe("mask");
+    expect(result.safeValue).toBe(`${MASKED_AMOUNT} paid`);
+    expect(result.safeValue).not.toMatch(/\d/);
+  });
+
+  it.each([
+    ["cost 1.2.3", "cost [MASKED_AMOUNT]"],
+    ["1.2.3 cost", "[MASKED_AMOUNT] cost"],
+    ["balance 10.20.30", "balance [MASKED_AMOUNT]"],
+    ["10.20.30 owed", "[MASKED_AMOUNT] owed"],
+    ["spent 1.2.3.4", "spent [MASKED_AMOUNT]"],
+  ])("masks an unlabeled multi-separator sequence in financial context: %s", (text, expected) => {
+    const result = classify(text);
+    expect(result.action).toBe("mask");
+    expect(result.safeValue).toBe(expected);
+  });
+
+  it.each([
+    ["version 1.2.3"],
+    ["paid version 1.2.3"],
+    ["version 1.2.3 paid"],
+    ["version 1.2.3 was paid"],
+    ["spent version 10.20.30"],
+    ["v1.2.3"],
+    ["1.2.3"],
+    ["released 1.2.3"],
+    ["build 1.2.3"],
+  ])("preserves a labeled version or a version outside financial context: %s", (text) => {
+    const result = classify(text);
+    expect(result.action).toBe("allow");
+    expect(result.safeValue).toBe(text);
+  });
+
+  it("still masks a dot-grouped European amount next to a version label", () => {
+    const result = classify("version 1.250.000 paid");
+    expect(result.action).toBe("mask");
+    expect(result.safeValue).not.toContain("1.250.000");
+  });
+
+  it("masks every amount in a multi-sentence text", () => {
+    const result = classify("I spent 5000 on rent. Then I paid 3000 to the landlord.");
+    expect(result.action).toBe("mask");
+    expect(result.safeValue).not.toContain("5000");
+    expect(result.safeValue).not.toContain("3000");
+  });
+
+  it("does not mistake a dot-grouped European amount for a version", () => {
+    const result = classify("paid 1.250.000");
+    expect(result.action).toBe("mask");
+    expect(result.safeValue).not.toContain("1.250.000");
+  });
+});
+
+describe("determinism", () => {
+  it("reports the same canonical finding order regardless of object key insertion order", () => {
+    const first = classify({ balanceMinor: 1, accountNumber: "x", ssn: "y" });
+    const second = classify({ ssn: "y", accountNumber: "x", balanceMinor: 1 });
+    expect(first.findings).toEqual(second.findings);
+    expect(first.safeValue).toEqual(second.safeValue);
+    expect(first.action).toBe(second.action);
+  });
+
+  it("produces identical results for repeated calls on the same input", () => {
+    const input = { note: "spent 5000", card: "4111 1111 1111 1111", nested: [{ amountMinor: 7 }] };
+    expect(classify(input)).toEqual(classify(input));
+  });
+});
+
 describe("PII classification", () => {
   it.each([
     ["user@example.com", "pii_email"],
@@ -268,7 +447,8 @@ describe("structured traversal", () => {
       ssn: MASKED_VALUE,
       nickname: "safe",
     });
-    expect(findingPaths(result)).toEqual(["$.balanceMinor", "$.accountNumber", "$.ssn"]);
+    // Findings are canonically sorted by path (insertion order is not relied on).
+    expect(findingPaths(result)).toEqual(["$.accountNumber", "$.balanceMinor", "$.ssn"]);
   });
 
   it("masks compound key names via normalized suffix matching", () => {
@@ -510,7 +690,8 @@ describe("limits", () => {
     const result = classify({ ok: "₹500", bad: () => 1 });
     expect(result.action).toBe("block");
     expect(result.safeValue).toBeNull();
-    expect(codes(result)).toEqual(["currency_amount", "unsupported_type"]);
+    // Canonical order: $.bad (unsupported_type) sorts before $.ok (currency_amount).
+    expect(codes(result)).toEqual(["unsupported_type", "currency_amount"]);
   });
 });
 

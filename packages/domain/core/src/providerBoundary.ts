@@ -60,6 +60,25 @@
  * currency-name set (rupee(s), dollar(s), euro(s), pound(s), yen). Bare
  * numbers are NOT financial: a marker must be adjacent.
  *
+ * Context-word amounts (Pass 5 extension, deterministic -- no model): a bare
+ * number within 12 non-digit characters of spent/spend/paid/pay/balance/
+ * income/salary/goal(s)/owe/owed/cost(s)/transfer(red), on either side, is
+ * treated as financial even without a currency marker. A SINGLE newline may
+ * separate the word from the number (prefix or suffix); sentence terminators
+ * (. ! ?), blank lines and multiple newlines are never crossed. Filters
+ * preserve ISO and slash dates, times, percentages, explicitly labeled
+ * versions ("version 1.2.3", either word order) and 1-2 digit bare counts.
+ * Multi-separator rule: a dot sequence with 2+ separators (1.2.3) is a version
+ * only when the word "version" immediately precedes it; an unlabeled sequence
+ * next to a financial word ("cost 1.2.3") is ambiguous and masked.
+ * Findings are canonically sorted by (path, code), so
+ * equivalent payloads always report identically. Documented limits -- false positives: a 3+ digit count or
+ * identifier next to a context word ("cost 1000 calories", "paid invoice
+ * 123456"), and a bare 4-digit year after a context word; false negatives:
+ * spelled-out amounts, 1-2 digit bare amounts ("spent 50"), and numbers
+ * separated from the context word by more than 12 characters on a line, or by
+ * a blank line / multiple newlines.
+ *
  * Known PII limitations: names and postal addresses beyond the conservative
  * street-suffix heuristic are not detectable without unacceptable false
  * positives; Aadhaar has no checksum verification here; PAN matches its
@@ -138,6 +157,9 @@ interface ResolvedPolicy {
 interface CurrencyMatchers {
   amount: RegExp;
   marker: RegExp;
+  /** Context-word amounts ("spent 5000", "5000 paid"): bare numbers near a financial verb/noun. */
+  context: RegExp;
+  contextMarker: RegExp;
 }
 
 interface WalkState {
@@ -200,13 +222,27 @@ export function classifyAndSanitize(
   }
 
   if (state.blocked !== null) {
-    return { action: "block", safeValue: null, findings: state.findings, reason: state.blocked };
+    return { action: "block", safeValue: null, findings: sortFindings(state.findings), reason: state.blocked };
   }
   return {
     action: state.findings.length > 0 ? "mask" : "allow",
     safeValue,
-    findings: state.findings,
+    findings: sortFindings(state.findings),
   };
+}
+
+/**
+ * Canonical finding order (path, then code): traversal order depends on object
+ * key insertion order, so two equivalent payloads could otherwise report
+ * findings in different orders. The order is otherwise presentation-only --
+ * the action is computed from the findings' presence, never their order.
+ */
+function sortFindings(findings: BoundaryFinding[]): BoundaryFinding[] {
+  return [...findings].sort((a, b) => {
+    if (a.path !== b.path) return a.path < b.path ? -1 : 1;
+    if (a.code !== b.code) return a.code < b.code ? -1 : 1;
+    return 0;
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -292,6 +328,13 @@ const CURRENCY_ISO_CODES: readonly string[] = [
 ];
 const CURRENCY_NAME_SOURCE = "rupees?|dollars?|euros?|pounds?|yen";
 
+/**
+ * Financial context words for currency-agnostic amount detection. Fixed list,
+ * no model, no locale data -- "spent 5000" is as sensitive as "spent ₹5,000".
+ */
+const CONTEXT_WORD_SOURCE =
+  "spent|spend|paid|pay|balance|income|salary|goals?|owe|owed|cost|costs|transfer|transferred";
+
 /** Normal space (U+0020), no-break space (U+00A0) and thin space (U+202F). */
 const GROUP_SPACE_SOURCE = "[ \\u00A0\\u202F]";
 
@@ -345,10 +388,37 @@ function buildCurrencyMatchers(preferredCurrency?: string): CurrencyMatchers {
     `${qualifier}${marked}`,
     marked,
   ];
+  // Context-word amounts: currency-agnostic ("spent 5000", "5000 paid",
+  // "spent ₹500"). The word list is fixed and the filler is bounded to 12
+  // non-digit characters on one line, so this can never swallow a whole
+  // paragraph. Dates/counts/percentages/versions/identifiers are filtered out
+  // afterwards in isMaskableContextAmount (documented limits in the header).
+  const contextWord = `(?:${CONTEXT_WORD_SOURCE})`;
+  // The filler excludes digits, carriage returns and sentence terminators
+  // (. ! ?) and allows at most ONE newline (\r?\n), so "I paid. 5000 people
+  // came", a blank line or two consecutive newlines never binds a context word
+  // to an unrelated number, while "salary\n185000" does. The 12-character
+  // budget applies on each side of that single newline.
+  const contextFiller = `[^\\d\\r\\n.!?]{0,12}(?:\\r?\\n[^\\d\\r\\n.!?]{0,12})?`;
+  // The suffix branch must start at the BEGINNING of a number -- without the
+  // lookbehind, "version 1.2.3 paid" would match the trailing "2.3" and mask
+  // part of a version, making the outcome depend on word order. Its number is
+  // allowed the same trailing digit/separator continuation extendSpanEnd
+  // absorbs, so "1.2.3 cost" sees the full sequence; its gap is likewise at
+  // most one newline and the same 12-character budget per side as the prefix
+  // filler. The `d` flag exposes the exact captured span (see
+  // collectAmountSpans): lastIndexOf would be ambiguous when the text around
+  // the capture repeats the same digits.
+  const context = new RegExp(
+    `(?:(?<!\\w)${contextWord}\\b${contextFiller}(${number}))|(?:(?<![\\d.,])(${number}(?:[.,]?\\d)*)[ \\t]{0,12}(?:\\r?\\n[ \\t]{0,12})?${contextWord}\\b)`,
+    "dgi",
+  );
   return {
     amount: new RegExp(branches.join("|"), "gi"),
     // Cheap pre-filter: without a marker the expensive matcher cannot match.
     marker: new RegExp(marker, "i"),
+    context,
+    contextMarker: new RegExp(contextWord, "i"),
   };
 }
 
@@ -390,25 +460,175 @@ function extendSpanEnd(text: string, end: number): number {
   return cursor;
 }
 
+/**
+ * Mirror of extendSpanEnd for the left edge: absorb immediately preceding
+ * digits / grouped digits so a fragment of a longer number can never survive
+ * outside the mask when a matcher can only bind the run next to a context
+ * word ("11111111111111111111 11111111111111111111 paid" binds the second
+ * run, but the first one is the same number and must not stay raw).
+ */
+function extendSpanStart(text: string, start: number): number {
+  let cursor = start;
+  const isDigit = (code: number): boolean => code >= 48 && code <= 57;
+  const isGroupSpace = (code: number): boolean => code === 32 || code === 0xa0 || code === 0x202f;
+  const consumeDigitsBack = (): void => {
+    while (cursor > 0 && isDigit(text.charCodeAt(cursor - 1))) {
+      cursor -= 1;
+    }
+  };
+  consumeDigitsBack();
+  for (;;) {
+    if (cursor === 0) break;
+    const previous = text.charCodeAt(cursor - 1);
+    if (previous === 46 || previous === 44) {
+      // "." or ",": keep going only when it sits between digits.
+      if (cursor >= 2 && isDigit(text.charCodeAt(cursor - 2))) {
+        cursor -= 1;
+        consumeDigitsBack();
+        continue;
+      }
+      break;
+    }
+    if (!isGroupSpace(previous)) break;
+    // Space / NBSP / thin space preceded by a digit: keep masking.
+    let probe = cursor - 1;
+    while (probe > 0 && isGroupSpace(text.charCodeAt(probe - 1))) {
+      probe -= 1;
+    }
+    if (probe === 0 || !isDigit(text.charCodeAt(probe - 1))) break;
+    cursor = probe;
+    consumeDigitsBack();
+  }
+  return cursor;
+}
+
+function mergeSpans(spans: Span[]): Span[] {
+  const ordered = [...spans].sort((a, b) => a.start - b.start || a.end - b.end);
+  const merged: Span[] = [];
+  for (const span of ordered) {
+    const last = merged[merged.length - 1];
+    if (last !== undefined && span.start <= last.end) {
+      last.end = Math.max(last.end, span.end);
+    } else {
+      merged.push({ start: span.start, end: span.end });
+    }
+  }
+  return merged;
+}
+
+/** True when [start, end) overlaps an ISO/slash date shape in the surrounding text. */
+function overlapsDateShape(text: string, start: number, end: number): boolean {
+  const windowStart = Math.max(0, start - 12);
+  const window = text.slice(windowStart, Math.min(text.length, end + 12));
+  const pattern = /\d{4}-\d{2}-\d{2}|\d{4}\/\d{2}\/\d{2}|\d{2}[/-]\d{2}[/-]\d{2,4}/g;
+  let match = pattern.exec(window);
+  while (match !== null) {
+    const matchStart = windowStart + match.index;
+    if (start < matchStart + match[0].length && end > matchStart) return true;
+    match = pattern.exec(window);
+  }
+  return false;
+}
+
+/**
+ * Deterministic filter for context-word amounts. Preserves what the brief
+ * requires (dates, counts, percentages, versions, identifiers where shapely
+ * distinguishable); the documented limits live in the file header.
+ */
+function isMaskableContextAmount(text: string, start: number, end: number, raw: string): boolean {
+  // Shape checks use the EFFECTIVE span (after digit absorption), not just the
+  // regex capture, so a result is the same whether the context word came
+  // before or after the number.
+  const effective = text.slice(start, end);
+  const digits = effective.replace(/\D/g, "");
+  if (digits.length === 0) return false;
+  // Percentages are not money.
+  if (/^\s*%/.test(text.slice(end))) return false;
+  // Dates and times are preserved.
+  if (overlapsDateShape(text, start, end)) return false;
+  // Multi-separator rule: dot sequences like 1.2.3 (and 10.20.30) are
+  // preserved only when explicitly labeled a version ("version 1.2.3", either
+  // word order); unlabeled next to a financial word ("cost 1.2.3") they are
+  // ambiguous and stay masked. Dot-grouped European amounts like 1.250.000 are
+  // NOT versions (3-digit groups) and stay masked even when labeled.
+  if (isVersionShape(effective) && hasVersionLabel(text, start)) return false;
+  // Counts: a 1-2 digit bare number ("paid 2 bills") is far more likely a
+  // count than money. Numbers written like money (grouped or decimal) and
+  // anything with 3+ digits stay masked.
+  if (digits.length < 3 && !/[.,]/.test(raw)) return false;
+  return true;
+}
+
+function isVersionShape(value: string): boolean {
+  const parts = value.split(".");
+  if (parts.length < 3) return false;
+  if (!parts.every((part) => /^\d{1,4}$/.test(part))) return false;
+  return parts.slice(1).every((part) => part.length <= 2);
+}
+
+/**
+ * True when the sequence is immediately introduced as a version: the word
+ * "version" (case-insensitive, optional whitespace) directly before it --
+ * "version 1.2.3", "paid version 1.2.3", "version 1.2.3 was paid". The label
+ * sits next to the number itself, so the context word's position (before or
+ * after) does not change the outcome.
+ */
+function hasVersionLabel(text: string, start: number): boolean {
+  const before = text.slice(Math.max(0, start - 20), start);
+  return /(?:^|[^\w])version\s*$/i.test(before);
+}
+
+function collectAmountSpans(normalized: string, matchers: CurrencyMatchers): Span[] {
+  const spans: Span[] = [];
+
+  matchers.marker.lastIndex = 0;
+  if (matchers.marker.test(normalized)) {
+    matchers.amount.lastIndex = 0;
+    let match = matchers.amount.exec(normalized);
+    while (match !== null) {
+      if (match[0].length === 0) {
+        matchers.amount.lastIndex += 1;
+      } else {
+        spans.push({ start: match.index, end: extendSpanEnd(normalized, match.index + match[0].length) });
+      }
+      match = matchers.amount.exec(normalized);
+    }
+  }
+
+  matchers.contextMarker.lastIndex = 0;
+  if (matchers.contextMarker.test(normalized)) {
+    matchers.context.lastIndex = 0;
+    let match = matchers.context.exec(normalized);
+    while (match !== null) {
+      if (match[0].length === 0) {
+        matchers.context.lastIndex += 1;
+      } else {
+        // `d` flag: indices name the exact captured span, so a repeated digit
+        // run elsewhere in match[0] can never shift the start (lastIndexOf
+        // would pick the later occurrence).
+        const captured = match.indices?.[match[1] !== undefined ? 1 : 2];
+        const numberText = match[1] ?? match[2] ?? "";
+        if (numberText.length > 0) {
+          const rawStart =
+            captured !== undefined ? captured[0] : match.index + match[0].lastIndexOf(numberText);
+          const rawEnd = captured !== undefined ? captured[1] : rawStart + numberText.length;
+          const start = extendSpanStart(normalized, rawStart);
+          const end = extendSpanEnd(normalized, rawEnd);
+          if (isMaskableContextAmount(normalized, start, end, numberText)) spans.push({ start, end });
+        }
+      }
+      match = matchers.context.exec(normalized);
+    }
+  }
+
+  return spans;
+}
+
 function maskCurrency(text: string, matchers: CurrencyMatchers): { value: string; masked: boolean } {
   const normalized = normalizeForMatching(text);
-  matchers.marker.lastIndex = 0;
-  if (!matchers.marker.test(normalized)) return { value: text, masked: false };
-
-  const spans: Span[] = [];
-  matchers.amount.lastIndex = 0;
-  let match = matchers.amount.exec(normalized);
-  while (match !== null) {
-    if (match[0].length === 0) {
-      matchers.amount.lastIndex += 1;
-    } else {
-      const start = match.index;
-      spans.push({ start, end: extendSpanEnd(normalized, start + match[0].length) });
-    }
-    match = matchers.amount.exec(normalized);
-  }
+  const spans = collectAmountSpans(normalized, matchers);
   if (spans.length === 0) return { value: text, masked: false };
-  return { value: replaceSpans(text, spans, MASKED_AMOUNT), masked: true };
+  return { value: replaceSpans(text, mergeSpans(spans), MASKED_AMOUNT), masked: true };
 }
 
 /** Shared span replacement: every non-overlapping span becomes one fixed token. */

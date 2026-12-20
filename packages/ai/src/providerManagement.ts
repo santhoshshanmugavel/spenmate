@@ -44,16 +44,38 @@ export interface ProviderMutationError {
 export type ProviderMutationResult = { ok: true; status: AiProviderStatus } | { ok: false; error: ProviderMutationError };
 
 /**
- * Maps a provider adapter's raw validation error into one of a small,
- * fixed set of safe, user-facing categories (Phase 17 locked requirement:
- * "map provider errors into safe user-facing error categories... never
- * expose raw provider exceptions"). The adapter's own `validateKey`
- * returns whatever raw detail the provider SDK gave it -- sanitizing
- * happens here, at the one place that detail becomes user-facing, never
- * inside the adapter itself.
+ * Approved validation metadata grammar (SEC-14 Pass 6). Adapters emit only
+ * fixed codes plus an optional HTTP status; anything else -- SDK prose,
+ * credentials, email/phone, amounts, card-like text -- is discarded here
+ * before it can be classified, logged or returned.
+ */
+function sanitizeValidationMetadata(rawError: string | undefined): string {
+  const text = (rawError ?? "").trim();
+  const status = text.match(/HTTP (\d{3})/)?.[1];
+  const suffix = status === undefined ? "" : ` (HTTP ${status})`;
+  if (/^provider_error \(not a key problem\)/.test(text)) {
+    return `provider_error (not a key problem): ${status === undefined ? "unknown status" : `HTTP ${status}`}`;
+  }
+  if (/^authentication_failed/.test(text)) return `authentication_failed${suffix || " (no status)"}`;
+  if (/^api key not valid/.test(text)) return `api key not valid${suffix}`;
+  if (/^insufficient_credit/.test(text)) return `insufficient_credit${suffix}`;
+  return "unrecognized_provider_error";
+}
+
+/**
+ * Maps approved validation metadata into one of a small, fixed set of safe,
+ * user-facing categories (Phase 17 locked requirement: "map provider errors
+ * into safe user-facing error categories... never expose raw provider
+ * exceptions"). Input is always passed through
+ * `sanitizeValidationMetadata` first -- raw adapter/SDK text can never reach
+ * this classifier or a log line.
  */
 function toSafeValidationMessage(rawError: string | undefined): string {
-  const text = (rawError ?? "").toLowerCase();
+  const sanitizedError = sanitizeValidationMetadata(rawError);
+  const text = sanitizedError.toLowerCase();
+  if (text.includes("insufficient_credit")) {
+    return "Your provider account doesn't have enough credit balance to use the API. Add credits in your provider's billing settings, then try again -- your key itself is fine.";
+  }
   // An adapter tags any error it knows is NOT about the key itself (a
   // stale/unavailable model, a malformed request, etc.) with this prefix
   // -- checked first so it can never fall through into the "invalid"
@@ -101,7 +123,15 @@ async function validateAndReplace(ctx: AuthContext, provider: AiProvider, apiKey
   }
 
   const adapter = buildAdapterForProvider(provider, apiKey);
-  const validation = await adapter.validateKey(apiKey);
+  let validation: { valid: boolean; error?: string };
+  try {
+    validation = await adapter.validateKey(apiKey);
+  } catch {
+    // An adapter that throws instead of returning must not leak the exception
+    // (or its message) to the caller. Fail with a fixed, safe category.
+    console.error(`[providerManagement] ${provider} key validation failed: provider_unavailable`);
+    return { ok: false, error: { code: "provider_unavailable", message: "Couldn't reach the provider right now. Try again shortly." } };
+  }
   if (!validation.valid) {
     // Server-side only -- never sent to the client (the message returned
     // below is always the pre-sanitized, safe category). SEC-14 Pass 4: log
@@ -173,7 +203,12 @@ export async function validateProviderKey(_ctx: AuthContext, rawInput: ValidateP
     return { valid: false, error: `${input.provider} isn't available to connect yet.` };
   }
   const adapter = buildAdapterForProvider(input.provider, input.apiKey);
-  const result = await adapter.validateKey(input.apiKey);
+  let result: { valid: boolean; error?: string };
+  try {
+    result = await adapter.validateKey(input.apiKey);
+  } catch {
+    return { valid: false, error: "Couldn't reach the provider right now. Try again shortly." };
+  }
   return result.valid ? result : { valid: false, error: toSafeValidationMessage(result.error) };
 }
 

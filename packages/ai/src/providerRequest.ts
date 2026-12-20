@@ -27,10 +27,11 @@
  * silently relax it); the product owner must confirm it.
  *
  * WHAT IS NOT INSPECTED, and why
- *  - Binary attachment bytes (base64 image/PDF data). A text classifier
- *    cannot inspect opaque binary content; pretending it did would be
- *    dishonest. Only the metadata is classified, the bytes are forwarded
- *    unchanged to the adapter that was explicitly asked to read them.
+ *  - Binary attachment bytes (base64 image/PDF data). No image/PDF
+ *    sanitizer exists in this codebase and a text classifier cannot inspect
+ *    opaque binary content; pretending it did would be dishonest. Only the
+ *    metadata is classified, the bytes are forwarded unchanged to the
+ *    adapter that was explicitly asked to read them.
  *  - Static, repository-authored constants: the system prompt and the tool
  *    JSON schemas. They carry no user data, are identical for every user and
  *    are auditable in git. Masking them protects nothing and measurably
@@ -339,6 +340,44 @@ export function guardProviderValue(
     throw new ProviderBoundaryBlockedError(operation, toBlockCode(result.reason), findingCodes(result.findings));
   }
   return result.safeValue;
+}
+
+/**
+ * Truncates on code-point boundaries so a multibyte character is never split
+ * into a lone surrogate fragment.
+ */
+function sliceSafely(text: string, maxLength: number): string {
+  if (maxLength >= text.length) return text;
+  if (maxLength <= 0) return "";
+  const code = text.charCodeAt(maxLength - 1);
+  const isHighSurrogate = code >= 0xd800 && code <= 0xdbff;
+  return text.slice(0, isHighSurrogate ? maxLength - 1 : maxLength);
+}
+
+/**
+ * Classifies a text value and ONLY THEN applies an optional length cap
+ * (SEC-14 Pass 5, truncation safety): the classifier always sees the complete
+ * text, so a token can never be split by truncation into an uninspected raw
+ * fragment. Never truncate first and classify afterwards.
+ */
+export function guardProviderText(
+  text: string,
+  policy: ProviderBoundaryPolicy = PROVIDER_REQUEST_BOUNDARY_POLICY,
+  operation = "provider_text",
+  maxLength?: number,
+): string {
+  const safe = guardProviderValue(text, policy, operation);
+  if (typeof safe !== "string") throw new ProviderBoundaryBlockedError(operation, "sanitization_failure");
+  return maxLength === undefined ? safe : sliceSafely(safe, maxLength);
+}
+
+/**
+ * Normalizes an adapter failure: the existing provider taxonomy is preserved
+ * (retry/status behavior depends on it), anything unrecognized becomes a
+ * fixed, payload-free typed failure -- never a raw SDK/exception message.
+ */
+export function normalizeProviderFailure(err: unknown): Error {
+  return normalizeProviderError(err) as Error;
 }
 
 /**

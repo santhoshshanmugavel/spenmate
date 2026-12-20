@@ -1,9 +1,16 @@
 /**
  * Receipt/document extraction via the user's configured AI provider.
  *
- * Uses the same key resolver as Spensa chat. Only extracts -- never writes.
- * The caller must pipe the structured result through the existing proposal /
- * confirmation flow before any transaction is created.
+ * SCOPE: this path is intentionally BYOK-only and outside the managed
+ * provider-source contract (`resolveProviderSource`). It reads the user's own
+ * stored credential directly -- managed (platform-funded) AI is never used
+ * here, with no fallback in either direction. Extending it to managed would be
+ * a deliberate product/security decision, not an implicit consequence of
+ * enabling managed AI for chat.
+ *
+ * Only extracts -- never writes. The caller must pipe the structured result
+ * through the existing proposal / confirmation flow before any transaction is
+ * created.
  *
  * Currently Anthropic-only for vision; other providers get a clear capability
  * error instead of a fabricated result.
@@ -12,7 +19,7 @@
 import { decryptSecret, getActiveEncryptedCredential } from "@spencare/domain-infra";
 import type { AuthContext } from "@spencare/domain-application";
 import { NoProviderConfiguredError } from "./provider.js";
-import { guardProviderRequest, guardProviderValue, ProviderBoundaryBlockedError, PROVIDER_REQUEST_BOUNDARY_POLICY } from "./providerRequest.js";
+import { guardProviderRequest, guardProviderText, guardProviderValue, normalizeProviderFailure, ProviderBoundaryBlockedError, PROVIDER_REQUEST_BOUNDARY_POLICY } from "./providerRequest.js";
 // The Anthropic SDK stays in adapters/ (ai-provider-sdk-only-in-adapters):
 // document extraction is not expressible through AiProviderAdapter's
 // text-only ChatMessage contract, so the provider-specific call lives there.
@@ -86,9 +93,14 @@ export class ReceiptExtractionPrivacyModeError extends Error {
   }
 }
 
+/**
+ * SEC-14 Pass 5: `privacyModeEnabled` is REQUIRED -- there is deliberately no
+ * default meaning "disabled". Callers must resolve the policy explicitly
+ * (route: fail-closed profile read; orchestrator: shared privacyMode.ts).
+ */
 export interface ReceiptExtractionOptions {
-  /** Resolved Privacy Mode snapshot for this request. Fail-closed at the route. */
-  privacyModeEnabled?: boolean;
+  /** Resolved Privacy Mode snapshot for this request. */
+  privacyModeEnabled: boolean;
 }
 
 const EXTRACTION_PROMPT = `You are a receipt parser. Extract structured information from the provided receipt, invoice, or financial document.
@@ -124,10 +136,11 @@ export async function extractReceiptFromImage(
   ctx: AuthContext,
   imageBase64: string,
   mimeType: "image/png" | "image/jpeg" | "image/webp" | "image/gif" | "application/pdf",
-  options: ReceiptExtractionOptions = {},
+  options: ReceiptExtractionOptions,
 ): Promise<ReceiptExtraction> {
   // Checked before any credential is read or provider request is built.
-  if (options.privacyModeEnabled === true) throw new ReceiptExtractionPrivacyModeError();
+  // Fail closed at runtime too: only an explicit `false` permits the send.
+  if (options?.privacyModeEnabled !== false) throw new ReceiptExtractionPrivacyModeError();
 
   const credential = await getActiveEncryptedCredential(ctx.serviceRoleSupabase, ctx.userId);
   if (!credential) throw new NoProviderConfiguredError();
@@ -165,12 +178,20 @@ export async function extractReceiptFromImage(
     throw new ReceiptExtractionUnsupportedDocumentError();
   }
 
-  const extractedText = await extractDocumentText({
-    apiKey,
-    mimeType: safeMimeType,
-    data: attachment.data,
-    prompt: EXTRACTION_PROMPT,
-  });
+  let extractedText: string | null;
+  try {
+    extractedText = await extractDocumentText({
+      apiKey,
+      mimeType: safeMimeType,
+      data: attachment.data,
+      prompt: EXTRACTION_PROMPT,
+    });
+  } catch (err) {
+    // Unknown provider/SDK failures are normalized to a stable, payload-free
+    // typed error; the known taxonomy (auth, rate limit, outage, ...) is
+    // preserved so route semantics stay intact.
+    throw normalizeProviderFailure(err);
+  }
 
   if (extractedText === null) {
     return guardExtractionResult({
@@ -180,33 +201,42 @@ export async function extractReceiptFromImage(
     });
   }
 
+  // The try covers ONLY parsing: a boundary block raised while building the
+  // result (e.g. by normalizeReceiptItems' classify-before-truncate pass) must
+  // propagate as a block -- it must never be downgraded to the low-confidence
+  // fallback below.
+  let parsed: Partial<ReceiptExtraction>;
   try {
     const raw = extractedText.trim().replace(/^```json\n?/, "").replace(/\n?```$/, "");
-    const parsed = JSON.parse(raw) as Partial<ReceiptExtraction>;
-    const documentKind = parsed.documentKind === "receipt" || parsed.documentKind === "statement"
-      ? parsed.documentKind : "unknown";
-    return guardExtractionResult({
-      documentKind,
-      merchantName: typeof parsed.merchantName === "string" ? parsed.merchantName : null,
-      itemName: typeof parsed.itemName === "string" ? parsed.itemName : null,
-      amountMinor: validMinor(parsed.amountMinor),
-      currency: typeof parsed.currency === "string" && /^[A-Z]{3}$/.test(parsed.currency) ? parsed.currency : null,
-      occurredAt: typeof parsed.occurredAt === "string" ? parsed.occurredAt : null,
-      categorySuggestion: typeof parsed.categorySuggestion === "string" ? parsed.categorySuggestion : null,
-      confidence: (["high", "medium", "low"] as const).includes(parsed.confidence as never)
-        ? (parsed.confidence as "high" | "medium" | "low")
-        : "low",
-      rawText: typeof parsed.rawText === "string" ? parsed.rawText : null,
-      items: documentKind === "statement" || (safeMimeType === "application/pdf" && documentKind !== "receipt")
-        ? [] : normalizeReceiptItems(parsed.items),
-    });
+    parsed = JSON.parse(raw) as Partial<ReceiptExtraction>;
   } catch {
     return guardExtractionResult({
       merchantName: null, itemName: null, amountMinor: null, currency: null,
       occurredAt: null, categorySuggestion: null, confidence: "low",
-      rawText: extractedText.slice(0, 500), items: [],
+      // Classify the COMPLETE text first, truncate only the safe result: a
+      // token split by the 500-char cap can never leave a raw fragment.
+      rawText: guardProviderText(extractedText, PROVIDER_REQUEST_BOUNDARY_POLICY, "receipt_extraction_text", 500),
+      items: [],
     });
   }
+
+  const documentKind = parsed.documentKind === "receipt" || parsed.documentKind === "statement"
+    ? parsed.documentKind : "unknown";
+  return guardExtractionResult({
+    documentKind,
+    merchantName: typeof parsed.merchantName === "string" ? parsed.merchantName : null,
+    itemName: typeof parsed.itemName === "string" ? parsed.itemName : null,
+    amountMinor: validMinor(parsed.amountMinor),
+    currency: typeof parsed.currency === "string" && /^[A-Z]{3}$/.test(parsed.currency) ? parsed.currency : null,
+    occurredAt: typeof parsed.occurredAt === "string" ? parsed.occurredAt : null,
+    categorySuggestion: typeof parsed.categorySuggestion === "string" ? parsed.categorySuggestion : null,
+    confidence: (["high", "medium", "low"] as const).includes(parsed.confidence as never)
+      ? (parsed.confidence as "high" | "medium" | "low")
+      : "low",
+    rawText: typeof parsed.rawText === "string" ? parsed.rawText : null,
+    items: documentKind === "statement" || (safeMimeType === "application/pdf" && documentKind !== "receipt")
+      ? [] : normalizeReceiptItems(parsed.items),
+  });
 }
 
 /**
@@ -216,6 +246,14 @@ export async function extractReceiptFromImage(
  * validated (`validMinor`) and enum fields are allowlisted; the opaque binary
  * document itself was never treated as safe just because its metadata passed.
  * A classifier block throws a typed, payload-free boundary error.
+ *
+ * TWO classification passes are deliberate, not redundant:
+ *  1. `normalizeReceiptItems` classifies BEFORE truncating -- the only way to
+ *     guarantee a token split by the 200/120/100-char caps never leaves a raw
+ *     fragment;
+ *  2. this pass classifies the exact final field set that leaves the function
+ *     (defense in depth: it also covers merchantName/rawText and would catch a
+ *     future field added without its own guard).
  */
 function guardExtractionResult(result: ReceiptExtraction): ReceiptExtraction {
   const guarded = guardProviderValue(
@@ -260,8 +298,11 @@ export function normalizeReceiptItems(value: unknown): ReceiptItemExtraction[] {
   return value.slice(0, 50).flatMap((item: unknown) => {
     if (!item || typeof item !== "object" || Array.isArray(item)) return [];
     const row = item as Record<string, unknown>;
-    const text = (v: unknown, max: number) =>
-      typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null;
+    const text = (v: unknown, max: number): string | null => {
+      if (typeof v !== "string" || !v.trim()) return null;
+      // Classify before truncating (see providerRequest.guardProviderText).
+      return guardProviderText(v, PROVIDER_REQUEST_BOUNDARY_POLICY, "receipt_item_text", max).trim();
+    };
     const name = text(row.name, 200);
     const amountMinor = validMinor(row.amountMinor);
     if (name === null && amountMinor === null) return [];

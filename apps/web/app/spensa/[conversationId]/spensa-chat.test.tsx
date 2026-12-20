@@ -378,3 +378,40 @@ describe("<SpensaChat> — accessibility", () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 });
+
+describe("SpensaChat -- no-provider error CTA gating (typed, never text matching)", () => {
+  function errorRow(code?: "no_provider" | "provider_unavailable"): AiMessageRow {
+    return {
+      id: "err-1",
+      conversation_id: "conv-1",
+      role: "assistant",
+      content: { kind: "error", message: "Connect an AI provider in Settings to start using Spensa.", ...(code ? { code } : {}) },
+      created_at: "2026-08-01T00:00:00.000Z",
+    };
+  }
+
+  it("shows the settings CTA for a persisted no_provider error", () => {
+    render(<SpensaChat {...baseProps} initialMessages={[errorRow("no_provider")]} />);
+    expect(screen.getByRole("link", { name: /manage ai provider|connect a provider/i })).toHaveAttribute("href", "/settings/ai");
+  });
+
+  it("uses BYOK-oriented CTA text when the user prefers BYOK", () => {
+    render(<SpensaChat {...baseProps} initialMessages={[errorRow("no_provider")]} providerPreference="byok" />);
+    expect(screen.getByRole("link", { name: /connect a provider/i })).toBeInTheDocument();
+  });
+
+  it("uses managed-oriented CTA text when the user prefers Managed AI", () => {
+    render(<SpensaChat {...baseProps} initialMessages={[errorRow("no_provider")]} providerPreference="managed" />);
+    expect(screen.getByRole("link", { name: /manage ai provider/i })).toBeInTheDocument();
+  });
+
+  it("hides the CTA for provider_unavailable (nothing the user can fix in settings)", () => {
+    render(<SpensaChat {...baseProps} initialMessages={[errorRow("provider_unavailable")]} />);
+    expect(screen.queryByRole("link", { name: /manage ai provider|connect a provider/i })).not.toBeInTheDocument();
+  });
+
+  it("does not infer a CTA from the error text when no typed code exists (legacy rows)", () => {
+    render(<SpensaChat {...baseProps} initialMessages={[errorRow()]} />);
+    expect(screen.queryByRole("link", { name: /manage ai provider|connect a provider/i })).not.toBeInTheDocument();
+  });
+});

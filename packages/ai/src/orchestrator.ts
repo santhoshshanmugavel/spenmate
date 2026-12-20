@@ -9,12 +9,13 @@ import {
   listMessages,
   touchConversation,
   type AiMessageContent,
+  type AiMessageErrorCode,
   type AiMessageRow,
 } from "@spencare/domain-infra";
 import { buildAiContext } from "./context.js";
-import { resolveProviderAdapter } from "./resolver.js";
+import { resolveProviderSource, type ActiveProviderSource, type ProviderPreference, type ProviderSourceResolution } from "./resolver.js";
 import { getToolDefinitions, executeTool } from "./tools/registry.js";
-import type { AiEvent, AiProviderAdapter, ChatMessage, ToolDefinition } from "./provider.js";
+import type { AiEvent, AiProviderAdapter, AiProviderName, ChatMessage, ToolDefinition } from "./provider.js";
 import {
   NoProviderConfiguredError,
   ProviderOutageError,
@@ -27,6 +28,7 @@ import {
 } from "./provider.js";
 import { SPENSA_SYSTEM_PROMPT } from "./systemPrompt.js";
 import { executeGuardedProviderRequest, ProviderBoundaryBlockedError } from "./providerRequest.js";
+import { resolvePrivacyModePolicy } from "./privacyMode.js";
 
 /**
  * Rate-limit retry (Spensa Spec v1.0 Correction Pass, Conflict-3;
@@ -94,17 +96,29 @@ async function* chatWithRetry(adapter: AiProviderAdapter, messages: ChatMessage[
  */
 export type OrchestratorEvent =
   | { type: "conversation_created"; conversationId: string }
+  /**
+   * Attribution: the provider source that actually funded this request,
+   * stated explicitly by resolution -- never inferred later from a model or
+   * provider name. Emitted once, immediately after an adapter is resolved.
+   */
+  | { type: "provider_resolved"; providerSource: ActiveProviderSource; provider: AiProviderName }
   | { type: "text_delta"; text: string }
   | { type: "tool_call_started"; toolName: string; isWrite: boolean }
   | { type: "tool_call_result"; toolName: string; isWrite: boolean; isError: boolean }
   | { type: "proposal"; confirmationId: string; summary: string; fields: { label: string; value: string }[]; expiresAt: string }
   | { type: "message_complete"; messageId: string }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string; code?: AiMessageErrorCode };
 
 export interface SendMessageOptions {
   uiContext?: { currentScreen?: string; selectedAccountFilter?: string };
   /** Injectable for tests -- production callers omit this and get the real resolver. */
   adapterOverride?: AiProviderAdapter;
+  /**
+   * Attribution for an injected `adapterOverride` (tests only). When omitted
+   * no `provider_resolved` event is emitted -- an override has no real
+   * source and none is fabricated.
+   */
+  adapterOverrideSource?: ActiveProviderSource;
   /**
    * Internal-only: skips persisting a NEW `user`-role message for
    * `input.content`. Used exclusively by `regenerateReply` (conversations.ts),
@@ -121,6 +135,10 @@ function toChatMessages(history: AiMessageRow[]): ChatMessage[] {
   const messages: ChatMessage[] = [];
   for (const m of history.slice(-MAX_CONTEXT_MESSAGE_COUNT)) {
     const content = m.content;
+    // A malformed persisted row (legacy/corrupt JSON) must fail safe: skip it
+    // rather than crash before the provider boundary ever runs. Anything with
+    // a readable shape is still forwarded and classified.
+    if (content === null || typeof content !== "object") continue;
     if (content.kind === "text") {
       messages.push({ role: m.role === "tool" ? "tool" : m.role, content: content.text });
     } else if (content.kind === "tool_result") {
@@ -132,6 +150,35 @@ function toChatMessages(history: AiMessageRow[]): ChatMessage[] {
     }
   }
   return messages;
+}
+
+/**
+ * Maps a "none" resolution to a safe product message plus its typed code.
+ * The message never carries configuration detail or a secret: only the
+ * generic unavailable text or the already-sanitized NoProviderConfiguredError
+ * message is used. `preference` only chooses honest guidance text.
+ */
+function providerSourceFailure(
+  resolution: Extract<ProviderSourceResolution, { source: "none" }>,
+  preference: ProviderPreference,
+): { message: string; code: AiMessageErrorCode } {
+  const connectMessage = new NoProviderConfiguredError().message;
+  switch (resolution.reason) {
+    case "byok_preferred_no_credential":
+      return { message: connectMessage, code: "no_provider" };
+    case "managed_ai_disabled":
+      return preference === "managed"
+        ? { message: "Spenmate AI is unavailable right now. Switch to your own API key in Settings to keep using Spensa.", code: "no_provider" }
+        : { message: connectMessage, code: "no_provider" };
+    case "byok_failed":
+      // A rejected stored key is fixable in Settings; a server-side failure
+      // (e.g. decryption with a rotated key) is not.
+      return resolution.error instanceof NoProviderConfiguredError
+        ? { message: resolution.error.message, code: "no_provider" }
+        : { message: "Spensa is unavailable right now.", code: "provider_unavailable" };
+    case "managed_ai_misconfigured":
+      return { message: "Spensa is unavailable right now.", code: "provider_unavailable" };
+  }
 }
 
 export async function* sendMessage(ctx: AuthContext, rawInput: SendMessageInput, options: SendMessageOptions = {}): AsyncGenerator<OrchestratorEvent> {
@@ -158,23 +205,49 @@ export async function* sendMessage(ctx: AuthContext, rawInput: SendMessageInput,
   }
 
   const profile = await getProfile(ctx);
-  // SEC-14 Pass 4: ONE explicit Privacy Mode snapshot per request, resolved
-  // before anything is built. Fail closed -- an unreadable/missing profile is
-  // never treated as "privacy off" (the same rule the MCP approval path and
-  // the mobile transaction routes already use). The snapshot is passed down
-  // to buildAiContext so a profile change between the two reads can never
-  // produce an inconsistent policy (e.g. orchestrator sees ON while context
-  // sees OFF and still sends real amounts).
-  const privacyModeEnabled = profile?.privacy_mode_enabled !== false;
+  // SEC-14 Pass 4/5: ONE explicit Privacy Mode snapshot per request, resolved
+  // through the shared contract (privacyMode.ts) before anything is built.
+  // Fail closed -- an unreadable/missing profile is never treated as "privacy
+  // off". The snapshot is passed down to buildAiContext so a profile change
+  // between reads can never produce an inconsistent policy.
+  const privacyModeEnabled = resolvePrivacyModePolicy(profile).enabled;
+  // The persisted provider preference is read from this same profile snapshot.
+  // A missing value uses the database default ("managed") -- there is no
+  // second, conflicting default in application code.
+  const providerPreference: ProviderPreference = profile?.ai_provider_preference ?? "managed";
 
   let adapter: AiProviderAdapter;
-  try {
-    adapter = options.adapterOverride ?? (await resolveProviderAdapter(ctx));
-  } catch (err) {
-    const message = err instanceof NoProviderConfiguredError ? err.message : "Spensa is unavailable right now.";
-    await insertMessage(ctx.supabase, conversationId, "assistant", { kind: "error", message });
-    yield { type: "error", message };
-    return;
+  let providerSource: ActiveProviderSource | undefined;
+  if (options.adapterOverride) {
+    adapter = options.adapterOverride;
+    providerSource = options.adapterOverrideSource;
+  } else {
+    let resolution: ProviderSourceResolution;
+    try {
+      resolution = await resolveProviderSource(ctx, process.env, providerPreference);
+    } catch {
+      // An infrastructure failure while resolving (e.g. the credential read
+      // throws) is persisted and surfaced like any provider failure -- never
+      // silently lost as a bare stream error.
+      const message = "Spensa is unavailable right now.";
+      await insertMessage(ctx.supabase, conversationId, "assistant", { kind: "error", message, code: "provider_unavailable" });
+      yield { type: "error", message, code: "provider_unavailable" };
+      return;
+    }
+    if (resolution.source === "none") {
+      const { message, code } = providerSourceFailure(resolution, providerPreference);
+      await insertMessage(ctx.supabase, conversationId, "assistant", { kind: "error", message, code });
+      yield { type: "error", message, code };
+      return;
+    }
+    adapter = resolution.adapter;
+    providerSource = resolution.source;
+  }
+
+  // Explicit attribution, carried before any model output: a consumer never
+  // has to guess the source from the adapter's provider or model name.
+  if (providerSource !== undefined) {
+    yield { type: "provider_resolved", providerSource, provider: adapter.provider };
   }
 
   const aiContext = await buildAiContext(ctx, options.uiContext, privacyModeEnabled);
@@ -214,8 +287,8 @@ export async function* sendMessage(ctx: AuthContext, rawInput: SendMessageInput,
             yield { type: "text_delta", text: event.text };
           }
         } else if (event.type === "error") {
-          await insertMessage(ctx.supabase, conversationId, "assistant", { kind: "error", message: event.message });
-          yield { type: "error", message: event.message };
+          await insertMessage(ctx.supabase, conversationId, "assistant", { kind: "error", message: event.message, code: "provider_unavailable" });
+          yield { type: "error", message: event.message, code: "provider_unavailable" };
           return;
         } else if (event.type === "tool_call") {
           sawToolCall = true;
@@ -267,8 +340,8 @@ export async function* sendMessage(ctx: AuthContext, rawInput: SendMessageInput,
         err instanceof ProviderModelNotFoundError ||
         err instanceof ProviderInvalidRequestError;
       const message = isKnownProviderError ? (err as Error).message : "Spensa is unavailable right now.";
-      await insertMessage(ctx.supabase, conversationId, "assistant", { kind: "error", message });
-      yield { type: "error", message };
+      await insertMessage(ctx.supabase, conversationId, "assistant", { kind: "error", message, code: "provider_unavailable" });
+      yield { type: "error", message, code: "provider_unavailable" };
       return;
     }
 

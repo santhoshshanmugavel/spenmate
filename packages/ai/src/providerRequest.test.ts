@@ -30,6 +30,8 @@ import {
 import {
   executeGuardedProviderRequest,
   guardProviderRequest,
+  guardProviderText,
+  guardProviderValue,
   ProviderBoundaryBlockedError,
   ProviderRequestFailureError,
   PROVIDER_ATTACHMENT_MAX_ENCODED_LENGTH,
@@ -177,9 +179,14 @@ describe("executeGuardedProviderRequest", () => {
     // The bypass is real and therefore documented, not claimed away.
     expect(raw.receivedCalls[0]!.messages[0]!.content).toContain(VALID_CARD);
 
-    // The package index no longer exposes concrete provider adapters.
+    // The package index exposes no concrete adapter, adapter factory or
+    // document-extraction helper -- the guarded factory is the only path.
     const packageIndex = await import("./index.js");
     expect("AnthropicAdapter" in packageIndex).toBe(false);
+    expect("FakeAiProviderAdapter" in packageIndex).toBe(false);
+    expect("buildAdapterForProvider" in packageIndex).toBe(false);
+    expect("resolveProviderAdapter" in packageIndex).toBe(false);
+    expect("extractDocumentText" in packageIndex).toBe(false);
   });
 
   // 7
@@ -404,6 +411,67 @@ describe("executeGuardedProviderRequest", () => {
     expect(adapter.calls[0]!.messages[0]).not.toBe(request.messages[0]);
     expect(adapter.calls[0]!.tools).not.toBe(request.tools);
     expect(adapter.calls[0]!.tools[0]).not.toBe(request.tools![0]);
+  });
+});
+
+describe("truncation boundaries -- classify first, truncate second", () => {
+  it.each(["₹1,23,456", "user@example.com", "+91 98765 43210", "4111 1111 1111 1111"])(
+    "no raw fragment of %s survives any cut of the sanitized text",
+    (token) => {
+      const text = `prefix ${token} suffix`;
+      for (let cut = 0; cut <= text.length; cut += 1) {
+        const safe = guardProviderText(text, undefined, "test", cut);
+        expect(safe.length).toBeLessThanOrEqual(cut);
+        expect(safe).not.toContain(token);
+        expect(safe).not.toMatch(/\d{4,}/);
+        expect(safe).not.toContain("@");
+      }
+    },
+  );
+
+  it("never leaves a raw JSON fragment at any cut of a classified structured payload", () => {
+    const serialized = JSON.stringify(
+      guardProviderValue(
+        { amountMinor: 12500, cardNumber: "4111 1111 1111 1111", nested: { balanceMinor: 999000 } },
+        undefined,
+        "test",
+      ),
+    );
+    for (let cut = 0; cut <= serialized.length; cut += 1) {
+      const sliced = serialized.slice(0, cut);
+      expect(sliced).not.toContain("12500");
+      expect(sliced).not.toContain("4111");
+      expect(sliced).not.toContain("999000");
+    }
+  });
+
+  it("disposition: a cut inside a fixed mask token is ACCEPTED -- no digits, no original data, not reconstructable", () => {
+    const text = "card 4111 1111 1111 1111";
+    const full = guardProviderText(text);
+    for (let cut = 0; cut <= text.length; cut += 1) {
+      const safe = guardProviderText(text, undefined, "test", cut);
+      // Always a prefix of the fully-sanitized text (never recombined raw data).
+      expect(full.startsWith(safe)).toBe(true);
+      expect(safe).not.toMatch(/[0-9@]/);
+    }
+  });
+
+  it("never splits a multibyte character at a truncation boundary", () => {
+    const text = `${"😀".repeat(50)} ₹1,234`;
+    for (let cut = 0; cut <= text.length; cut += 1) {
+      const safe = guardProviderText(text, undefined, "test", cut);
+      expect(safe).not.toContain("1,234");
+      for (let index = 0; index < safe.length; index += 1) {
+        const code = safe.charCodeAt(index);
+        if (code >= 0xd800 && code <= 0xdbff) {
+          const next = safe.charCodeAt(index + 1);
+          expect(next >= 0xdc00 && next <= 0xdfff).toBe(true);
+          index += 1;
+        } else {
+          expect(code >= 0xdc00 && code <= 0xdfff).toBe(false);
+        }
+      }
+    }
   });
 });
 

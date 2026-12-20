@@ -14,6 +14,16 @@ export interface AiConversationRow {
 export type AiMessageRole = "user" | "assistant" | "tool";
 
 /**
+ * Machine-readable error codes persisted alongside an error message, so
+ * consumers (the Spensa chat UI) never have to match on human-readable text.
+ *  - "no_provider": the user can act in Settings (nothing connected, managed
+ *    unavailable, or a stored credential was rejected).
+ *  - "provider_unavailable": a configuration or provider problem that the
+ *    settings page cannot fix.
+ */
+export type AiMessageErrorCode = "no_provider" | "provider_unavailable";
+
+/**
  * `ai_messages.content`'s documented shape (Phase 16 design task,
  * database-architecture.md only says "jsonb, supports structured tool-call/
  * tool-result content"). A discriminated union by `kind`, kept minimal and
@@ -27,7 +37,7 @@ export type AiMessageContent =
   | { kind: "tool_call"; toolName: string; arguments: Record<string, unknown>; toolCallId: string }
   | { kind: "tool_result"; toolCallId: string; toolName: string; result: unknown; isError: boolean }
   | { kind: "confirmation_reference"; confirmationId: string; commandType: string; preview: Record<string, unknown> }
-  | { kind: "error"; message: string }
+  | { kind: "error"; message: string; code?: AiMessageErrorCode }
   | { kind: "provider_metadata"; provider: string; model?: string };
 
 export interface AiMessageRow {

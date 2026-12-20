@@ -9,18 +9,25 @@ export {
   ProviderPermissionError,
   ProviderModelNotFoundError,
   ProviderInvalidRequestError,
+  ManagedAiConfigurationError,
 } from "./provider.js";
+export type { ManagedAiConfigurationErrorCode } from "./provider.js";
 
-// Concrete provider adapters are intentionally NOT exported from the package
-// index (SEC-14): the guarded factory below is the only sanctioned execution
-// path. This is a friction layer, not a sandbox -- in-process code can still
-// import an adapter module directly, as providerRequest.test.ts documents.
-export { FakeAiProviderAdapter, type FakeScenario } from "./adapters/fakeAdapter.js";
+// Concrete provider adapters (real or fake) and the raw adapter factories are
+// intentionally NOT exported from the package index (SEC-14):
+// the guarded factory below is the only sanctioned execution path. This is a
+// friction layer, not a sandbox -- in-process code can still import an adapter
+// module directly, as providerRequest.test.ts documents. The guarantee is:
+// every call that goes through the factory is classified before dispatch, and
+// blocked payloads never reach an adapter; it is NOT "no code can ever call a
+// provider directly".
 
 export {
   executeGuardedProviderRequest,
   guardProviderRequest,
+  guardProviderText,
   guardProviderValue,
+  normalizeProviderFailure,
   ProviderBoundaryBlockedError,
   ProviderRequestFailureError,
   PROVIDER_REQUEST_BOUNDARY_POLICY,
@@ -33,7 +40,18 @@ export {
   type SafeProviderRequest,
 } from "./providerRequest.js";
 
-export { resolveProviderAdapter, buildAdapterForProvider, isProviderImplemented, IMPLEMENTED_PROVIDERS } from "./resolver.js";
+export { isProviderImplemented, IMPLEMENTED_PROVIDERS } from "./resolver.js";
+// The provider-source contract's TYPES are exported for consumers; the
+// resolving function itself is not -- it builds a live adapter, so exposing
+// it from the index would reopen the unguarded adapter path SEC-14 closes.
+export type {
+  ActiveProviderSource,
+  ProviderPreference,
+  ProviderSourceEnv,
+  ProviderSourceKind,
+  ProviderSourceNoneReason,
+  ProviderSourceResolution,
+} from "./resolver.js";
 export { buildAiContext, type AiContext, type AiCreditCardSummary } from "./context.js";
 
 export {
@@ -75,4 +93,4 @@ export { getConversation, listConversations, getConversationMessages, deleteConv
 // packages/ai is the layer the UI is allowed to depend on for every
 // AI/Spensa-related type, the same way packages/domain/application is for
 // every other domain's row types.
-export type { AiConversationRow, AiMessageRow, AiMessageRole, AiMessageContent, AiProvider, AiProviderStatus } from "@spencare/domain-infra";
+export type { AiConversationRow, AiMessageRow, AiMessageRole, AiMessageContent, AiMessageErrorCode, AiProvider, AiProviderStatus } from "@spencare/domain-infra";

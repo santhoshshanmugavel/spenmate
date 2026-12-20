@@ -83,6 +83,7 @@ export default async function SpensaConversationPage(props: PageProps<"/spensa/[
         categories={categories}
         goals={goals}
         starterMessage={starterMessage}
+        providerPreference={profile?.ai_provider_preference ?? "managed"}
       />
     </AppShell>
   );

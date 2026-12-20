@@ -5,7 +5,7 @@
  * cruiser.cjs). Only files under `adapters/` may import a provider SDK.
  */
 
-export type AiProviderName = "anthropic" | "openai" | "google" | "openrouter" | "other";
+export type AiProviderName = "anthropic" | "openai" | "google" | "openrouter" | "subq" | "other";
 
 export interface ToolDefinition {
   name: string;
@@ -145,5 +145,29 @@ export class ProviderNotImplementedError extends Error {
   constructor(provider: string) {
     super(`${provider} isn't available to connect yet. Coming soon.`);
     this.name = "ProviderNotImplementedError";
+  }
+}
+
+/**
+ * Typed configuration failure for the managed (platform-funded) provider
+ * source. Deliberately carries only a stable code -- never an env value, a
+ * key fragment or a raw adapter/SDK message -- so it is safe to return from
+ * resolution and to surface in logs.
+ */
+export type ManagedAiConfigurationErrorCode = "missing_api_key" | "unsupported_provider" | "adapter_construction_failed";
+
+export class ManagedAiConfigurationError extends Error {
+  readonly code: ManagedAiConfigurationErrorCode;
+
+  constructor(code: ManagedAiConfigurationErrorCode) {
+    super(
+      code === "missing_api_key"
+        ? "Managed AI is enabled but no platform API key is configured."
+        : code === "unsupported_provider"
+          ? "Managed AI is configured with a provider that has no adapter."
+          : "Managed AI is configured but its provider adapter could not be constructed.",
+    );
+    this.name = "ManagedAiConfigurationError";
+    this.code = code;
   }
 }

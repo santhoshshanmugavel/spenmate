@@ -21,6 +21,7 @@ import {
   redactBillSummaries,
   redactCashFlowSummary,
 } from "@spencare/domain-core";
+import { resolvePrivacyModePolicy } from "./privacyMode.js";
 import type {
   AiFinancialSnapshotRedacted,
   AiBudgetSummaryRedacted,
@@ -136,6 +137,13 @@ export async function buildAiContext(
    */
   privacyModeEnabledOverride?: boolean,
 ): Promise<AiContext> {
+  // NOTE ON THE PROFILE READ BELOW: it is kept deliberately. `getProfile` here
+  // also supplies `preferred_currency` (independent authorization/data used for
+  // the context itself), and direct callers of buildAiContext have no
+  // orchestrator snapshot. Privacy Mode decisions inside this function use
+  // ONLY `privacyModeEnabledOverride` when provided -- a second read can never
+  // flip the policy for an orchestrator request (regression-tested in
+  // orchestrator.test.ts with two different profile values in one request).
   const [profile, safeToSpendResult, netWorthResult, accounts, budgetUsages, categories, goals, upcomingBills] = await Promise.all([
     getProfile(ctx),
     getSafeToSpend(ctx),
@@ -149,7 +157,7 @@ export async function buildAiContext(
   const todayIso = new Date().toISOString().slice(0, 10);
   const categoryNameById = new Map(categories.map((c) => [c.id, c.name]));
 
-  const privacyModeEnabled = privacyModeEnabledOverride ?? (profile?.privacy_mode_enabled !== false);
+  const privacyModeEnabled = privacyModeEnabledOverride ?? resolvePrivacyModePolicy(profile).enabled;
   const periodStart = currentPeriodStart();
   const periodEnd = lastDayOfMonth(periodStart);
   const cashFlowTotals = await getCashFlowOverview(ctx, { periodStart, periodEnd });

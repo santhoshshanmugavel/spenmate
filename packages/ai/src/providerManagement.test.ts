@@ -40,7 +40,7 @@ describe("connectProvider — validate-then-write, never the reverse", () => {
   it("on an invalid key, never writes anything, and never returns the raw provider error text", async () => {
     const infra = await import("@spencare/domain-infra");
     const resolver = await import("./resolver.js");
-    vi.mocked(resolver.buildAdapterForProvider).mockReturnValue(fakeAdapter({ valid: false, error: "401 Unauthorized: api_key_here_leaked_xyz" }));
+    vi.mocked(resolver.buildAdapterForProvider).mockReturnValue(fakeAdapter({ valid: false, error: "authentication_failed (HTTP 401)" }));
 
     const { connectProvider } = await import("./providerManagement.js");
     const result = await connectProvider(ctx, { provider: "anthropic", apiKey: "sk-bad-key" });
@@ -79,8 +79,7 @@ describe("connectProvider — validate-then-write, never the reverse", () => {
     vi.mocked(resolver.buildAdapterForProvider).mockReturnValue(
       fakeAdapter({
         valid: false,
-        error:
-          'provider_error (not a key problem): 400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."}}',
+        error: "insufficient_credit (HTTP 400)",
       }),
     );
 
@@ -95,6 +94,53 @@ describe("connectProvider — validate-then-write, never the reverse", () => {
       expect(result.error.message).toMatch(/your key itself is fine/i);
     }
     expect(vi.mocked(infra.replaceActiveCredential)).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "401 Unauthorized: api_key_here_leaked_xyz",
+    "Anthropic API error: sk-ant-secret-detail-abc123",
+    "invalid key for user@example.com phone +91 98765 43210",
+    "card 4111 1111 1111 1111 balance ₹99,999",
+    "arbitrary provider text with no known shape",
+  ])("never returns or logs raw provider text: %s", async (raw) => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const resolver = await import("./resolver.js");
+    vi.mocked(resolver.buildAdapterForProvider).mockReturnValue(fakeAdapter({ valid: false, error: raw }));
+
+    const { connectProvider } = await import("./providerManagement.js");
+    const result = await connectProvider(ctx, { provider: "anthropic", apiKey: "sk-key" });
+    expect(result.ok).toBe(false);
+
+    const fragments = ["api_key_here_leaked_xyz", "sk-ant-secret", "user@example.com", "98765", "4111", "99,999", "arbitrary provider text"];
+    if (!result.ok) {
+      for (const fragment of fragments) expect(result.error.message).not.toContain(fragment);
+    }
+    const logged = JSON.stringify(errorSpy.mock.calls);
+    for (const fragment of fragments) expect(logged).not.toContain(fragment);
+    errorSpy.mockRestore();
+  });
+
+  it("a validateKey that throws never leaks the exception to the caller", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const resolver = await import("./resolver.js");
+    vi.mocked(resolver.buildAdapterForProvider).mockReturnValue({
+      provider: "anthropic",
+      validateKey: vi.fn(async () => { throw new Error("boom sk-live-SUPER-SECRET user@example.com ₹99,999"); }),
+      chat: vi.fn(),
+    } as never);
+
+    const { connectProvider } = await import("./providerManagement.js");
+    const result = await connectProvider(ctx, { provider: "anthropic", apiKey: "sk-key" });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.code).toBe("provider_unavailable");
+      for (const fragment of ["sk-live-SUPER-SECRET", "user@example.com", "99,999", "boom"]) {
+        expect(result.error.message).not.toContain(fragment);
+      }
+    }
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain("sk-live-SUPER-SECRET");
+    errorSpy.mockRestore();
   });
 
   it("rejects an unimplemented provider structurally, before ever building an adapter or persisting", async () => {

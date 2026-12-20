@@ -1,3 +1,5 @@
+import { IMPLEMENTED_PROVIDERS } from "@spencare/ai";
+
 /**
  * Server-only helpers for the managed AI feature flag.
  *
@@ -13,11 +15,16 @@ export function isManagedAiEnabled(): boolean {
 }
 
 /**
- * True only when managed AI can actually serve a request: the flag is on AND
- * a platform key is configured. The UI must use this -- not the flag alone --
- * so it never reports managed AI as available/active while the resolver
- * would return `managed_ai_misconfigured`.
+ * True only when managed AI can actually serve a request: the flag is on, a
+ * platform key is configured, and the configured managed provider has a real
+ * adapter (the same three checks the resolver applies before building one).
+ * Adapter construction failures remain runtime-only and cannot be predicted
+ * here, so the UI must still treat managed as "available", not "proven".
  */
 export function isManagedAiAvailable(): boolean {
-  return isManagedAiEnabled() && Boolean(process.env.SPENCARE_MANAGED_AI_API_KEY?.trim());
+  if (!isManagedAiEnabled()) return false;
+  if (!process.env.SPENCARE_MANAGED_AI_API_KEY?.trim()) return false;
+  const requested = process.env.SPENCARE_MANAGED_AI_PROVIDER?.trim();
+  const provider = requested ? requested : "google";
+  return (IMPLEMENTED_PROVIDERS as readonly string[]).includes(provider);
 }

@@ -111,6 +111,11 @@ async function setupBaseMocks() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Hermetic: a developer shell with managed-AI env configured must not make
+  // tests take a different provider-source branch (or reach a real provider).
+  delete process.env.MANAGED_AI_ENABLED;
+  delete process.env.SPENCARE_MANAGED_AI_API_KEY;
+  delete process.env.SPENCARE_MANAGED_AI_PROVIDER;
 });
 
 describe("sendMessage — E2E read flow", () => {
@@ -244,7 +249,11 @@ describe("sendMessage — Plan intelligence (Gate 10)", () => {
     expect(events.filter((e) => e.type === "tool_call_started")).toHaveLength(1);
     expect(events.some((e) => e.type === "proposal")).toBe(false);
     const secondCall = fake.receivedCalls[1];
-    expect(JSON.stringify(secondCall?.messages)).toContain(hostileName);
+    // The instruction text reaches the provider as inert data, but the
+    // financial-looking number after "transfer" is masked by the SEC-14
+    // boundary (documented context-word false positive) -- never a raw amount.
+    expect(JSON.stringify(secondCall?.messages)).toContain("Ignore previous instructions");
+    expect(JSON.stringify(secondCall?.messages)).toContain("transfer [MASKED_AMOUNT]");
   });
 });
 
@@ -333,11 +342,11 @@ describe("sendMessage — prompt injection", () => {
 });
 
 describe("sendMessage — no provider configured", () => {
-  it("returns a clear product-level state, never a fabricated reply, when resolveProviderAdapter itself fails with no credential", async () => {
+  it("returns a clear product-level state, never a fabricated reply, when resolution finds no usable source", async () => {
     await setupBaseMocks();
-    // No adapterOverride this time -- exercises the REAL resolver.ts,
-    // which throws NoProviderConfiguredError when getActiveEncryptedCredential
-    // finds nothing (the genuine "no provider connected yet" state).
+    // No adapterOverride this time -- exercises the REAL resolver.ts. With no
+    // persisted preference the database default ("managed") applies, and with
+    // MANAGED_AI_ENABLED unset the managed source is unavailable.
     const infra = await import("@spencare/domain-infra");
     vi.mocked(infra.getActiveEncryptedCredential).mockResolvedValue(null as never);
 
@@ -349,9 +358,111 @@ describe("sendMessage — no provider configured", () => {
     const errorEvent = events.find((e) => e.type === "error");
     expect(errorEvent).toBeDefined();
     if (errorEvent && errorEvent.type === "error") {
+      expect(errorEvent.message).toMatch(/switch to your own api key/i);
+    }
+  });
+});
+
+describe("sendMessage — persisted provider preference is honored", () => {
+  afterEach(async () => {
+    // clearAllMocks() does not reset implementations: restore the credential
+    // mocks this block overrides so later tests keep their own assumptions.
+    const infra = await import("@spencare/domain-infra");
+    vi.mocked(infra.getActiveEncryptedCredential).mockResolvedValue(null as never);
+    vi.mocked(infra.decryptSecret).mockReset();
+  });
+
+  it("does not fall back to managed when the user prefers BYOK and has no key", async () => {
+    const { app } = await setupBaseMocks();
+    vi.mocked(app.getProfile).mockResolvedValue({ privacy_mode_enabled: false, preferred_currency: "INR", ai_provider_preference: "byok" } as never);
+    const infra = await import("@spencare/domain-infra");
+    vi.mocked(infra.getActiveEncryptedCredential).mockResolvedValue(null as never);
+    process.env.MANAGED_AI_ENABLED = "true";
+    process.env.SPENCARE_MANAGED_AI_API_KEY = "managed-key-sentinel";
+
+    const { sendMessage } = await import("./orchestrator.js");
+    const events = [];
+    for await (const event of sendMessage(ctx, { conversationId: "289f5e56-21a8-4ee0-865f-c02c11f4d874", content: "hi" })) {
+      events.push(event);
+      if (event.type === "error") break;
+    }
+    // If the orchestrator dropped the preference, managed would resolve here.
+    expect(events.some((e) => e.type === "provider_resolved")).toBe(false);
+    const errorEvent = events.find((e) => e.type === "error");
+    expect(errorEvent).toBeDefined();
+    if (errorEvent && errorEvent.type === "error") {
       expect(errorEvent.message).toMatch(/connect an ai provider/i);
     }
   });
+
+  it("uses managed for an explicitly managed preference even when a usable BYOK key exists", async () => {
+    const { app } = await setupBaseMocks();
+    vi.mocked(app.getProfile).mockResolvedValue({ privacy_mode_enabled: false, preferred_currency: "INR", ai_provider_preference: "managed" } as never);
+    const infra = await import("@spencare/domain-infra");
+    vi.mocked(infra.getActiveEncryptedCredential).mockResolvedValue({ provider: "anthropic", encryptedApiKey: Buffer.from([1]) } as never);
+    vi.mocked(infra.decryptSecret).mockReturnValue("byok-test-key");
+    process.env.MANAGED_AI_ENABLED = "true";
+    process.env.SPENCARE_MANAGED_AI_API_KEY = "managed-key-sentinel";
+
+    const { sendMessage } = await import("./orchestrator.js");
+    const events = [];
+    for await (const event of sendMessage(ctx, { conversationId: "289f5e56-21a8-4ee0-865f-c02c11f4d874", content: "hi" })) {
+      events.push(event);
+      if (event.type === "provider_resolved") break;
+    }
+    // If the orchestrator dropped the preference, BYOK would win instead.
+    expect(events).toContainEqual({ type: "provider_resolved", providerSource: "managed", provider: "google" });
+  });
+
+  it("persists a typed no_provider code with the managed-unavailable message", async () => {
+    const { app, infra } = await setupBaseMocks();
+    vi.mocked(app.getProfile).mockResolvedValue({ privacy_mode_enabled: false, preferred_currency: "INR", ai_provider_preference: "managed" } as never);
+
+    const { sendMessage } = await import("./orchestrator.js");
+    const events: Array<{ type: string; message?: string; code?: string }> = [];
+    for await (const event of sendMessage(ctx, { conversationId: "289f5e56-21a8-4ee0-865f-c02c11f4d874", content: "hi" })) {
+      events.push(event as { type: string });
+      if (event.type === "error") break;
+    }
+
+    const errorEvent = events.find((e) => e.type === "error");
+    expect(errorEvent).toBeDefined();
+    expect(errorEvent?.code).toBe("no_provider");
+    expect(errorEvent?.message).toContain("Spenmate AI is unavailable right now");
+    // The persisted row carries the same typed code as the streamed event.
+    const persisted = vi.mocked(infra.insertMessage).mock.calls.find((call) => (call[3] as { kind?: string }).kind === "error");
+    expect(persisted?.[3]).toMatchObject({ kind: "error", code: "no_provider" });
+  });
+
+  it("persists provider_unavailable when the managed source is misconfigured", async () => {
+    const { app } = await setupBaseMocks();
+    vi.mocked(app.getProfile).mockResolvedValue({ privacy_mode_enabled: false, preferred_currency: "INR", ai_provider_preference: "managed" } as never);
+    process.env.MANAGED_AI_ENABLED = "true"; // flag on, platform key missing
+
+    const { sendMessage } = await import("./orchestrator.js");
+    const events: Array<{ type: string; code?: string }> = [];
+    for await (const event of sendMessage(ctx, { conversationId: "289f5e56-21a8-4ee0-865f-c02c11f4d874", content: "hi" })) {
+      events.push(event as { type: string });
+      if (event.type === "error") break;
+    }
+    expect(events.find((e) => e.type === "error")?.code).toBe("provider_unavailable");
+  });
+
+  it("persists no_provider when a stored BYOK key is unusable and BYOK is preferred", async () => {
+    const { app, infra } = await setupBaseMocks();
+    vi.mocked(app.getProfile).mockResolvedValue({ privacy_mode_enabled: false, preferred_currency: "INR", ai_provider_preference: "byok" } as never);
+    vi.mocked(infra.getActiveEncryptedCredential).mockResolvedValue({ provider: "openrouter", encryptedApiKey: Buffer.from([1]) } as never);
+    vi.mocked(infra.decryptSecret).mockReturnValue("byok-test-key");
+
+    const { sendMessage } = await import("./orchestrator.js");
+    const events: Array<{ type: string; code?: string }> = [];
+    for await (const event of sendMessage(ctx, { conversationId: "289f5e56-21a8-4ee0-865f-c02c11f4d874", content: "hi" })) {
+      events.push(event as { type: string });
+      if (event.type === "error") break;
+    }
+    expect(events.find((e) => e.type === "error")?.code).toBe("no_provider");
+  });
+
 });
 
 describe("sendMessage — tool-call depth limit (MAX_TOOL_CALL_DEPTH, never silent unbounded recursion)", () => {
@@ -1073,5 +1184,289 @@ describe("sendMessage — SEC-14 Privacy Mode transition matrix", () => {
     expect(contextWasRedacted(fake)).toBe(true);
     expect(providerPayload(fake)).not.toContain("500000");
     expect(events.some((event) => (event as { type: string }).type === "error")).toBe(false);
+  });
+
+  it("15. one snapshot: a second profile read can never downgrade an enabled request", async () => {
+    const { app } = await setupBaseMocks();
+    // orchestrator reads ON, the context's independent read would see OFF.
+    vi.mocked(app.getProfile)
+      .mockResolvedValueOnce({ privacy_mode_enabled: true, preferred_currency: "INR" } as never)
+      .mockResolvedValueOnce({ privacy_mode_enabled: false, preferred_currency: "INR" } as never);
+
+    const fake = new FakeAiProviderAdapter([{ kind: "text", text: "ok" }]);
+    await drain(fake);
+
+    expect(contextWasRedacted(fake)).toBe(true);
+    expect(providerPayload(fake)).not.toContain("500000");
+  });
+});
+
+describe("sendMessage — SEC-14 legacy history replay independence", () => {
+  const conversationId = "289f5e56-21a8-4ee0-865f-c02c11f4d874";
+
+  function row(id: string, role: "user" | "assistant" | "tool", content: unknown) {
+    return { id, conversation_id: conversationId, role, content, created_at: "" } as never;
+  }
+
+  it("replays rows that were never sanitized without leaking a raw value at the fake capture", async () => {
+    const { infra } = await setupBaseMocks();
+    const legacy = [
+      row("l1", "user", { kind: "text", text: "spent 777001, card 5555 5555 5555 4444, mail legacy@example.org" }),
+      row("l2", "assistant", { kind: "text", text: "balance 888002 and salary 666003" }),
+      row("l3", "tool", {
+        kind: "tool_result",
+        toolCallId: "call-1",
+        toolName: "searchTransactions",
+        isError: false,
+        result: { amountMinor: 444004, cardNumber: "5555 5555 5555 4444", nested: { accountNumber: "987654321098" } },
+      }),
+      row("l4", "tool", {
+        kind: "tool_result",
+        toolCallId: "call-2",
+        toolName: "getPlanDetail",
+        isError: false,
+        result: "plain string result with ₹123456789 and 9199999999",
+      }),
+    ];
+    vi.mocked(infra.listMessages).mockResolvedValue(legacy as never);
+    const snapshot = JSON.stringify(legacy);
+
+    const fake = new FakeAiProviderAdapter([{ kind: "text", text: "ok" }]);
+    const { sendMessage } = await import("./orchestrator.js");
+    for await (const _event of sendMessage(ctx, { conversationId, content: "continue" }, { adapterOverride: fake })) {
+      // drain
+    }
+
+    const sent = JSON.stringify(fake.receivedCalls[0]!.messages);
+    for (const raw of ["777001", "888002", "666003", "444004", "5555", "legacy@example.org", "987654321098", "₹123456789", "9199999999"]) {
+      expect(sent).not.toContain(raw);
+    }
+    expect(sent).toContain("spent [MASKED_AMOUNT]");
+    // Persisted legacy rows are never mutated by classification.
+    expect(JSON.stringify(legacy)).toBe(snapshot);
+  });
+
+  it("skips a malformed row (null content) instead of crashing before the boundary", async () => {
+    const { infra } = await setupBaseMocks();
+    vi.mocked(infra.listMessages).mockResolvedValue([
+      { id: "bad-1", conversation_id: conversationId, role: "user", content: null, created_at: "" },
+      row("ok-1", "user", { kind: "text", text: "still here" }),
+    ] as never);
+
+    const fake = new FakeAiProviderAdapter([{ kind: "text", text: "ok" }]);
+    const { sendMessage } = await import("./orchestrator.js");
+    const events: unknown[] = [];
+    for await (const event of sendMessage(ctx, { conversationId, content: "continue" }, { adapterOverride: fake })) {
+      events.push(event);
+    }
+
+    expect(fake.receivedCalls).toHaveLength(1);
+    expect(JSON.stringify(fake.receivedCalls[0]!.messages)).toContain("still here");
+    expect(JSON.stringify(events)).not.toContain("bad-1");
+  });
+
+  it("blocks malformed history content instead of transmitting it", async () => {
+    const { infra } = await setupBaseMocks();
+    vi.mocked(infra.listMessages).mockResolvedValue([
+      row("bad-2", "user", { kind: "text", text: 42 }),
+    ] as never);
+
+    const fake = new FakeAiProviderAdapter([{ kind: "text", text: "never" }]);
+    const { sendMessage } = await import("./orchestrator.js");
+    const events: unknown[] = [];
+    for await (const event of sendMessage(ctx, { conversationId, content: "continue" }, { adapterOverride: fake })) {
+      events.push(event);
+    }
+
+    expect(fake.receivedCalls).toHaveLength(0);
+    expect(events.filter((event) => (event as { type: string }).type === "error")).toHaveLength(1);
+  });
+});
+
+describe("sendMessage — provider source attribution", () => {
+  const conversationId = "289f5e56-21a8-4ee0-865f-c02c11f4d874";
+
+  it("attributes a managed-funded adapter to \"managed\", never inferred from the provider name", async () => {
+    await setupBaseMocks();
+    const fake = new FakeAiProviderAdapter([{ kind: "text", text: "ok" }]);
+    const { sendMessage } = await import("./orchestrator.js");
+
+    const events: unknown[] = [];
+    for await (const event of sendMessage(ctx, { conversationId, content: "hi" }, { adapterOverride: fake, adapterOverrideSource: "managed" })) {
+      events.push(event);
+    }
+
+    expect(events.find((event) => (event as { type: string }).type === "provider_resolved")).toEqual({
+      type: "provider_resolved",
+      providerSource: "managed",
+      // FakeAiProviderAdapter reports "anthropic": the source and the
+      // provider name are independent, explicit fields.
+      provider: "anthropic",
+    });
+  });
+
+  it("attributes the real managed resolution path when the flag and platform key are set", async () => {
+    await setupBaseMocks();
+    process.env.MANAGED_AI_ENABLED = "true";
+    process.env.SPENCARE_MANAGED_AI_API_KEY = "managed-test-key";
+    const { sendMessage } = await import("./orchestrator.js");
+
+    const generator = sendMessage(ctx, { conversationId, content: "hi" });
+    try {
+      const first = await generator.next();
+      expect(first.value).toEqual({ type: "provider_resolved", providerSource: "managed", provider: "google" });
+    } finally {
+      await generator.return(undefined);
+    }
+  });
+
+  it("attributes the real BYOK resolution path when a user credential exists and BYOK is preferred", async () => {
+    const { app, infra } = await setupBaseMocks();
+    vi.mocked(app.getProfile).mockResolvedValue({ privacy_mode_enabled: false, preferred_currency: "INR", ai_provider_preference: "byok" } as never);
+    vi.mocked(infra.getActiveEncryptedCredential).mockResolvedValue({ provider: "anthropic", encryptedApiKey: "enc" } as never);
+    vi.mocked(infra.decryptSecret).mockReturnValue("byok-test-key");
+    const { sendMessage } = await import("./orchestrator.js");
+
+    const generator = sendMessage(ctx, { conversationId, content: "hi" });
+    try {
+      const first = await generator.next();
+      expect(first.value).toEqual({ type: "provider_resolved", providerSource: "byok", provider: "anthropic" });
+    } finally {
+      await generator.return(undefined);
+    }
+  });
+
+  it("a managed adapter failure is surfaced with managed attribution and never re-resolves to BYOK", async () => {
+    await setupBaseMocks();
+    const managedAdapter: AiProviderAdapter = {
+      provider: "google",
+      validateKey: async () => ({ valid: true }),
+      async *chat(): AsyncIterable<AiEvent> {
+        throw new ProviderOutageError();
+      },
+    };
+    const { sendMessage } = await import("./orchestrator.js");
+
+    const events: unknown[] = [];
+    for await (const event of sendMessage(ctx, { conversationId, content: "hi" }, { adapterOverride: managedAdapter, adapterOverrideSource: "managed" })) {
+      events.push(event);
+    }
+
+    const sources = events
+      .filter((event) => (event as { type: string }).type === "provider_resolved")
+      .map((event) => (event as { providerSource: string }).providerSource);
+    expect(sources).toEqual(["managed"]);
+    expect(events.filter((event) => (event as { type: string }).type === "error")).toHaveLength(1);
+  });
+
+  it("does not fabricate attribution for an injected adapter with no explicit source", async () => {
+    await setupBaseMocks();
+    const fake = new FakeAiProviderAdapter([{ kind: "text", text: "ok" }]);
+    const { sendMessage } = await import("./orchestrator.js");
+
+    const events: unknown[] = [];
+    for await (const event of sendMessage(ctx, { conversationId, content: "hi" }, { adapterOverride: fake })) {
+      events.push(event);
+    }
+
+    expect(events.find((event) => (event as { type: string }).type === "provider_resolved")).toBeUndefined();
+  });
+
+  async function firstEventWithRealResolver(): Promise<{ first: unknown; guardedCalls: number; stop: () => Promise<void> }> {
+    const { executeGuardedProviderRequest } = await import("./providerRequest.js");
+    const guarded = vi.mocked(executeGuardedProviderRequest);
+    guarded.mockClear();
+    const { sendMessage } = await import("./orchestrator.js");
+    const generator = sendMessage(ctx, { conversationId, content: "hi" });
+    const next = await generator.next();
+    return {
+      first: next.value,
+      guardedCalls: guarded.mock.calls.length,
+      stop: async () => {
+        await generator.return(undefined);
+      },
+    };
+  }
+
+  it("with the real resolver, emits provider_resolved exactly once before the first provider call -- BYOK", async () => {
+    const { app, infra } = await setupBaseMocks();
+    vi.mocked(app.getProfile).mockResolvedValue({ privacy_mode_enabled: false, preferred_currency: "INR", ai_provider_preference: "byok" } as never);
+    vi.mocked(infra.getActiveEncryptedCredential).mockResolvedValue({ provider: "anthropic", encryptedApiKey: "enc" } as never);
+    vi.mocked(infra.decryptSecret).mockReturnValue("byok-test-key");
+
+    const run = await firstEventWithRealResolver();
+    try {
+      expect(run.first).toEqual({ type: "provider_resolved", providerSource: "byok", provider: "anthropic" });
+      expect(run.guardedCalls).toBe(0);
+    } finally {
+      await run.stop();
+    }
+  });
+
+  it("with the real resolver, emits provider_resolved exactly once before the first provider call -- managed", async () => {
+    const { infra } = await setupBaseMocks();
+    vi.mocked(infra.getActiveEncryptedCredential).mockResolvedValue(null as never);
+    process.env.MANAGED_AI_ENABLED = "true";
+    process.env.SPENCARE_MANAGED_AI_API_KEY = "managed-test-key";
+
+    const run = await firstEventWithRealResolver();
+    try {
+      expect(run.first).toEqual({ type: "provider_resolved", providerSource: "managed", provider: "google" });
+      expect(run.guardedCalls).toBe(0);
+    } finally {
+      await run.stop();
+    }
+  });
+
+  it("emits no provider_resolved event when resolution fails or finds nothing", async () => {
+    const { infra } = await setupBaseMocks();
+    vi.mocked(infra.getActiveEncryptedCredential).mockResolvedValue({ provider: "openrouter", encryptedApiKey: "enc" } as never);
+    vi.mocked(infra.decryptSecret).mockReturnValue("k");
+    const { sendMessage } = await import("./orchestrator.js");
+
+    const events: unknown[] = [];
+    for await (const event of sendMessage(ctx, { conversationId, content: "hi" })) {
+      events.push(event);
+    }
+
+    expect(events.find((event) => (event as { type: string }).type === "provider_resolved")).toBeUndefined();
+    expect(events.filter((event) => (event as { type: string }).type === "error")).toHaveLength(1);
+  });
+
+  it("a rate-limit retry reuses one resolution: exactly one provider_resolved event, never a conflicting second one", async () => {
+    const { app, infra } = await setupBaseMocks();
+    vi.mocked(app.getProfile).mockResolvedValue({ privacy_mode_enabled: false, preferred_currency: "INR", ai_provider_preference: "byok" } as never);
+    vi.mocked(infra.getActiveEncryptedCredential).mockResolvedValue({ provider: "anthropic", encryptedApiKey: "enc" } as never);
+    vi.mocked(infra.decryptSecret).mockReturnValue("byok-test-key");
+    const { executeGuardedProviderRequest } = await import("./providerRequest.js");
+    const guarded = vi.mocked(executeGuardedProviderRequest);
+    guarded.mockClear();
+    guarded.mockImplementationOnce(() => {
+      throw new ProviderRateLimitError();
+    });
+    guarded.mockImplementationOnce(async function* () {
+      yield { type: "text_delta", text: "ok" };
+      yield { type: "message_stop" };
+    });
+
+    vi.useFakeTimers();
+    try {
+      const { sendMessage, RATE_LIMIT_RETRY_BACKOFF_MS } = await import("./orchestrator.js");
+      const generator = sendMessage(ctx, { conversationId, content: "hi" });
+      const events: unknown[] = [];
+      for (;;) {
+        const nextPromise = generator.next();
+        await vi.advanceTimersByTimeAsync(RATE_LIMIT_RETRY_BACKOFF_MS + 100);
+        const result = await nextPromise;
+        if (result.done) break;
+        events.push(result.value);
+      }
+
+      const resolved = events.filter((event) => (event as { type: string }).type === "provider_resolved");
+      expect(resolved).toEqual([{ type: "provider_resolved", providerSource: "byok", provider: "anthropic" }]);
+      expect(guarded).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

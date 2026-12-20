@@ -3,7 +3,7 @@ import type { AuthContext } from "@spencare/domain-application";
 import { AnthropicAdapter } from "./adapters/anthropicAdapter.js";
 import { OpenAiAdapter } from "./adapters/openaiAdapter.js";
 import { GeminiAdapter } from "./adapters/geminiAdapter.js";
-import { NoProviderConfiguredError, ProviderNotImplementedError } from "./provider.js";
+import { ManagedAiConfigurationError, NoProviderConfiguredError, ProviderNotImplementedError } from "./provider.js";
 import type { AiProviderAdapter } from "./provider.js";
 
 /**
@@ -52,23 +52,37 @@ export function buildAdapterForProvider(provider: AiProvider, apiKey: string): A
 }
 
 /**
- * Model Resolver (ai-architecture.md §1): reads the user's stored,
- * encrypted credential, decrypts it server-side ONLY (never returned,
- * never logged), and picks the matching adapter.
+ * The outcome of the BYOK half of resolution, kept discriminated so
+ * `resolveProviderSource` can tell "the user has no credential at all"
+ * (managed may apply) apart from "a credential exists but is unusable"
+ * (must surface, never fall back).
  */
-export async function resolveProviderAdapter(ctx: AuthContext): Promise<AiProviderAdapter> {
+type ByokAttempt =
+  | { readonly status: "resolved"; readonly adapter: AiProviderAdapter }
+  | { readonly status: "no_credential" }
+  | { readonly status: "failed"; readonly error: Error };
+
+/** Never stringify an arbitrary thrown value: it could embed a secret. */
+function asError(err: unknown): Error {
+  return err instanceof Error ? err : new Error("Provider resolution failed.");
+}
+
+async function attemptByokResolution(ctx: AuthContext): Promise<ByokAttempt> {
   const credential = await getActiveEncryptedCredential(ctx.serviceRoleSupabase, ctx.userId);
-  if (!credential) {
-    throw new NoProviderConfiguredError();
-  }
+  if (!credential) return { status: "no_credential" };
 
   // Named per-secret-type env var, matching the established
   // TOTP_ENCRYPTION_KEY convention (Phase 5) rather than sharing a key
   // across unrelated secret types.
-  const apiKey = decryptSecret(credential.encryptedApiKey, process.env.AI_PROVIDER_ENCRYPTION_KEY);
+  let apiKey: string;
+  try {
+    apiKey = decryptSecret(credential.encryptedApiKey, process.env.AI_PROVIDER_ENCRYPTION_KEY);
+  } catch (err) {
+    return { status: "failed", error: asError(err) };
+  }
 
   try {
-    return buildAdapterForProvider(credential.provider, apiKey);
+    return { status: "resolved", adapter: buildAdapterForProvider(credential.provider, apiKey) };
   } catch (err) {
     if (err instanceof ProviderNotImplementedError) {
       // A stored credential for a not-yet-implemented provider should be
@@ -77,8 +91,203 @@ export async function resolveProviderAdapter(ctx: AuthContext): Promise<AiProvid
       // branch exists only as a safe fallback, surfaced as the same
       // "provider unavailable" product state a genuine outage would show,
       // never a fabricated reply (ai-architecture.md §6).
-      throw new NoProviderConfiguredError(err.message);
+      return { status: "failed", error: new NoProviderConfiguredError(err.message) };
     }
-    throw err;
+    return { status: "failed", error: asError(err) };
+  }
+}
+
+/**
+ * Model Resolver (ai-architecture.md §1): reads the user's stored,
+ * encrypted credential, decrypts it server-side ONLY (never returned,
+ * never logged), and picks the matching adapter.
+ *
+ * Behavior is unchanged by the provider-source contract below: it resolves
+ * BYOK only and throws on every failure (no managed fallback lives here).
+ *
+ * @deprecated Use {@link resolveProviderSource} instead -- it is the
+ * sanctioned provider-source contract that distinguishes BYOK from managed and
+ * returns typed failures. This module-level export is retained only for
+ * BYOK-only internal/test use; it is NOT part of the package public entry
+ * point (index.ts does not re-export it), and it has no in-package production
+ * caller.
+ */
+export async function resolveProviderAdapter(ctx: AuthContext): Promise<AiProviderAdapter> {
+  const attempt = await attemptByokResolution(ctx);
+  if (attempt.status === "resolved") return attempt.adapter;
+  if (attempt.status === "failed") throw attempt.error;
+  throw new NoProviderConfiguredError();
+}
+
+// ---------------------------------------------------------------------------
+// Provider-source resolution contract
+// ---------------------------------------------------------------------------
+
+/**
+ * The env surface this contract reads. Passed in explicitly (the
+ * orchestrator passes `process.env`) so tests can prove each branch
+ * without mutating the real environment.
+ */
+export interface ProviderSourceEnv {
+  /** Feature flag: managed AI is enabled ONLY for the exact string "true". */
+  readonly MANAGED_AI_ENABLED?: string;
+  /** Platform-funded API key. Never returned, logged or embedded in an error. */
+  readonly SPENCARE_MANAGED_AI_API_KEY?: string;
+  /** Optional provider for the platform key; defaults to Gemini (the app default). */
+  readonly SPENCARE_MANAGED_AI_PROVIDER?: string;
+}
+
+export type ProviderSourceKind = "byok" | "managed" | "none";
+
+/** Attribution value for a source that actually produced an adapter. */
+export type ActiveProviderSource = Exclude<ProviderSourceKind, "none">;
+
+/**
+ * The user's explicit, persisted preference (`profiles.ai_provider_preference`).
+ * Same value set as {@link ProviderSourceKind} minus "none" so no translation
+ * layer is needed. Defaults to "managed" -- the database default -- when no
+ * preference is available; there is no second, conflicting default in code.
+ */
+export type ProviderPreference = ActiveProviderSource;
+
+export type ProviderSourceNoneReason =
+  /** A stored BYOK credential exists but is unusable -- surfaced, never replaced by managed. */
+  | "byok_failed"
+  /** No BYOK credential and the managed feature flag is off (the default). */
+  | "managed_ai_disabled"
+  /** Managed is flagged on but its configuration is invalid -- typed error attached. */
+  | "managed_ai_misconfigured"
+  /** The user prefers BYOK but has no stored credential -- managed is never used instead. */
+  | "byok_preferred_no_credential";
+
+/**
+ * Explicit, discriminated provider-source result. `source` is the ONLY
+ * attribution of which credential funded an adapter -- it is never inferred
+ * from an adapter's provider/model name. `adapter` exists exactly when
+ * `source` is "byok" or "managed"; a "none" result never carries one.
+ */
+export type ProviderSourceResolution =
+  | { readonly source: "byok"; readonly adapter: AiProviderAdapter }
+  | { readonly source: "managed"; readonly adapter: AiProviderAdapter }
+  | { readonly source: "none"; readonly reason: ProviderSourceNoneReason; readonly error?: Error };
+
+/**
+ * Resolutions are handed to callers that may serialize them (logs, SSE
+ * payloads, structured error reports). An adapter owns its provider client,
+ * and some SDK clients keep the API key as an own enumerable property
+ * (e.g. GoogleGenAI's `client.apiKey`), so a plain object literal leaks the
+ * key through JSON.stringify. Every resolution is therefore built by these
+ * factories, which guarantee:
+ *
+ *  - `adapter` is a NON-enumerable own property -- reachable as
+ *    `resolution.adapter` for execution, invisible to serialization; and
+ *  - `toJSON()` returns only safe attribution metadata (`source`, plus
+ *    `reason` for "none") -- never the adapter, the typed error or a key.
+ */
+function adapterResolution(source: ActiveProviderSource, adapter: AiProviderAdapter): ProviderSourceResolution {
+  const resolution =
+    source === "byok" ? { source: "byok" as const, adapter } : { source: "managed" as const, adapter };
+  Object.defineProperty(resolution, "adapter", { value: adapter, enumerable: false, writable: false, configurable: false });
+  Object.defineProperty(resolution, "toJSON", { value: () => ({ source }), enumerable: false, writable: false, configurable: false });
+  return resolution;
+}
+
+function noneResolution(reason: ProviderSourceNoneReason, error?: Error): ProviderSourceResolution {
+  const resolution: { source: "none"; reason: ProviderSourceNoneReason; error?: Error } = { source: "none", reason };
+  if (error !== undefined) {
+    // Mirror `adapter`: reachable as `resolution.error` for callers and tests,
+    // but NON-enumerable so a spread copy cannot re-serialize it. A spread
+    // drops the non-enumerable `toJSON`, yet copies every enumerable own
+    // property -- an enumerable error would then leak its message/stack (and
+    // any payload it carries) through `{...resolution}`.
+    Object.defineProperty(resolution, "error", {
+      value: error,
+      enumerable: false,
+      writable: false,
+      configurable: false,
+    });
+  }
+  Object.defineProperty(resolution, "toJSON", {
+    value: () => ({ source: "none", reason }),
+    enumerable: false,
+    writable: false,
+    configurable: false,
+  });
+  return resolution;
+}
+
+type ManagedAttempt =
+  | { readonly status: "resolved"; readonly adapter: AiProviderAdapter }
+  | { readonly status: "disabled" }
+  | { readonly status: "misconfigured"; readonly error: ManagedAiConfigurationError };
+
+function resolveManagedProviderSource(env: ProviderSourceEnv): ManagedAttempt {
+  // Strict equality, and off when unset: "1", "TRUE", "yes" are all off.
+  if (env.MANAGED_AI_ENABLED !== "true") return { status: "disabled" };
+
+  const apiKey = env.SPENCARE_MANAGED_AI_API_KEY?.trim();
+  if (!apiKey) {
+    return { status: "misconfigured", error: new ManagedAiConfigurationError("missing_api_key") };
+  }
+
+  // Gemini is the documented default provider; an explicit env value must
+  // still name a provider that has a real adapter.
+  const requested = env.SPENCARE_MANAGED_AI_PROVIDER?.trim();
+  const provider = (requested ? requested : "google") as AiProvider;
+  if (!isProviderImplemented(provider)) {
+    return { status: "misconfigured", error: new ManagedAiConfigurationError("unsupported_provider") };
+  }
+
+  try {
+    return { status: "resolved", adapter: buildAdapterForProvider(provider, apiKey) };
+  } catch {
+    // A constructor failure (SDK init error, malformed key) is a managed
+    // configuration failure: never leak the raw SDK message, never fall back
+    // to BYOK, and never return a successful managed resolution.
+    return { status: "misconfigured", error: new ManagedAiConfigurationError("adapter_construction_failed") };
+  }
+}
+
+/**
+ * Resolves which provider source funds this request:
+ *
+ * The persisted preference (`profiles.ai_provider_preference`) decides the
+ * source. `undefined` means "no preference available" and uses the database
+ * default, "managed" -- there is no second, conflicting default in code.
+ *
+ *  - "managed": only the managed source is attempted. When it is disabled or
+ *    misconfigured the result is an explicit `none` with that reason -- BYOK
+ *    is NEVER used as a fallback, even when a usable credential exists.
+ *  - "byok": only the user's credential is attempted. A missing credential is
+ *    `byok_preferred_no_credential`; an unusable one is `byok_failed` --
+ *    managed is NEVER used as a fallback, in either direction.
+ *
+ * Managed counts as resolved only when `MANAGED_AI_ENABLED === "true"`, a
+ * platform key is configured, and its adapter is constructible. That is a
+ * configuration check, not proof of authentication or availability: provider
+ * auth failures still surface later as typed provider errors.
+ */
+export async function resolveProviderSource(
+  ctx: AuthContext,
+  env: ProviderSourceEnv = process.env,
+  preference: ProviderPreference = "managed",
+): Promise<ProviderSourceResolution> {
+  // An unexpected runtime value (the column is typed `string`) falls into the
+  // managed default -- matching the database default and never reading user
+  // credentials on a value we don't understand.
+  switch (preference) {
+    case "byok": {
+      const byok = await attemptByokResolution(ctx);
+      if (byok.status === "resolved") return adapterResolution("byok", byok.adapter);
+      if (byok.status === "failed") return noneResolution("byok_failed", byok.error);
+      return noneResolution("byok_preferred_no_credential");
+    }
+    case "managed":
+    default: {
+      const managed = resolveManagedProviderSource(env);
+      if (managed.status === "resolved") return adapterResolution("managed", managed.adapter);
+      if (managed.status === "misconfigured") return noneResolution("managed_ai_misconfigured", managed.error);
+      return noneResolution("managed_ai_disabled");
+    }
   }
 }

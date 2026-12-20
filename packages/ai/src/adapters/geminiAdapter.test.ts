@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
+import { describe, expect, it, vi, afterEach } from "vitest";
 import { ApiError } from "@google/genai";
 import {
   MalformedProviderResponseError,
@@ -29,10 +29,19 @@ import type { ToolDefinition } from "../provider.js";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let modelsImpl: { list?: (opts?: any) => unknown; generateContentStream?: (opts?: any) => unknown } = {};
 
+// ROOT CAUSE of the cold-import/order flake: `vi.resetModules()` (used below
+// to simulate fresh imports) makes the factory re-run with a FRESH real module
+// instance -- so `ApiError` became a different class than the one the test
+// file imported at the top, and `err instanceof ApiError` inside the adapter
+// was false. Pinning the first real class keeps identity stable across module
+// registry resets, exactly like production's single module instance.
+const geminiMockState = vi.hoisted(() => ({ apiErrorClass: undefined as unknown }));
+
 vi.mock("@google/genai", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@google/genai")>();
+  geminiMockState.apiErrorClass ??= actual.ApiError;
   return {
-    ApiError: actual.ApiError,
+    ApiError: geminiMockState.apiErrorClass as typeof actual.ApiError,
     GoogleGenAI: vi.fn().mockImplementation(() => ({ models: modelsImpl })),
   };
 });
@@ -121,6 +130,7 @@ describe("GeminiAdapter.chat — error classification", () => {
       }),
     ).rejects.toThrow(TypeError);
   });
+
 });
 
 describe("GeminiAdapter.validateKey — does not conflate a provider/model problem with an invalid key", () => {
@@ -172,7 +182,11 @@ describe("GeminiAdapter.chat — model resolution", () => {
   afterEach(() => {
     if (origEnv === undefined) delete process.env.GEMINI_MODEL;
     else process.env.GEMINI_MODEL = origEnv;
-    vi.resetModules();
+    // NEVER vi.resetModules() here: it re-evaluates mocked modules and breaks
+    // class identity (`instanceof`) across duplicated module instances -- the
+    // cold-import/order flake. resolveModel() reads the env var at call time,
+    // so no module reset is needed at all. Covered by
+    // geminiAdapter.coldImport.test.ts.
   });
 
   it("passes the GEMINI_MODEL env var as the model id when set", async () => {
@@ -225,7 +239,6 @@ describe("GeminiAdapter.chat — model resolution", () => {
 });
 
 describe("GeminiAdapter.chat — streaming and message construction", () => {
-  beforeEach(() => { vi.resetModules(); });
 
   it("yields text_delta for each chunk that has text", async () => {
     modelsImpl = {

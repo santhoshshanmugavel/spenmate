@@ -1,5 +1,6 @@
 import { getProviderStatus, IMPLEMENTED_PROVIDERS, type AiProvider } from "@spencare/ai";
 import { AI_PROVIDERS } from "@spencare/validation";
+import { isManagedAiAvailable } from "@/lib/managed-ai";
 import { getProfile, type AuthContext, getProfileForDisplay,
 } from "@spencare/domain-application";
 import { AppShell } from "@/components/spencare/app-shell";
@@ -38,6 +39,7 @@ export default async function AiProviderSettingsPage() {
     supabase,
     serviceRoleSupabase: createServiceRoleSupabaseClient(),
   };
+  const managedAiAvailable = isManagedAiAvailable();
   const [status, profile, displayProfile] = await Promise.all([getProviderStatus(ctx), getProfile(ctx), getProfileForDisplay(ctx).catch(() => null)]);
 
   const navAvatarUrl: string | null = displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
@@ -55,8 +57,9 @@ export default async function AiProviderSettingsPage() {
       <SettingsShell active="ai">
         <h1 className="text-2xl font-semibold text-foreground">AI Provider</h1>
         <p className="text-sm text-muted-foreground">
-          Connect your own API key to power Spensa. Your key is encrypted and only ever used
-          server-side to talk to your chosen provider.
+          {managedAiAvailable
+            ? "Spensa is powered by Spenmate's AI service. You can also connect your own API key to use a different provider."
+            : "Connect your own API key to power Spensa. Your key is encrypted and only ever used server-side to talk to your chosen provider."}
         </p>
 
         <Card>
@@ -68,6 +71,8 @@ export default async function AiProviderSettingsPage() {
               initialStatus={status}
               providers={AI_PROVIDERS as readonly AiProvider[]}
               implementedProviders={IMPLEMENTED_PROVIDERS}
+              managedAiAvailable={managedAiAvailable}
+              initialPreference={profile?.ai_provider_preference ?? "managed"}
             />
           </CardContent>
         </Card>

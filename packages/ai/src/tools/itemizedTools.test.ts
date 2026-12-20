@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthContext } from "@spencare/domain-application";
 import { WRITE_TOOLS } from "./writeTools.js";
 
@@ -25,9 +25,15 @@ const input = {
 };
 
 describe("Spensa itemized proposals", () => {
-  it("validates the published tool shape and creates only a pending proposal", async () => {
+  // Every test configures its own mock state: relying on a previous test's
+  // setup made the file order-dependent (a cold/shuffled import order failed).
+  beforeEach(() => {
     accounts.mockResolvedValue([{ id: accountId, name: "Bank", currency: "INR" }]);
     categories.mockResolvedValue([{ id: categoryId, name: "Groceries" }]);
+    propose.mockReset();
+  });
+
+  it("validates the published tool shape and creates only a pending proposal", async () => {
     propose.mockResolvedValue({ confirmationId: "proposal" });
     await tool.execute({ ctx, privacyModeEnabled: false }, input);
     expect(propose).toHaveBeenCalledWith(ctx, "spensa", "createItemizedTransaction",
@@ -39,7 +45,6 @@ describe("Spensa itemized proposals", () => {
   });
 
   it("rejects mismatched totals and unknown categories before proposing", async () => {
-    propose.mockClear();
     await expect(tool.execute({ ctx, privacyModeEnabled: false }, { ...input, amountMinor: 11000 })).rejects.toThrow();
     categories.mockResolvedValue([]);
     await expect(tool.execute({ ctx, privacyModeEnabled: false }, input)).rejects.toThrow(/category/i);

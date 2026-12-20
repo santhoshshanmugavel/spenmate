@@ -8,7 +8,7 @@ import remarkGfm from "remark-gfm";
 import { AlertTriangle, Sparkles, MessageSquarePlus, Send, Bot, Mic, MicOff, Copy, Check, RefreshCw, Headphones, HeadphoneOff, Paperclip, X, FileText, Image as ImageIcon } from "lucide-react";
 import { Loader } from "@/components/spencare/loader";
 import type { AccountRow, CategoryRow, GoalRow } from "@spencare/domain-application";
-import type { AiConversationRow, AiMessageRow, ReceiptExtraction } from "@spencare/ai";
+import type { AiConversationRow, AiMessageRow, AiMessageErrorCode, ProviderPreference, ReceiptExtraction } from "@spencare/ai";
 import { Button } from "@/components/ui/button";
 import { ConsequentialActionPreview, type ActionPreview, type ConsequentialActionState } from "@/components/spencare/consequential-action-preview";
 import { confirmCommandAction, cancelCommandAction } from "../actions";
@@ -21,16 +21,23 @@ interface DisplayMessage {
   role: "user" | "assistant" | "tool";
   kind: "text" | "tool_status" | "proposal" | "error";
   text?: string;
+  /** Typed discriminator persisted with error messages -- never inferred from `text`. */
+  errorCode?: AiMessageErrorCode;
   toolName?: string;
   isError?: boolean;
   proposal?: { confirmationId: string; summary: string; fields: { label: string; value: string }[]; expiresAt: string };
+}
+
+/** Narrow an untrusted stream field to the typed error codes. */
+function toErrorCode(value: unknown): AiMessageErrorCode | undefined {
+  return value === "no_provider" || value === "provider_unavailable" ? value : undefined;
 }
 
 function toDisplayMessages(rows: AiMessageRow[]): DisplayMessage[] {
   return rows.flatMap((m): DisplayMessage[] => {
     const content = m.content;
     if (content.kind === "text") return [{ id: m.id, role: m.role, kind: "text", text: content.text }];
-    if (content.kind === "error") return [{ id: m.id, role: "assistant", kind: "error", text: content.message }];
+    if (content.kind === "error") return [{ id: m.id, role: "assistant", kind: "error", text: content.message, errorCode: content.code }];
     if (content.kind === "confirmation_reference") {
       const preview = content.preview as { summary: string; fields: { label: string; value: string }[]; expiresAt: string };
       return [{ id: m.id, role: "assistant", kind: "proposal", proposal: { confirmationId: content.confirmationId, summary: preview.summary, fields: preview.fields, expiresAt: preview.expiresAt } }];
@@ -55,6 +62,7 @@ export function SpensaChat({
   categories,
   goals,
   starterMessage,
+  providerPreference = "managed",
 }: {
   conversationId: string | null;
   initialMessages: AiMessageRow[];
@@ -64,6 +72,8 @@ export function SpensaChat({
   goals: GoalRow[];
   /** When set on a new conversation, auto-sent on mount to seed Spensa with context (e.g. navigating from Goals → Create with Spensa AI). */
   starterMessage?: string | null;
+  /** The user's persisted provider preference (`profiles.ai_provider_preference`). */
+  providerPreference?: ProviderPreference;
 }) {
   void goals;
 
@@ -173,7 +183,7 @@ export function SpensaChat({
           setMessages((m) => [...m, { id: `proposal-${event.confirmationId}`, role: "assistant", kind: "proposal", proposal: event as DisplayMessage["proposal"] }]);
           setConfirmStates((s) => ({ ...s, [event.confirmationId as string]: { state: "proposed" } }));
         } else if (event.type === "error") {
-          setMessages((m) => [...m, { id: `err-${Date.now()}`, role: "assistant", kind: "error", text: event.message as string }]);
+          setMessages((m) => [...m, { id: `err-${Date.now()}`, role: "assistant", kind: "error", text: event.message as string, errorCode: toErrorCode(event.code) }]);
         } else if (event.type === "message_complete") {
           const completedText = finalText;
           if (completedText.trim()) {
@@ -440,6 +450,7 @@ export function SpensaChat({
                   confirmState={m.proposal ? confirmStates[m.proposal.confirmationId] : undefined}
                   onConfirm={handleConfirm}
                   onCancel={handleCancel}
+                  providerPreference={providerPreference}
                 />
               ))}
 
@@ -732,11 +743,13 @@ function MessageBubble({
   confirmState,
   onConfirm,
   onCancel,
+  providerPreference = "managed",
 }: {
   message: DisplayMessage;
   confirmState?: { state: ConsequentialActionState; errorMessage?: string };
   onConfirm: (confirmationId: string) => void;
   onCancel: (confirmationId: string) => void;
+  providerPreference?: "managed" | "byok";
 }) {
   if (message.kind === "proposal" && message.proposal) {
     const preview: ActionPreview = {
@@ -762,17 +775,20 @@ function MessageBubble({
   }
 
   if (message.kind === "error") {
-    const isNoProvider = message.text?.toLowerCase().includes("connect an ai provider");
+    // Typed discriminator (persisted with the message) -- never text matching.
+    // "no_provider" means the user can act in Settings; "provider_unavailable"
+    // is a configuration/provider problem Settings cannot fix.
+    const canRecoverInSettings = message.errorCode === "no_provider";
     return (
       <div className="flex items-start gap-3">
         <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-destructive/10" aria-hidden="true">
           <AlertTriangle className="size-4 text-destructive" />
         </div>
         <div className="flex-1 rounded-xl border border-destructive/20 bg-destructive/5 p-3">
-          <p className="text-sm text-destructive">{message.text}</p>
-          {isNoProvider ? (
-            <Button asChild size="sm" variant="outline" className="mt-2">
-              <Link href="/settings/ai">Connect a provider</Link>
+          <p className="text-sm text-foreground">{message.text}</p>
+          {canRecoverInSettings ? (
+            <Button asChild size="touch" variant="outline" className="mt-2">
+              <Link href="/settings/ai">{providerPreference === "byok" ? "Connect a provider" : "Manage AI provider"}</Link>
             </Button>
           ) : null}
         </div>
