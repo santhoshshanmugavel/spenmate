@@ -534,6 +534,32 @@ describe("syncGmailMessages — extraction pass", () => {
     expect(processGmailMessageForCandidates).not.toHaveBeenCalled();
   });
 
+  it("handles display-name From: header format ('Name <email>') without false negative", async () => {
+    // Regression for the '>' trailing character bug: "HDFC Bank <alerts@hdfcbank.com>"
+    // must NOT be skipped by the financial-sender pre-filter.
+    primeHappyPath();
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "H0", messagesTotal: 1 });
+    vi.mocked(listGmailMessages).mockResolvedValue({
+      messages: [{ id: "m-displayname", threadId: "t-dn" }],
+      nextPageToken: null,
+      resultSizeEstimate: 1,
+    });
+    vi.mocked(getGmailMessageMetadata).mockResolvedValue({
+      id: "m-displayname",
+      threadId: "t-dn",
+      historyId: "H1",
+      internalDate: "1700000000000",
+      // Real Gmail API returns display-name format for From: header.
+      headers: { From: "HDFC Bank Alerts <alerts@hdfcbank.com>", Subject: "Debit Alert", Date: "Mon, 1 Jan 2026 10:00:00 +0000" },
+    });
+    vi.mocked(getGmailMessageText).mockResolvedValue("Your account was debited INR 500.");
+
+    await syncGmailMessages(makeCtx());
+
+    // Must reach processGmailMessageForCandidates despite display-name format.
+    expect(processGmailMessageForCandidates).toHaveBeenCalledOnce();
+  });
+
   it("calls processGmailMessageForCandidates for financial-sender messages", async () => {
     primeHappyPath();
     vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "H0", messagesTotal: 1 });
@@ -629,5 +655,67 @@ describe("syncGmailMessages — extraction pass", () => {
     vi.mocked(acquireGmailSyncLock).mockResolvedValue(false);
     const r2 = await syncGmailMessages(makeCtx());
     expect(r2.candidatesFound).toBe(0);
+  });
+
+  it("deduplicates message IDs before extraction pass", async () => {
+    // A history window that returns the same message ID twice (ADDED + LABEL_ADDED).
+    primeHappyPath();
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "H0", messagesTotal: 1 });
+    vi.mocked(listGmailMessages).mockResolvedValue({
+      messages: [
+        { id: "m-dup", threadId: "t1" },
+        { id: "m-dup", threadId: "t1" }, // duplicate
+        { id: "m-unique", threadId: "t2" },
+      ],
+      nextPageToken: null,
+      resultSizeEstimate: 3,
+    });
+    vi.mocked(getGmailMessageMetadata)
+      .mockResolvedValueOnce({
+        id: "m-dup",
+        threadId: "t1",
+        historyId: "H1",
+        internalDate: "1700000000000",
+        headers: { From: "HDFC Bank <alerts@hdfcbank.com>", Subject: "Alert", Date: "Mon, 1 Jan 2026 10:00:00 +0000" },
+      })
+      .mockResolvedValueOnce({
+        id: "m-unique",
+        threadId: "t2",
+        historyId: "H1",
+        internalDate: "1700000000000",
+        headers: { From: "alerts@icicibank.com", Subject: "Alert2", Date: "Mon, 1 Jan 2026 10:00:00 +0000" },
+      });
+
+    await syncGmailMessages(makeCtx());
+
+    // metadata must be called exactly twice (deduplicated from 3 → 2)
+    expect(getGmailMessageMetadata).toHaveBeenCalledTimes(2);
+    const calledIds = vi.mocked(getGmailMessageMetadata).mock.calls.map((c) => c[1]);
+    expect(calledIds).toEqual(["m-dup", "m-unique"]);
+  });
+
+  it("caps extraction at EXTRACTION_PASS_MAX (200) even when more IDs present", async () => {
+    primeHappyPath();
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "H0", messagesTotal: 1 });
+    // Generate 250 unique message IDs.
+    const manyIds = Array.from({ length: 250 }, (_, i) => ({ id: `msg-${i}`, threadId: "t0" }));
+    vi.mocked(listGmailMessages).mockResolvedValue({
+      messages: manyIds,
+      nextPageToken: null,
+      resultSizeEstimate: 250,
+    });
+    // metadata always returns a non-financial sender so body is never fetched.
+    vi.mocked(getGmailMessageMetadata).mockResolvedValue({
+      id: "x",
+      threadId: "t0",
+      historyId: "H1",
+      internalDate: "1700000000000",
+      headers: { From: "noreply@github.com", Subject: "Build failed", Date: "Mon, 1 Jan 2026 10:00:00 +0000" },
+    });
+
+    await syncGmailMessages(makeCtx());
+
+    // Only 200 metadata calls, not 250.
+    expect(getGmailMessageMetadata).toHaveBeenCalledTimes(200);
   });
 });

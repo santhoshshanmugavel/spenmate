@@ -379,7 +379,10 @@ async function runExtractionPass(
   messageIds: string[],
 ): Promise<number> {
   let candidatesFound = 0;
-  const ids = messageIds.slice(0, EXTRACTION_PASS_MAX);
+  // Deduplicate: Gmail history can reference the same message ID in multiple
+  // records (e.g., ADDED + LABEL_ADDED). Processing a duplicate wastes quota
+  // and produces at most an idempotent update, but deduplication is cheaper.
+  const ids = [...new Set(messageIds)].slice(0, EXTRACTION_PASS_MAX);
 
   for (const messageId of ids) {
     try {

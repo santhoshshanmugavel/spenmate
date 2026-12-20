@@ -47,8 +47,24 @@ function decodeBasicEntities(text: string): string {
     .replace(/&#39;/gi, "'");
 }
 
+/**
+ * Extracts the bare email address from an RFC 2822 From: header value.
+ *
+ * Handles:
+ *  - `alerts@hdfcbank.com` (simple)
+ *  - `HDFC Bank <alerts@hdfcbank.com>` (display name)
+ *  - `"HDFC Bank" <alerts@hdfcbank.com>` (quoted display name)
+ *
+ * Returns the raw string when no angle-bracket pair is present.
+ * Never returns attachment data or external content.
+ */
+export function extractEmailFromHeader(raw: string): string {
+  const m = raw.match(/<([^>]*)>/);
+  return m && m[1] !== undefined ? m[1].trim() : raw.trim();
+}
+
 export function normalizeEmailEvidence(input: GmailMessageEvidence): NormalizedEmail {
-  const senderAddress = input.senderAddress.trim().toLowerCase();
+  const senderAddress = extractEmailFromHeader(input.senderAddress).toLowerCase();
   const at = senderAddress.lastIndexOf("@");
   const senderDomain = at >= 0 ? senderAddress.slice(at + 1) : "";
   const body = decodeBasicEntities(input.bodyText).replace(/\r\n/g, "\n");
@@ -389,7 +405,10 @@ export function redactSensitive(text: string): { text: string; redacted: boolean
  */
 export function isLikelyFinancialSender(senderAddressOrDomain: string): boolean {
   if (!senderAddressOrDomain) return false;
-  const raw = senderAddressOrDomain.trim().toLowerCase();
+  // Strip display-name format ("Name <email>") before domain extraction so
+  // "HDFC Bank <alerts@hdfcbank.com>" is treated as "alerts@hdfcbank.com".
+  const cleaned = extractEmailFromHeader(senderAddressOrDomain).toLowerCase();
+  const raw = cleaned || senderAddressOrDomain.trim().toLowerCase();
   const domain = raw.includes("@") ? raw.slice(raw.lastIndexOf("@") + 1) : raw;
   if (!domain) return false;
 

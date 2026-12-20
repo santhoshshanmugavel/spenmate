@@ -353,13 +353,43 @@ export interface TestSyncGmailResult {
 }
 
 /**
+ * Returns true when the runtime environment is a production deployment.
+ *
+ * Uses VERCEL_ENV as the primary discriminator (set by Vercel on every
+ * deployment). Falls back to NODE_ENV=production when VERCEL_ENV is absent
+ * (non-Vercel production hosting).
+ *
+ * Vercel preview deployments (VERCEL_ENV=preview) are intentionally NOT
+ * treated as production so staging tests remain possible.
+ */
+function isProductionEnvironment(): boolean {
+  const vercelEnv = process.env.VERCEL_ENV;
+  if (vercelEnv !== undefined) return vercelEnv === "production";
+  return process.env.NODE_ENV === "production";
+}
+
+/**
  * Manual test-only Gmail sync trigger.
  *
- * Gated behind GMAIL_SYNC_TEST_ENABLED=true (server-only env var).
- * Never enabled in production until Google restricted-scope verification
- * is approved. Returns safe status info only — no tokens, no message content.
+ * Explicitly denied in production (VERCEL_ENV=production or non-Vercel
+ * NODE_ENV=production) even when GMAIL_SYNC_TEST_ENABLED=true is set,
+ * to prevent accidental activation before restricted-scope verification.
+ *
+ * Also gated behind GMAIL_SYNC_TEST_ENABLED=true (server-only env var).
+ * Returns safe status info only — no tokens, no message content.
  */
 export async function testSyncGmailAction(): Promise<TestSyncGmailResult> {
+  // Production-deny: explicit first gate regardless of feature flag.
+  if (isProductionEnvironment()) {
+    return {
+      status: "disabled",
+      messagesScanned: 0,
+      candidatesFound: 0,
+      newHistoryId: null,
+      error: "Gmail test sync is not available in production.",
+    };
+  }
+
   if (process.env.GMAIL_SYNC_TEST_ENABLED !== "true") {
     return {
       status: "disabled",
