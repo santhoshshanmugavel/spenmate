@@ -72,6 +72,11 @@ export default async function IntegrationsSettingsPage({
               initialConnection={gmailConnection}
               justConnected={params.gmailConnected === "1"}
               connectError={params.gmailError ?? null}
+              gmailConnectEnabled={
+                process.env.VERCEL_ENV !== "production" &&
+                !(process.env.VERCEL_ENV === undefined && process.env.NODE_ENV === "production") &&
+                process.env.GMAIL_CONNECT_ENABLED === "true"
+              }
               syncTestEnabled={
                 process.env.VERCEL_ENV !== "production" &&
                 !(process.env.VERCEL_ENV === undefined && process.env.NODE_ENV === "production") &&

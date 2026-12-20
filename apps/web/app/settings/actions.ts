@@ -294,8 +294,19 @@ function selectGmailRedirectUri(host: string | null): string {
  * 2. Generates a cryptographically random CSRF state token.
  * 3. Writes an HttpOnly state cookie containing the state + redirectUri.
  * 4. Returns the Google authorization URL.
+ *
+ * Gated by GMAIL_CONNECT_ENABLED=true (server-only env var) AND the same
+ * production environment check used by testSyncGmailAction. Both gates must
+ * pass to prevent production users from initiating OAuth while Google
+ * restricted-scope (gmail.readonly) verification is pending.
  */
 export async function beginGmailConnectAction(): Promise<{ authUrl: string }> {
+  if (isProductionEnvironment()) {
+    throw new Error("Gmail connection is not available in production.");
+  }
+  if (process.env.GMAIL_CONNECT_ENABLED !== "true") {
+    throw new Error("Gmail connection is not enabled in this environment.");
+  }
   // Verify user is authenticated before generating any OAuth state.
   await requireAuthContext();
 

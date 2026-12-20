@@ -35,10 +35,24 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
-describe("GmailManager — not connected state", () => {
-  it("shows Connect Gmail button", () => {
+// ---------------------------------------------------------------------------
+// Not-connected state — with and without gmailConnectEnabled
+// ---------------------------------------------------------------------------
+
+describe("GmailManager — not connected state (connect unavailable)", () => {
+  it("does not show Connect Gmail button when gmailConnectEnabled is false", () => {
+    render(<GmailManager initialConnection={null} gmailConnectEnabled={false} />);
+    expect(screen.queryByRole("button", { name: /connect gmail/i })).not.toBeInTheDocument();
+  });
+
+  it("shows an unavailable message when gmailConnectEnabled is false", () => {
+    render(<GmailManager initialConnection={null} gmailConnectEnabled={false} />);
+    expect(screen.getByText(/not yet available in this release/i)).toBeInTheDocument();
+  });
+
+  it("does not show Connect Gmail button when gmailConnectEnabled is not provided", () => {
     render(<GmailManager initialConnection={null} />);
-    expect(screen.getByRole("button", { name: /connect gmail/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /connect gmail/i })).not.toBeInTheDocument();
   });
 
   it("shows Not connected badge", () => {
@@ -52,6 +66,28 @@ describe("GmailManager — not connected state", () => {
     expect(results).toHaveNoViolations();
   });
 });
+
+describe("GmailManager — not connected state (connect available)", () => {
+  it("shows Connect Gmail button when gmailConnectEnabled is true", () => {
+    render(<GmailManager initialConnection={null} gmailConnectEnabled />);
+    expect(screen.getByRole("button", { name: /connect gmail/i })).toBeInTheDocument();
+  });
+
+  it("does not show the unavailable message when gmailConnectEnabled is true", () => {
+    render(<GmailManager initialConnection={null} gmailConnectEnabled />);
+    expect(screen.queryByText(/not yet available in this release/i)).not.toBeInTheDocument();
+  });
+
+  it("passes accessibility check with connect available", async () => {
+    const { container } = render(<GmailManager initialConnection={null} gmailConnectEnabled />);
+    const results = await axe(container);
+    expect(results).toHaveNoViolations();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Connected state
+// ---------------------------------------------------------------------------
 
 describe("GmailManager — connected state", () => {
   it("shows Connected badge and email", () => {
@@ -73,30 +109,145 @@ describe("GmailManager — connected state", () => {
   });
 });
 
-describe("GmailManager — connect flow", () => {
-  it("calls beginGmailConnectAction and redirects on click", async () => {
+// ---------------------------------------------------------------------------
+// Disclosure dialog — pre-connect gate
+// ---------------------------------------------------------------------------
+
+describe("GmailManager — disclosure dialog before connect", () => {
+  it("opens the disclosure dialog when Connect Gmail is clicked", async () => {
+    render(<GmailManager initialConnection={null} gmailConnectEnabled />);
+    await userEvent.click(screen.getByRole("button", { name: /connect gmail/i }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByText(/connect gmail.*read-only access/i)).toBeInTheDocument();
+  });
+
+  it("does NOT call beginGmailConnectAction when the disclosure dialog opens", async () => {
+    render(<GmailManager initialConnection={null} gmailConnectEnabled />);
+    await userEvent.click(screen.getByRole("button", { name: /connect gmail/i }));
+    expect(beginGmailConnectAction).not.toHaveBeenCalled();
+  });
+
+  it("does NOT call beginGmailConnectAction when Cancel is pressed", async () => {
+    render(<GmailManager initialConnection={null} gmailConnectEnabled />);
+    await userEvent.click(screen.getByRole("button", { name: /connect gmail/i }));
+    await userEvent.click(screen.getByRole("button", { name: /cancel/i }));
+    expect(beginGmailConnectAction).not.toHaveBeenCalled();
+  });
+
+  it("closes the dialog without redirecting when Cancel is pressed", async () => {
+    render(<GmailManager initialConnection={null} gmailConnectEnabled />);
+    await userEvent.click(screen.getByRole("button", { name: /connect gmail/i }));
+    await userEvent.click(screen.getByRole("button", { name: /cancel/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+    expect(beginGmailConnectAction).not.toHaveBeenCalled();
+  });
+
+  it("calls beginGmailConnectAction only after 'I understand, connect Gmail' is pressed", async () => {
     vi.mocked(beginGmailConnectAction).mockResolvedValue({
       authUrl: "https://accounts.google.com/o/oauth2/v2/auth?state=abc",
     });
-    const locationSpy = vi.spyOn(window, "location", "get").mockReturnValue({
-      ...window.location,
-      href: "",
-    } as Location);
-    Object.defineProperty(window, "location", {
-      writable: true,
-      value: { href: "" },
-    });
+    Object.defineProperty(window, "location", { writable: true, value: { href: "" } });
 
-    render(<GmailManager initialConnection={null} />);
+    render(<GmailManager initialConnection={null} gmailConnectEnabled />);
     await userEvent.click(screen.getByRole("button", { name: /connect gmail/i }));
 
-    await waitFor(() => {
-      expect(beginGmailConnectAction).toHaveBeenCalled();
-    });
+    // Action must NOT be called yet
+    expect(beginGmailConnectAction).not.toHaveBeenCalled();
 
-    locationSpy.mockRestore();
+    await userEvent.click(screen.getByRole("button", { name: /i understand, connect gmail/i }));
+
+    await waitFor(() => {
+      expect(beginGmailConnectAction).toHaveBeenCalledOnce();
+    });
+  });
+
+  it("passes accessibility check with disclosure dialog open", async () => {
+    const { container } = render(<GmailManager initialConnection={null} gmailConnectEnabled />);
+    await userEvent.click(screen.getByRole("button", { name: /connect gmail/i }));
+    const results = await axe(container);
+    expect(results).toHaveNoViolations();
   });
 });
+
+// ---------------------------------------------------------------------------
+// Disclosure dialog — content accuracy
+// ---------------------------------------------------------------------------
+
+describe("GmailManager — disclosure dialog content accuracy", () => {
+  async function openDisclosure() {
+    render(<GmailManager initialConnection={null} gmailConnectEnabled />);
+    await userEvent.click(screen.getByRole("button", { name: /connect gmail/i }));
+    return screen.getByRole("dialog");
+  }
+
+  it("names the gmail.readonly scope", async () => {
+    const dialog = await openDisclosure();
+    expect(dialog.textContent).toMatch(/gmail\.readonly/);
+  });
+
+  it("names the openid and email scopes", async () => {
+    const dialog = await openDisclosure();
+    expect(dialog.textContent).toMatch(/openid/);
+    expect(dialog.textContent).toMatch(/\bemail\b/);
+  });
+
+  it("states Spenmate cannot send, modify or delete email", async () => {
+    const dialog = await openDisclosure();
+    expect(dialog.textContent).toMatch(/cannot send.*modify.*delete.*email/i);
+  });
+
+  it("explains metadata-first processing", async () => {
+    const dialog = await openDisclosure();
+    expect(dialog.textContent).toMatch(/metadata.*first|sender.*subject.*date/i);
+  });
+
+  it("explains attachments are never fetched", async () => {
+    const dialog = await openDisclosure();
+    expect(dialog.textContent).toMatch(/attachment.*never fetched|never.*fetch.*attachment/i);
+  });
+
+  it("states raw email body is not stored", async () => {
+    const dialog = await openDisclosure();
+    expect(dialog.textContent).toMatch(/raw email.*not stored|raw.*body.*not.*stored/i);
+  });
+
+  it("states Gmail data is not sent to any AI provider", async () => {
+    const dialog = await openDisclosure();
+    expect(dialog.textContent).toMatch(/not sent to any AI provider|no.*AI provider/i);
+  });
+
+  it("states Spensa cannot access Gmail data", async () => {
+    const dialog = await openDisclosure();
+    expect(dialog.textContent).toMatch(/Spensa.*cannot access|AI assistant.*cannot access/i);
+  });
+
+  it("explains the user can disconnect", async () => {
+    const dialog = await openDisclosure();
+    expect(dialog.textContent).toMatch(/disconnect at any time/i);
+  });
+
+  it("links the privacy policy inside the dialog", async () => {
+    await openDisclosure();
+    const links = screen.getAllByRole("link", { name: /privacy policy/i });
+    expect(links.length).toBeGreaterThan(0);
+  });
+
+  it("lists stored encrypted token", async () => {
+    const dialog = await openDisclosure();
+    expect(dialog.textContent).toMatch(/encrypted.*token|refresh token.*AES/i);
+  });
+
+  it("states pending candidates are deleted on disconnect", async () => {
+    const dialog = await openDisclosure();
+    expect(dialog.textContent).toMatch(/unreviewed.*deleted|delete.*unreviewed/i);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Disconnect flow
+// ---------------------------------------------------------------------------
 
 describe("GmailManager — disconnect flow", () => {
   it("opens confirmation dialog before disconnecting", async () => {
@@ -128,86 +279,44 @@ describe("GmailManager — disconnect flow", () => {
       expect(disconnectGmailAction).toHaveBeenCalled();
     });
   });
-});
 
-describe("GmailManager — Phase 1A accurate capability disclosure", () => {
-  it("connection success toast does not claim Gmail messages are actively being read", async () => {
-    const { toastConfirmed } = await import("@/lib/toast");
-    render(<GmailManager initialConnection={null} justConnected />);
-    await waitFor(() => {
-      expect(toastConfirmed).toHaveBeenCalled();
-    });
-    const message = vi.mocked(toastConfirmed).mock.calls[0][0] as string;
-    expect(message).not.toMatch(/can now read|read your.*alert|reading.*email/i);
-    expect(message).toMatch(/gmail connected/i);
-    expect(message).toMatch(/not yet active|upcoming update|email sync/i);
-  });
-
-  it("permissions section does not present email reading as a currently active capability", () => {
-    render(<GmailManager initialConnection={null} />);
-    const list = screen.getByRole("list", { name: /permission details/i });
-    const text = list.textContent ?? "";
-    expect(text).not.toMatch(/read financial notification emails/i);
-    expect(text).not.toMatch(/extracted transaction details/i);
-    expect(text).toMatch(/email sync is not yet active|not yet active/i);
-    expect(text).toMatch(/read-only.*gmail|gmail.*access.*granted/i);
-  });
-
-  it("permissions section paragraph does not claim extraction currently runs", () => {
-    render(<GmailManager initialConnection={null} />);
-    const text = document.body.textContent ?? "";
-    expect(text).not.toMatch(/extracted transactions are always reviewed/i);
-    expect(text).toMatch(/when email sync launches/i);
-  });
-
-  it("disconnect dialog does not claim active reading or deletion of nonexistent drafts", async () => {
+  it("disconnect confirmation mentions pending candidates are deleted", async () => {
     render(<GmailManager initialConnection={connected()} />);
     await userEvent.click(screen.getByRole("button", { name: /disconnect/i }));
     const dialog = screen.getByRole("dialog");
-    const text = dialog.textContent ?? "";
-    expect(text).not.toMatch(/stop reading|reading.*email|sync stops/i);
-    expect(text).not.toMatch(/unreviewed.*draft|draft.*deleted/i);
-    expect(text).not.toMatch(/already-confirmed transactions are kept/i);
-    // Best-effort revocation: dialog must say "attempt" or "best-effort", not an unconditional guarantee
-    expect(text).toMatch(/attempt.*revoke|best.effort|credentials.*cleared/i);
-    expect(text).not.toMatch(/^oauth access is revoked at google\.$/im);
+    expect(dialog.textContent).toMatch(/pending.*unreviewed.*candidates.*deleted|candidates.*deleted/i);
   });
 
-  it("passes accessibility check in not-connected state with corrected copy", async () => {
-    const { container } = render(<GmailManager initialConnection={null} />);
-    expect(await axe(container)).toHaveNoViolations();
-  });
-
-  it("passes accessibility check in connected state with corrected copy", async () => {
-    const { container } = render(<GmailManager initialConnection={connected()} />);
-    expect(await axe(container)).toHaveNoViolations();
+  it("disconnect confirmation states best-effort revocation, not an unconditional guarantee", async () => {
+    render(<GmailManager initialConnection={connected()} />);
+    await userEvent.click(screen.getByRole("button", { name: /disconnect/i }));
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.textContent).toMatch(/attempt.*revoke|best.effort|credentials.*cleared/i);
+    expect(dialog.textContent).not.toMatch(/^oauth access is revoked at google\.$/im);
   });
 });
 
-describe("GmailManager — error state from OAuth callback", () => {
-  it("surfaces a human-readable error message for state_mismatch", async () => {
-    const { toastError } = await import("@/lib/toast");
-    render(<GmailManager initialConnection={null} connectError="state_mismatch" />);
-    // The component calls toastError on mount with the humanised message.
-    await waitFor(() => {
-      expect(toastError).toHaveBeenCalledWith(
-        "The request could not be verified. Please try again.",
-      );
-    });
-    // Connect button still visible so the user can retry.
-    expect(screen.getByRole("button", { name: /connect gmail/i })).toBeInTheDocument();
-  });
-});
+// ---------------------------------------------------------------------------
+// Capability disclosure (permissions section accuracy)
+// ---------------------------------------------------------------------------
 
-describe("GmailManager — privacy disclosures", () => {
-  it("links the privacy policy and states that Gmail data is not sent to AI providers", () => {
+describe("GmailManager — permissions section accuracy", () => {
+  it("links the privacy policy", () => {
     render(<GmailManager initialConnection={null} />);
-    expect(screen.getByRole("link", { name: /privacy policy/i })).toHaveAttribute(
-      "href",
-      "/privacy",
-    );
-    expect(screen.getByText(/does not send Gmail data to AI providers/i)).toBeInTheDocument();
-    expect(screen.getByText(/does not store raw email content or attachments/i)).toBeInTheDocument();
+    const link = screen.getByRole("link", { name: /privacy policy/i });
+    expect(link).toHaveAttribute("href", "/privacy");
+  });
+
+  it("states Gmail data is not sent to AI providers", () => {
+    render(<GmailManager initialConnection={null} />);
+    const text = document.body.textContent ?? "";
+    expect(text).toMatch(/not sent to any AI provider|Gmail data.*not.*AI/i);
+  });
+
+  it("states raw email content or attachments are not stored", () => {
+    render(<GmailManager initialConnection={null} />);
+    const text = document.body.textContent ?? "";
+    expect(text).toMatch(/not store raw email|does not store raw/i);
   });
 
   it("masks the connected Google email from analytics capture", () => {
@@ -215,7 +324,7 @@ describe("GmailManager — privacy disclosures", () => {
     expect(screen.getByText("user@gmail.com")).toHaveAttribute("data-clarity-mask", "true");
   });
 
-  it("describes access as requested before connecting", () => {
+  it("describes access as requested before connecting (not-connected)", () => {
     render(<GmailManager initialConnection={null} />);
     expect(screen.getByText(/will be requested when you connect/i)).toBeInTheDocument();
   });
@@ -225,6 +334,17 @@ describe("GmailManager — privacy disclosures", () => {
     expect(
       screen.getByText(/Read-only Gmail access granted \(gmail\.readonly\)/i),
     ).toBeInTheDocument();
+  });
+
+  it("connection success toast does not claim Gmail messages are actively being read in future tense", async () => {
+    const { toastConfirmed } = await import("@/lib/toast");
+    render(<GmailManager initialConnection={null} justConnected />);
+    await waitFor(() => {
+      expect(toastConfirmed).toHaveBeenCalled();
+    });
+    const message = vi.mocked(toastConfirmed).mock.calls[0]?.[0] as string;
+    expect(message).toMatch(/gmail connected/i);
+    expect(message).not.toMatch(/can now read|reading.*email/i);
   });
 
   it("surfaces gmail_scope_missing as a human-readable error", async () => {
@@ -238,15 +358,63 @@ describe("GmailManager — privacy disclosures", () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// Error state from OAuth callback
+// ---------------------------------------------------------------------------
+
+describe("GmailManager — error state from OAuth callback", () => {
+  it("surfaces a human-readable error message for state_mismatch", async () => {
+    const { toastError } = await import("@/lib/toast");
+    render(<GmailManager initialConnection={null} connectError="state_mismatch" />);
+    await waitFor(() => {
+      expect(toastError).toHaveBeenCalledWith(
+        "The request could not be verified. Please try again.",
+      );
+    });
+  });
+
+  it("shows Connect Gmail button when connect is enabled after an error (can retry)", () => {
+    render(<GmailManager initialConnection={null} gmailConnectEnabled connectError="state_mismatch" />);
+    expect(screen.getByRole("button", { name: /connect gmail/i })).toBeInTheDocument();
+  });
+
+  it("does not show Connect Gmail button when gmailConnectEnabled=false (even after error)", () => {
+    render(<GmailManager initialConnection={null} gmailConnectEnabled={false} connectError="state_mismatch" />);
+    expect(screen.queryByRole("button", { name: /connect gmail/i })).not.toBeInTheDocument();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Disconnected row
+// ---------------------------------------------------------------------------
+
 describe("GmailManager — disconnected row", () => {
-  it("shows disconnected state and reconnect button", () => {
+  it("shows disconnected state", () => {
     render(
       <GmailManager
         initialConnection={connected({ isActive: false, revokedAt: "2026-12-19T10:00:00Z" })}
       />,
     );
-    // Multiple elements may contain "disconnected" (badge + status row); just verify at least one exists.
     expect(screen.getAllByText(/disconnected/i).length).toBeGreaterThan(0);
+  });
+
+  it("shows Connect Gmail button when connect is enabled after disconnect", () => {
+    render(
+      <GmailManager
+        initialConnection={connected({ isActive: false, revokedAt: "2026-12-19T10:00:00Z" })}
+        gmailConnectEnabled
+      />,
+    );
     expect(screen.getByRole("button", { name: /connect gmail/i })).toBeInTheDocument();
+  });
+
+  it("does not show Connect Gmail button when gmailConnectEnabled=false (disconnected)", () => {
+    render(
+      <GmailManager
+        initialConnection={connected({ isActive: false, revokedAt: "2026-12-19T10:00:00Z" })}
+        gmailConnectEnabled={false}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /connect gmail/i })).not.toBeInTheDocument();
   });
 });

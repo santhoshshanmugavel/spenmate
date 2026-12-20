@@ -1,11 +1,19 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
-import { Mail, CheckCircle2, AlertTriangle, Loader2, XCircle } from "lucide-react";
+import { Mail, CheckCircle2, AlertTriangle, Loader2, XCircle, Info } from "lucide-react";
 import type { GmailConnectionStatus } from "@spencare/domain-application";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { ConfirmDialog } from "@/components/spencare/confirm-dialog";
 import { toastConfirmed, toastError, toastWarning } from "@/lib/toast";
 import { beginGmailConnectAction, disconnectGmailAction, testSyncGmailAction } from "../actions";
@@ -16,6 +24,12 @@ export interface GmailManagerProps {
   justConnected?: boolean;
   /** ?gmailError=xxx — OAuth callback returned an error. */
   connectError?: string | null;
+  /**
+   * True when GMAIL_CONNECT_ENABLED=true on the server AND the environment is
+   * not production. Controls whether the Connect Gmail flow is available.
+   * Never NEXT_PUBLIC_.
+   */
+  gmailConnectEnabled?: boolean;
   /** True when GMAIL_SYNC_TEST_ENABLED=true on the server. Never NEXT_PUBLIC_. */
   syncTestEnabled?: boolean;
 }
@@ -62,13 +76,198 @@ function StatusBadge({ connection }: { connection: GmailConnectionStatus | null 
 }
 
 /**
+ * Pre-connect disclosure dialog.
+ *
+ * Presents the full access disclosure before the user is redirected to Google
+ * OAuth. The user must explicitly press "I understand, connect Gmail" to
+ * proceed. Closing or cancelling the dialog takes no action.
+ *
+ * Radix Dialog handles focus trapping and aria-modal automatically.
+ * Initial focus goes to the Cancel button (safe-first focus convention,
+ * matching ConfirmDialog).
+ */
+function GmailConnectDisclosure({
+  open,
+  onOpenChange,
+  onConfirm,
+  connecting,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onConfirm: () => void;
+  connecting: boolean;
+}) {
+  const cancelRef = useRef<HTMLButtonElement>(null);
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        className="max-h-[85vh] max-w-lg overflow-y-auto"
+        onOpenAutoFocus={(e) => {
+          e.preventDefault();
+          cancelRef.current?.focus();
+        }}
+        aria-describedby="gmail-disclosure-description"
+      >
+        <DialogHeader>
+          <DialogTitle>Connect Gmail — read-only access</DialogTitle>
+          <DialogDescription id="gmail-disclosure-description">
+            Review what Spenmate will access and store before authorising your Google account.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-5 py-1 text-sm">
+          {/* Scopes */}
+          <section aria-labelledby="disclosure-scopes-heading">
+            <p id="disclosure-scopes-heading" className="mb-2 font-medium text-foreground">
+              Permissions requested
+            </p>
+            <ul className="space-y-1.5 text-muted-foreground" aria-label="OAuth scopes">
+              <li className="flex items-start gap-2">
+                <Info className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/60" aria-hidden="true" />
+                <span>
+                  <code className="text-foreground">gmail.readonly</code> — read-only access to
+                  your Gmail messages
+                </span>
+              </li>
+              <li className="flex items-start gap-2">
+                <Info className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/60" aria-hidden="true" />
+                <span>
+                  <code className="text-foreground">openid</code> and{" "}
+                  <code className="text-foreground">email</code> — to identify the connected
+                  Google account
+                </span>
+              </li>
+              <li className="flex items-start gap-2">
+                <XCircle className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/60" aria-hidden="true" />
+                Spenmate cannot send, modify, or delete any email.
+              </li>
+            </ul>
+          </section>
+
+          {/* How email is processed */}
+          <section aria-labelledby="disclosure-processing-heading">
+            <p id="disclosure-processing-heading" className="mb-2 font-medium text-foreground">
+              How your email is processed
+            </p>
+            <p className="text-muted-foreground">
+              Message metadata (sender, subject, date) is examined first. For messages that match
+              a supported bank or card alert pattern, the message body text is also fetched to
+              extract transaction details. Attachments are never fetched.
+            </p>
+            <p className="mt-2 text-muted-foreground">
+              The raw email body and attachments are not stored. Extracted financial details form
+              a reviewable candidate in your review queue — you confirm everything before it
+              enters your records.
+            </p>
+          </section>
+
+          {/* What is stored */}
+          <section aria-labelledby="disclosure-stored-heading">
+            <p id="disclosure-stored-heading" className="mb-2 font-medium text-foreground">
+              What is stored
+            </p>
+            <ul className="space-y-1.5 text-muted-foreground" aria-label="Stored data">
+              <li className="flex items-start gap-2">
+                <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                Your connected Google account email address and OAuth connection metadata
+              </li>
+              <li className="flex items-start gap-2">
+                <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                An encrypted OAuth refresh token (AES-256-GCM, server-side only — never
+                accessible to your browser)
+              </li>
+              <li className="flex items-start gap-2">
+                <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                For matched alerts: sender domain, received date, extracted amount and date,
+                merchant name, Gmail message ID, extraction confidence and diagnostics
+              </li>
+              <li className="flex items-start gap-2">
+                <XCircle className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/60" aria-hidden="true" />
+                Raw email subjects, body text, and attachments are not stored.
+              </li>
+            </ul>
+          </section>
+
+          {/* AI and Spensa */}
+          <section aria-labelledby="disclosure-ai-heading">
+            <p id="disclosure-ai-heading" className="mb-2 font-medium text-foreground">
+              Gmail data and AI
+            </p>
+            <p className="text-muted-foreground">
+              Gmail-derived data is not sent to any AI provider. Spensa, Spenmate&rsquo;s AI
+              assistant, cannot access your Gmail data. Any future AI processing would require
+              separate explicit consent.
+            </p>
+          </section>
+
+          {/* Your control */}
+          <section aria-labelledby="disclosure-control-heading">
+            <p id="disclosure-control-heading" className="mb-2 font-medium text-foreground">
+              Your control
+            </p>
+            <p className="text-muted-foreground">
+              Connecting Gmail is optional. You can disconnect at any time from this page.
+              Disconnecting removes your stored credentials immediately and deletes any
+              unreviewed candidates. Reviewed candidates linked to confirmed transactions
+              are retained for your records.
+            </p>
+            <p className="mt-2 text-muted-foreground">
+              Read the{" "}
+              <Link
+                href="/privacy"
+                className="underline underline-offset-2 hover:text-foreground"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Privacy Policy
+              </Link>{" "}
+              for full details on how Gmail data is handled.
+            </p>
+          </section>
+        </div>
+
+        <DialogFooter className="flex-col-reverse gap-2 sm:flex-row">
+          <Button
+            ref={cancelRef}
+            variant="outline"
+            onClick={() => onOpenChange(false)}
+            disabled={connecting}
+          >
+            Cancel
+          </Button>
+          <Button onClick={onConfirm} disabled={connecting}>
+            {connecting ? (
+              <>
+                <Loader2 className="mr-2 size-4 animate-spin" aria-hidden="true" />
+                Redirecting to Google…
+              </>
+            ) : (
+              "I understand, connect Gmail"
+            )}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
  * <GmailManager> — Gmail integration lifecycle UI.
  *
- * States: not-connected, connected, connecting, error, disconnecting, disconnected.
+ * States: not-connected (available), not-connected (unavailable), connected,
+ * connecting, error, disconnecting, disconnected.
  * Uses the same card/confirm pattern as <McpSessionManager> and <AiProviderManager>.
  */
-export function GmailManager({ initialConnection, justConnected, connectError, syncTestEnabled }: GmailManagerProps) {
+export function GmailManager({
+  initialConnection,
+  justConnected,
+  connectError,
+  gmailConnectEnabled,
+  syncTestEnabled,
+}: GmailManagerProps) {
   const [connection, setConnection] = useState<GmailConnectionStatus | null>(initialConnection);
+  const [disclosureOpen, setDisclosureOpen] = useState(false);
   const [confirmDisconnectOpen, setConfirmDisconnectOpen] = useState(false);
   const [connecting, startConnect] = useTransition();
   const [disconnecting, startDisconnect] = useTransition();
@@ -77,7 +276,7 @@ export function GmailManager({ initialConnection, justConnected, connectError, s
   // Show a success toast when the page loads after a successful OAuth return.
   useEffect(() => {
     if (justConnected) {
-      toastConfirmed("Gmail connected. Email sync and financial-alert processing will be available in an upcoming update.");
+      toastConfirmed("Gmail connected. Financial-alert review will be available shortly.");
     }
   }, [justConnected]);
 
@@ -88,7 +287,12 @@ export function GmailManager({ initialConnection, justConnected, connectError, s
     }
   }, [connectError]);
 
+  function openDisclosure() {
+    setDisclosureOpen(true);
+  }
+
   function handleConnect() {
+    setDisclosureOpen(false);
     startConnect(async () => {
       try {
         const { authUrl } = await beginGmailConnectAction();
@@ -160,7 +364,7 @@ export function GmailManager({ initialConnection, justConnected, connectError, s
             <StatusBadge connection={connection} />
           </div>
           <p className="text-sm text-muted-foreground">
-            Connect a Google account to prepare Spenmate for bank and card alert review.
+            Connect a Google account to review bank and card alert emails as transactions.
           </p>
         </div>
       </div>
@@ -227,37 +431,38 @@ export function GmailManager({ initialConnection, justConnected, connectError, s
           </li>
           <li className="flex items-start gap-2">
             <XCircle className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/60" aria-hidden="true" />
-            Email sync is not yet active in this release. Spenmate does not read your Gmail messages.
-          </li>
-          <li className="flex items-start gap-2">
-            <XCircle className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/60" aria-hidden="true" />
             Cannot send, delete, or modify any email.
           </li>
           <li className="flex items-start gap-2">
             <XCircle className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/60" aria-hidden="true" />
             Does not store raw email content or attachments.
           </li>
+          <li className="flex items-start gap-2">
+            <XCircle className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/60" aria-hidden="true" />
+            Gmail data is not sent to any AI provider.
+          </li>
         </ul>
         <p className="mt-3 text-muted-foreground">
-          When email sync launches, Spenmate will identify bank and card alert emails and suggest transactions for your
-          review. You confirm everything before it enters your records. Disconnect at any time from this page.
+          Spenmate reads sender metadata first. For messages matching a supported bank or card
+          alert pattern, it fetches the body text, extracts transaction details, and surfaces
+          them for your review. You confirm everything before it enters your records.
         </p>
         <p className="mt-3 text-muted-foreground">
-          Spenmate does not send Gmail data to AI providers. Connecting stores an encrypted Gmail refresh token and
-          connection metadata. Read the{" "}
+          Read the{" "}
           <Link href="/privacy" className="underline underline-offset-2 hover:text-foreground">
             Privacy Policy
           </Link>{" "}
-          for how Gmail data is handled.
+          for full details on how Gmail data is handled.
         </p>
       </div>
 
       {/* Action row */}
       <div className="flex flex-wrap items-center gap-3">
-        {!isActive && (
+        {!isActive && gmailConnectEnabled && (
           <Button
-            onClick={handleConnect}
+            onClick={openDisclosure}
             disabled={connecting || disconnecting}
+            aria-haspopup="dialog"
           >
             {connecting ? (
               <>
@@ -268,6 +473,12 @@ export function GmailManager({ initialConnection, justConnected, connectError, s
               "Connect Gmail"
             )}
           </Button>
+        )}
+
+        {!isActive && !gmailConnectEnabled && (
+          <p className="text-sm text-muted-foreground" role="status" aria-live="polite">
+            Gmail connection is not yet available in this release. Check back soon.
+          </p>
         )}
 
         {isActive && (
@@ -306,6 +517,13 @@ export function GmailManager({ initialConnection, justConnected, connectError, s
         )}
       </div>
 
+      <GmailConnectDisclosure
+        open={disclosureOpen}
+        onOpenChange={setDisclosureOpen}
+        onConfirm={handleConnect}
+        connecting={connecting}
+      />
+
       <ConfirmDialog
         open={confirmDisconnectOpen}
         onOpenChange={setConfirmDisconnectOpen}
@@ -314,6 +532,7 @@ export function GmailManager({ initialConnection, justConnected, connectError, s
         consequences={[
           "Spenmate will attempt to revoke OAuth access at Google (best-effort).",
           "Your stored Gmail credentials are cleared from our database immediately.",
+          "Pending, unreviewed Gmail candidates are deleted.",
           "You can reconnect Gmail at any time.",
         ]}
         confirmLabel="Disconnect Gmail"
