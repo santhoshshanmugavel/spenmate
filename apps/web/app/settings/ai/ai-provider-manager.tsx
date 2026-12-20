@@ -182,7 +182,11 @@ export function AiProviderManager({
           <div className="flex-1 h-px bg-border" />
         </div>
 
-        <div role="radiogroup" aria-labelledby="ai-source-heading" className="grid gap-3 sm:grid-cols-2">
+        <div
+          role="radiogroup"
+          aria-labelledby="ai-source-heading"
+          className={cn("grid gap-3", managedAiAvailable && "sm:grid-cols-2")}
+        >
           {/* Managed AI is not offered in the BYOK-only release. */}
           {managedAiAvailable ? (
           <label
