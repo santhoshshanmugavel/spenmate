@@ -159,7 +159,7 @@ export function CashFlowOverview({
   const selectedSpendableMinor = selectedAccount === null
     ? null
     : selectedAccount.type === "credit_card"
-      ? selectedAccount.available_credit_minor ?? null
+      ? selectedAccount.credit_relationship_id ? null : selectedAccount.available_credit_minor ?? null
       : getSpendableMinor({
           type: selectedAccount.type,
           balanceMinor: selectedAccount.balance_minor,

@@ -28,8 +28,14 @@ export {
   createAccount,
   updateAccount,
   archiveAccount,
+  correctAccountBalance,
+  updateCreditUsed,
+  updateInvestmentMarketValue,
   type UpdateAccountCommandInput,
   type ArchiveAccountInput,
+  type CorrectAccountBalanceCommandInput,
+  type UpdateCreditUsedCommandInput,
+  type UpdateInvestmentMarketValueCommandInput,
 } from "./commands/accounts.js";
 
 export {
@@ -413,7 +419,6 @@ export {
 export { createServiceRoleClient, type TypedSupabaseClient } from "@spencare/domain-infra";
 
 
-
 export { exportUserData, type ExportBundle } from "./commands/exportData.js";
 export { calculateNextOccurrence, FREQUENCY_LABELS, type GoalContributionFrequency } from "@spencare/domain-core";
 export { deleteAccount, type DeleteAccountInput } from "./commands/deleteAccount.js";
@@ -610,6 +615,7 @@ export {
   allocateCcTransfer,
   paySpecificObligation,
   markObligationPaidExternally,
+  setObligationMinimumAmountDue,
   listCardStatements,
   batchListCardStatements,
   getStatementTransactions,
@@ -628,6 +634,33 @@ export {
   type CreditCardStatementDraftItem,
   type PaymentLinkInconsistency,
 } from "./services/creditCardPayment.js";
+
+export {
+  createCreditRelationship,
+  createCreditRelationshipWithCards,
+  createCreditRelationshipWithNewCards,
+  updateCreditRelationship,
+  listCreditRelationships,
+  getRelationshipForAccount,
+  addCardToRelationship,
+  removeCardFromRelationship,
+  listRelationshipMembers,
+  getCreditRelationshipAccounting,
+  setRelationshipPaymentSource,
+  closeCreditRelationship,
+  type CreditRelationship,
+  type CreditRelationshipInput,
+  type CreditRelationshipAccounting,
+  type NewPhysicalCardInput,
+  type CreateRelationshipWithNewCardsInput,
+} from "./commands/creditRelationships.js";
+
+export {
+  summarizeCreditLimits,
+  utilizationPercent,
+  type CreditLimitSummary,
+  type LimitBearingAccount,
+} from "./queries/creditFacility.js";
 
 export {
   createVehicle,
@@ -687,3 +720,6 @@ export {
 } from "./commands/vehiclePhoto.js";
 
 export { getVehiclePhotoSignedUrl } from "@spencare/domain-infra";
+export { classifyProviderValue, serializeForProvider, PROVIDER_MASK, ALL_ROLES, PROVIDER_FIELD_POLICY, PROVIDER_SENSITIVE_GROUPS } from "@spencare/domain-core";
+export { containsSecret, scanSecretText, formatSecretFinding, SECRET_RULES } from "@spencare/domain-core";
+export type { FinancialRole, FieldPolicy } from "@spencare/domain-core";

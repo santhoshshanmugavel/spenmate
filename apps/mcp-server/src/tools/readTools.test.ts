@@ -1,6 +1,10 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
-vi.mock("@spencare/domain-application", () => ({
+vi.mock("@spencare/domain-application", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@spencare/domain-application")>();
+  return {
+    ...actual,
+  containsSecret: () => false,
   getSafeToSpend: vi.fn(),
   getDashboardSummary: vi.fn(),
   listAccounts: vi.fn(),
@@ -55,7 +59,8 @@ vi.mock("@spencare/domain-application", () => ({
   // CC statement tools (Phase two-date billing)
   listCardStatements: vi.fn(),
   getCreditCardObligation: vi.fn(),
-}));
+  };
+});
 
 function fakeServer() {
   const tools = new Map<string, (input: unknown) => Promise<{ content: { type: "text"; text: string }[]; isError?: boolean }>>();
@@ -154,7 +159,10 @@ describe("registerReadTools — Privacy Mode", () => {
     registerReadTools(server as never, readCtx(["read"]));
 
     const result = await server.call("getSafeToSpend");
-    expect(result.data).toEqual({ state: "balance_only", amount: { private: true } });
+    // R1 spec v2.1 §D monotonic path-taint: a descendant of a money field cannot
+    // declassify, so the boolean flag under `amount` is masked too. The security
+    // guarantee (the 500000 figure never crosses) is asserted below.
+    expect(result.data).toEqual({ state: "balance_only", amount: { private: "***" } });
     const serialized = JSON.stringify(result.data);
     expect(serialized).not.toContain("500000");
   });

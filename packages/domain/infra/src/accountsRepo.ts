@@ -30,6 +30,7 @@ export interface AccountRow {
   /** Relationship between statement close and payment due month. Null for legacy single-date accounts. */
   due_date_relationship?: "same_month" | "following_month" | null;
   /** Shared credit-card accounting projection, populated by application queries. */
+  credit_relationship_id?: string | null;
   card_debt_minor?: number;
   issuer_credit_balance_minor?: number;
   cash_advance_pool_minor?: number;
@@ -79,12 +80,9 @@ export async function createAccount(
   return data as AccountRow;
 }
 
+/** Metadata-only patch — financial fields removed (security baseline H migration 20261215000003). */
 export interface UpdateAccountPatch {
   name?: string;
-  balanceMinor?: number;
-  creditLimitMinor?: number;
-  creditUsedMinor?: number;
-  marketValueMinor?: number;
   statementCloseDay?: number | null;
   paymentDueDay?: number | null;
   dueDateRelationship?: "same_month" | "following_month" | null;
@@ -100,10 +98,6 @@ export async function updateAccount(
     .from("accounts")
     .update({
       ...(patch.name !== undefined ? { name: patch.name } : {}),
-      ...(patch.balanceMinor !== undefined ? { balance_minor: patch.balanceMinor } : {}),
-      ...(patch.creditLimitMinor !== undefined ? { credit_limit_minor: patch.creditLimitMinor } : {}),
-      ...(patch.creditUsedMinor !== undefined ? { credit_used_minor: patch.creditUsedMinor } : {}),
-      ...(patch.marketValueMinor !== undefined ? { market_value_minor: patch.marketValueMinor } : {}),
       ...(patch.statementCloseDay !== undefined ? { statement_close_day: patch.statementCloseDay } : {}),
       ...(patch.paymentDueDay !== undefined ? { payment_due_day: patch.paymentDueDay } : {}),
       ...(patch.dueDateRelationship !== undefined ? { due_date_relationship: patch.dueDateRelationship } : {}),
@@ -114,6 +108,74 @@ export async function updateAccount(
     .single();
   if (error) throw error;
   return data as AccountRow;
+}
+
+export async function correctAccountBalance(
+  client: TypedSupabaseClient,
+  userId: string,
+  accountId: string,
+  newBalanceMinor: number,
+): Promise<AccountRow> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data, error } = await (client.rpc as any)("correct_account_balance", {
+    p_user_id: userId,
+    p_account_id: accountId,
+    p_balance_minor: newBalanceMinor,
+    p_actor: "web",
+  });
+  if (error) throw error;
+  return data as unknown as AccountRow;
+}
+
+export async function updateCreditUsed(
+  client: TypedSupabaseClient,
+  userId: string,
+  accountId: string,
+  newCreditUsedMinor: number,
+): Promise<AccountRow> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data, error } = await (client.rpc as any)("update_credit_used", {
+    p_user_id: userId,
+    p_account_id: accountId,
+    p_credit_used_minor: newCreditUsedMinor,
+    p_actor: "web",
+  });
+  if (error) throw error;
+  return data as unknown as AccountRow;
+}
+
+export async function updateStandaloneCreditLimit(
+  client: TypedSupabaseClient,
+  userId: string,
+  accountId: string,
+  newCreditLimitMinor: number,
+): Promise<AccountRow> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data, error } = await (client.rpc as any)("update_standalone_credit_limit", {
+    p_user_id: userId,
+    p_account_id: accountId,
+    p_credit_limit_minor: newCreditLimitMinor,
+    p_actor: "web",
+  });
+  if (error) throw error;
+  return data as unknown as AccountRow;
+}
+
+export async function updateInvestmentMarketValue(
+  client: TypedSupabaseClient,
+  userId: string,
+  accountId: string,
+  newMarketValueMinor: number,
+): Promise<AccountRow> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data, error } = await (client.rpc as any)("update_investment_market_value", {
+    p_user_id: userId,
+    p_account_id: accountId,
+    p_market_value_minor: newMarketValueMinor,
+    p_actor: "web",
+  });
+  if (error) throw error;
+  return data as unknown as AccountRow;
 }
 
 export async function listAccounts(

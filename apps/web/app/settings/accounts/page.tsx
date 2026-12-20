@@ -1,4 +1,4 @@
-import { getProfile, listAccounts, listGoals, listCardPaymentSources, listCategories, listUpcoming, getCreditCardBillingStatus, materializeCreditCardStatements, batchListCardStatements, listCreditCardStatementDrafts, type AuthContext, getProfileForDisplay, type CreditCardObligation,
+import { getProfile, listAccounts, listGoals, listCardPaymentSources, listCategories, listUpcoming, getCreditCardBillingStatus, materializeCreditCardStatements, batchListCardStatements, listCreditCardStatementDrafts, listCreditRelationships, getCreditRelationshipAccounting, getRelationshipForAccount, type AuthContext, getProfileForDisplay, type CreditCardObligation, type CreditRelationship, type CreditRelationshipAccounting,
 } from "@spencare/domain-application";
 import { getStatementTransactionsAction, getUnbilledCardActivityAction } from "./actions";
 import type {
@@ -31,7 +31,7 @@ export default async function AccountsSettingsPage() {
     supabase,
     serviceRoleSupabase: createServiceRoleSupabaseClient(),
   };
-  const [accounts, profile, paymentSources, goals, commitmentOccurrences, categories, displayProfile] = await Promise.all([
+  const [accounts, profile, paymentSources, goals, commitmentOccurrences, categories, displayProfile, relationships] = await Promise.all([
     listAccounts(ctx),
     getProfile(ctx),
     listCardPaymentSources(ctx),
@@ -39,6 +39,7 @@ export default async function AccountsSettingsPage() {
     listUpcoming(ctx, { limit: 200 }),
     listCategories(ctx),
     getProfileForDisplay(ctx).catch(() => null),
+    listCreditRelationships(ctx),
   ]);
 
   // All three only depend on accounts (already resolved) — run in parallel.
@@ -56,11 +57,31 @@ export default async function AccountsSettingsPage() {
 
   // Billing status upserts the current closed cycle. Load history after those
   // writes so a first visit includes the statement just materialized.
-  const billingStatusEntries = await billingStatusPromise;
+  const [billingStatusEntries, membershipEntries, accountingEntries] = await Promise.all([
+    billingStatusPromise,
+    Promise.all(creditCardAccounts.map(async (a) => {
+      const rel = await getRelationshipForAccount(ctx, a.id);
+      return [a.id, rel] as const;
+    })),
+    Promise.all(relationships.map(async (r) => {
+      const acc = await getCreditRelationshipAccounting(ctx, r.id);
+      return [r.id, acc] as const;
+    })),
+  ]);
   const statementsByCardId = await batchListCardStatements(ctx, creditCardAccountIds);
   const statementDraftsEntries = await Promise.all(creditCardAccounts.map(async (account) =>
     [account.id, await listCreditCardStatementDrafts(ctx, account.id)] as const));
   const statementDraftsByCardId = Object.fromEntries(statementDraftsEntries);
+
+  const relationshipByCardId: Record<string, CreditRelationship> = {};
+  for (const [cardId, rel] of membershipEntries) {
+    if (rel) relationshipByCardId[cardId] = rel;
+  }
+
+  const accountingByRelationshipId: Record<string, CreditRelationshipAccounting> = {};
+  for (const [relId, acc] of accountingEntries) {
+    if (acc) accountingByRelationshipId[relId] = acc;
+  }
 
   const categoryNameById = new Map(categories.map((c) => [c.id, c.name]));
 
@@ -233,6 +254,9 @@ export default async function AccountsSettingsPage() {
           statementDraftsByCardId={statementDraftsByCardId}
           onLoadStatementLines={getStatementTransactionsAction}
           onLoadUnbilledActivity={getUnbilledCardActivityAction}
+          relationships={relationships}
+          relationshipByCardId={relationshipByCardId}
+          accountingByRelationshipId={accountingByRelationshipId}
         />
       </SettingsShell>
     </AppShell>

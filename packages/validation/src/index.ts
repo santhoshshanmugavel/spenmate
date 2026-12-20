@@ -50,9 +50,15 @@ export {
   createCreditCardAccountSchema,
   createInvestmentAccountSchema,
   updateAccountSchema,
+  correctAccountBalanceSchema,
+  updateCreditUsedSchema,
+  updateInvestmentMarketValueSchema,
   type AccountType,
   type CreateAccountInput,
   type UpdateAccountInput,
+  type CorrectAccountBalanceInput,
+  type UpdateCreditUsedInput,
+  type UpdateInvestmentMarketValueInput,
 } from "./accounts.js";
 
 export {

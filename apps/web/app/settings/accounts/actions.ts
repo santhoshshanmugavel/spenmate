@@ -6,6 +6,9 @@ import {
   createAccount,
   listAccounts,
   updateAccount,
+  correctAccountBalance,
+  updateCreditUsed,
+  updateInvestmentMarketValue,
   setCardPaymentSource,
   removeCardPaymentSource,
   listCardPaymentSources,
@@ -21,8 +24,18 @@ import {
   listCardStatements,
   getStatementTransactions,
   getUnbilledCardActivity,
+  createCreditRelationship,
+  createCreditRelationshipWithCards,
+  createCreditRelationshipWithNewCards,
+  addCardToRelationship,
+  removeCardFromRelationship,
+  updateCreditRelationship,
+  setRelationshipPaymentSource,
+  closeCreditRelationship,
   type AuthContext,
   type StatementTransaction,
+  type CreditRelationshipInput,
+  type NewPhysicalCardInput,
 } from "@spencare/domain-application";
 import type {
   CreateAccountInput,
@@ -75,6 +88,27 @@ export async function updateAccountAction(accountId: string, input: UpdateAccoun
 export async function archiveAccountAction(accountId: string) {
   const ctx = await requireAuthContext();
   const result = await archiveAccount.execute(ctx, { accountId });
+  if (result.ok) revalidatePath("/settings/accounts");
+  return result;
+}
+
+export async function correctAccountBalanceAction(accountId: string, balanceMinor: number) {
+  const ctx = await requireAuthContext();
+  const result = await correctAccountBalance.execute(ctx, { accountId, balanceMinor });
+  if (result.ok) revalidatePath("/settings/accounts");
+  return result;
+}
+
+export async function updateCreditUsedAction(accountId: string, creditUsedMinor: number) {
+  const ctx = await requireAuthContext();
+  const result = await updateCreditUsed.execute(ctx, { accountId, creditUsedMinor });
+  if (result.ok) revalidatePath("/settings/accounts");
+  return result;
+}
+
+export async function updateInvestmentMarketValueAction(accountId: string, marketValueMinor: number) {
+  const ctx = await requireAuthContext();
+  const result = await updateInvestmentMarketValue.execute(ctx, { accountId, marketValueMinor });
   if (result.ok) revalidatePath("/settings/accounts");
   return result;
 }
@@ -257,4 +291,161 @@ export async function finalizeStatementAction(draftId: string) {
   const result = await finalizeCreditCardStatement(ctx, draftId);
   revalidatePath("/settings/accounts");
   return result;
+}
+
+export async function createRelationshipAction(
+  input: CreditRelationshipInput,
+): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+  try {
+    const ctx = await requireAuthContext();
+    const rel = await createCreditRelationship(ctx, input);
+    revalidatePath("/settings/accounts");
+    revalidatePath("/credit-cards");
+    return { ok: true, id: rel.id };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Failed to create group." };
+  }
+}
+
+export async function createRelationshipWithCardsAction(
+  input: CreditRelationshipInput & { accountIds: string[] },
+): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+  try {
+    const ctx = await requireAuthContext();
+    const relationship = await createCreditRelationshipWithCards(ctx, input);
+    revalidatePath("/settings/accounts");
+    revalidatePath("/credit-cards");
+    return { ok: true, id: relationship.id };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Failed to create shared relationship.";
+    if (message.includes("cc_relationship_currency_mismatch")) {
+      return { ok: false, error: "All selected cards must use the relationship currency." };
+    }
+    if (message.includes("cc_membership_already_exists")) {
+      return { ok: false, error: "A selected card is already in a shared relationship." };
+    }
+    return { ok: false, error: message };
+  }
+}
+
+export async function addCardToRelationshipAction(
+  relationshipId: string,
+  accountId: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const ctx = await requireAuthContext();
+    await addCardToRelationship(ctx, relationshipId, accountId);
+    revalidatePath("/settings/accounts");
+    revalidatePath("/credit-cards");
+    revalidatePath(`/credit-cards/${accountId}`);
+    return { ok: true };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    if (msg.includes("cc_relationship_currency_mismatch")) {
+      return { ok: false, error: "This card uses a different currency than the group. Only cards with the same currency can be added." };
+    }
+    if (msg.includes("cc_membership_already_exists")) {
+      return { ok: false, error: "This card is already a member of a shared group." };
+    }
+    return { ok: false, error: msg || "Failed to add card to group." };
+  }
+}
+
+export async function removeCardFromRelationshipAction(
+  relationshipId: string,
+  accountId: string,
+  individualLimitMinor: number,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const ctx = await requireAuthContext();
+    await removeCardFromRelationship(ctx, relationshipId, accountId, individualLimitMinor);
+    revalidatePath("/settings/accounts");
+    revalidatePath("/credit-cards");
+    revalidatePath(`/credit-cards/${accountId}`);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Failed to remove card from group." };
+  }
+}
+
+export async function updateRelationshipAction(
+  relationshipId: string,
+  patch: Partial<CreditRelationshipInput>,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const ctx = await requireAuthContext();
+    await updateCreditRelationship(ctx, relationshipId, patch);
+    revalidatePath("/settings/accounts");
+    revalidatePath("/credit-cards");
+    return { ok: true };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    if (msg.includes("cc_relationship_currency_locked")) {
+      return { ok: false, error: "Currency cannot be changed while cards are in this group." };
+    }
+    return { ok: false, error: msg || "Failed to update group." };
+  }
+}
+
+export async function setRelationshipPaymentSourceAction(
+  relationshipId: string,
+  accountId: string | null,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const ctx = await requireAuthContext();
+    await setRelationshipPaymentSource(ctx, relationshipId, accountId);
+    revalidatePath("/settings/accounts");
+    return { ok: true };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    if (msg.includes("cc_relationship_currency_mismatch")) {
+      return { ok: false, error: "The payment source must use the group's currency." };
+    }
+    if (msg.includes("payment_source_type_not_eligible")) {
+      return { ok: false, error: "Choose a bank or cash account as the payment source." };
+    }
+    if (msg.includes("relationship_closed")) {
+      return { ok: false, error: "This group is closed." };
+    }
+    return { ok: false, error: msg || "Failed to update payment source." };
+  }
+}
+
+export async function closeRelationshipAction(
+  relationshipId: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const ctx = await requireAuthContext();
+    await closeCreditRelationship(ctx, relationshipId);
+    revalidatePath("/settings/accounts");
+    return { ok: true };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    if (msg.includes("relationship_has_members")) {
+      return { ok: false, error: "Remove all cards from this group before closing it." };
+    }
+    return { ok: false, error: msg || "Failed to close group." };
+  }
+}
+
+export async function createRelationshipWithNewCardsAction(
+  input: CreditRelationshipInput & { cards: NewPhysicalCardInput[]; paymentSourceAccountId?: string | null },
+): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+  try {
+    const ctx = await requireAuthContext();
+    for (const card of input.cards) {
+      if (!Number.isSafeInteger(card.outstandingMinor) || card.outstandingMinor < 0) {
+        return { ok: false, error: "Each opening outstanding must be a whole amount from 0 to 9,007,199,254,740,991." };
+      }
+    }
+    const relationship = await createCreditRelationshipWithNewCards(ctx, input);
+    revalidatePath("/settings/accounts");
+    return { ok: true, id: relationship.id };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Failed to create shared facility.";
+    if (message.includes("shared_relationship_requires_two_cards")) {
+      return { ok: false, error: "Add at least two cards to create a shared facility." };
+    }
+    return { ok: false, error: message };
+  }
 }

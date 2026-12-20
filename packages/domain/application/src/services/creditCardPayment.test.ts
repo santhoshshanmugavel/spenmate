@@ -8,6 +8,7 @@ import {
   getCreditCardObligation,
   markObligationPaidExternally,
   materializeCreditCardStatements,
+  setObligationMinimumAmountDue,
 } from "./creditCardPayment.js";
 
 // Minimal AuthContext builder for unit tests
@@ -401,6 +402,144 @@ describe("upsertCreditCardObligation", () => {
     });
     expect(result.dueDate).toBeNull();
   });
+
+  // DEF-1 fix: MAD read-back for existing obligations
+  it("returns persisted MAD for an existing obligation", async () => {
+    const existing = {
+      id: "obl-mad-50",
+      user_id: "user-1",
+      account_id: "acct-cc",
+      statement_date: "2026-10-20",
+      period_start: "2026-09-20",
+      period_end: "2026-10-19",
+      statement_balance_minor: 500_000,
+      original_statement_balance_minor: 500_000,
+      paid_minor: 0,
+      status: "unpaid",
+      due_date: "2026-11-05",
+      minimum_amount_due_minor: 50_000,
+    };
+    const ctx = makeCtx("user-1", { "credit_card_payment_obligations": [existing] });
+    const result = await upsertCreditCardObligation(ctx, {
+      accountId: "acct-cc",
+      statementDate: "2026-10-20",
+      periodStart: "2026-09-20",
+      periodEnd: "2026-10-19",
+      statementBalanceMinor: 500_000,
+      dueDate: "2026-11-05",
+    });
+    expect(result.id).toBe("obl-mad-50");
+    expect(result.minimumAmountDueMinor).toBe(50_000);
+  });
+
+  it("returns null MAD for an existing obligation that has no MAD set", async () => {
+    const existing = {
+      id: "obl-mad-null",
+      user_id: "user-1",
+      account_id: "acct-cc",
+      statement_date: "2026-10-20",
+      period_start: "2026-09-20",
+      period_end: "2026-10-19",
+      statement_balance_minor: 200_000,
+      original_statement_balance_minor: 200_000,
+      paid_minor: 0,
+      status: "unpaid",
+      due_date: "2026-11-05",
+      minimum_amount_due_minor: null,
+    };
+    const ctx = makeCtx("user-1", { "credit_card_payment_obligations": [existing] });
+    const result = await upsertCreditCardObligation(ctx, {
+      accountId: "acct-cc",
+      statementDate: "2026-10-20",
+      periodStart: "2026-09-20",
+      periodEnd: "2026-10-19",
+      statementBalanceMinor: 200_000,
+      dueDate: "2026-11-05",
+    });
+    expect(result.minimumAmountDueMinor).toBeNull();
+  });
+
+  it("returns null MAD for a newly created obligation (no read-back needed)", async () => {
+    const ctx = makeCtx("user-1", { "credit_card_payment_obligations": [] });
+    const result = await upsertCreditCardObligation(ctx, {
+      accountId: "acct-cc",
+      statementDate: "2026-11-20",
+      periodStart: "2026-10-20",
+      periodEnd: "2026-11-19",
+      statementBalanceMinor: 100_000,
+      dueDate: "2026-12-05",
+    });
+    expect(result.isNew).toBe(true);
+    expect(result.minimumAmountDueMinor).toBeNull();
+  });
+
+  it("throws upsert_cc_obligation_read_back_failed when the follow-up MAD read returns null", async () => {
+    // The upsert RPC returns is_new=false (existing obligation found), but then
+    // the follow-up SELECT for getCreditCardObligation returns no row (e.g. row
+    // deleted between the two calls, or unexpected ownership mismatch).
+    const existing = {
+      id: "obl-gone",
+      user_id: "user-1",
+      account_id: "acct-cc",
+      statement_date: "2026-10-20",
+      period_start: "2026-09-20",
+      period_end: "2026-10-19",
+      statement_balance_minor: 100_000,
+      paid_minor: 0,
+      status: "unpaid",
+      due_date: "2026-11-05",
+    };
+    const ctx = makeCtx("user-1", { "credit_card_payment_obligations": [existing] });
+
+    // After the upsert RPC call, make the follow-up SELECT return null so we can
+    // test the error path. We override `from` after ctx construction to make the
+    // second call (the SELECT for getCreditCardObligation) return null.
+    const originalFrom = ctx.supabase.from.bind(ctx.supabase);
+    let rpcCallCount = 0;
+    (ctx.supabase as unknown as Record<string, unknown>).rpc = vi.fn().mockImplementation(
+      async (fn: string, args: Record<string, unknown>) => {
+        if (fn === "upsert_cc_obligation") {
+          rpcCallCount++;
+          return {
+            data: {
+              id: "obl-gone", account_id: "acct-cc", statement_date: "2026-10-20",
+              period_start: "2026-09-20", period_end: "2026-10-19",
+              statement_balance_minor: 100_000, paid_minor: 0, remaining_minor: 100_000,
+              status: "unpaid", due_date: "2026-11-05", is_new: false,
+            },
+            error: null,
+          };
+        }
+        return originalFrom(fn as never);
+      },
+    );
+    // Make the SELECT for getCreditCardObligation return null (row disappeared)
+    let selectCallCount = 0;
+    (ctx.supabase as unknown as Record<string, unknown>).from = vi.fn().mockImplementation(
+      (name: string) => {
+        if (name === "credit_card_payment_obligations") {
+          selectCallCount++;
+          return {
+            select: vi.fn().mockReturnThis(),
+            eq:     vi.fn().mockReturnThis(),
+            maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+          };
+        }
+        return originalFrom(name as never);
+      },
+    );
+
+    await expect(
+      upsertCreditCardObligation(ctx, {
+        accountId: "acct-cc",
+        statementDate: "2026-10-20",
+        periodStart: "2026-09-20",
+        periodEnd: "2026-10-19",
+        statementBalanceMinor: 100_000,
+        dueDate: "2026-11-05",
+      }),
+    ).rejects.toThrow("upsert_cc_obligation_read_back_failed");
+  });
 });
 
 describe("matchCreditCardPayment - outcome logic", () => {
@@ -472,6 +611,7 @@ describe("matchCreditCardPayment - outcome logic", () => {
       remainingMinor: 0,
       status: "paid",
       dueDate: "2026-10-05",
+      minimumAmountDueMinor: null,
     };
     const ctx = {
       userId: "user-1",
@@ -1350,6 +1490,153 @@ describe("P0 regression: matchCreditCardPayment prevents double-allocation acros
 
     const result = await matchCreditCardPayment(ctx, "obl-e6a50cf1");
     expect(result.outcome).toBe("unmatched");
+  });
+});
+
+// ── Minimum amount due (MAD) ──────────────────────────────────────────────────
+
+describe("setObligationMinimumAmountDue", () => {
+  it("calls update with the given minor value", async () => {
+    const updateMock = vi.fn().mockReturnValue({
+      eq: vi.fn().mockReturnValue({
+        eq: vi.fn().mockResolvedValue({ error: null }),
+      }),
+    });
+    const ctx = {
+      userId: "user-1",
+      email: "test@example.com",
+      supabase: { from: vi.fn().mockReturnValue({ update: updateMock }) },
+    } as unknown as Parameters<typeof setObligationMinimumAmountDue>[0];
+
+    await setObligationMinimumAmountDue(ctx, "obl-1", 25_000);
+
+    expect(updateMock).toHaveBeenCalledWith(
+      expect.objectContaining({ minimum_amount_due_minor: 25_000 }),
+    );
+  });
+
+  it("accepts null to clear a previously stored MAD", async () => {
+    const updateMock = vi.fn().mockReturnValue({
+      eq: vi.fn().mockReturnValue({
+        eq: vi.fn().mockResolvedValue({ error: null }),
+      }),
+    });
+    const ctx = {
+      userId: "user-1",
+      email: "test@example.com",
+      supabase: { from: vi.fn().mockReturnValue({ update: updateMock }) },
+    } as unknown as Parameters<typeof setObligationMinimumAmountDue>[0];
+
+    await setObligationMinimumAmountDue(ctx, "obl-1", null);
+
+    expect(updateMock).toHaveBeenCalledWith(
+      expect.objectContaining({ minimum_amount_due_minor: null }),
+    );
+  });
+
+  it("throws when update errors", async () => {
+    const ctx = {
+      userId: "user-1",
+      email: "test@example.com",
+      supabase: {
+        from: vi.fn().mockReturnValue({
+          update: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockResolvedValue({ error: { message: "not found" } }),
+            }),
+          }),
+        }),
+      },
+    } as unknown as Parameters<typeof setObligationMinimumAmountDue>[0];
+
+    await expect(setObligationMinimumAmountDue(ctx, "obl-bad", 1_000)).rejects.toThrow(
+      "set_minimum_amount_due_failed",
+    );
+  });
+});
+
+describe("CreditCardObligation.minimumAmountDueMinor", () => {
+  it("is included in getCreditCardObligation result, defaulting to null when absent from DB", async () => {
+    const oblRow = {
+      id: "obl-1",
+      account_id: "acc-1",
+      statement_date: "2026-11-20",
+      period_start: "2026-10-20",
+      period_end: "2026-11-19",
+      statement_balance_minor: 100_000,
+      paid_minor: 0,
+      status: "unpaid",
+      due_date: "2026-12-05",
+      minimum_amount_due_minor: null,
+      created_at: "2026-11-20T00:00:00Z",
+    };
+    const ctx = {
+      userId: "user-1",
+      email: "test@example.com",
+      supabase: {
+        from: vi.fn().mockImplementation((name: string) => {
+          if (name === "credit_card_payment_obligations") {
+            return {
+              select: vi.fn().mockReturnThis(),
+              eq:     vi.fn().mockReturnThis(),
+              maybeSingle: vi.fn().mockResolvedValue({ data: oblRow, error: null }),
+            };
+          }
+          // adjustments / credits: empty
+          const p = Promise.resolve({ data: [], error: null });
+          const c: Record<string, unknown> = { select: () => c, eq: () => c, is: () => c, in: () => c };
+          c.then = p.then.bind(p);
+          c.catch = p.catch.bind(p);
+          c.finally = p.finally.bind(p);
+          return c;
+        }),
+      },
+    } as unknown as Parameters<typeof getCreditCardObligation>[0];
+
+    const result = await getCreditCardObligation(ctx, "obl-1");
+    expect(result).not.toBeNull();
+    expect(result!.minimumAmountDueMinor).toBeNull();
+  });
+
+  it("surfaces MAD value when present in DB row", async () => {
+    const oblRow = {
+      id: "obl-2",
+      account_id: "acc-1",
+      statement_date: "2026-11-20",
+      period_start: "2026-10-20",
+      period_end: "2026-11-19",
+      statement_balance_minor: 500_000,
+      paid_minor: 0,
+      status: "unpaid",
+      due_date: "2026-12-05",
+      minimum_amount_due_minor: 50_000,
+      created_at: "2026-11-20T00:00:00Z",
+    };
+    const ctx = {
+      userId: "user-1",
+      email: "test@example.com",
+      supabase: {
+        from: vi.fn().mockImplementation((name: string) => {
+          if (name === "credit_card_payment_obligations") {
+            return {
+              select: vi.fn().mockReturnThis(),
+              eq:     vi.fn().mockReturnThis(),
+              maybeSingle: vi.fn().mockResolvedValue({ data: oblRow, error: null }),
+            };
+          }
+          const p = Promise.resolve({ data: [], error: null });
+          const c: Record<string, unknown> = { select: () => c, eq: () => c, is: () => c, in: () => c };
+          c.then = p.then.bind(p);
+          c.catch = p.catch.bind(p);
+          c.finally = p.finally.bind(p);
+          return c;
+        }),
+      },
+    } as unknown as Parameters<typeof getCreditCardObligation>[0];
+
+    const result = await getCreditCardObligation(ctx, "obl-2");
+    expect(result).not.toBeNull();
+    expect(result!.minimumAmountDueMinor).toBe(50_000); // ₹500 in paise
   });
 });
 

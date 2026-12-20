@@ -2,8 +2,17 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Landmark, Wallet, CreditCard, TrendingUp } from "lucide-react";
-import type { AccountRow, CreditCardPaymentSourceRow, CreditCardObligation, CreditCardStatementDraft, StatementTransaction, UnbilledCardActivity } from "@spencare/domain-application";
+import { Landmark, Wallet, TrendingUp, CreditCard } from "lucide-react";
+import type {
+  AccountRow,
+  CreditCardPaymentSourceRow,
+  CreditCardObligation,
+  CreditCardStatementDraft,
+  StatementTransaction,
+  UnbilledCardActivity,
+  CreditRelationship,
+  CreditRelationshipAccounting,
+} from "@spencare/domain-application";
 import type { CardReserveDetail } from "@spencare/domain-infra";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -17,6 +26,7 @@ import {
   type AccountReserveBreakdown,
   type CreditCardBillingStatusView,
 } from "./account-details-sheet";
+import { CreditCardsSection } from "./credit-cards-section";
 
 /**
  * Grid-of-cards layout per SP-234 ("Settings > Accounts (Main Grid)"),
@@ -31,16 +41,16 @@ import {
  * evidence exists for this screen. A single column at narrow widths and
  * two above `sm` is the least-risky reading, not a claimed observation.
  */
-const SECTION_ORDER = ["bank", "credit_card", "cash", "investment"] as const;
-const SECTION_LABELS: Record<(typeof SECTION_ORDER)[number], string> = {
+const NON_CC_SECTION_ORDER = ["bank", "cash", "investment"] as const;
+type NonCCType = (typeof NON_CC_SECTION_ORDER)[number];
+
+const SECTION_LABELS: Record<NonCCType, string> = {
   bank: "Banks",
-  credit_card: "Credit Cards",
   cash: "Cash",
   investment: "Investments",
 };
-const SECTION_ICONS: Record<(typeof SECTION_ORDER)[number], React.ReactNode> = {
+const SECTION_ICONS: Record<NonCCType, React.ReactNode> = {
   bank: <Landmark className="size-4" aria-hidden="true" />,
-  credit_card: <CreditCard className="size-4" aria-hidden="true" />,
   cash: <Wallet className="size-4" aria-hidden="true" />,
   investment: <TrendingUp className="size-4" aria-hidden="true" />,
 };
@@ -60,47 +70,43 @@ export function AccountList({
   statementDraftsByCardId = {},
   onLoadStatementLines,
   onLoadUnbilledActivity,
+  relationships = [],
+  relationshipByCardId = {},
+  accountingByRelationshipId = {},
 }: {
   initialAccounts: AccountRow[];
   masked: boolean;
   cardReservePerAccount?: Record<string, number>;
   goalReservePerAccount?: Record<string, number>;
-  /** Per bank/cash account: sum of reserved_minor from upcoming planned_commitment_occurrences. */
   commitmentReservePerAccount?: Record<string, number>;
-  /** Per-card breakdown used to show which cards contribute to each bank's reserve. */
   cardReserveDetails?: CardReserveDetail[];
-  /** Maps credit_card_account_id -> payment bank name, for display on credit card tiles. */
   paymentAccountNameByCardId?: Record<string, string>;
   paymentSources?: CreditCardPaymentSourceRow[];
-  /** Per credit card: canonical billing status (statement balance, payment status), keyed by account id. */
   billingStatusByCardId?: Record<string, CreditCardBillingStatusView>;
-  /** Per credit card: shared credit limit group summary, keyed by account id. */
-  /** Per bank/cash account: itemized breakdown behind the goals / commitments aggregates. Totals match the aggregate exactly (derived from the same source lists). */
   reserveBreakdownByAccount?: Record<string, AccountReserveBreakdown>;
-  /** Past obligation rows per credit card, newest first. Loaded server-side. */
   statementHistoryByCardId?: Record<string, CreditCardObligation[]>;
   statementDraftsByCardId?: Record<string, CreditCardStatementDraft[]>;
-  /** Lazily loads line items for a statement when the user expands it. */
   onLoadStatementLines?: (obligationId: string) => Promise<StatementTransaction[]>;
   onLoadUnbilledActivity?: (accountId: string) => Promise<UnbilledCardActivity | null>;
+  relationships?: CreditRelationship[];
+  relationshipByCardId?: Record<string, CreditRelationship>;
+  accountingByRelationshipId?: Record<string, CreditRelationshipAccounting>;
 }) {
   const router = useRouter();
-  // Deliberately no local copy of initialAccounts in state: this list
-  // always reflects the server's data. Every mutation (add/edit/archive)
-  // calls router.refresh() on success, which re-runs the Server Component
-  // page and passes fresh `initialAccounts` down -- avoids a stale-local-
-  // state bug where a useState(initialAccounts) copy would never resync
-  // after the first render (found and fixed during this phase).
   const accounts = initialAccounts;
   const [addOpen, setAddOpen] = useState(false);
   const [editing, setEditing] = useState<AccountRow | null>(null);
   const [archiving, setArchiving] = useState<AccountRow | null>(null);
   const [viewingDetails, setViewingDetails] = useState<AccountRow | null>(null);
 
-  const grouped = SECTION_ORDER.map((type) => ({
+  const nonCCSections = NON_CC_SECTION_ORDER.map((type) => ({
     type,
-    accounts: accounts.filter((a) => a.type === type),
+    accounts: accounts.filter((a) => a.type === type && !a.is_archived),
   })).filter((s) => s.accounts.length > 0);
+
+  const creditCardAccounts = accounts.filter((a) => a.type === "credit_card" && !a.is_archived);
+
+  const hasAnyAccounts = accounts.filter((a) => !a.is_archived).length > 0;
 
   function handleMutated() {
     router.refresh();
@@ -115,7 +121,7 @@ export function AccountList({
         </Button>
       </div>
 
-      {grouped.length === 0 ? (
+      {!hasAnyAccounts ? (
         <Card>
           <CardContent className="p-0">
             <EmptyState
@@ -126,7 +132,8 @@ export function AccountList({
         </Card>
       ) : null}
 
-      {grouped.map((section) => (
+      {/* Non-CC account sections (Banks, Cash, Investments) */}
+      {nonCCSections.map((section) => (
         <div key={section.type} className="space-y-3">
           <div className="flex items-center gap-3">
             <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground shrink-0">
@@ -156,10 +163,32 @@ export function AccountList({
         </div>
       ))}
 
+      {/* Credit Cards section — shared relationships + standalone cards */}
+      {creditCardAccounts.length > 0 && (
+        <CreditCardsSection
+          accounts={creditCardAccounts}
+          masked={masked}
+          relationships={relationships}
+          relationshipByCardId={relationshipByCardId}
+          accountingByRelationshipId={accountingByRelationshipId}
+          billingStatusByCardId={billingStatusByCardId}
+          cardReservePerAccount={cardReservePerAccount}
+          goalReservePerAccount={goalReservePerAccount}
+          commitmentReservePerAccount={commitmentReservePerAccount}
+          cardReserveDetails={cardReserveDetails}
+          paymentAccountNameByCardId={paymentAccountNameByCardId}
+          paymentSources={paymentSources}
+          paymentSourceAccounts={accounts.filter((a) => (a.type === "bank" || a.type === "cash") && !a.is_archived)}
+          onEdit={setEditing}
+          onArchive={setArchiving}
+          onAddAccount={() => setAddOpen(true)}
+        />
+      )}
 
       <AddAccountSheet
         open={addOpen}
         onOpenChange={setAddOpen}
+        paymentSourceAccounts={accounts.filter((a) => (a.type === "bank" || a.type === "cash") && !a.is_archived)}
         onCreated={() => {
           setAddOpen(false);
           handleMutated();

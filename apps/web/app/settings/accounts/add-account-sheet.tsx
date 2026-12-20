@@ -32,6 +32,8 @@ import { parseMoneyInput } from "@/lib/money-input";
 import { calculateCreditCardBillCycle, isSameMonthCreditCardBillingConfigValid } from "@spencare/domain-core";
 import { createAccountAction, createEpfoAccountAction } from "./actions";
 import { ChangeCurrencyDialog } from "./change-currency-dialog";
+import { SharedFacilityWizard } from "./shared-facility-wizard";
+import type { AccountRow } from "@spencare/domain-application";
 
 const CURRENCIES = ["INR", "USD", "EUR", "GBP"];
 
@@ -215,7 +217,7 @@ function CashForm({ onDone }: { onDone: () => void }) {
   );
 }
 
-function CreditCardForm({ onDone }: { onDone: () => void }) {
+function IndividualCreditCardForm({ onDone }: { onDone: () => void }) {
   const {
     register,
     control,
@@ -253,6 +255,12 @@ function CreditCardForm({ onDone }: { onDone: () => void }) {
 
   return (
     <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4">
+      <div className="rounded-lg border border-border bg-muted/20 p-3 text-sm">
+        <p className="font-medium">Individual credit limit</p>
+        <p className="mt-1 text-xs text-muted-foreground">
+          This card owns its own credit limit, outstanding balance and available credit.
+        </p>
+      </div>
       <FormField id="cc-name" label="Card provider" error={errors.name?.message}>
         <Input id="cc-name" placeholder="Eg: ICICI, HDFC" aria-invalid={!!errors.name} aria-describedby={errors.name ? errorId("cc-name") : undefined} {...register("name")} />
       </FormField>
@@ -353,6 +361,32 @@ function CreditCardForm({ onDone }: { onDone: () => void }) {
         {isSubmitting ? "Adding…" : "Add card"}
       </Button>
     </form>
+  );
+}
+
+function CreditCardForm({ onDone, paymentSourceAccounts }: { onDone: () => void; paymentSourceAccounts: AccountRow[] }) {
+  const [mode, setMode] = useState<"individual" | "shared">("individual");
+  const optionClass = (active: boolean) =>
+    [
+      "rounded-lg border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+      active ? "border-primary bg-primary/5" : "border-border hover:bg-accent/50",
+    ].join(" ");
+  return (
+    <div className="space-y-4">
+      <div role="radiogroup" aria-label="Credit card type" className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <button type="button" role="radio" aria-checked={mode === "individual"} onClick={() => setMode("individual")} className={optionClass(mode === "individual")}>
+          <span className="block text-sm font-medium">Individual credit card</span>
+          <span className="mt-0.5 block text-xs text-muted-foreground">One card with its own credit limit.</span>
+        </button>
+        <button type="button" role="radio" aria-checked={mode === "shared"} onClick={() => setMode("shared")} className={optionClass(mode === "shared")}>
+          <span className="block text-sm font-medium">Shared credit facility</span>
+          <span className="mt-0.5 block text-xs text-muted-foreground">Several cards share one limit. Each keeps its own outstanding and billing cycle.</span>
+        </button>
+      </div>
+      {mode === "individual"
+        ? <IndividualCreditCardForm onDone={onDone} />
+        : <SharedFacilityWizard paymentSourceAccounts={paymentSourceAccounts} onDone={onDone} />}
+    </div>
   );
 }
 
@@ -530,10 +564,12 @@ export function AddAccountSheet({
   open,
   onOpenChange,
   onCreated,
+  paymentSourceAccounts = [],
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onCreated: () => void;
+  paymentSourceAccounts?: AccountRow[];
 }) {
   const [type, setType] = useState<AccountType>("bank");
 
@@ -544,7 +580,7 @@ export function AddAccountSheet({
           <SheetTitle>Add account</SheetTitle>
           <SheetDescription>Manually add a bank account, credit card, cash wallet, investment, or EPFO.</SheetDescription>
         </SheetHeader>
-        <div className="space-y-4 px-4">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 pb-4">
           <Tabs value={type} onValueChange={(v) => setType(v as AccountType)}>
             <TabsList className="w-full">
               <TabsTrigger value="bank">Bank</TabsTrigger>
@@ -556,7 +592,7 @@ export function AddAccountSheet({
           </Tabs>
           {type === "bank" ? <BankForm key="bank" onDone={onCreated} /> : null}
           {type === "cash" ? <CashForm key="cash" onDone={onCreated} /> : null}
-          {type === "credit_card" ? <CreditCardForm key="credit_card" onDone={onCreated} /> : null}
+          {type === "credit_card" ? <CreditCardForm key="credit_card" onDone={onCreated} paymentSourceAccounts={paymentSourceAccounts} /> : null}
           {type === "investment" ? <InvestmentForm key="investment" onDone={onCreated} /> : null}
           {type === "epfo" ? <EpfoForm key="epfo" onDone={onCreated} /> : null}
         </div>

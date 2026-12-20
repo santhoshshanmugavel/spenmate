@@ -7,6 +7,7 @@ import {
   redactCashFlowSummary,
   describeAmountForProvider,
   redactFinancialText,
+  isGroupedNumberString,
   calculateCreditUtilization,
   type AiAccountSummaryInput,
 } from "./ai.js";
@@ -284,5 +285,136 @@ describe("redactFinancialText -- Phase 27 defense-in-depth redaction of Spensa's
   it("leaves non-currency text completely untouched when there is nothing to redact", () => {
     const text = "You're on track with your Emergency Fund goal. Keep it up!";
     expect(redactFinancialText(text, true)).toBe(text);
+  });
+});
+
+describe("redactFinancialText -- SEC-14 R1 residual closure (markers, grouping, postfix)", () => {
+  const NBSP = " ";
+  const THIN = " ";
+  const NNBSP = " ";
+
+  it.each([
+    ["$73,421", "$*"],
+    ["Paid $73,421 for rent", "Paid $* for rent"],
+    ["£12,345.67 left", "£* left"],
+    ["€1.234.567,89 total", "€* total"],
+    ["¥73,421", "¥*"],
+    ["USD 73,421", "USD*"],
+    ["usd 5,000", "usd*"],
+    ["EUR12,345", "EUR*"],
+    ["KD 12.345 balance", "KD* balance"],
+    ["₹1 00 000 left", "₹* left"],
+    ["₹73 421 left", "₹* left"],
+    ["Rs 12 34 567 left", "Rs* left"],
+    [`₹1${NBSP}00${NBSP}000 left`, "₹* left"],
+    [`₹73${THIN}421 left`, "₹* left"],
+    [`₹73${NNBSP}421 left`, "₹* left"],
+    ["₹5'000 left", "₹* left"],
+    ["₹1,00,000.50 left", "₹* left"],
+  ])("redacts prefix-marked figure %j", (input, expected) => {
+    expect(redactFinancialText(input, true)).toBe(expected);
+  });
+
+  it.each([
+    ["73,421 USD", "* USD"],
+    ["Spent 73,421 USD today", "Spent * USD today"],
+    ["1 00 000 INR", "* INR"],
+    ["73,421 rupees", "* rupees"],
+    ["73,421 Rupees left", "* Rupees left"],
+    ["5,000 dollars", "* dollars"],
+    ["12 euros", "* euros"],
+    ["500 yen", "* yen"],
+    ["3 dinars", "* dinars"],
+    ["1.234,56 €", "* €"],
+    ["12 345,67 EUR", "* EUR"],
+    ["1,00,000.50 Rs.", "* Rs."],
+    [`12${NBSP}345 USD`, "* USD"],
+  ])("redacts postfix-marked figure %j", (input, expected) => {
+    expect(redactFinancialText(input, true)).toBe(expected);
+  });
+
+  it("never leaves a digit of a grouped figure behind", () => {
+    const inputs = ["₹1 00 000", "$12,34,56,789.99", "73 421 USD", "1.234.567,89 EUR", "₹12,345,678,900", "USD 1 234 567.5"];
+    for (const input of inputs) {
+      expect(redactFinancialText(input, true), input).not.toMatch(/\d/);
+    }
+  });
+
+  it("keeps a non-financial figure that merely follows a redacted amount", () => {
+    expect(redactFinancialText("₹500 3 times", true)).toBe("₹* 3 times");
+    expect(redactFinancialText("₹500 12 transactions", true)).toBe("₹* 12 transactions");
+    expect(redactFinancialText("₹500 on 12 Dec", true)).toBe("₹* on 12 Dec");
+  });
+
+  it("does not treat a currency word or code without an adjacent figure as financial data", () => {
+    const text = "USD is a currency. The euro and the rupee are currencies; INR, EUR and yen too. Convert dollars later.";
+    expect(redactFinancialText(text, true)).toBe(text);
+  });
+
+  it("does not redact non-currency numerals, dates, ids, percentages or weights", () => {
+    const text = "Order 73,421 shipped on 2026-12-19 at 12:30; 78% done; ticket 12 345; 5 pounds of rice; v1.2.3; PNR ABC 123.";
+    expect(redactFinancialText(text, true)).toBe(text);
+  });
+
+  it("is a no-op when Privacy Mode is OFF", () => {
+    const text = "Paid $73,421 and 73,421 USD and ₹1,00,000";
+    expect(redactFinancialText(text, false)).toBe(text);
+  });
+
+  it("handles a long digit run without pathological backtracking", () => {
+    const started = Date.now();
+    const out = redactFinancialText("9".repeat(20000) + " and " + "1,".repeat(5000), true);
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(out.length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    ["73,421  USD", "*  USD"],
+    ["73,421   USD", "*   USD"],
+    ["₹  500 left", "₹* left"],
+    ["₹  73,421", "₹*"],
+  ])("redacts %j across a bounded whitespace run between figure and marker", (input, expected) => {
+    expect(redactFinancialText(input, true)).toBe(expected);
+  });
+
+  it("masks strictly more than the previous grammar on malformed leftovers (superset, never less)", () => {
+    // Pinned divergence reported in review: the old pass left digit tails ("₹*5",
+    // "₹*.567") or a second marker ("₹* 500 INR") behind; the new one consumes
+    // the whole figure. Masking more is the safe direction.
+    expect(redactFinancialText("₹1,2345", true)).toBe("₹*");
+    expect(redactFinancialText("₹1.234.567", true)).toBe("₹*");
+    expect(redactFinancialText("₹1,000 500 INR", true)).toBe("₹* INR");
+  });
+
+  it("scans a long run of space-grouped digits linearly (group cap)", () => {
+    const started = Date.now();
+    const out = redactFinancialText("12 345 ".repeat(20000) + "zzz", true);
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(out.endsWith("zzz")).toBe(true);
+  });
+
+  it("is idempotent", () => {
+    const once = redactFinancialText("Paid $73,421, 73,421 USD, ₹1 00 000 and 12 345,67 EUR.", true);
+    expect(redactFinancialText(once, true)).toBe(once);
+  });
+});
+
+describe("isGroupedNumberString -- whole-string grouped numerals for unclassified structured leaves", () => {
+  it.each([
+    "73,421", "1,00,000.50", "1,234.56", "12,345", "1,234,567", "12,34,567", "73 421", "1 234.56", "12 345,67", "1 00 000",
+    "73'421", "73 421", "73 421", "73 421", "1.234.567,89", "(1,234.56)", "-73,421", " 73,421 ",
+  ])("recognises %j as a grouped number", (value) => {
+    expect(isGroupedNumberString(value)).toBe(true);
+  });
+
+  it("treats a mixed-separator code-like value as grouped (documented over-redaction, safe direction)", () => {
+    expect(isGroupedNumberString("123,456 789")).toBe(true);
+  });
+
+  it.each([
+    "73421", "3.14", "0.82", "1,2", "1,23", "12 34", "2026-12-19", "12:30", "v1.2.3", "ABC 123", "1,234 apples", "hello",
+    "", "73,421 USD", "$73,421", "9f1c2d3e-0000-4000-8000-000000000001", "98765 43210", "1.234", "192.168.1.1",
+  ])("does not treat %j as a grouped number", (value) => {
+    expect(isGroupedNumberString(value)).toBe(false);
   });
 });

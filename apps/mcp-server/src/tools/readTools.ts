@@ -654,7 +654,9 @@ export function registerReadTools(server: McpServer, ctx: McpAuthContext): void 
         const currentOutstandingMinor = accounting.cardDebtMinor;
         const issuerCreditBalanceMinor = accounting.issuerCreditBalanceMinor;
         const cashAdvancePoolMinor = accounting.cashAdvancePoolMinor;
-        const creditLimitMinor = acctRow.credit_limit_minor ?? 0;
+        // Membership means the credit facility is relationship-owned. Never
+        // expose stale or historical per-card limits as active limit data.
+        const creditLimitMinor = account.credit_limit_minor ?? 0;
         const availableCreditMinor = accounting.availableCreditMinor;
         const utilizationPercent = Math.round(accounting.utilizationPercent);
 
@@ -678,9 +680,9 @@ export function registerReadTools(server: McpServer, ctx: McpAuthContext): void 
             currentOutstandingMinor: privacyModeEnabled ? null : currentOutstandingMinor,
             issuerCreditBalanceMinor: privacyModeEnabled ? null : issuerCreditBalanceMinor,
             cashAdvancePoolMinor: privacyModeEnabled ? null : cashAdvancePoolMinor,
-            availableCreditMinor: privacyModeEnabled ? null : availableCreditMinor,
-            creditLimitMinor: privacyModeEnabled ? null : creditLimitMinor,
-            utilizationPercent: privacyModeEnabled ? null : utilizationPercent,
+            availableCreditMinor: privacyModeEnabled || account.credit_relationship_id ? null : availableCreditMinor,
+            creditLimitMinor: privacyModeEnabled || account.credit_relationship_id ? null : creditLimitMinor,
+            utilizationPercent: privacyModeEnabled || account.credit_relationship_id ? null : utilizationPercent,
             currentBillAmountMinor: null,
             paymentStatus: "no_bill_configured" as const,
             note: "Bill due day is not set for this card. No bill date can be calculated.",
@@ -707,9 +709,9 @@ export function registerReadTools(server: McpServer, ctx: McpAuthContext): void 
           currentOutstandingMinor: privacyModeEnabled ? null : currentOutstandingMinor,
           issuerCreditBalanceMinor: privacyModeEnabled ? null : issuerCreditBalanceMinor,
           cashAdvancePoolMinor: privacyModeEnabled ? null : cashAdvancePoolMinor,
-          availableCreditMinor: privacyModeEnabled ? null : availableCreditMinor,
-          creditLimitMinor: privacyModeEnabled ? null : creditLimitMinor,
-          utilizationPercent: privacyModeEnabled ? null : utilizationPercent,
+          availableCreditMinor: privacyModeEnabled || account.credit_relationship_id ? null : availableCreditMinor,
+          creditLimitMinor: privacyModeEnabled || account.credit_relationship_id ? null : creditLimitMinor,
+          utilizationPercent: privacyModeEnabled || account.credit_relationship_id ? null : utilizationPercent,
           paymentStatus: billing.paymentStatus,
           obligation: {
             status: billing.obligation.status,

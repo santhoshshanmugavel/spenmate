@@ -413,3 +413,241 @@ describe("<AddTransactionSheet> — inline category creation", () => {
     expect(screen.queryByRole("heading", { name: "New category" })).not.toBeInTheDocument();
   });
 });
+
+describe("<AddTransactionSheet> - currency boundary (A26)", () => {
+  const base = accounts[0]!;
+  const mk = (id: string, name: string, currency: string): AccountRow => ({ ...base, id, name, currency, balance_minor: 1_000_000 });
+  const USD = mk("11111111-1111-4111-8111-111111111111", "USD Bank", "USD");
+  const JPY = mk("22222222-2222-4222-8222-222222222222", "JPY Bank", "JPY");
+  const KWD = mk("33333333-3333-4333-8333-333333333333", "KWD Bank", "KWD");
+  const INR2 = mk("44444444-4444-4444-8444-444444444444", "ICICI Bank", "INR");
+
+  async function setup() {
+    const user = userEvent.setup();
+    const { createTransactionAction } = await import("./actions");
+    render(<AddTransactionSheet open onOpenChange={() => {}} onCreated={() => {}} accounts={[...accounts, USD, JPY, KWD, INR2]} categories={categories} />);
+    return { user, createTransactionAction };
+  }
+  async function pick(user: ReturnType<typeof userEvent.setup>, acct: string, amountLabel: RegExp | string, amount: string) {
+    await user.click(screen.getByRole("combobox", { name: "Paid from" }));
+    await user.click(screen.getByRole("option", { name: acct }));
+    await user.click(screen.getByRole("combobox", { name: "Category" }));
+    await user.click(screen.getByRole("option", { name: "Dining" }));
+    await user.type(screen.getByLabelText(amountLabel), amount);
+    await user.click(screen.getByRole("button", { name: "Add expense" }));
+  }
+
+  it("USD submits correct minor units", async () => {
+    const { user, createTransactionAction } = await setup();
+    await pick(user, "USD Bank · Bank", "Amount (USD $)", "5000.50");
+    expect(createTransactionAction).toHaveBeenCalledWith(expect.objectContaining({ amountMinor: 500050 }));
+  });
+  it("JPY submits zero-decimal minor units (no x100)", async () => {
+    const { user, createTransactionAction } = await setup();
+    await pick(user, "JPY Bank · Bank", "Amount (JPY ¥)", "5000");
+    expect(createTransactionAction).toHaveBeenCalledWith(expect.objectContaining({ amountMinor: 5000 }));
+  });
+  it("KWD submits three-decimal minor units", async () => {
+    const { user, createTransactionAction } = await setup();
+    await pick(user, "KWD Bank · Bank", "Amount (KWD KD)", "1.234");
+    expect(createTransactionAction).toHaveBeenCalledWith(expect.objectContaining({ amountMinor: 1234 }));
+  });
+  it("switching INR accounts preserves the amount", async () => {
+    const { user } = await setup();
+    await user.click(screen.getByRole("combobox", { name: "Paid from" }));
+    await user.click(screen.getByRole("option", { name: "HDFC Bank · Bank" }));
+    await user.type(screen.getByLabelText("Amount (INR ₹)"), "450");
+    await user.click(screen.getByRole("combobox", { name: "Paid from" }));
+    await user.click(screen.getByRole("option", { name: "ICICI Bank · Bank" }));
+    expect((screen.getByLabelText(/Amount \(/) as HTMLInputElement).value).toBe("450");
+  });
+  it("switching to a different currency clears the amount", async () => {
+    const { user } = await setup();
+    await user.click(screen.getByRole("combobox", { name: "Paid from" }));
+    await user.click(screen.getByRole("option", { name: "HDFC Bank · Bank" }));
+    await user.type(screen.getByLabelText("Amount (INR ₹)"), "450");
+    await user.click(screen.getByRole("combobox", { name: "Paid from" }));
+    await user.click(screen.getByRole("option", { name: "USD Bank · Bank" }));
+    expect((screen.getByLabelText(/Amount \(/) as HTMLInputElement).value).toBe("");
+  });
+});
+
+describe("<AddTransactionSheet> - currency safety (A26 part 2)", () => {
+  const base = accounts[0]!;
+  const mk = (id: string, name: string, currency: string): AccountRow => ({ ...base, id, name, currency, balance_minor: 1_000_000 });
+  const BHD = mk("55555555-5555-4555-8555-555555555555", "BHD Bank", "BHD");
+  const XYZ = mk("66666666-6666-4666-8666-666666666666", "XYZ Bank", "XYZ");
+  const NOCUR = mk("77777777-7777-4777-8777-777777777777", "NoCur Bank", "");
+
+  async function setup() {
+    const user = userEvent.setup();
+    const { createTransactionAction } = await import("./actions");
+    render(<AddTransactionSheet open onOpenChange={() => {}} onCreated={() => {}} accounts={[...accounts, BHD, XYZ, NOCUR]} categories={categories} />);
+    return { user, createTransactionAction };
+  }
+  async function pickAccount(user: ReturnType<typeof userEvent.setup>, acct: string) {
+    await user.click(screen.getByRole("combobox", { name: "Paid from" }));
+    await user.click(screen.getByRole("option", { name: acct }));
+  }
+
+  it("BHD submits three-decimal minor units", async () => {
+    const { user, createTransactionAction } = await setup();
+    await pickAccount(user, "BHD Bank · Bank");
+    await user.click(screen.getByRole("combobox", { name: "Category" }));
+    await user.click(screen.getByRole("option", { name: "Dining" }));
+    await user.type(screen.getByLabelText("Amount (BHD BD)"), "1.234");
+    await user.click(screen.getByRole("button", { name: "Add expense" }));
+    expect(createTransactionAction).toHaveBeenCalledWith(expect.objectContaining({ amountMinor: 1234 }));
+  });
+
+  it("unsupported account currency blocks entry, shows inline error, and blocks submission", async () => {
+    const { user, createTransactionAction } = await setup();
+    await pickAccount(user, "XYZ Bank · Bank");
+    const amount = screen.getByLabelText(/Amount \(/) as HTMLInputElement;
+    expect(amount).toBeDisabled();
+    expect(screen.getByText(/currency isn't supported for transaction entry/i)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Add expense" }));
+    expect(createTransactionAction).not.toHaveBeenCalled();
+  });
+
+  it("missing account currency blocks entry and submission", async () => {
+    const { user, createTransactionAction } = await setup();
+    await pickAccount(user, "NoCur Bank · Bank");
+    expect(screen.getByLabelText(/Amount \(/) as HTMLInputElement).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Add expense" }));
+    expect(createTransactionAction).not.toHaveBeenCalled();
+  });
+});
+
+describe("<AddTransactionSheet> - receipt boundary (A26 part 3)", () => {
+  const base = accounts[0]!;
+  const mk = (id: string, name: string, currency: string): AccountRow => ({ ...base, id, name, currency, balance_minor: 1_000_000 });
+  const USD = mk("11111111-1111-4111-8111-111111111111", "USD Bank", "USD");
+  const XYZ = mk("66666666-6666-4666-8666-666666666666", "XYZ Bank", "XYZ");
+  const receipt = { currency: "USD", amountMinor: 12345, items: [], itemName: null, merchantName: "Store", occurredAt: "2026-12-01" } as never;
+
+  async function setup() {
+    const user = userEvent.setup();
+    const { createTransactionAction } = await import("./actions");
+    const { toastError } = await import("@/lib/toast");
+    render(<AddTransactionSheet open onOpenChange={() => {}} onCreated={() => {}} accounts={[...accounts, USD, XYZ]} categories={categories} initialReceipt={receipt} />);
+    return { user, createTransactionAction, toastError };
+  }
+  async function pick(user: ReturnType<typeof userEvent.setup>, acct: string) {
+    await user.click(screen.getByRole("combobox", { name: "Paid from" }));
+    await user.click(screen.getByRole("option", { name: acct }));
+  }
+
+  it("retains the extracted receipt denomination and amount (no conversion)", async () => {
+    const { user } = await setup();
+    await pick(user, "USD Bank · Bank");
+    expect((screen.getByLabelText("Amount (USD $)") as HTMLInputElement).value).toBe("123.45");
+  });
+
+  it("blocks submission on receipt/account currency mismatch without converting", async () => {
+    const { user, createTransactionAction, toastError } = await setup();
+    await pick(user, "HDFC Bank · Bank");
+    await user.click(screen.getByRole("combobox", { name: "Category" }));
+    await user.click(screen.getByRole("option", { name: "Dining" }));
+    await user.click(screen.getByRole("button", { name: "Add expense" }));
+    expect(createTransactionAction).not.toHaveBeenCalled();
+    expect(toastError).toHaveBeenCalled();
+    expect((screen.getByLabelText(/Amount \(/) as HTMLInputElement).value).toBe("123.45");
+  });
+
+  it("retains receipt amount but blocks editing and submission with an unsupported account", async () => {
+    const { user, createTransactionAction } = await setup();
+    await pick(user, "XYZ Bank · Bank");
+    const amount = screen.getByLabelText(/Amount \(/) as HTMLInputElement;
+    expect(amount.value).toBe("123.45");
+    expect(amount).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Add expense" }));
+    expect(createTransactionAction).not.toHaveBeenCalled();
+  });
+});
+
+describe("<AddTransactionSheet> - accessibility association (A26)", () => {
+  const base = accounts[0]!;
+  const XYZ = { ...base, id: "66666666-6666-4666-8666-666666666666", name: "XYZ Bank", currency: "XYZ" } as AccountRow;
+  it("associates the unsupported-currency error with the amount input via aria-describedby", async () => {
+    const user = userEvent.setup();
+    render(<AddTransactionSheet open onOpenChange={() => {}} onCreated={() => {}} accounts={[...accounts, XYZ]} categories={categories} />);
+    await user.click(screen.getByRole("combobox", { name: "Paid from" }));
+    await user.click(screen.getByRole("option", { name: "XYZ Bank · Bank" }));
+    const input = screen.getByLabelText(/Amount \(/) as HTMLInputElement;
+    const describedby = input.getAttribute("aria-describedby");
+    expect(describedby).toBeTruthy();
+    const err = document.getElementById(describedby!);
+    expect(err).not.toBeNull();
+    expect(err!.textContent).toMatch(/currency isn't supported/i);
+  });
+});
+
+describe("<AddTransactionSheet> - first account selection clears mismatched pre-typed amount", () => {
+  const base = accounts[0]!;
+  const JPY = { ...base, id: "22222222-2222-4222-8222-222222222222", name: "JPY Bank", currency: "JPY" } as AccountRow;
+  it("clears the amount when the first selected account has a different precision", async () => {
+    const user = userEvent.setup();
+    render(<AddTransactionSheet open onOpenChange={() => {}} onCreated={() => {}} accounts={[...accounts, JPY]} categories={categories} />);
+    await user.type(screen.getByLabelText("Amount (INR ₹)"), "450");
+    await user.click(screen.getByRole("combobox", { name: "Paid from" }));
+    await user.click(screen.getByRole("option", { name: "JPY Bank · Bank" }));
+    expect((screen.getByLabelText(/Amount \(/) as HTMLInputElement).value).toBe("");
+  });
+});
+
+describe("<AddTransactionSheet> - aria-invalid association (A26)", () => {
+  const base = accounts[0]!;
+  const XYZ = { ...base, id: "66666666-6666-4666-8666-666666666666", name: "XYZ Bank", currency: "XYZ" } as AccountRow;
+  it("marks the amount invalid for unsupported currency and clears it for a supported account", async () => {
+    const user = userEvent.setup();
+    render(<AddTransactionSheet open onOpenChange={() => {}} onCreated={() => {}} accounts={[...accounts, XYZ]} categories={categories} />);
+    await user.click(screen.getByRole("combobox", { name: "Paid from" }));
+    await user.click(screen.getByRole("option", { name: "XYZ Bank · Bank" }));
+    const input = screen.getByLabelText(/Amount \(/) as HTMLInputElement;
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input).toHaveAttribute("aria-describedby", "txn-amount-error");
+    await user.click(screen.getByRole("combobox", { name: "Paid from" }));
+    await user.click(screen.getByRole("option", { name: "HDFC Bank · Bank" }));
+    expect(screen.getByLabelText(/Amount \(/) as HTMLInputElement).not.toHaveAttribute("aria-invalid", "true");
+  });
+});
+
+describe("<AddTransactionSheet> - USD to USD preserves amount (A26 #9)", () => {
+  const base = accounts[0]!;
+  const USD1 = { ...base, id: "11111111-1111-4111-8111-111111111111", name: "USD One", currency: "USD" } as AccountRow;
+  const USD2 = { ...base, id: "99999999-9999-4999-8999-999999999999", name: "USD Two", currency: "USD" } as AccountRow;
+  it("preserves display and minor units across same-currency USD accounts", async () => {
+    const user = userEvent.setup();
+    render(<AddTransactionSheet open onOpenChange={() => {}} onCreated={() => {}} accounts={[...accounts, USD1, USD2]} categories={categories} />);
+    await user.click(screen.getByRole("combobox", { name: "Paid from" }));
+    await user.click(screen.getByRole("option", { name: "USD One · Bank" }));
+    await user.type(screen.getByLabelText("Amount (USD $)"), "123.45");
+    await user.click(screen.getByRole("combobox", { name: "Paid from" }));
+    await user.click(screen.getByRole("option", { name: "USD Two · Bank" }));
+    expect((screen.getByLabelText(/Amount \(/) as HTMLInputElement).value).toBe("123.45");
+  });
+});
+
+describe("<AddTransactionSheet> - itemized currency validation (A26)", () => {
+  const base = accounts[0]!;
+  const JPY = { ...base, id: "22222222-2222-4222-8222-222222222222", name: "JPY Bank", currency: "JPY" } as AccountRow;
+  it("marks item amounts invalid after switching to JPY and blocks itemized submission", async () => {
+    const user = userEvent.setup();
+    const { createItemizedTransactionAction } = await import("./actions");
+    render(<AddTransactionSheet open onOpenChange={() => {}} onCreated={() => {}} accounts={[...accounts, JPY]} categories={categories} />);
+    await user.click(screen.getByRole("combobox", { name: "Paid from" }));
+    await user.click(screen.getByRole("option", { name: "HDFC Bank · Bank" }));
+    await user.click(screen.getByRole("button", { name: "Add multiple items" }));
+    await user.click(screen.getByRole("button", { name: "Add item" }));
+    await user.click(screen.getByRole("button", { name: "Add item" }));
+    const amounts = screen.getAllByLabelText("Amount (INR)");
+    await user.type(amounts[0]!, "100.50");
+    await user.type(amounts[1]!, "200.25");
+    await user.click(screen.getByRole("combobox", { name: "Paid from" }));
+    await user.click(screen.getByRole("option", { name: "JPY Bank · Bank" }));
+    expect(screen.getAllByText(/JPY amounts support at most 0 decimal/i).length).toBeGreaterThanOrEqual(1);
+    await user.click(screen.getByRole("button", { name: "Add expense" }));
+    expect(createItemizedTransactionAction).not.toHaveBeenCalled();
+  });
+});

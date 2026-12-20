@@ -7,6 +7,8 @@ import { getUpcomingBills } from "./cashFlow.js";
 import { getCashFlowOverview } from "./cashFlow.js";
 import { getNetWorth } from "./netWorth.js";
 import { getCreditCardBillingStatus } from "../services/creditCardPayment.js";
+import { listCreditRelationships } from "../commands/creditRelationships.js";
+import { summarizeCreditLimits, utilizationPercent } from "./creditFacility.js";
 import type { SafeToSpendResult, NetWorthResult } from "@spencare/domain-core";
 import type { AccountRow, GoalRow, BillPredictionWithDefinition } from "@spencare/domain-infra";
 import type { CashFlowTotals } from "@spencare/domain-core";
@@ -93,6 +95,8 @@ export async function getDashboardSummary(ctx: AuthContext): Promise<DashboardSu
 
   const todayIso = new Date().toISOString().slice(0, 10);
   const ccAccounts = accounts.filter((a) => a.type === "credit_card" && !a.is_archived);
+  const relationships = await listCreditRelationships(ctx);
+  const relationshipLimitById = Object.fromEntries(relationships.map((r) => [r.id, r.creditLimitMinor]));
   const cardMetrics = await (async (): Promise<DashboardCreditMetrics> => {
     const cards = await Promise.all(
       ccAccounts.map(async (a): Promise<DashboardCreditCardMetric> => {
@@ -120,16 +124,15 @@ export async function getDashboardSummary(ctx: AuthContext): Promise<DashboardSu
       }),
     );
     const dueDates = cards.map((c) => c.nextDueDate).filter((d): d is string => d !== null);
+    // One shared limit per relationship, counted exactly once; standalone
+    // limits from non-member cards. Member-card limits are never added.
+    const limitSummary = summarizeCreditLimits(ccAccounts, relationshipLimitById);
+    const totalOutstandingMinor = cards.reduce((s, c) => s + c.outstandingMinor, 0);
     return {
       cards,
-      totalOutstandingMinor: cards.reduce((s, c) => s + c.outstandingMinor, 0),
-      totalLimitMinor: ccAccounts.reduce((s, a) => s + (a.credit_limit_minor ?? 0), 0),
-      utilizationPercent: (() => {
-        const totalLimit = ccAccounts.reduce((s, a) => s + (a.credit_limit_minor ?? 0), 0);
-        return totalLimit > 0
-          ? Math.min(100, Math.max(0, Math.round((cards.reduce((s, c) => s + c.outstandingMinor, 0) / totalLimit) * 100)))
-          : 0;
-      })(),
+      totalOutstandingMinor,
+      totalLimitMinor: limitSummary.totalLimitMinor,
+      utilizationPercent: utilizationPercent(totalOutstandingMinor, limitSummary.totalLimitMinor),
       totalUnbilledMinor: cards.reduce((s, c) => s + c.unbilledMinor, 0),
       totalRemainingMinor: cards.reduce((s, c) => s + c.remainingMinor, 0),
       nextDueDateIso: dueDates.length > 0 ? (dueDates.sort()[0] ?? null) : null,
