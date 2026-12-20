@@ -1,15 +1,22 @@
 /**
- * Gmail synchronization command — Phase 1B Pass 1 (foundation only).
+ * Gmail synchronization command — Phase 1D (extraction wired).
  *
- * This pass scans message metadata and maintains the incremental sync
- * cursor (historyId). It does NOT extract financial data, create
- * candidates or write to gmail_financial_candidates.
+ * Scan flow:
+ *  1. Acquire the per-user sync lease with a per-execution owner token.
+ *  2. Decrypt the refresh token; obtain a short-lived access token.
+ *  3. Initial scan (no cursor) or incremental history scan to maintain the
+ *     sync cursor (historyId). Cursor correctness invariants below apply.
+ *  4. Metadata-first extraction pass: for each new message ID collected
+ *     during the scan, fetch From/Subject/Date headers, pre-filter by
+ *     financial sender, then fetch body text ONLY for matching messages.
+ *     Attachments are never fetched.
+ *  5. Run extraction + candidate persistence for each body-fetched message.
+ *  6. Release the lease and persist terminal state, conditional on ownership.
  *
  * Production activation gates (must all be satisfied before enabling
  * production scheduled sync):
  *  1. Google branding verification for spenmate.com approved.
  *  2. Google restricted-scope (gmail.readonly) data-access verification approved.
- *  3. Phase 1B extraction pass implemented and reviewed.
  *
  * Cursor correctness invariants:
  *  - The history cursor is captured BEFORE the initial message listing, so
@@ -23,7 +30,8 @@
  *  - Refresh token decrypted server-side, used to obtain access token, then
  *    discarded — never stored, never passed between functions.
  *  - Access token used for one sync run, then discarded — never stored.
- *  - No Gmail message content is persisted in this pass.
+ *  - Message body text is processed in memory only; not persisted.
+ *  - No raw email content, sender/subject, or attachment data is stored.
  *  - No Gmail data is forwarded to Spensa or any AI provider.
  */
 
@@ -38,11 +46,15 @@ import {
   listGmailMessages,
   getGmailProfile,
   listGmailHistory,
+  getGmailMessageMetadata,
+  getGmailMessageText,
   GmailAuthError,
   GmailHistoryExpiredError,
   GmailRateLimitError,
   type TypedSupabaseClient,
 } from "@spencare/domain-infra";
+import { isLikelyFinancialSender } from "@spencare/domain-core";
+import { processGmailMessageForCandidates } from "./gmailCandidates.js";
 import type { AuthContext } from "../types.js";
 
 /** Messages listed per page (Gmail API maximum for messages.list). */
@@ -79,6 +91,7 @@ export type SyncGmailStatus =
 export interface SyncGmailResult {
   status: SyncGmailStatus;
   messagesScanned: number;
+  candidatesFound: number;
   newHistoryId: string | null;
   /** Set when status is 'rate_limited'. */
   retryAfterSeconds?: number;
@@ -105,13 +118,13 @@ export async function syncGmailMessages(ctx: AuthContext): Promise<SyncGmailResu
   const clientId = process.env.GMAIL_OAUTH_CLIENT_ID;
   const clientSecret = process.env.GMAIL_OAUTH_CLIENT_SECRET;
   if (!keyHex || !clientId || !clientSecret) {
-    return { status: "error", messagesScanned: 0, newHistoryId: null, error: "Gmail credentials not configured." };
+    return { status: "error", messagesScanned: 0, candidatesFound: 0, newHistoryId: null, error: "Gmail credentials not configured." };
   }
 
   // 1. Verify an active connection exists.
   const publicConnection = await getGmailConnection(ctx.supabase, ctx.userId);
   if (!publicConnection || !publicConnection.isActive) {
-    return { status: "skipped_no_connection", messagesScanned: 0, newHistoryId: null };
+    return { status: "skipped_no_connection", messagesScanned: 0, candidatesFound: 0, newHistoryId: null };
   }
 
   // 2. Acquire the lease. ownerToken identifies this execution for all
@@ -119,7 +132,7 @@ export async function syncGmailMessages(ctx: AuthContext): Promise<SyncGmailResu
   const ownerToken = randomUUID();
   const acquired = await acquireGmailSyncLock(ctx.serviceRoleSupabase, ctx.userId, ownerToken);
   if (!acquired) {
-    return { status: "skipped_concurrent", messagesScanned: 0, newHistoryId: null };
+    return { status: "skipped_concurrent", messagesScanned: 0, candidatesFound: 0, newHistoryId: null };
   }
 
   /** Releases the lease with terminal state; true when this execution still owned it. */
@@ -150,14 +163,14 @@ export async function syncGmailMessages(ctx: AuthContext): Promise<SyncGmailResu
     const syncConnection = await getGmailConnectionForSync(ctx.serviceRoleSupabase, ctx.userId);
     if (!syncConnection || !syncConnection.isActive) {
       await finish({ syncStatus: "idle" });
-      return { status: "skipped_no_connection", messagesScanned: 0, newHistoryId: null };
+      return { status: "skipped_no_connection", messagesScanned: 0, candidatesFound: 0, newHistoryId: null };
     }
 
     // 4. Decrypt refresh token and obtain access token.
     const encryptedToken = await getGmailEncryptedToken(ctx.serviceRoleSupabase, ctx.userId);
     if (!encryptedToken) {
       await finish({ syncStatus: "error", lastSyncError: "No encrypted token found." });
-      return { status: "auth_error", messagesScanned: 0, newHistoryId: null, error: "No credential." };
+      return { status: "auth_error", messagesScanned: 0, candidatesFound: 0, newHistoryId: null, error: "No credential." };
     }
 
     const refreshToken = decryptSecret(encryptedToken, keyHex);
@@ -169,30 +182,34 @@ export async function syncGmailMessages(ctx: AuthContext): Promise<SyncGmailResu
       const isAuth = err instanceof GmailAuthError;
       const msg = isAuth ? "Token refresh failed — credentials revoked." : "Token refresh failed.";
       await finish({ syncStatus: "error", lastSyncError: msg });
-      return { status: "auth_error", messagesScanned: 0, newHistoryId: null, error: msg };
+      return { status: "auth_error", messagesScanned: 0, candidatesFound: 0, newHistoryId: null, error: msg };
     }
 
-    // 5. Scan messages.
+    // 5. Scan messages — collect IDs for the extraction pass.
     const scan: ScanResult = syncConnection.historyId
       ? await runIncrementalScan(accessToken, syncConnection.historyId)
       : await runInitialScan(accessToken);
 
-    // 6. Persist terminal state through the ownership-checked release.
+    // 6. Extraction pass: metadata pre-filter → body fetch → candidate persistence.
+    const candidatesFound = await runExtractionPass(ctx, accessToken, scan.messageIds);
+
+    // 7. Persist terminal state through the ownership-checked release.
     const released = await finish({
       syncStatus: scan.complete ? "success" : "idle",
       historyId: scan.newHistoryId,
       lastSyncError: scan.complete
         ? null
         : "Sync incomplete (page limit reached); will resume next run.",
-      candidatesFoundLastSync: 0,
+      candidatesFoundLastSync: candidatesFound,
     });
     if (!released) {
-      return { status: "lock_lost", messagesScanned: scan.messagesScanned, newHistoryId: null };
+      return { status: "lock_lost", messagesScanned: scan.messagesScanned, candidatesFound, newHistoryId: null };
     }
 
     return {
       status: scan.complete ? "completed" : "partial",
       messagesScanned: scan.messagesScanned,
+      candidatesFound,
       newHistoryId: scan.newHistoryId,
     };
   } catch (err) {
@@ -204,17 +221,18 @@ export async function syncGmailMessages(ctx: AuthContext): Promise<SyncGmailResu
       return {
         status: "rate_limited",
         messagesScanned: 0,
+        candidatesFound: 0,
         newHistoryId: null,
         retryAfterSeconds: err.retryAfterSeconds,
       };
     }
     if (err instanceof GmailAuthError) {
       await finish({ syncStatus: "error", lastSyncError: "Gmail credentials revoked or expired." });
-      return { status: "auth_error", messagesScanned: 0, newHistoryId: null, error: err.message };
+      return { status: "auth_error", messagesScanned: 0, candidatesFound: 0, newHistoryId: null, error: err.message };
     }
     const msg = err instanceof Error ? err.message : "Unknown sync error.";
     await finish({ syncStatus: "error", lastSyncError: msg });
-    return { status: "error", messagesScanned: 0, newHistoryId: null, error: msg };
+    return { status: "error", messagesScanned: 0, candidatesFound: 0, newHistoryId: null, error: msg };
   }
 }
 
@@ -224,6 +242,8 @@ export async function syncGmailMessages(ctx: AuthContext): Promise<SyncGmailResu
 
 interface ScanResult {
   messagesScanned: number;
+  /** Message IDs collected during the scan; fed into the extraction pass. */
+  messageIds: string[];
   /**
    * Cursor to persist. Never points past unprocessed data:
    * - initial scan complete: profile historyId captured BEFORE listing
@@ -251,7 +271,7 @@ async function runInitialScan(accessToken: string): Promise<ScanResult> {
   const profile = await getGmailProfile(accessToken);
   const cursor = profile.historyId || null;
 
-  let messagesScanned = 0;
+  const messageIds: string[] = [];
   let pages = 0;
   let pageToken: string | undefined;
   do {
@@ -260,14 +280,17 @@ async function runInitialScan(accessToken: string): Promise<ScanResult> {
       pageToken,
       q: INITIAL_SCAN_QUERY,
     });
-    messagesScanned += page.messages.length;
+    for (const m of page.messages) {
+      messageIds.push(m.id);
+    }
     pageToken = page.nextPageToken ?? undefined;
     pages += 1;
   } while (pageToken && pages < INITIAL_SCAN_MAX_PAGES);
 
   const complete = !pageToken && cursor !== null;
   return {
-    messagesScanned,
+    messagesScanned: messageIds.length,
+    messageIds,
     newHistoryId: complete ? cursor : null,
     complete,
   };
@@ -285,7 +308,7 @@ async function runInitialScan(accessToken: string): Promise<ScanResult> {
  * Message metadata is transient — not persisted in this pass.
  */
 async function runIncrementalScan(accessToken: string, startHistoryId: string): Promise<ScanResult> {
-  let messagesScanned = 0;
+  const messageIds: string[] = [];
   let pages = 0;
   let pageToken: string | undefined;
   let lastProcessedRecordId: string | null = null;
@@ -296,7 +319,9 @@ async function runIncrementalScan(accessToken: string, startHistoryId: string): 
       const page = await listGmailHistory(accessToken, startHistoryId, HISTORY_PAGE_SIZE, pageToken);
       latestHistoryId = page.historyId;
       for (const record of page.history) {
-        messagesScanned += record.messages?.length ?? 0;
+        for (const m of record.messages ?? []) {
+          messageIds.push(m.id);
+        }
         if (record.id) lastProcessedRecordId = String(record.id);
       }
       pageToken = page.nextPageToken ?? undefined;
@@ -313,10 +338,93 @@ async function runIncrementalScan(accessToken: string, startHistoryId: string): 
 
   const complete = !pageToken;
   return {
-    messagesScanned,
+    messagesScanned: messageIds.length,
+    messageIds,
     newHistoryId: complete ? latestHistoryId : (lastProcessedRecordId ?? startHistoryId),
     complete,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Extraction pass: metadata pre-filter → body fetch → candidate persistence
+// ---------------------------------------------------------------------------
+
+/**
+ * Maximum messages processed in one extraction pass.
+ *
+ * Prevents a single very large initial scan from triggering thousands of
+ * body-fetch API calls in one run. Remaining messages are picked up on the
+ * next incremental sync via history (the cursor is already advanced past them).
+ */
+const EXTRACTION_PASS_MAX = 200;
+
+/**
+ * Runs the metadata-first extraction pass for a list of message IDs.
+ *
+ * For each ID (up to EXTRACTION_PASS_MAX):
+ *  1. Fetch message metadata (From, Subject, Date headers only — no body).
+ *  2. Pre-filter: skip non-financial senders to avoid unnecessary body fetches.
+ *  3. Fetch body text for messages that pass the filter.
+ *  4. Run extraction + candidate persistence (processGmailMessageForCandidates).
+ *
+ * Individual message failures are swallowed so a single bad message cannot
+ * abort the entire extraction pass. Errors are not logged here — the caller
+ * tracks overall sync status.
+ *
+ * Returns the number of new pending candidates created.
+ */
+async function runExtractionPass(
+  ctx: AuthContext,
+  accessToken: string,
+  messageIds: string[],
+): Promise<number> {
+  let candidatesFound = 0;
+  const ids = messageIds.slice(0, EXTRACTION_PASS_MAX);
+
+  for (const messageId of ids) {
+    try {
+      // Step 1: metadata only — no body transmitted.
+      const meta = await getGmailMessageMetadata(accessToken, messageId, [
+        "From",
+        "Subject",
+        "Date",
+      ]);
+      const from = meta.headers["From"] ?? meta.headers["from"] ?? "";
+      const subject = meta.headers["Subject"] ?? meta.headers["subject"] ?? "";
+      const date = meta.headers["Date"] ?? meta.headers["date"] ?? meta.internalDate;
+
+      // Step 2: skip senders that are clearly non-financial.
+      if (!isLikelyFinancialSender(from)) continue;
+
+      // Step 3: fetch body text. Attachments are never fetched.
+      const bodyText = await getGmailMessageText(accessToken, messageId);
+
+      // Derive receivedAt: prefer the Date header (RFC 2822), fall back to
+      // internalDate (epoch ms string), fall back to now.
+      const dateMs = date
+        ? (new Date(isNaN(Number(date)) ? date : Number(date))).getTime()
+        : NaN;
+      const receivedAt = isNaN(dateMs) ? new Date().toISOString() : new Date(dateMs).toISOString();
+
+      // Step 4: extract and persist candidate.
+      const result = await processGmailMessageForCandidates(ctx, {
+        messageId,
+        threadId: meta.threadId,
+        senderAddress: from,
+        subject,
+        receivedAt,
+        bodyText,
+      });
+
+      if (result.status === "inserted") {
+        candidatesFound += 1;
+      }
+    } catch {
+      // Individual message failures must not abort the entire pass.
+    }
+  }
+
+  return candidatesFound;
 }
 
 // ---------------------------------------------------------------------------

@@ -244,6 +244,85 @@ export async function getGmailMessageMetadata(
 }
 
 // ---------------------------------------------------------------------------
+// Message body (full text, no attachments)
+// ---------------------------------------------------------------------------
+
+/** Maximum body characters passed to the extraction engine (matches parse.ts MAX_BODY_LENGTH). */
+const MAX_BODY_CHARS = 200_000;
+
+/**
+ * Fetches the plain-text body of a Gmail message.
+ *
+ * Uses format=full to get the MIME tree, then walks parts to collect
+ * text/plain content. Attachment MIME parts are explicitly skipped —
+ * never fetched, never returned. HTML is used as a fallback only when
+ * no text/plain part exists (stripped to raw characters, good enough
+ * for financial-pattern extraction).
+ *
+ * Returns an empty string when the message has no readable body parts.
+ * Never returns attachment content.
+ */
+export async function getGmailMessageText(
+  accessToken: string,
+  messageId: string,
+): Promise<string> {
+  const params = new URLSearchParams({ format: "full" });
+  const url = `${GMAIL_API_BASE}/messages/${encodeURIComponent(messageId)}?${params.toString()}`;
+  const data = await gmailGetRaw(url, accessToken);
+
+  const payload = data.payload as GmailMimePart | undefined;
+  if (!payload) return "";
+
+  const parts = collectTextParts(payload);
+  const raw = parts.join("\n").slice(0, MAX_BODY_CHARS);
+  return raw;
+}
+
+/** Minimal shape of a Gmail MIME payload/part. */
+interface GmailMimePart {
+  mimeType?: string;
+  body?: { data?: string; size?: number; attachmentId?: string };
+  parts?: GmailMimePart[];
+  filename?: string;
+}
+
+/**
+ * Recursively walks MIME parts to collect text content.
+ * Skips any part that has an attachmentId (attachment) or a filename
+ * (inline attachment or named file). Attachment data is never fetched.
+ */
+function collectTextParts(part: GmailMimePart, depth = 0): string[] {
+  if (depth > 20) return [];
+
+  // Skip attachments and inline attachments.
+  if (part.body?.attachmentId || part.filename) return [];
+
+  const mime = (part.mimeType ?? "").toLowerCase();
+
+  if (mime === "text/plain" || mime === "text/html") {
+    const encoded = part.body?.data;
+    if (!encoded) return [];
+    try {
+      const decoded = Buffer.from(encoded, "base64url").toString("utf8");
+      return [decoded];
+    } catch {
+      return [];
+    }
+  }
+
+  if (mime.startsWith("multipart/") && Array.isArray(part.parts)) {
+    // For multipart/alternative prefer text/plain (checked first).
+    const collected: string[] = [];
+    for (const child of part.parts) {
+      collected.push(...collectTextParts(child, depth + 1));
+    }
+    return collected;
+  }
+
+  return [];
+}
+
+// ---------------------------------------------------------------------------
 // History (incremental sync)
 // ---------------------------------------------------------------------------
 

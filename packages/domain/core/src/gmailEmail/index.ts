@@ -27,4 +27,4 @@ export { classifyParsedEmail, type ClassificationResult } from "./classify.js";
 export { evaluateConfidence } from "./confidence.js";
 export { decimalToMinorUnits, findAmounts, type ParsedAmount } from "./amount.js";
 export { findDates, type DateCandidate } from "./dates.js";
-export { redactSensitive, MAX_BODY_LENGTH, type EmailHint } from "./parse.js";
+export { redactSensitive, MAX_BODY_LENGTH, isLikelyFinancialSender, type EmailHint } from "./parse.js";

@@ -165,18 +165,46 @@ describe("acquireGmailSyncLock", () => {
     expect(updateArg.sync_lock_owner).toBe(OWNER);
     const expires = new Date(updateArg.sync_lock_expires_at as string).getTime();
     expect(expires).toBeGreaterThan(Date.now() + GMAIL_SYNC_LEASE_MS - 60_000);
-    // Ownership filter and stale-lease takeover condition are applied.
+    // Ownership filter, stale-lease takeover condition and NULL-expiry recovery are applied.
     const eqArgs = (c.eq as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[1]);
     expect(eqArgs).toContain("u1");
     const orArg = (c.or as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as string;
     expect(orArg).toContain("sync_status.neq.syncing");
     expect(orArg).toContain("sync_lock_expires_at.lt.");
+    // NULL-expiry recovery: a 'syncing' row with NULL expiry (pre-migration
+    // stuck lock) must also be recoverable.
+    expect(orArg).toContain("sync_lock_expires_at.is.null");
   });
 
-  it("returns false when another execution holds a fresh lease", async () => {
+  it("returns false when another execution holds a fresh (non-expired) lease", async () => {
+    // The mock returns no rows — simulates the row NOT matching the OR condition
+    // because sync_status='syncing' AND expiry is in the future AND expiry is non-null.
     const c = makeChain({ data: null, error: null });
     (c.select as ReturnType<typeof vi.fn>).mockResolvedValue({ data: [], error: null });
     expect(await acquireGmailSyncLock(c as never, "u1", OWNER)).toBe(false);
+  });
+
+  it("succeeds when the row has sync_status=syncing and NULL expiry (stuck pre-migration lock)", async () => {
+    // The mock returns a row — simulates the conditional UPDATE matching because
+    // sync_lock_expires_at IS NULL is in the OR condition.
+    const c = makeChain({ data: null, error: null });
+    (c.select as ReturnType<typeof vi.fn>).mockResolvedValue({ data: [{ id: "gc-1" }], error: null });
+    expect(await acquireGmailSyncLock(c as never, "u1", OWNER)).toBe(true);
+    const orArg = (c.or as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as string;
+    expect(orArg).toContain("sync_lock_expires_at.is.null");
+  });
+
+  it("concurrent acquisition: only one succeeds (the other sees no matching row)", async () => {
+    // Owner A acquires: DB returns a row (success).
+    const cA = makeChain({ data: null, error: null });
+    (cA.select as ReturnType<typeof vi.fn>).mockResolvedValue({ data: [{ id: "gc-1" }], error: null });
+    expect(await acquireGmailSyncLock(cA as never, "u1", "owner-A")).toBe(true);
+
+    // Owner B attempts concurrently: DB returns no row because Owner A's UPDATE
+    // already set sync_status='syncing' with a fresh expiry — no OR branch matches.
+    const cB = makeChain({ data: null, error: null });
+    (cB.select as ReturnType<typeof vi.fn>).mockResolvedValue({ data: [], error: null });
+    expect(await acquireGmailSyncLock(cB as never, "u1", "owner-B")).toBe(false);
   });
 
   it("throws on database error", async () => {

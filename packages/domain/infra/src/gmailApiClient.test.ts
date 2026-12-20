@@ -4,6 +4,7 @@ import {
   getGmailProfile,
   listGmailMessages,
   getGmailMessageMetadata,
+  getGmailMessageText,
   listGmailHistory,
   GmailAuthError,
   GmailHistoryExpiredError,
@@ -308,6 +309,102 @@ describe("listGmailHistory", () => {
 
 // ---------------------------------------------------------------------------
 // Authorization header security
+// ---------------------------------------------------------------------------
+// Message body text (format=full, no attachments)
+// ---------------------------------------------------------------------------
+
+function base64url(text: string): string {
+  return Buffer.from(text).toString("base64url");
+}
+
+function makeMimePayload(mimeType: string, text: string) {
+  return { mimeType, body: { data: base64url(text), size: text.length } };
+}
+
+describe("getGmailMessageText", () => {
+  it("decodes text/plain body", async () => {
+    fetchMock.mockResolvedValueOnce(
+      mockResponse(200, {
+        payload: makeMimePayload("text/plain", "Hello world"),
+      }),
+    );
+    const text = await getGmailMessageText("tok", "msg1");
+    expect(text).toContain("Hello world");
+  });
+
+  it("falls back to text/html when no text/plain part exists", async () => {
+    fetchMock.mockResolvedValueOnce(
+      mockResponse(200, {
+        payload: makeMimePayload("text/html", "<p>Hello</p>"),
+      }),
+    );
+    const text = await getGmailMessageText("tok", "msg2");
+    expect(text).toContain("<p>Hello</p>");
+  });
+
+  it("returns empty string when payload is missing", async () => {
+    fetchMock.mockResolvedValueOnce(mockResponse(200, {}));
+    const text = await getGmailMessageText("tok", "msg3");
+    expect(text).toBe("");
+  });
+
+  it("skips attachment parts (attachmentId present)", async () => {
+    fetchMock.mockResolvedValueOnce(
+      mockResponse(200, {
+        payload: {
+          mimeType: "multipart/mixed",
+          parts: [
+            makeMimePayload("text/plain", "Body text"),
+            // Attachment part — should be skipped
+            {
+              mimeType: "application/pdf",
+              filename: "statement.pdf",
+              body: { attachmentId: "att-123", size: 1000 },
+            },
+          ],
+        },
+      }),
+    );
+    const text = await getGmailMessageText("tok", "msg4");
+    expect(text).toContain("Body text");
+    expect(text).not.toContain("att-123");
+  });
+
+  it("skips inline attachments (filename present)", async () => {
+    fetchMock.mockResolvedValueOnce(
+      mockResponse(200, {
+        payload: {
+          mimeType: "multipart/related",
+          parts: [
+            makeMimePayload("text/plain", "Main content"),
+            {
+              mimeType: "image/png",
+              filename: "logo.png",
+              body: { data: base64url("png-bytes"), size: 8 },
+            },
+          ],
+        },
+      }),
+    );
+    const text = await getGmailMessageText("tok", "msg5");
+    expect(text).toContain("Main content");
+    expect(text).not.toContain("png-bytes");
+  });
+
+  it("uses format=full query parameter", async () => {
+    fetchMock.mockResolvedValueOnce(mockResponse(200, {}));
+    await getGmailMessageText("tok", "msg6");
+    const url = fetchMock.mock.calls[0]![0] as string;
+    expect(url).toContain("format=full");
+    expect(url).not.toContain("format=metadata");
+  });
+
+  it("throws GmailAuthError on 401", async () => {
+    fetchMock.mockResolvedValueOnce(mockResponse(401, {}));
+    await expect(getGmailMessageText("tok", "msg7")).rejects.toBeInstanceOf(GmailAuthError);
+  });
+});
+
 // ---------------------------------------------------------------------------
 
 describe("authorization header security", () => {

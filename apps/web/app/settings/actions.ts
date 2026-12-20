@@ -343,3 +343,42 @@ export async function disconnectGmailAction(): Promise<{ googleRevocationSucceed
   revalidatePath("/settings/integrations");
   return result;
 }
+
+export interface TestSyncGmailResult {
+  status: string;
+  messagesScanned: number;
+  candidatesFound: number;
+  newHistoryId: string | null;
+  error?: string;
+}
+
+/**
+ * Manual test-only Gmail sync trigger.
+ *
+ * Gated behind GMAIL_SYNC_TEST_ENABLED=true (server-only env var).
+ * Never enabled in production until Google restricted-scope verification
+ * is approved. Returns safe status info only — no tokens, no message content.
+ */
+export async function testSyncGmailAction(): Promise<TestSyncGmailResult> {
+  if (process.env.GMAIL_SYNC_TEST_ENABLED !== "true") {
+    return {
+      status: "disabled",
+      messagesScanned: 0,
+      candidatesFound: 0,
+      newHistoryId: null,
+      error: "Gmail test sync is not enabled.",
+    };
+  }
+
+  const { syncGmailMessages } = await import("@spencare/domain-application");
+  const ctx = await requireAuthContext();
+  const result = await syncGmailMessages(ctx);
+
+  return {
+    status: result.status,
+    messagesScanned: result.messagesScanned,
+    candidatesFound: result.candidatesFound,
+    newHistoryId: result.newHistoryId,
+    ...(result.error ? { error: result.error } : {}),
+  };
+}

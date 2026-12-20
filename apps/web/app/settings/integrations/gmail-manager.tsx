@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ConfirmDialog } from "@/components/spencare/confirm-dialog";
 import { toastConfirmed, toastError, toastWarning } from "@/lib/toast";
-import { beginGmailConnectAction, disconnectGmailAction } from "../actions";
+import { beginGmailConnectAction, disconnectGmailAction, testSyncGmailAction } from "../actions";
 
 export interface GmailManagerProps {
   initialConnection: GmailConnectionStatus | null;
@@ -16,6 +16,8 @@ export interface GmailManagerProps {
   justConnected?: boolean;
   /** ?gmailError=xxx — OAuth callback returned an error. */
   connectError?: string | null;
+  /** True when GMAIL_SYNC_TEST_ENABLED=true on the server. Never NEXT_PUBLIC_. */
+  syncTestEnabled?: boolean;
 }
 
 function humaniseError(code: string): string {
@@ -65,11 +67,12 @@ function StatusBadge({ connection }: { connection: GmailConnectionStatus | null 
  * States: not-connected, connected, connecting, error, disconnecting, disconnected.
  * Uses the same card/confirm pattern as <McpSessionManager> and <AiProviderManager>.
  */
-export function GmailManager({ initialConnection, justConnected, connectError }: GmailManagerProps) {
+export function GmailManager({ initialConnection, justConnected, connectError, syncTestEnabled }: GmailManagerProps) {
   const [connection, setConnection] = useState<GmailConnectionStatus | null>(initialConnection);
   const [confirmDisconnectOpen, setConfirmDisconnectOpen] = useState(false);
   const [connecting, startConnect] = useTransition();
   const [disconnecting, startDisconnect] = useTransition();
+  const [syncing, startSync] = useTransition();
 
   // Show a success toast when the page loads after a successful OAuth return.
   useEffect(() => {
@@ -111,6 +114,29 @@ export function GmailManager({ initialConnection, justConnected, connectError }:
         }
       } catch {
         toastError("Could not disconnect Gmail. Please try again.");
+      }
+    });
+  }
+
+  function handleTestSync() {
+    startSync(async () => {
+      try {
+        const result = await testSyncGmailAction();
+        if (result.status === "disabled") {
+          toastError("Test sync is not enabled in this environment.");
+        } else if (result.status === "error" || result.status === "auth_error") {
+          toastError(result.error ?? "Sync failed. Check your Gmail connection.");
+        } else if (result.status === "skipped_no_connection") {
+          toastWarning("No active Gmail connection found.");
+        } else if (result.status === "skipped_concurrent") {
+          toastWarning("A sync is already in progress.");
+        } else {
+          toastConfirmed(
+            `Sync ${result.status}: ${result.messagesScanned} messages scanned, ${result.candidatesFound} new candidates.`,
+          );
+        }
+      } catch {
+        toastError("Test sync failed. Please try again.");
       }
     });
   }
@@ -248,7 +274,7 @@ export function GmailManager({ initialConnection, justConnected, connectError }:
           <Button
             variant="outline"
             onClick={() => setConfirmDisconnectOpen(true)}
-            disabled={connecting || disconnecting}
+            disabled={connecting || disconnecting || syncing}
           >
             {disconnecting ? (
               <>
@@ -257,6 +283,24 @@ export function GmailManager({ initialConnection, justConnected, connectError }:
               </>
             ) : (
               "Disconnect"
+            )}
+          </Button>
+        )}
+
+        {isActive && syncTestEnabled && (
+          <Button
+            variant="outline"
+            onClick={handleTestSync}
+            disabled={syncing || disconnecting}
+            aria-label="Run a manual test Gmail sync"
+          >
+            {syncing ? (
+              <>
+                <Loader2 className="mr-2 size-4 animate-spin" aria-hidden="true" />
+                Syncing…
+              </>
+            ) : (
+              "Test sync"
             )}
           </Button>
         )}

@@ -72,6 +72,7 @@ export default async function IntegrationsSettingsPage({
               initialConnection={gmailConnection}
               justConnected={params.gmailConnected === "1"}
               connectError={params.gmailError ?? null}
+              syncTestEnabled={process.env.GMAIL_SYNC_TEST_ENABLED === "true"}
             />
           </CardContent>
         </Card>

@@ -215,8 +215,12 @@ export async function acquireGmailSyncLock(
     })
     .eq("user_id", userId)
     .is("revoked_at", null)
-    // Not currently syncing, OR the existing lease has expired (stale lock).
-    .or(`sync_status.neq.syncing,sync_lock_expires_at.lt.${now.toISOString()}`)
+    // Not currently syncing, OR the existing lease has expired (stale lock),
+    // OR the lease has no expiry at all (can happen when the lease columns
+    // were added while a sync row already existed in 'syncing' state — the
+    // takeover is safe because acquireGmailSyncLock always sets a non-null
+    // expiry, so a null expiry can only indicate a stuck/pre-migration lock).
+    .or(`sync_status.neq.syncing,sync_lock_expires_at.lt.${now.toISOString()},sync_lock_expires_at.is.null`)
     .select("id");
   if (error) throw error;
   return (data?.length ?? 0) > 0;

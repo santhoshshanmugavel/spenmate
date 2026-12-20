@@ -12,6 +12,8 @@ vi.mock("@spencare/domain-infra", () => ({
   listGmailMessages: vi.fn(),
   getGmailProfile: vi.fn(),
   listGmailHistory: vi.fn(),
+  getGmailMessageMetadata: vi.fn(),
+  getGmailMessageText: vi.fn(),
   GmailAuthError: class GmailAuthError extends Error {
     constructor(msg: string) { super(msg); this.name = "GmailAuthError"; }
   },
@@ -24,6 +26,11 @@ vi.mock("@spencare/domain-infra", () => ({
   },
 }));
 
+// Mock processGmailMessageForCandidates to avoid real DB in unit tests
+vi.mock("./gmailCandidates.js", () => ({
+  processGmailMessageForCandidates: vi.fn().mockResolvedValue({ status: "skipped", reason: "non_financial" }),
+}));
+
 import {
   decryptSecret,
   getGmailEncryptedToken,
@@ -34,10 +41,13 @@ import {
   listGmailMessages,
   getGmailProfile,
   listGmailHistory,
+  getGmailMessageMetadata,
+  getGmailMessageText,
   GmailAuthError,
   GmailHistoryExpiredError,
   GmailRateLimitError,
 } from "@spencare/domain-infra";
+import { processGmailMessageForCandidates } from "./gmailCandidates.js";
 
 import { syncGmailMessages } from "./gmailSync.js";
 import type { AuthContext } from "../types.js";
@@ -85,6 +95,16 @@ function primeHappyPath() {
   vi.mocked(decryptSecret).mockReturnValue("refresh_token");
   vi.mocked(refreshGmailAccessToken).mockResolvedValue({ accessToken: "tok", expiresInSeconds: 3600 });
   vi.mocked(releaseGmailSyncLock).mockResolvedValue(true);
+  // Extraction pass: default to no messages so existing tests are unaffected.
+  vi.mocked(getGmailMessageMetadata).mockResolvedValue({
+    id: "m1",
+    threadId: "t1",
+    historyId: "H1",
+    internalDate: "1700000000000",
+    headers: { From: "alerts@hdfcbank.com", Subject: "Alert", Date: "Mon, 1 Jan 2026 10:00:00 +0000" },
+  });
+  vi.mocked(getGmailMessageText).mockResolvedValue("Your account has been debited INR 500.");
+  vi.mocked(processGmailMessageForCandidates).mockResolvedValue({ status: "skipped", reason: "non_financial" });
 }
 
 beforeEach(() => {
@@ -465,5 +485,149 @@ describe("syncGmailMessages — Gmail data isolation", () => {
         expect(key).not.toMatch(/subject|from|body|content|email|message|sender/i);
       }
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Extraction pass (Phase 1D)
+// ---------------------------------------------------------------------------
+
+describe("syncGmailMessages — extraction pass", () => {
+  it("fetches metadata before body for each message", async () => {
+    primeHappyPath();
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "H0", messagesTotal: 1 });
+    vi.mocked(listGmailMessages).mockResolvedValue({
+      messages: [{ id: "m1", threadId: "t1" }],
+      nextPageToken: null,
+      resultSizeEstimate: 1,
+    });
+
+    await syncGmailMessages(makeCtx());
+
+    // metadata must be called before body
+    expect(getGmailMessageMetadata).toHaveBeenCalledWith("tok", "m1", ["From", "Subject", "Date"]);
+    expect(getGmailMessageText).toHaveBeenCalledWith("tok", "m1");
+    const metaOrder = vi.mocked(getGmailMessageMetadata).mock.invocationCallOrder[0]!;
+    const bodyOrder = vi.mocked(getGmailMessageText).mock.invocationCallOrder[0]!;
+    expect(metaOrder).toBeLessThan(bodyOrder);
+  });
+
+  it("skips body fetch for clearly non-financial senders (gmail.com)", async () => {
+    primeHappyPath();
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "H0", messagesTotal: 1 });
+    vi.mocked(listGmailMessages).mockResolvedValue({
+      messages: [{ id: "m2", threadId: "t2" }],
+      nextPageToken: null,
+      resultSizeEstimate: 1,
+    });
+    vi.mocked(getGmailMessageMetadata).mockResolvedValue({
+      id: "m2",
+      threadId: "t2",
+      historyId: "H1",
+      internalDate: "1700000000000",
+      headers: { From: "friend@gmail.com", Subject: "Hey there", Date: "Mon, 1 Jan 2026 10:00:00 +0000" },
+    });
+
+    await syncGmailMessages(makeCtx());
+
+    expect(getGmailMessageText).not.toHaveBeenCalled();
+    expect(processGmailMessageForCandidates).not.toHaveBeenCalled();
+  });
+
+  it("calls processGmailMessageForCandidates for financial-sender messages", async () => {
+    primeHappyPath();
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "H0", messagesTotal: 1 });
+    vi.mocked(listGmailMessages).mockResolvedValue({
+      messages: [{ id: "m3", threadId: "t3" }],
+      nextPageToken: null,
+      resultSizeEstimate: 1,
+    });
+    vi.mocked(getGmailMessageMetadata).mockResolvedValue({
+      id: "m3",
+      threadId: "t3",
+      historyId: "H1",
+      internalDate: "1700000000000",
+      headers: { From: "alerts@hdfcbank.com", Subject: "Debit Alert", Date: "Mon, 1 Jan 2026 10:00:00 +0000" },
+    });
+    vi.mocked(getGmailMessageText).mockResolvedValue("Your account was debited INR 500.");
+
+    await syncGmailMessages(makeCtx());
+
+    expect(processGmailMessageForCandidates).toHaveBeenCalledOnce();
+    const call = vi.mocked(processGmailMessageForCandidates).mock.calls[0]!;
+    expect(call[1].messageId).toBe("m3");
+    expect(call[1].senderAddress).toBe("alerts@hdfcbank.com");
+    expect(call[1].bodyText).toBe("Your account was debited INR 500.");
+  });
+
+  it("counts inserted candidates in candidatesFound", async () => {
+    primeHappyPath();
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "H0", messagesTotal: 1 });
+    vi.mocked(listGmailMessages).mockResolvedValue({
+      messages: [{ id: "m4", threadId: "t4" }],
+      nextPageToken: null,
+      resultSizeEstimate: 1,
+    });
+    vi.mocked(getGmailMessageMetadata).mockResolvedValue({
+      id: "m4",
+      threadId: "t4",
+      historyId: "H1",
+      internalDate: "1700000000000",
+      headers: { From: "alerts@hdfcbank.com", Subject: "Debit Alert", Date: "Mon, 1 Jan 2026 10:00:00 +0000" },
+    });
+    // Simulate a new candidate inserted
+    vi.mocked(processGmailMessageForCandidates).mockResolvedValue({
+      status: "inserted",
+      candidate: { id: "gc-1" } as never,
+    });
+
+    const result = await syncGmailMessages(makeCtx());
+
+    expect(result.candidatesFound).toBe(1);
+    const releaseArg = vi.mocked(releaseGmailSyncLock).mock.calls[0]![3];
+    expect(releaseArg.candidatesFoundLastSync).toBe(1);
+  });
+
+  it("swallows individual message extraction errors and continues", async () => {
+    primeHappyPath();
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "H0", messagesTotal: 1 });
+    vi.mocked(listGmailMessages).mockResolvedValue({
+      messages: [
+        { id: "m-fail", threadId: "t-fail" },
+        { id: "m-ok", threadId: "t-ok" },
+      ],
+      nextPageToken: null,
+      resultSizeEstimate: 2,
+    });
+    vi.mocked(getGmailMessageMetadata)
+      .mockRejectedValueOnce(new Error("API error on first message"))
+      .mockResolvedValueOnce({
+        id: "m-ok",
+        threadId: "t-ok",
+        historyId: "H1",
+        internalDate: "1700000000000",
+        headers: { From: "alerts@hdfcbank.com", Subject: "OK", Date: "Mon, 1 Jan 2026 10:00:00 +0000" },
+      });
+    vi.mocked(processGmailMessageForCandidates).mockResolvedValue({
+      status: "inserted",
+      candidate: { id: "gc-2" } as never,
+    });
+
+    const result = await syncGmailMessages(makeCtx());
+
+    // Sync must complete despite the first message failing
+    expect(result.status).toBe("completed");
+    expect(result.candidatesFound).toBe(1);
+  });
+
+  it("result includes candidatesFound:0 for all early-return paths", async () => {
+    vi.mocked(getGmailConnection).mockResolvedValue(null);
+    const r1 = await syncGmailMessages(makeCtx());
+    expect(r1.candidatesFound).toBe(0);
+
+    vi.mocked(getGmailConnection).mockResolvedValue(connectedStatus());
+    vi.mocked(acquireGmailSyncLock).mockResolvedValue(false);
+    const r2 = await syncGmailMessages(makeCtx());
+    expect(r2.candidatesFound).toBe(0);
   });
 });

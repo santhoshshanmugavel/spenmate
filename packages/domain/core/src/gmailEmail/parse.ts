@@ -361,3 +361,71 @@ export function redactSensitive(text: string): { text: string; redacted: boolean
   });
   return { text: out, redacted };
 }
+
+// ---------------------------------------------------------------------------
+// Financial-sender pre-filter
+// ---------------------------------------------------------------------------
+
+/**
+ * Quick heuristic to decide whether a sender domain is likely to be a
+ * bank, card issuer, payment-processor, or fintech — worth fetching the
+ * message body for extraction.
+ *
+ * Returns true when the domain matches any of the following patterns:
+ *  - Known Indian bank / payment-processor exact domains
+ *  - Domain containing financial keywords (bank, pay, upi, fin, card, etc.)
+ *  - Common notification sub-domain patterns (alerts.*, noreply.*)
+ *
+ * This is a permissive filter: false negatives (missed financial emails)
+ * are more costly than false positives (extra body fetches for non-financial
+ * emails). Unknown senders are allowed through; the extraction engine will
+ * classify them as non_financial if no evidence is found, so no incorrect
+ * candidates are created.
+ *
+ * Returns false only for clearly non-financial domains that the extraction
+ * engine would never classify as financial anyway.
+ *
+ * Pure, synchronous, no network calls.
+ */
+export function isLikelyFinancialSender(senderAddressOrDomain: string): boolean {
+  if (!senderAddressOrDomain) return false;
+  const raw = senderAddressOrDomain.trim().toLowerCase();
+  const domain = raw.includes("@") ? raw.slice(raw.lastIndexOf("@") + 1) : raw;
+  if (!domain) return false;
+
+  // Explicitly non-financial domains we can skip confidently.
+  const skipDomains = new Set([
+    "gmail.com", "yahoo.com", "hotmail.com", "outlook.com", "live.com",
+    "icloud.com", "me.com", "protonmail.com", "zoho.com",
+    "linkedin.com", "facebook.com", "twitter.com", "instagram.com",
+    "noreply.github.com", "github.com",
+  ]);
+  if (skipDomains.has(domain)) return false;
+
+  // Known Indian financial institution domains.
+  const knownFinancialDomains = new Set([
+    "hdfcbank.com", "icicibank.com", "axisbank.com", "sbi.co.in", "sbicards.com",
+    "kotak.com", "kotakbank.com", "yesbank.in", "indusind.com", "rblbank.com",
+    "bandhanbank.com", "idfcfirstbank.com", "federalbank.co.in",
+    "pnbindia.in", "canarabank.in", "unionbankofindia.co.in",
+    "paytm.com", "phonepe.com", "razorpay.com", "stripe.com", "razorpay.in",
+    "nsdl.co.in", "cmsitrust.com", "amex.com", "americanexpress.com",
+    "citibank.com", "standardchartered.com", "hsbc.co.in", "hsbc.com",
+    "dbs.com", "barodampay.com",
+  ]);
+  if (knownFinancialDomains.has(domain)) return true;
+
+  // Financial keyword in the domain name or any sub-domain.
+  const financialKeywords = [
+    "bank", "pay", "upi", "fin", "card", "credit", "debit",
+    "invest", "money", "cash", "wallet", "loan", "emi",
+    "insurance", "mutual", "fund", "nse", "bse", "sebi",
+    "alert", "txn", "notify", "notification",
+  ];
+  for (const kw of financialKeywords) {
+    if (domain.includes(kw)) return true;
+  }
+
+  // Permit everything else through (permissive-by-default).
+  return true;
+}
