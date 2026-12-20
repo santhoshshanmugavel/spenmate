@@ -91,22 +91,34 @@ export default function TermsPage() {
         financial, investment, tax, or legal advice.
       </p>
 
-      <h2>7. Gmail Integration — Retired</h2>
+      <h2>7. Gmail Integration</h2>
       <p>
-        The Gmail integration was retired in December 2026 and is no longer available.
-        Settings &rarr; Gmail no longer exists in the application.
+        Spenmate offers an optional Gmail integration that you can connect via Settings &rarr;
+        Integrations. By connecting Gmail, you authorise Spenmate to access your Google account
+        using the{" "}
+        <code>gmail.readonly</code> scope to identify bank and payment alert emails and
+        extract financial transaction data for your review. We do not send, delete, or modify
+        any Gmail messages.
       </p>
       <p>
-        If you previously connected Gmail, your OAuth authorisation from the earlier integration may remain
-        active at Google unless you revoke it. To revoke it, visit your Google Account at{" "}
+        You may disconnect Gmail at any time from Settings &rarr; Integrations. Disconnection
+        requests revocation of your OAuth token and clears your stored credentials. Financial
+        transactions you have already confirmed from Gmail data remain in your records. See the
+        Privacy Policy at{" "}
+        <a href="/privacy" target="_blank" rel="noopener noreferrer">
+          spenmate.com/privacy
+        </a>{" "}
+        for full detail on data collection, storage, retention, and your rights.
+      </p>
+      <p>
+        You may also revoke Spenmate&rsquo;s Gmail access at any time via your Google Account
+        at{" "}
         <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">
           myaccount.google.com/permissions
-        </a>{" "}
-        and remove that app&rsquo;s access. Revoking access at Google does not delete records
-        already stored in our database. If you delete your Spenmate account
-        (Settings &rarr; Data &amp; Backup), all associated Gmail-derived records are
-        permanently removed. To request earlier deletion, contact us using the details in Section 14
-        (Contact).
+        </a>
+        . Revoking at Google does not delete records already stored in our database; use
+        Settings &rarr; Integrations to fully disconnect, or contact us using the details in
+        Section 14 (Contact).
       </p>
 
       <h2>8. No Warranties</h2>
@@ -161,7 +173,7 @@ export default function TermsPage() {
 
       <h2>14. Contact</h2>
       <p>
-        Questions about these Terms: <strong>hello@santhoshdesign.com</strong>
+        Questions about these Terms: <strong>santhosh@spenmate.com</strong>
       </p>
     </>
   );

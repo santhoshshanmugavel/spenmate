@@ -58,7 +58,7 @@ describe.each(PAGES)("%s page", (heading, Page) => {
 
   it("shows the confirmed support contact address in exactly one place", () => {
     const { container } = renderPage(Page);
-    expect((container.textContent ?? "").split("hello@santhoshdesign.com").length - 1).toBe(1);
+    expect((container.textContent ?? "").split("santhosh@spenmate.com").length - 1).toBe(1);
   });
 });
 
@@ -73,8 +73,8 @@ describe("legal page content integrity", () => {
 
   it("cross-references to the Contact section point at real section numbers", () => {
     const privacy = renderPage(PrivacyPage).container.textContent ?? "";
-    expect(privacy).toContain("Section 10 (Contact)");
-    expect(screen.getByRole("heading", { level: 2, name: "10. Contact" })).toBeInTheDocument();
+    expect(privacy).toContain("Section 12 (Contact)");
+    expect(screen.getByRole("heading", { level: 2, name: "12. Contact" })).toBeInTheDocument();
   });
 
   it("terms cross-references to the Contact section point at the real heading", () => {
@@ -84,9 +84,29 @@ describe("legal page content integrity", () => {
     expect(screen.getByRole("heading", { level: 2, name: "14. Contact" })).toBeInTheDocument();
   });
 
-  it("does not claim the Gmail integration currently works or can be connected", () => {
+  it("describes an active, optional Gmail integration with Limited Use compliance", () => {
     const privacy = renderPage(PrivacyPage).container.textContent ?? "";
-    expect(privacy).toMatch(/Gmail integration was\s+retired/i);
-    expect(privacy).toMatch(/no longer connect to or scan Gmail/i);
+    // Integration is active and optional
+    expect(privacy).toMatch(/gmail.*integration.*optional/i);
+    // Read-only scope
+    expect(privacy).toContain("gmail.readonly");
+    // Raw email body is not retained — schema-enforced locked decision
+    expect(privacy).toMatch(/raw email body|raw attachment content.*not retained|not stored/i);
+    // Google API Services User Data Policy compliance statement required by Google
+    expect(privacy).toContain("Google API Services User Data Policy");
+    // Limited Use requirement — required by Google for restricted scopes
+    expect(privacy).toMatch(/Limited Use/);
+    // Revocation is best-effort — accuracy requirement from implementation
+    expect(privacy).toMatch(/best.effort/i);
+  });
+
+  it("accurately describes the Gmail disconnect lifecycle", () => {
+    const privacy = renderPage(PrivacyPage).container.textContent ?? "";
+    // Three-step disconnect: revoke at Google + clear credentials + purge candidates
+    expect(privacy).toMatch(/revoc|revoke/i);
+    expect(privacy).toMatch(/credential.*cleared|cleared.*credential|token.*cleared|cleared.*token/i);
+    expect(privacy).toMatch(/pending.*candidate|unreviewed.*candidate/i);
+    // Confirmed transactions are NOT deleted on disconnect
+    expect(privacy).toMatch(/already confirmed.*remain|confirmed.*remain/i);
   });
 });
