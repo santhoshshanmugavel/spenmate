@@ -100,19 +100,24 @@ describe("legal page content integrity", () => {
     expect(privacy).toMatch(/best.effort/i);
   });
 
-  it("reconciles Limited Use with the AI data flow: derived data coverage and consent", () => {
+  it("reconciles Limited Use with the AI data flow: derived data coverage, phase accuracy and consent", () => {
     const privacy = renderPage(PrivacyPage).container.textContent ?? "";
-    // Limited Use covers derived data (confirmed transactions), not just raw Gmail data
-    expect(privacy).toMatch(/data derived from.*gmail|derived from it.*confirmed|derived.*gmail.*confirmed/i);
+    // Limited Use covers derived data, not just raw Gmail data
+    expect(privacy).toMatch(/data derived from it|data derived from.*gmail/i);
     // Both uses explicitly listed: (a) Gmail review and (b) Spensa AI
     expect(privacy).toMatch(/Spensa.*financial.*assist|Spensa AI.*financial/i);
     // "Solely" for Gmail review is gone — both uses covered
     expect(privacy).not.toMatch(/used solely.*gmail.*review|solely.*gmail/i);
-    // Transfer of derived data to AI providers is disclosed as explicit + consent-based
+    // Transfer of derived data to AI providers is disclosed as explicitly disclosed use
     expect(privacy).toMatch(/explicitly disclosed.*use|explicitly disclosed/i);
-    expect(privacy).toMatch(/your consent.*configuration|your consent.*configur|consent.*AI provider/i);
+    // Spensa AI use of Gmail-derived data is conditional on email sync being active
+    expect(privacy).toMatch(/when email sync is active.*Spensa|when.*sync.*active.*spensa/i);
+    // Consent is established when both Gmail and Spensa are in use — not from BYOK alone
+    expect(privacy).toMatch(/simultaneous.*use.*Gmail.*Spensa|use.*Gmail.*Spensa.*consent|when.*sync.*active.*consent/i);
+    // Current phase disclosure: email sync is not yet active
+    expect(privacy).toMatch(/email sync is not yet active|sync.*not yet active/i);
     // Section 5 AI providers entry cross-references Section 3 for Gmail-derived context
-    expect(privacy).toMatch(/financial context.*gmail.*confirmed|derived from Gmail.*confirmed.*Section 3|Section 3/i);
+    expect(privacy).toMatch(/Section 3/i);
     // Raw email content still never reaches AI
     expect(privacy).toMatch(/not.*raw email content|never.*raw email content/i);
   });

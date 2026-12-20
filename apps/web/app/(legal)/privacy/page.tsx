@@ -178,14 +178,15 @@ export default function PrivacyPolicyPage() {
       </p>
       <ul>
         <li>
-          <strong>Limited Use:</strong> Gmail data, and data derived from it (including
-          financial transactions you confirm from Gmail candidates), is used only to provide
-          user-facing features of Spenmate: (a) the Gmail financial-email review feature
-          described in Section 2, and (b) Spensa AI financial assistance, when your financial
-          records include data you have confirmed from Gmail. Both uses are explicitly disclosed
-          here and are limited to providing the Spenmate service to you. We do not use Gmail
-          data or derived data for advertising, profiling, or any purpose unrelated to
-          providing Spenmate to you.
+          <strong>Limited Use:</strong> Gmail data, and data derived from it, is used only to
+          provide user-facing features of Spenmate: (a) the Gmail financial-email review
+          feature described in Section 2 (current phase: connection lifecycle only; email sync
+          is not yet active), and (b) when email sync is active, Spensa AI financial
+          assistance in cases where your financial records include transactions you have
+          confirmed from Gmail candidates. Both uses are explicitly disclosed here and are
+          limited to providing the Spenmate service to you. We do not use Gmail data or data
+          derived from it for advertising, profiling, or any purpose unrelated to providing
+          Spenmate to you.
         </li>
         <li>
           <strong>No advertising:</strong> we do not use Gmail data to serve you advertising,
@@ -197,14 +198,15 @@ export default function PrivacyPolicyPage() {
         </li>
         <li>
           <strong>Third-party disclosure:</strong> raw Gmail message content is never shared
-          with any third party. Data derived from Gmail &mdash; specifically financial
-          transactions you confirm from Gmail candidates &mdash; remains subject to Limited Use
-          requirements and may be included in Spensa&rsquo;s context (as structured financial
-          data: amount, merchant name, date &mdash; never as raw email content) when you use
-          Spensa&rsquo;s financial assistance features. This transfer is an explicitly disclosed
-          use, performed with your consent through your configuration of an AI provider and
-          your use of Spensa, to provide a prominent user-facing feature. Your Gmail credentials
-          are never shared with any third party. See Section 5 (Third-Party Services).
+          with any third party. Data derived from Gmail remains subject to Limited Use
+          requirements. When email sync is active and you have confirmed transactions from
+          Gmail candidates into your financial records, those confirmed transactions may be
+          included in Spensa&rsquo;s context (as structured financial data: amount, merchant
+          name, date &mdash; never as raw email content) when you use Spensa&rsquo;s
+          financial assistance features. This is an explicitly disclosed use; when email sync
+          is active, your simultaneous use of Gmail and Spensa, in context of this policy,
+          establishes your consent to this transfer. Your Gmail credentials are never shared
+          with any third party. See Section 5 (Third-Party Services).
         </li>
         <li>
           <strong>Human access:</strong> Spenmate employees and contractors do not read your
