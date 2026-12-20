@@ -699,6 +699,14 @@ export {
 } from "./commands/gmailConnection.js";
 
 export {
+  syncGmailMessages,
+  getGmailConnectionForSync,
+  type SyncGmailResult,
+  type SyncGmailStatus,
+  type GmailConnectionWithHistoryId,
+} from "./commands/gmailSync.js";
+
+export {
   getGmailConnection,
   type GmailConnectionStatus,
 } from "@spencare/domain-infra";

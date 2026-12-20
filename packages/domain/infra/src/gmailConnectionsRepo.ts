@@ -138,6 +138,64 @@ export async function disconnectGmailConnection(
   if (error) throw error;
 }
 
+// ---------------------------------------------------------------------------
+// Sync state management
+// ---------------------------------------------------------------------------
+
+export type GmailSyncStatus = "idle" | "syncing" | "success" | "error";
+
+export interface UpdateGmailSyncStateInput {
+  syncStatus: GmailSyncStatus;
+  historyId?: string | null;
+  lastSyncError?: string | null;
+  candidatesFoundLastSync?: number | null;
+}
+
+/**
+ * Updates sync state fields after a sync run. Service-role ONLY.
+ * Always updates updated_at implicitly via the trigger.
+ */
+export async function updateGmailSyncState(
+  serviceClient: TypedSupabaseClient,
+  userId: string,
+  input: UpdateGmailSyncStateInput,
+): Promise<void> {
+  const { error } = await serviceClient
+    .from("gmail_connections")
+    .update({
+      sync_status: input.syncStatus,
+      last_sync_at: new Date().toISOString(),
+      ...("historyId" in input ? { history_id: input.historyId ?? null } : {}),
+      ...("lastSyncError" in input ? { last_sync_error: input.lastSyncError ?? null } : {}),
+      ...("candidatesFoundLastSync" in input
+        ? { candidates_found_last_sync: input.candidatesFoundLastSync ?? null }
+        : {}),
+    })
+    .eq("user_id", userId);
+  if (error) throw error;
+}
+
+/**
+ * Atomically acquires a sync lock by setting sync_status to 'syncing',
+ * but ONLY if it is currently not 'syncing'. Returns true if the lock
+ * was acquired; false if another sync is already running.
+ * Service-role ONLY.
+ */
+export async function acquireGmailSyncLock(
+  serviceClient: TypedSupabaseClient,
+  userId: string,
+): Promise<boolean> {
+  const { data, error } = await serviceClient
+    .from("gmail_connections")
+    .update({ sync_status: "syncing" })
+    .eq("user_id", userId)
+    .is("revoked_at", null)
+    .neq("sync_status", "syncing")
+    .select("id");
+  if (error) throw error;
+  return (data?.length ?? 0) > 0;
+}
+
 /**
  * Purges pending (unreviewed) Gmail candidates on disconnect.
  * Per schema locked decision: "unconfirmed items don't survive disconnect."
