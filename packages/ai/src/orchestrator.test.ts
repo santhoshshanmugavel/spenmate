@@ -224,6 +224,77 @@ describe("sendMessage — Gmail-derived consent gate", () => {
     expect(events).not.toContainEqual({ type: "error", message: expect.stringMatching(/consent/i) });
     expect(fake.receivedCalls).toHaveLength(1);
   });
+
+  it("treats revoked consent (null after prior grant) identically to never-granted (fails closed)", async () => {
+    const { app } = await setupBaseMocks();
+    vi.mocked(app.listGmailDerivedTransactionIds).mockResolvedValue(["tx-revoked"]);
+    vi.mocked(app.getProfile).mockResolvedValue({
+      privacy_mode_enabled: false,
+      preferred_currency: "INR",
+      spensa_ai_consent_at: null,
+      spensa_ai_consent_version: null,
+    } as never);
+    const fake = new FakeAiProviderAdapter([{ kind: "text", text: "must not run" }]);
+
+    const { sendMessage } = await import("./orchestrator.js");
+    const events = [];
+    for await (const event of sendMessage(
+      ctx,
+      { conversationId: "289f5e56-21a8-4ee0-865f-c02c11f4d874", content: "What is my balance?" },
+      { adapterOverride: fake },
+    )) {
+      events.push(event);
+    }
+
+    expect(events).toContainEqual({ type: "error", message: expect.stringMatching(/consent/i) });
+    expect(fake.receivedCalls).toHaveLength(0);
+  });
+
+  it("does not load conversation history when consent is blocked (history never reaches the provider)", async () => {
+    const { app, infra } = await setupBaseMocks();
+    vi.mocked(app.listGmailDerivedTransactionIds).mockResolvedValue(["tx-1"]);
+    vi.mocked(app.getProfile).mockResolvedValue({ privacy_mode_enabled: false, preferred_currency: "INR", spensa_ai_consent_at: null, spensa_ai_consent_version: null } as never);
+    const fake = new FakeAiProviderAdapter([{ kind: "text", text: "must not run" }]);
+
+    const { sendMessage } = await import("./orchestrator.js");
+    for await (const _ of sendMessage(
+      ctx,
+      { conversationId: "289f5e56-21a8-4ee0-865f-c02c11f4d874", content: "Show me my spending" },
+      { adapterOverride: fake },
+    )) { /* drain */ }
+
+    expect(vi.mocked(infra.listMessages)).not.toHaveBeenCalled();
+    expect(fake.receivedCalls).toHaveLength(0);
+  });
+
+  it("two users with different consent states are gated independently (no cross-user leakage)", async () => {
+    const ctxUser2 = { userId: "u2", email: "b@c.com", supabase: {} as never, serviceRoleSupabase: {} as never };
+    const { app } = await setupBaseMocks();
+    const fake1 = new FakeAiProviderAdapter([{ kind: "text", text: "ok user 1" }]);
+    const fake2 = new FakeAiProviderAdapter([{ kind: "text", text: "must not run user 2" }]);
+
+    vi.mocked(app.listGmailDerivedTransactionIds)
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce(["tx-u2"]);
+    vi.mocked(app.getProfile)
+      .mockResolvedValueOnce({ privacy_mode_enabled: false, preferred_currency: "INR", spensa_ai_consent_at: "2026-12-21T10:00:00Z", spensa_ai_consent_version: "v1" } as never)
+      .mockResolvedValueOnce({ privacy_mode_enabled: false, preferred_currency: "INR", spensa_ai_consent_at: null, spensa_ai_consent_version: null } as never);
+
+    const { sendMessage } = await import("./orchestrator.js");
+    const events1: unknown[] = [];
+    const events2: unknown[] = [];
+
+    for await (const e of sendMessage(ctx, { conversationId: "289f5e56-21a8-4ee0-865f-c02c11f4d874", content: "hi" }, { adapterOverride: fake1 })) {
+      events1.push(e);
+    }
+    for await (const e of sendMessage(ctxUser2, { conversationId: "289f5e56-21a8-4ee0-865f-c02c11f4d874", content: "hi" }, { adapterOverride: fake2 })) {
+      events2.push(e);
+    }
+
+    expect(fake1.receivedCalls).toHaveLength(1);
+    expect(fake2.receivedCalls).toHaveLength(0);
+    expect(events2).toContainEqual({ type: "error", message: expect.stringMatching(/consent/i) });
+  });
 });
 
 describe("sendMessage — Plan intelligence (Gate 10)", () => {

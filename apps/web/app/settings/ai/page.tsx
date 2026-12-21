@@ -39,6 +39,11 @@ export default async function AiProviderSettingsPage() {
     (user.user_metadata?.avatar_url as string | null ?? null);
 
   const hasGmailDerivedTransactions = gmailDerivedIds.length > 0;
+  const hasExistingConsent = profile?.spensa_ai_consent_at != null;
+  // Show the consent card when Gmail-derived transactions exist (gate is active)
+  // OR when the user has previously granted consent (they must be able to revoke it
+  // even after all Gmail-derived transactions are deleted or Gmail is disconnected).
+  const showConsentCard = hasGmailDerivedTransactions || hasExistingConsent;
 
   return (
     <AppShell
@@ -75,11 +80,12 @@ export default async function AiProviderSettingsPage() {
           </CardContent>
         </Card>
 
-        {hasGmailDerivedTransactions && (
+        {showConsentCard && (
           <SpensaAiConsentCard
             consentAt={profile?.spensa_ai_consent_at ?? null}
             consentVersion={profile?.spensa_ai_consent_version ?? null}
             currentVersion={SPENSA_AI_CONSENT_VERSION_CURRENT}
+            hasGmailDerivedTransactions={hasGmailDerivedTransactions}
           />
         )}
       </SettingsShell>

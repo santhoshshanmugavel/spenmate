@@ -22,7 +22,6 @@ import {
   deleteCategory,
   exportUserData,
   deleteAccount,
-  connectGmail,
   disconnectGmail,
   getGmailConnection,
   grantSpensaAiConsent,
