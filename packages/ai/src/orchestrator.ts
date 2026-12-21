@@ -1,5 +1,6 @@
 import type { AuthContext } from "@spencare/domain-application";
 import { getProfile, listGmailDerivedTransactionIds } from "@spencare/domain-application";
+import { SPENSA_AI_CONSENT_VERSION_CURRENT } from "@spencare/domain-infra";
 import { MAX_TOOL_CALL_DEPTH, MAX_CONTEXT_MESSAGE_COUNT, redactFinancialText, containsSecret, serializeForProvider, PROVIDER_FIELD_POLICY, PROVIDER_SENSITIVE_GROUPS } from "@spencare/domain-core";
 import { sendMessageSchema, type SendMessageInput, type ConfirmationCommandType } from "@spencare/validation";
 import {
@@ -166,17 +167,28 @@ export async function* sendMessage(ctx: AuthContext, rawInput: SendMessageInput,
   const profile = await getProfile(ctx);
   const privacyModeEnabled = profile?.privacy_mode_enabled ?? true;
 
-  // Google Limited Use gate: Gmail-derived records are never sent to an AI
-  // provider. No separate AI-data consent exists yet, so Spensa fails closed
-  // for users whose records contain transactions created from Gmail
-  // candidates. A provenance-query failure also aborts (never fails open).
+  // Gmail-derived consent gate: aggregate financial figures sent to the AI
+  // provider (Safe-to-Spend, Net Worth, cash-flow totals) may reflect
+  // Gmail-imported transactions.  The user must grant explicit consent
+  // before Spensa can process data that includes such figures.
+  //
+  // If the consent version on record differs from the current version the
+  // user is treated as not having consented -- they must re-acknowledge the
+  // updated disclosure before Spensa resumes.
+  //
+  // A provenance-query failure aborts (never fails open).
   const gmailDerivedTransactionIds = await listGmailDerivedTransactionIds(ctx);
   if (gmailDerivedTransactionIds.length > 0) {
-    const message =
-      "Spensa is unavailable while your records contain transactions created from Gmail data. Delete those transactions or contact support, then try again.";
-    await insertMessage(ctx.supabase, conversationId, "assistant", { kind: "error", message });
-    yield { type: "error", message };
-    return;
+    const consentAt = profile?.spensa_ai_consent_at ?? null;
+    const consentVersion = profile?.spensa_ai_consent_version ?? null;
+    const hasConsent = consentAt !== null && consentVersion === SPENSA_AI_CONSENT_VERSION_CURRENT;
+    if (!hasConsent) {
+      const message =
+        "Spensa requires your consent before processing data that includes Gmail-imported transactions. Go to Settings → AI and grant consent to continue.";
+      await insertMessage(ctx.supabase, conversationId, "assistant", { kind: "error", message });
+      yield { type: "error", message };
+      return;
+    }
   }
 
   let adapter: AiProviderAdapter;

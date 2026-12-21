@@ -55,6 +55,7 @@ vi.mock("@spencare/domain-infra", () => ({
   getActiveEncryptedCredential: vi.fn(),
   decryptSecret: vi.fn(),
   getCategorySpending: vi.fn(),
+  SPENSA_AI_CONSENT_VERSION_CURRENT: "v1",
 }));
 
 const ctx = { userId: "u1", email: "a@b.com", supabase: {} as never, serviceRoleSupabase: {} as never };
@@ -130,10 +131,11 @@ describe("sendMessage — E2E read flow", () => {
   });
 });
 
-describe("sendMessage — Gmail-derived data gate", () => {
-  it("refuses to contact the AI provider when Gmail-derived transactions exist", async () => {
+describe("sendMessage — Gmail-derived consent gate", () => {
+  it("emits consent-required error when Gmail-derived transactions exist and no consent is on record", async () => {
     const { app } = await setupBaseMocks();
     vi.mocked(app.listGmailDerivedTransactionIds).mockResolvedValue(["tx-1"]);
+    vi.mocked(app.getProfile).mockResolvedValue({ privacy_mode_enabled: false, preferred_currency: "INR", spensa_ai_consent_at: null, spensa_ai_consent_version: null } as never);
     const fake = new FakeAiProviderAdapter([{ kind: "text", text: "must not run" }]);
 
     const { sendMessage } = await import("./orchestrator.js");
@@ -148,9 +150,79 @@ describe("sendMessage — Gmail-derived data gate", () => {
 
     expect(events).toContainEqual({
       type: "error",
-      message: expect.stringMatching(/Gmail/),
+      message: expect.stringMatching(/consent/i),
     });
     expect(fake.receivedCalls).toHaveLength(0);
+  });
+
+  it("proceeds when Gmail-derived transactions exist and current-version consent is on record", async () => {
+    const { app } = await setupBaseMocks();
+    vi.mocked(app.listGmailDerivedTransactionIds).mockResolvedValue(["tx-1"]);
+    vi.mocked(app.getProfile).mockResolvedValue({
+      privacy_mode_enabled: false,
+      preferred_currency: "INR",
+      spensa_ai_consent_at: "2026-12-21T10:00:00Z",
+      spensa_ai_consent_version: "v1",
+    } as never);
+    const fake = new FakeAiProviderAdapter([{ kind: "text", text: "You have Rs 5,000." }]);
+
+    const { sendMessage } = await import("./orchestrator.js");
+    const events = [];
+    for await (const event of sendMessage(
+      ctx,
+      { conversationId: "289f5e56-21a8-4ee0-865f-c02c11f4d874", content: "How much can I spend?" },
+      { adapterOverride: fake },
+    )) {
+      events.push(event);
+    }
+
+    expect(events).not.toContainEqual({ type: "error", message: expect.stringMatching(/consent/i) });
+    expect(fake.receivedCalls).toHaveLength(1);
+  });
+
+  it("re-blocks when consent version is stale (outdated disclosure text)", async () => {
+    const { app } = await setupBaseMocks();
+    vi.mocked(app.listGmailDerivedTransactionIds).mockResolvedValue(["tx-1"]);
+    vi.mocked(app.getProfile).mockResolvedValue({
+      privacy_mode_enabled: false,
+      preferred_currency: "INR",
+      spensa_ai_consent_at: "2026-10-01T10:00:00Z",
+      spensa_ai_consent_version: "v0",
+    } as never);
+    const fake = new FakeAiProviderAdapter([{ kind: "text", text: "must not run" }]);
+
+    const { sendMessage } = await import("./orchestrator.js");
+    const events = [];
+    for await (const event of sendMessage(
+      ctx,
+      { conversationId: "289f5e56-21a8-4ee0-865f-c02c11f4d874", content: "How much can I spend?" },
+      { adapterOverride: fake },
+    )) {
+      events.push(event);
+    }
+
+    expect(events).toContainEqual({ type: "error", message: expect.stringMatching(/consent/i) });
+    expect(fake.receivedCalls).toHaveLength(0);
+  });
+
+  it("proceeds without restriction when no Gmail-derived transactions exist (consent is irrelevant)", async () => {
+    const { app } = await setupBaseMocks();
+    vi.mocked(app.listGmailDerivedTransactionIds).mockResolvedValue([]);
+    vi.mocked(app.getProfile).mockResolvedValue({ privacy_mode_enabled: false, preferred_currency: "INR", spensa_ai_consent_at: null, spensa_ai_consent_version: null } as never);
+    const fake = new FakeAiProviderAdapter([{ kind: "text", text: "You have Rs 5,000." }]);
+
+    const { sendMessage } = await import("./orchestrator.js");
+    const events = [];
+    for await (const event of sendMessage(
+      ctx,
+      { conversationId: "289f5e56-21a8-4ee0-865f-c02c11f4d874", content: "How much can I spend?" },
+      { adapterOverride: fake },
+    )) {
+      events.push(event);
+    }
+
+    expect(events).not.toContainEqual({ type: "error", message: expect.stringMatching(/consent/i) });
+    expect(fake.receivedCalls).toHaveLength(1);
   });
 });
 

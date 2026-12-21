@@ -1,7 +1,7 @@
 import { getProviderStatus, IMPLEMENTED_PROVIDERS, type AiProvider } from "@spencare/ai";
 import { AI_PROVIDERS } from "@spencare/validation";
-import { getProfile, type AuthContext, getProfileForDisplay,
-} from "@spencare/domain-application";
+import { getProfile, listGmailDerivedTransactionIds, type AuthContext, getProfileForDisplay } from "@spencare/domain-application";
+import { SPENSA_AI_CONSENT_VERSION_CURRENT } from "@spencare/domain-infra";
 import { AppShell } from "@/components/spencare/app-shell";
 import { NavigationRail } from "@/components/spencare/navigation-rail";
 import { PRIMARY_NAV_ITEMS } from "@/lib/nav-items";
@@ -12,19 +12,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 import { AiProviderManager } from "./ai-provider-manager";
+import { SpensaAiConsentCard } from "./spensa-ai-consent-card";
 
-/**
- * `/settings/ai` -- Phase 17's BYO AI provider settings (screens call this
- * "Spensa's Brain," SP-311-SP-316/344/346; route slug follows this
- * project's existing `/settings/<short-name>` convention instead of the
- * screen-literal `/settings/spensas-brain`, a non-blocking naming choice
- * flagged in the Phase 17 reconnaissance report).
- *
- * `IMPLEMENTED_PROVIDERS` is imported here (a Server Component) and passed
- * down as a plain, serializable prop -- never imported directly into the
- * "use client" manager component, which would pull `packages/ai`'s
- * resolver (and transitively the Anthropic SDK) into the browser bundle.
- */
 export default async function AiProviderSettingsPage() {
   const supabase = await createServerSupabaseClient();
   const {
@@ -38,15 +27,30 @@ export default async function AiProviderSettingsPage() {
     supabase,
     serviceRoleSupabase: createServiceRoleSupabaseClient(),
   };
-  const [status, profile, displayProfile] = await Promise.all([getProviderStatus(ctx), getProfile(ctx), getProfileForDisplay(ctx).catch(() => null)]);
+  const [status, profile, displayProfile, gmailDerivedIds] = await Promise.all([
+    getProviderStatus(ctx),
+    getProfile(ctx),
+    getProfileForDisplay(ctx).catch(() => null),
+    listGmailDerivedTransactionIds(ctx).catch(() => []),
+  ]);
 
-  const navAvatarUrl: string | null = displayProfile?.avatarSignedUrl ?? (user.user_metadata?.avatar_url as string | null ?? null);
+  const navAvatarUrl: string | null =
+    displayProfile?.avatarSignedUrl ??
+    (user.user_metadata?.avatar_url as string | null ?? null);
+
+  const hasGmailDerivedTransactions = gmailDerivedIds.length > 0;
+
   return (
     <AppShell
       rail={
         <NavigationRail
           items={PRIMARY_NAV_ITEMS}
-          extraFooterSlot={<><PrivacyModeToggle initialEnabled={profile?.privacy_mode_enabled ?? false} /><NotificationBell /></>}
+          extraFooterSlot={
+            <>
+              <PrivacyModeToggle initialEnabled={profile?.privacy_mode_enabled ?? false} />
+              <NotificationBell />
+            </>
+          }
           userProfile={{ name: profile?.display_name ?? null, email: user.email ?? "", avatarUrl: navAvatarUrl }}
         />
       }
@@ -70,6 +74,14 @@ export default async function AiProviderSettingsPage() {
             />
           </CardContent>
         </Card>
+
+        {hasGmailDerivedTransactions && (
+          <SpensaAiConsentCard
+            consentAt={profile?.spensa_ai_consent_at ?? null}
+            consentVersion={profile?.spensa_ai_consent_version ?? null}
+            currentVersion={SPENSA_AI_CONSENT_VERSION_CURRENT}
+          />
+        )}
       </SettingsShell>
     </AppShell>
   );

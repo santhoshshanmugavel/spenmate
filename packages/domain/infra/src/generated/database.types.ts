@@ -3337,6 +3337,8 @@ export type Database = {
           onboarding_completed_at: string | null
           preferred_currency: string
           privacy_mode_enabled: boolean
+          spensa_ai_consent_at: string | null
+          spensa_ai_consent_version: string | null
           timezone: string
           updated_at: string
           user_id: string
@@ -3353,6 +3355,8 @@ export type Database = {
           onboarding_completed_at?: string | null
           preferred_currency?: string
           privacy_mode_enabled?: boolean
+          spensa_ai_consent_at?: string | null
+          spensa_ai_consent_version?: string | null
           timezone?: string
           updated_at?: string
           user_id: string
@@ -3368,6 +3372,8 @@ export type Database = {
           onboarding_completed_at?: string | null
           preferred_currency?: string
           privacy_mode_enabled?: boolean
+          spensa_ai_consent_at?: string | null
+          spensa_ai_consent_version?: string | null
           timezone?: string
           updated_at?: string
           user_id?: string

@@ -25,6 +25,8 @@ import {
   connectGmail,
   disconnectGmail,
   getGmailConnection,
+  grantSpensaAiConsent,
+  revokeSpensaAiConsent,
   type AuthContext,
   type McpScope,
   type DeleteAccountInput,
@@ -422,4 +424,15 @@ export async function testSyncGmailAction(): Promise<TestSyncGmailResult> {
     newHistoryId: result.newHistoryId,
     ...(result.error ? { error: result.error } : {}),
   };
+}
+export async function grantSpensaAiConsentAction() {
+  const ctx = await requireAuthContext();
+  await grantSpensaAiConsent(ctx);
+  revalidatePath("/settings/ai");
+}
+
+export async function revokeSpensaAiConsentAction() {
+  const ctx = await requireAuthContext();
+  await revokeSpensaAiConsent(ctx);
+  revalidatePath("/settings/ai");
 }

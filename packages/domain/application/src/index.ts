@@ -3,6 +3,7 @@ export { ok, err } from "./types.js";
 export { appBaseUrl } from "./appUrl.js";
 
 export { updateProfile, updatePrivacyMode } from "./commands/updateProfile.js";
+export { grantSpensaAiConsent, revokeSpensaAiConsent } from "./commands/spensaAiConsent.js";
 export { updateAvatar, removeAvatar, type UpdateAvatarInput, type UpdateAvatarOutput } from "./commands/updateAvatar.js";
 export {
   startTotpEnrollment,
