@@ -81,6 +81,11 @@ export function SpensaAiConsentCard({
                 : ""}
               .
             </p>
+            <p>
+              Revoking consent stops future Gmail-derived data from being included in Spensa
+              requests. Your existing Spensa conversation history is not automatically deleted —
+              it follows the same retention and deletion settings as all Spensa conversations.
+            </p>
             <Button
               variant="outline"
               size="sm"
@@ -133,7 +138,9 @@ export function SpensaAiConsentCard({
               are currently in your account, so this consent has no active effect.
             </p>
             <p>
-              You can revoke this consent at any time.
+              Revoking consent stops future Gmail-derived data from being included in Spensa
+              requests. Your existing Spensa conversation history is not automatically deleted —
+              it follows the same retention and deletion settings as all Spensa conversations.
             </p>
             <Button
               variant="outline"
