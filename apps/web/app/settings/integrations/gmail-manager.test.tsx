@@ -164,9 +164,11 @@ describe("GmailManager — disclosure dialog before connect", () => {
   });
 
   it("passes accessibility check with disclosure dialog open", async () => {
-    const { container } = render(<GmailManager initialConnection={null} gmailConnectEnabled />);
+    render(<GmailManager initialConnection={null} gmailConnectEnabled />);
     await userEvent.click(screen.getByRole("button", { name: /connect gmail/i }));
-    const results = await axe(container);
+    // Radix Dialog portals into document.body, so axe must run on document.body
+    // to include the dialog content; axe(container) would miss the portal.
+    const results = await axe(document.body);
     expect(results).toHaveNoViolations();
   });
 });
