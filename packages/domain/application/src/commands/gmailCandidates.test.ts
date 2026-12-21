@@ -4,6 +4,7 @@ import type { AuthContext } from "../types.js";
 
 vi.mock("@spencare/domain-infra", () => ({
   getGmailCandidateByMessageKey: vi.fn(),
+  getTransaction: vi.fn(),
   insertGmailCandidateIfAbsent: vi.fn(),
   updatePendingGmailCandidate: vi.fn(),
   resolvePendingGmailCandidate: vi.fn(),
@@ -20,6 +21,7 @@ vi.mock("./transactions.js", () => ({
 
 import {
   getGmailCandidateByMessageKey,
+  getTransaction,
   insertGmailCandidateIfAbsent,
   updatePendingGmailCandidate,
   resolvePendingGmailCandidate,
@@ -120,6 +122,7 @@ const IDFC_EVIDENCE = {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(getGmailCandidateByMessageKey).mockResolvedValue(null);
+  vi.mocked(getTransaction).mockResolvedValue(null);
   vi.mocked(insertGmailCandidateIfAbsent).mockResolvedValue({ inserted: true, row: candidateRow() });
   vi.mocked(updatePendingGmailCandidate).mockResolvedValue(candidateRow());
   vi.mocked(resolvePendingGmailCandidate).mockResolvedValue(candidateRow({ review_status: "rejected" }));
@@ -487,5 +490,109 @@ describe("acceptGmailCandidate", () => {
     );
     expect(result.status).toBe("create_failed");
     expect(resolvePendingGmailCandidate).not.toHaveBeenCalled();
+  });
+
+  // ── Idempotency tests ──────────────────────────────────────────────────────
+
+  it("recovers a partial failure: reuses the existing transaction when created_transaction_id is already set", async () => {
+    // Simulate: transaction was created, status update failed → candidate still pending with created_transaction_id set.
+    vi.mocked(getTransaction).mockResolvedValue(mockTransaction as never);
+    vi.mocked(resolvePendingGmailCandidate).mockResolvedValue(
+      candidateRow({ review_status: "accepted", created_transaction_id: "txn-1" }),
+    );
+
+    const result = await acceptGmailCandidate(
+      makeAcceptCtx([{
+        id: "cand-1",
+        user_id: "user-1",
+        review_status: "pending",
+        direction: "expense",
+        created_transaction_id: "txn-1",
+      }]),
+      acceptInput,
+    );
+
+    expect(result.status).toBe("created");
+    if (result.status === "created") {
+      expect(result.transaction.id).toBe("txn-1");
+    }
+    // Must NOT create a new transaction.
+    expect(createTransaction.execute).not.toHaveBeenCalled();
+    // Must re-attempt the status update with the existing transaction ID.
+    expect(resolvePendingGmailCandidate).toHaveBeenCalledWith(
+      expect.anything(), "user-1", "cand-1", "accepted", { createdTransactionId: "txn-1" },
+    );
+  });
+
+  it("recovery: returns not_acceptable when the previously created transaction was deleted", async () => {
+    // The transaction was created, then soft-deleted or hard-deleted before retry.
+    vi.mocked(getTransaction).mockResolvedValue(null);
+
+    const result = await acceptGmailCandidate(
+      makeAcceptCtx([{
+        id: "cand-1",
+        user_id: "user-1",
+        review_status: "pending",
+        direction: "expense",
+        created_transaction_id: "txn-deleted",
+      }]),
+      acceptInput,
+    );
+
+    expect(result.status).toBe("not_acceptable");
+    expect(createTransaction.execute).not.toHaveBeenCalled();
+  });
+
+  it("recovery: returns created when a concurrent call already resolved the candidate during retry", async () => {
+    // resolvePendingGmailCandidate returns null → another call already accepted it.
+    vi.mocked(getTransaction).mockResolvedValue(mockTransaction as never);
+    vi.mocked(resolvePendingGmailCandidate).mockResolvedValue(null);
+
+    const result = await acceptGmailCandidate(
+      makeAcceptCtx([{
+        id: "cand-1",
+        user_id: "user-1",
+        review_status: "pending",
+        direction: "expense",
+        created_transaction_id: "txn-1",
+      }]),
+      acceptInput,
+    );
+
+    expect(result.status).toBe("created");
+    if (result.status === "created") {
+      expect(result.transaction.id).toBe("txn-1");
+    }
+    expect(createTransaction.execute).not.toHaveBeenCalled();
+  });
+
+  it("normal path: does not call getTransaction when created_transaction_id is null", async () => {
+    const result = await acceptGmailCandidate(
+      makeAcceptCtx([{
+        id: "cand-1",
+        user_id: "user-1",
+        review_status: "pending",
+        direction: "expense",
+        created_transaction_id: null,
+      }]),
+      acceptInput,
+    );
+
+    expect(result.status).toBe("created");
+    expect(getTransaction).not.toHaveBeenCalled();
+    expect(createTransaction.execute).toHaveBeenCalledOnce();
+  });
+
+  it("recovery is scoped to the authenticated user: cross-user candidate returns not_found regardless of created_transaction_id", async () => {
+    // The serviceRoleSupabase query uses .eq("user_id", ctx.userId) so a different user's
+    // candidate returns no rows — not_found before the idempotency branch is reached.
+    const result = await acceptGmailCandidate(
+      makeAcceptCtx([]), // empty: ownership check scoped via .eq("user_id", …) returns nothing
+      { ...acceptInput, candidateId: "other-users-candidate" },
+    );
+
+    expect(result.status).toBe("not_found");
+    expect(getTransaction).not.toHaveBeenCalled();
+    expect(createTransaction.execute).not.toHaveBeenCalled();
   });
 });

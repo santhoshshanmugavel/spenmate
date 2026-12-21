@@ -26,6 +26,7 @@ import {
 } from "@spencare/domain-core";
 import {
   getGmailCandidateByMessageKey,
+  getTransaction,
   insertGmailCandidateIfAbsent,
   resolvePendingGmailCandidate,
   updatePendingGmailCandidate,
@@ -392,11 +393,12 @@ export type AcceptGmailCandidateResult =
  * Only expense and income candidates can be accepted here. Transfer
  * candidates must be added manually via the standard transaction form.
  *
- * The two writes (create transaction + resolve candidate) are NOT atomic at
- * the database level. If candidate resolution fails after a successful
- * transaction, the transaction still exists. The candidate remains pending
- * and can be retried safely: `duplicate_of_transaction_id` detection in a
- * future pass should cover the edge case.
+ * Idempotency guarantee: if a previous call created the transaction but failed to
+ * update the candidate status, `created_transaction_id` on the row is non-null while
+ * `review_status` is still `pending`. In that case the existing transaction is reused
+ * and no duplicate is created. The unique partial index
+ * `gmail_financial_candidates_unique_transaction_link` enforces the one-to-one
+ * constraint at the database level.
  */
 export async function acceptGmailCandidate(
   ctx: AuthContext,
@@ -423,6 +425,35 @@ export async function acceptGmailCandidate(
         row.direction === "transfer"
           ? "Transfer and repayment candidates must be added manually using the Add Transaction form."
           : "The transaction type could not be determined. Review the evidence and add manually if needed.",
+    };
+  }
+
+  // Idempotency: a previous acceptance attempt created the transaction but the
+  // candidate status update failed. Reuse the existing transaction instead of
+  // creating a duplicate.
+  if (row.created_transaction_id) {
+    const existingTxn = await getTransaction(ctx.supabase, ctx.userId, row.created_transaction_id);
+    if (!existingTxn) {
+      // The previously created transaction was deleted. Surface this as not_acceptable
+      // so the user can review and manually reject the candidate if needed.
+      return {
+        status: "not_acceptable",
+        reason:
+          "A previous acceptance attempt created a transaction that no longer exists. " +
+          "Please check your transactions and reject this candidate if needed.",
+      };
+    }
+    const resolved = await resolvePendingGmailCandidate(
+      ctx.serviceRoleSupabase,
+      ctx.userId,
+      input.candidateId,
+      "accepted",
+      { createdTransactionId: row.created_transaction_id },
+    );
+    return {
+      status: "created",
+      transaction: existingTxn,
+      candidate: resolved ?? (row as unknown as GmailCandidateRow),
     };
   }
 
@@ -453,6 +484,7 @@ export async function acceptGmailCandidate(
   if (!resolved) {
     // Transaction was created; candidate resolution lost a race.
     // Return the transaction; the candidate stays pending for a retry.
+    // On retry, the created_transaction_id check above will recover safely.
     return { status: "created", transaction, candidate: row as unknown as GmailCandidateRow };
   }
 
