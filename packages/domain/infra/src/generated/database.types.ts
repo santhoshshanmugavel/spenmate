@@ -2066,7 +2066,6 @@ export type Database = {
       }
       gmail_financial_candidates: {
         Row: {
-          acceptance_locked_at: string | null
           account_id: string | null
           account_match_required: boolean
           candidate_type: Database["public"]["Enums"]["gmail_candidate_type"]
@@ -2100,7 +2099,6 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
-          acceptance_locked_at?: string | null
           account_id?: string | null
           account_match_required?: boolean
           candidate_type: Database["public"]["Enums"]["gmail_candidate_type"]
@@ -2133,7 +2131,6 @@ export type Database = {
           user_id: string
         }
         Update: {
-          acceptance_locked_at?: string | null
           account_id?: string | null
           account_match_required?: boolean
           candidate_type?: Database["public"]["Enums"]["gmail_candidate_type"]
@@ -4867,6 +4864,19 @@ export type Database = {
           p_allocation_id: string
           p_idempotency_key: string
           p_user_id: string
+        }
+        Returns: Json
+      }
+      accept_gmail_candidate_atomic: {
+        Args: {
+          p_user_id: string
+          p_candidate_id: string
+          p_account_id: string
+          p_category_id: string
+          p_amount_minor: number
+          p_occurred_at: string
+          p_merchant?: string | null
+          p_description?: string | null
         }
         Returns: Json
       }

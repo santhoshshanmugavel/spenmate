@@ -56,13 +56,12 @@ export interface GmailCandidateRow {
   review_status: GmailCandidateReviewStatus;
   created_transaction_id: string | null;
   duplicate_of_transaction_id: string | null;
-  acceptance_locked_at: string | null;
   created_at: string;
   updated_at: string;
 }
 
 const CANDIDATE_COLUMNS =
-  "id, user_id, gmail_message_id, gmail_thread_id, gmail_attachment_id, sender, received_at, extracted_at, parser_version, candidate_type, direction, account_id, normalized_amount_minor, currency, normalized_date, normalized_merchant, reference_id, confidence_score, account_match_required, extraction_warnings, review_status, created_transaction_id, duplicate_of_transaction_id, acceptance_locked_at, created_at, updated_at";
+  "id, user_id, gmail_message_id, gmail_thread_id, gmail_attachment_id, sender, received_at, extracted_at, parser_version, candidate_type, direction, account_id, normalized_amount_minor, currency, normalized_date, normalized_merchant, reference_id, confidence_score, account_match_required, extraction_warnings, review_status, created_transaction_id, duplicate_of_transaction_id, created_at, updated_at";
 
 export interface InsertGmailCandidateInput {
   userId: string;
@@ -271,57 +270,49 @@ export async function listGmailCandidates(
   return (data ?? []) as unknown as GmailCandidateRow[];
 }
 
-/** Lock TTL: treat locks older than 90 s as abandoned (covers network/DB timeouts). */
-const ACCEPTANCE_LOCK_TTL_MS = 90_000;
-
-/**
- * Atomically claims the acceptance slot for a pending candidate.
- *
- * Uses PostgreSQL's row-level locking on UPDATE to guarantee mutual exclusion:
- * two concurrent UPDATE statements on the same row serialize — the second finds
- * acceptance_locked_at already set and updates 0 rows, so it can never proceed to
- * createTransaction. This prevents concurrent duplicate transaction creation.
- *
- * Returns the claimed row on success, null if the lock is held by another request.
- * Service-role ONLY.
- */
-export async function claimGmailCandidateAcceptance(
-  serviceClient: TypedSupabaseClient,
-  userId: string,
-  candidateId: string,
-): Promise<GmailCandidateRow | null> {
-  const now = new Date().toISOString();
-  const lockExpiry = new Date(Date.now() - ACCEPTANCE_LOCK_TTL_MS).toISOString();
-  const { data, error } = await serviceClient
-    .from("gmail_financial_candidates")
-    .update({ acceptance_locked_at: now })
-    .eq("id", candidateId)
-    .eq("user_id", userId)
-    .eq("review_status", "pending")
-    .or(`acceptance_locked_at.is.null,acceptance_locked_at.lt.${lockExpiry}`)
-    .select(CANDIDATE_COLUMNS);
-  if (error) throw error;
-  if (!data || data.length === 0) return null;
-  return data[0] as unknown as GmailCandidateRow;
+export interface AcceptGmailCandidateAtomicInput {
+  candidateId: string;
+  accountId: string;
+  categoryId: string;
+  amountMinor: number;
+  occurredAt: string;
+  merchant?: string | null;
+  description?: string | null;
 }
 
 /**
- * Releases the acceptance lock on a pending candidate after a failed transaction
- * creation, allowing the user to retry.
+ * Calls the accept_gmail_candidate_atomic Postgres function.
  *
- * Only clears the lock when the candidate is still pending (not already accepted).
+ * The DB function atomically: locks the candidate row (SELECT FOR UPDATE),
+ * calls create_transaction, and sets review_status = 'accepted' with
+ * created_transaction_id — all in one database transaction. There is no
+ * crash window between transaction creation and candidate resolution.
+ *
+ * Returns the transaction and candidate rows on success.
+ * Throws a PostgrestError with a domain code on failure:
+ *   'not_found'                    — candidate absent or cross-user
+ *   'already_reviewed'             — candidate already in a terminal state
+ *   'direction_not_acceptable'     — transfer/unknown direction
+ *   'already_accepted_no_transaction' — previous acceptance's transaction was deleted
+ *   Other codes from create_transaction (account_not_eligible, invalid_amount, …)
+ *
  * Service-role ONLY.
  */
-export async function releaseGmailCandidateAcceptanceLock(
+export async function callAcceptGmailCandidateAtomic(
   serviceClient: TypedSupabaseClient,
   userId: string,
-  candidateId: string,
-): Promise<void> {
-  const { error } = await serviceClient
-    .from("gmail_financial_candidates")
-    .update({ acceptance_locked_at: null })
-    .eq("id", candidateId)
-    .eq("user_id", userId)
-    .eq("review_status", "pending");
+  input: AcceptGmailCandidateAtomicInput,
+): Promise<{ transaction: Record<string, unknown>; candidate: GmailCandidateRow }> {
+  const { data, error } = await serviceClient.rpc("accept_gmail_candidate_atomic", {
+    p_user_id: userId,
+    p_candidate_id: input.candidateId,
+    p_account_id: input.accountId,
+    p_category_id: input.categoryId,
+    p_amount_minor: input.amountMinor,
+    p_occurred_at: input.occurredAt,
+    p_merchant: input.merchant ?? null,
+    p_description: input.description ?? null,
+  });
   if (error) throw error;
+  return data as unknown as { transaction: Record<string, unknown>; candidate: GmailCandidateRow };
 }

@@ -57,7 +57,6 @@ function candidate(overrides: Partial<GmailCandidateRow> = {}): GmailCandidateRo
     review_status: "pending",
     created_transaction_id: null,
     duplicate_of_transaction_id: null,
-    acceptance_locked_at: null,
     created_at: "2026-12-20T00:00:00Z",
     updated_at: "2026-12-20T00:00:00Z",
     ...overrides,

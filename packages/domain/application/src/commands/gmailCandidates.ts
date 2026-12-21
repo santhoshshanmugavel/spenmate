@@ -25,11 +25,9 @@ import {
   type GmailMessageEvidence,
 } from "@spencare/domain-core";
 import {
-  claimGmailCandidateAcceptance,
+  callAcceptGmailCandidateAtomic,
   getGmailCandidateByMessageKey,
-  getTransaction,
   insertGmailCandidateIfAbsent,
-  releaseGmailCandidateAcceptanceLock,
   resolvePendingGmailCandidate,
   updatePendingGmailCandidate,
   type GmailCandidateDirection,
@@ -39,7 +37,6 @@ import {
   type TransactionRow,
 } from "@spencare/domain-infra";
 import type { AuthContext } from "../types.js";
-import { createTransaction } from "./transactions.js";
 
 /** Events that represent an actual money movement (candidate_type transaction). */
 const TRANSACTION_EVENT_TYPES: ReadonlySet<GmailExtractionEventType> = new Set([
@@ -389,120 +386,62 @@ export type AcceptGmailCandidateResult =
 
 /**
  * Accepts a pending Gmail candidate by creating a canonical transaction and
- * marking the candidate accepted. The user has already reviewed the evidence
- * in the review UI; this function carries out their explicit instruction.
+ * marking the candidate accepted.
  *
- * Only expense and income candidates can be accepted here. Transfer
- * candidates must be added manually via the standard transaction form.
+ * Delegates to the `accept_gmail_candidate_atomic` Postgres function which
+ * executes all writes in a single database transaction:
+ *   1. SELECT … FOR UPDATE on the candidate (serializes concurrent requests)
+ *   2. create_transaction (full financial validation, balance update, audit log)
+ *   3. UPDATE gmail_financial_candidates SET review_status='accepted', created_transaction_id=…
  *
- * Idempotency guarantee: if a previous call created the transaction but failed to
- * update the candidate status, `created_transaction_id` on the row is non-null while
- * `review_status` is still `pending`. In that case the existing transaction is reused
- * and no duplicate is created. The unique partial index
- * `gmail_financial_candidates_unique_transaction_link` enforces the one-to-one
- * constraint at the database level.
+ * Steps 2 and 3 are atomic — Postgres commits or rolls back both together.
+ * Process failure after step 2 is impossible to leave in a partial state.
+ * Retry after crash: the candidate is still pending, calling the function
+ * again retries step 2+3 atomically; no duplicate transaction is created
+ * because the previous attempt's transaction was rolled back with the
+ * candidate update. If the candidate is already accepted when retried, the
+ * function returns the linked transaction (idempotency path).
  */
 export async function acceptGmailCandidate(
   ctx: AuthContext,
   input: AcceptGmailCandidateInput,
 ): Promise<AcceptGmailCandidateResult> {
-  const { data: rows, error: fetchError } = await ctx.serviceRoleSupabase
-    .from("gmail_financial_candidates")
-    .select("id, user_id, review_status, direction, candidate_type, created_transaction_id")
-    .eq("id", input.candidateId)
-    .eq("user_id", ctx.userId)
-    .limit(1);
-  if (fetchError) throw fetchError;
-  const row = rows?.[0];
-  if (!row) return { status: "not_found" };
-
-  if (row.review_status !== "pending") {
-    return { status: "not_acceptable", reason: `Candidate is already ${row.review_status}.` };
-  }
-
-  if (row.direction !== "expense" && row.direction !== "income") {
+  try {
+    const result = await callAcceptGmailCandidateAtomic(ctx.serviceRoleSupabase, ctx.userId, {
+      candidateId: input.candidateId,
+      accountId: input.accountId,
+      categoryId: input.categoryId,
+      amountMinor: input.amountMinor,
+      occurredAt: input.occurredAt,
+      merchant: input.merchant,
+      description: input.description,
+    });
     return {
-      status: "not_acceptable",
-      reason:
-        row.direction === "transfer"
-          ? "Transfer and repayment candidates must be added manually using the Add Transaction form."
-          : "The transaction type could not be determined. Review the evidence and add manually if needed.",
+      status: "created",
+      transaction: result.transaction as unknown as TransactionRow,
+      candidate: result.candidate,
     };
-  }
-
-  // Idempotency: a previous acceptance attempt created the transaction but the
-  // candidate status update failed. Reuse the existing transaction instead of
-  // creating a duplicate.
-  if (row.created_transaction_id) {
-    const existingTxn = await getTransaction(ctx.supabase, ctx.userId, row.created_transaction_id);
-    if (!existingTxn) {
-      // The previously created transaction was deleted. Surface this as not_acceptable
-      // so the user can review and manually reject the candidate if needed.
+  } catch (err) {
+    const pgErr = err as { message?: string; details?: string; code?: string };
+    const msg = pgErr.message ?? "";
+    if (msg === "not_found") return { status: "not_found" };
+    if (msg === "already_reviewed") {
+      return { status: "not_acceptable", reason: `Candidate is already ${pgErr.details ?? "reviewed"}.` };
+    }
+    if (msg === "direction_not_acceptable") {
+      return {
+        status: "not_acceptable",
+        reason: pgErr.details ?? "Cannot accept this candidate direction.",
+      };
+    }
+    if (msg === "already_accepted_no_transaction") {
       return {
         status: "not_acceptable",
         reason:
-          "A previous acceptance attempt created a transaction that no longer exists. " +
+          "A previous acceptance created a transaction that no longer exists. " +
           "Please check your transactions and reject this candidate if needed.",
       };
     }
-    const resolved = await resolvePendingGmailCandidate(
-      ctx.serviceRoleSupabase,
-      ctx.userId,
-      input.candidateId,
-      "accepted",
-      { createdTransactionId: row.created_transaction_id },
-    );
-    return {
-      status: "created",
-      transaction: existingTxn,
-      candidate: resolved ?? (row as unknown as GmailCandidateRow),
-    };
+    return { status: "create_failed", message: msg || "unexpected error" };
   }
-
-  // Concurrency guard: atomically claim the acceptance slot before creating the
-  // transaction. PostgreSQL serializes concurrent UPDATE statements at the row level;
-  // only one of two simultaneous requests can win the claim. The loser receives null
-  // and must not proceed to createTransaction, preventing orphaned duplicates.
-  const claimed = await claimGmailCandidateAcceptance(ctx.serviceRoleSupabase, ctx.userId, input.candidateId);
-  if (!claimed) {
-    return {
-      status: "not_acceptable",
-      reason: "Acceptance is already in progress for this candidate. Please try again shortly.",
-    };
-  }
-
-  const kind = row.direction;
-  const result = await createTransaction.execute(ctx, {
-    kind,
-    accountId: input.accountId,
-    categoryId: input.categoryId,
-    amountMinor: input.amountMinor,
-    merchant: input.merchant ?? undefined,
-    description: input.description ?? undefined,
-    occurredAt: input.occurredAt,
-  });
-
-  if (!result.ok) {
-    // Release the lock so the user can retry after fixing the input.
-    await releaseGmailCandidateAcceptanceLock(ctx.serviceRoleSupabase, ctx.userId, input.candidateId);
-    return { status: "create_failed", message: result.error.message };
-  }
-
-  const transaction = result.value;
-  const resolved = await resolvePendingGmailCandidate(
-    ctx.serviceRoleSupabase,
-    ctx.userId,
-    input.candidateId,
-    "accepted",
-    { createdTransactionId: transaction.id },
-  );
-
-  if (!resolved) {
-    // Transaction was created; candidate resolution lost a race.
-    // Return the transaction; the candidate stays pending for a retry.
-    // On retry, the created_transaction_id check above will recover safely.
-    return { status: "created", transaction, candidate: row as unknown as GmailCandidateRow };
-  }
-
-  return { status: "created", transaction, candidate: resolved };
 }
