@@ -420,6 +420,16 @@ describe("acceptGmailCandidate", () => {
     expect(result.status).toBe("not_found");
   });
 
+  it("maps not_authorized to not_found — prevents information disclosure about cross-user candidates", async () => {
+    // The DB function raises not_authorized when an authenticated caller supplies
+    // a p_user_id different from their own auth.uid(). The application layer maps
+    // this to not_found so callers cannot distinguish "doesn't exist" from
+    // "exists but belongs to another user". Regression test for migration 20261221000005.
+    vi.mocked(callAcceptGmailCandidateAtomic).mockRejectedValue({ message: "not_authorized" });
+    const result = await acceptGmailCandidate(makeAcceptCtx(), acceptInput);
+    expect(result.status).toBe("not_found");
+  });
+
   it("returns not_acceptable when the candidate is already reviewed", async () => {
     vi.mocked(callAcceptGmailCandidateAtomic).mockRejectedValue({
       message: "already_reviewed",

@@ -11,13 +11,11 @@
 --   3. Cross-user rejection: different user gets not_found exception.
 --   4. Already-reviewed (non-accepted) candidate raises already_reviewed.
 --   5. Transfer direction raises direction_not_acceptable.
---   6. Partial-failure recovery: candidate updated to accepted from outside →
---      calling the function again returns the existing transaction (not a
---      second one).  Simulates a crash-after-commit scenario where the outer
---      DB transaction actually committed (no crash window in the new design).
---   7. Concurrency: two sequential calls for the same candidate (simulating
---      the second concurrent call reading the already-accepted row via
---      SELECT FOR UPDATE) produces exactly one transaction.
+--   6. Post-commit invariant: both writes present and consistent.
+--   7. Authenticated impersonation: caller with auth.uid() = user-A cannot
+--      supply p_user_id = user-B (raises not_authorized).
+--      Regression test for the defect fixed in migration 20261221000005.
+--   8. Function privilege: anon role cannot execute the function.
 --
 -- NOTE: True two-session concurrent tests require pg_advisory_lock or
 -- dblink and cannot be expressed in a single-session DO block.  The
@@ -261,6 +259,81 @@ BEGIN
     ), 'Test 6 FAIL: candidate must be linked to transaction after atomic commit';
 
     RAISE NOTICE 'Test 6 PASS: post-commit invariant — both writes are present and consistent';
+  END;
+
+  -- ── Test 7: authenticated impersonation rejected ───────────────────────────
+  -- Regression test for migration 20261221000005.
+  --
+  -- Simulates an authenticated user (user A) calling the function with
+  -- p_user_id = user B.  After the fix, the function checks auth.uid()
+  -- BEFORE calling set_config, so the mismatch is caught and not_authorized
+  -- is raised.
+  --
+  -- Technique: set_config 'request.jwt.claim.sub' to v_user_id (user A) to
+  -- simulate an authenticated session, then call the function with p_user_id =
+  -- v_other_user (user B).
+
+  DECLARE
+    v_candidate7 uuid;
+    v_raised7    boolean := false;
+  BEGIN
+    INSERT INTO public.gmail_financial_candidates(
+      user_id, gmail_message_id, gmail_attachment_id, sender, received_at,
+      extracted_at, parser_version, candidate_type, direction,
+      confidence_score, account_match_required
+    ) VALUES (
+      v_other_user, 'msg-accept-7', '', 'hdfcbank.com', now(),
+      now(), 'test@1.0.0', 'transaction', 'expense', 0.9, false
+    ) RETURNING id INTO v_candidate7;
+
+    -- Simulate authenticated session as v_user_id (not v_other_user).
+    PERFORM set_config('request.jwt.claim.sub', v_user_id::text, true);
+
+    BEGIN
+      -- Attempt to claim v_other_user's candidate by supplying their UUID.
+      PERFORM accept_gmail_candidate_atomic(
+        v_other_user, v_candidate7, v_account, v_category, 10000, now()
+      );
+    EXCEPTION
+      WHEN OTHERS THEN
+        ASSERT SQLERRM = 'not_authorized',
+          'Test 7 FAIL: expected not_authorized, got: ' || SQLERRM;
+        v_raised7 := true;
+    END;
+
+    -- Restore service-role context (NULL claim) for remaining tests.
+    PERFORM set_config('request.jwt.claim.sub', '', true);
+
+    ASSERT v_raised7,
+      'Test 7 FAIL: authenticated impersonation must raise not_authorized';
+
+    -- Verify no transaction was created for v_other_user.
+    ASSERT NOT EXISTS(
+      SELECT 1 FROM public.transactions WHERE user_id = v_other_user
+    ), 'Test 7 FAIL: no transaction must exist for the victim user';
+
+    RAISE NOTICE 'Test 7 PASS: authenticated impersonation raises not_authorized';
+  END;
+
+  -- ── Test 8: anon cannot execute ────────────────────────────────────────────
+  -- The REVOKE EXECUTE ... FROM public, anon in the migration means the anon
+  -- role has no execute privilege.  Supabase's has_function_privilege() lets
+  -- us verify this without needing an anon session.
+
+  DECLARE
+    v_func_sig text :=
+      'accept_gmail_candidate_atomic(uuid,uuid,uuid,uuid,bigint,timestamptz,text,text)';
+  BEGIN
+    ASSERT NOT has_function_privilege('anon', v_func_sig, 'EXECUTE'),
+      'Test 8 FAIL: anon must not have EXECUTE on accept_gmail_candidate_atomic';
+
+    ASSERT has_function_privilege('authenticated', v_func_sig, 'EXECUTE'),
+      'Test 8 FAIL: authenticated must have EXECUTE on accept_gmail_candidate_atomic';
+
+    ASSERT has_function_privilege('service_role', v_func_sig, 'EXECUTE'),
+      'Test 8 FAIL: service_role must have EXECUTE on accept_gmail_candidate_atomic';
+
+    RAISE NOTICE 'Test 8 PASS: function privilege boundaries correct';
   END;
 
   RAISE NOTICE 'All gmail_candidate_acceptance_atomic tests PASS';

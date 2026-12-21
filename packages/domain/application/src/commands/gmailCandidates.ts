@@ -425,6 +425,7 @@ export async function acceptGmailCandidate(
     const pgErr = err as { message?: string; details?: string; code?: string };
     const msg = pgErr.message ?? "";
     if (msg === "not_found") return { status: "not_found" };
+    if (msg === "not_authorized") return { status: "not_found" };
     if (msg === "already_reviewed") {
       return { status: "not_acceptable", reason: `Candidate is already ${pgErr.details ?? "reviewed"}.` };
     }
