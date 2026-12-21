@@ -193,7 +193,10 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     await connectGmail(ctx, { googleEmail, refreshToken, grantedScopes });
   } catch (err) {
     const message = err instanceof Error ? err.message : "unknown";
-    console.error("[gmail/callback] connectGmail failed:", message);
+    const code = (err as Record<string, unknown>)?.code;
+    const details = (err as Record<string, unknown>)?.details;
+    const hint = (err as Record<string, unknown>)?.hint;
+    console.error("[gmail/callback] connectGmail failed:", { message, code, details, hint });
     if (message.includes("Gmail read-only scope was not granted")) {
       return errorRedirect(request, "gmail_scope_missing");
     }

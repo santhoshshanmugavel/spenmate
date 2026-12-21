@@ -40,7 +40,7 @@ const SELF_AUTHENTICATING_API_PATHS = ["/api/cron", "/api/admin", "/api/mcp", "/
 // (permanently redirected to "/privacy" by proxy.ts before this runs).
 const PUBLIC_LEGAL_PATHS = ["/privacy", "/privacy-policy", "/terms"];
 
-const PUBLIC_PATHS = ["/login", "/signup", "/forgot-password", "/reset-password", "/auth"];
+const PUBLIC_PATHS = ["/login", "/signup", "/forgot-password", "/reset-password", "/auth", "/api/dev-login"];
 const MFA_EXEMPT_PATHS = ["/verify-2fa", "/auth", "/logout"];
 // Reachable regardless of onboarding-completion state -- /onboarding
 // itself, plus everything already exempt from the auth/2FA gates (a user

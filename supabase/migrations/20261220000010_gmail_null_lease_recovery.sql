@@ -2,7 +2,7 @@
 --
 -- Root cause
 -- ----------
--- Migration 20261220000002_gmail_sync_lease.sql added sync_lock_owner and
+-- Migration 20261220000008_gmail_sync_lease.sql added sync_lock_owner and
 -- sync_lock_expires_at to gmail_connections AFTER the table already existed.
 -- If a row was in sync_status='syncing' at the moment the migration ran,
 -- it would retain sync_status='syncing' with sync_lock_expires_at=NULL.

@@ -378,6 +378,7 @@ export function GmailCandidateDetailSheet({
             <Button
               type="submit"
               form="accept-form"
+              onClick={() => handleSubmit(onAccept)()}
               disabled={submitting || rejecting}
               className="w-full sm:w-auto"
             >
