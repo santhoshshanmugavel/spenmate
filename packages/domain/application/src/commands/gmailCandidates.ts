@@ -25,9 +25,11 @@ import {
   type GmailMessageEvidence,
 } from "@spencare/domain-core";
 import {
+  claimGmailCandidateAcceptance,
   getGmailCandidateByMessageKey,
   getTransaction,
   insertGmailCandidateIfAbsent,
+  releaseGmailCandidateAcceptanceLock,
   resolvePendingGmailCandidate,
   updatePendingGmailCandidate,
   type GmailCandidateDirection,
@@ -457,6 +459,18 @@ export async function acceptGmailCandidate(
     };
   }
 
+  // Concurrency guard: atomically claim the acceptance slot before creating the
+  // transaction. PostgreSQL serializes concurrent UPDATE statements at the row level;
+  // only one of two simultaneous requests can win the claim. The loser receives null
+  // and must not proceed to createTransaction, preventing orphaned duplicates.
+  const claimed = await claimGmailCandidateAcceptance(ctx.serviceRoleSupabase, ctx.userId, input.candidateId);
+  if (!claimed) {
+    return {
+      status: "not_acceptable",
+      reason: "Acceptance is already in progress for this candidate. Please try again shortly.",
+    };
+  }
+
   const kind = row.direction;
   const result = await createTransaction.execute(ctx, {
     kind,
@@ -469,6 +483,8 @@ export async function acceptGmailCandidate(
   });
 
   if (!result.ok) {
+    // Release the lock so the user can retry after fixing the input.
+    await releaseGmailCandidateAcceptanceLock(ctx.serviceRoleSupabase, ctx.userId, input.candidateId);
     return { status: "create_failed", message: result.error.message };
   }
 

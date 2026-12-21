@@ -3,9 +3,11 @@ import type { TypedSupabaseClient } from "@spencare/domain-infra";
 import type { AuthContext } from "../types.js";
 
 vi.mock("@spencare/domain-infra", () => ({
+  claimGmailCandidateAcceptance: vi.fn(),
   getGmailCandidateByMessageKey: vi.fn(),
   getTransaction: vi.fn(),
   insertGmailCandidateIfAbsent: vi.fn(),
+  releaseGmailCandidateAcceptanceLock: vi.fn(),
   updatePendingGmailCandidate: vi.fn(),
   resolvePendingGmailCandidate: vi.fn(),
   listGmailCandidates: vi.fn(),
@@ -20,9 +22,11 @@ vi.mock("./transactions.js", () => ({
 }));
 
 import {
+  claimGmailCandidateAcceptance,
   getGmailCandidateByMessageKey,
   getTransaction,
   insertGmailCandidateIfAbsent,
+  releaseGmailCandidateAcceptanceLock,
   updatePendingGmailCandidate,
   resolvePendingGmailCandidate,
   type GmailCandidateRow,
@@ -86,6 +90,7 @@ function candidateRow(overrides: Partial<GmailCandidateRow> = {}): GmailCandidat
     review_status: "pending",
     created_transaction_id: null,
     duplicate_of_transaction_id: null,
+    acceptance_locked_at: null,
     created_at: "2026-12-20T00:00:00Z",
     updated_at: "2026-12-20T00:00:00Z",
     ...overrides,
@@ -121,9 +126,11 @@ const IDFC_EVIDENCE = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(claimGmailCandidateAcceptance).mockResolvedValue(candidateRow());
   vi.mocked(getGmailCandidateByMessageKey).mockResolvedValue(null);
   vi.mocked(getTransaction).mockResolvedValue(null);
   vi.mocked(insertGmailCandidateIfAbsent).mockResolvedValue({ inserted: true, row: candidateRow() });
+  vi.mocked(releaseGmailCandidateAcceptanceLock).mockResolvedValue(undefined);
   vi.mocked(updatePendingGmailCandidate).mockResolvedValue(candidateRow());
   vi.mocked(resolvePendingGmailCandidate).mockResolvedValue(candidateRow({ review_status: "rejected" }));
 });
@@ -409,6 +416,7 @@ describe("acceptGmailCandidate", () => {
   };
 
   beforeEach(() => {
+    vi.mocked(claimGmailCandidateAcceptance).mockResolvedValue(candidateRow());
     vi.mocked(createTransaction.execute).mockResolvedValue({ ok: true, value: mockTransaction as never });
     vi.mocked(resolvePendingGmailCandidate).mockResolvedValue(
       candidateRow({ review_status: "accepted", created_transaction_id: "txn-1" }),
@@ -594,5 +602,108 @@ describe("acceptGmailCandidate", () => {
     expect(result.status).toBe("not_found");
     expect(getTransaction).not.toHaveBeenCalled();
     expect(createTransaction.execute).not.toHaveBeenCalled();
+  });
+
+  // ── Concurrency guard tests ────────────────────────────────────────────────
+
+  it("claims the acceptance lock before calling createTransaction", async () => {
+    const callOrder: string[] = [];
+    vi.mocked(claimGmailCandidateAcceptance).mockImplementation(async () => {
+      callOrder.push("claim");
+      return candidateRow();
+    });
+    vi.mocked(createTransaction.execute).mockImplementation(async () => {
+      callOrder.push("createTransaction");
+      return { ok: true as const, value: mockTransaction as never };
+    });
+
+    await acceptGmailCandidate(
+      makeAcceptCtx([{ id: "cand-1", user_id: "user-1", review_status: "pending", direction: "expense", created_transaction_id: null }]),
+      acceptInput,
+    );
+
+    expect(callOrder).toEqual(["claim", "createTransaction"]);
+  });
+
+  it("returns not_acceptable without creating a transaction when the claim is held by a concurrent request", async () => {
+    vi.mocked(claimGmailCandidateAcceptance).mockResolvedValue(null);
+
+    const result = await acceptGmailCandidate(
+      makeAcceptCtx([{ id: "cand-1", user_id: "user-1", review_status: "pending", direction: "expense", created_transaction_id: null }]),
+      acceptInput,
+    );
+
+    expect(result.status).toBe("not_acceptable");
+    expect(createTransaction.execute).not.toHaveBeenCalled();
+  });
+
+  it("releases the lock when transaction creation fails so the user can retry", async () => {
+    vi.mocked(createTransaction.execute).mockResolvedValue({
+      ok: false,
+      error: { code: "create_failed", message: "DB error" },
+    });
+
+    const result = await acceptGmailCandidate(
+      makeAcceptCtx([{ id: "cand-1", user_id: "user-1", review_status: "pending", direction: "expense", created_transaction_id: null }]),
+      acceptInput,
+    );
+
+    expect(result.status).toBe("create_failed");
+    expect(releaseGmailCandidateAcceptanceLock).toHaveBeenCalledWith(
+      expect.anything(), "user-1", "cand-1",
+    );
+  });
+
+  it("does not release the lock when transaction creation succeeds", async () => {
+    const result = await acceptGmailCandidate(
+      makeAcceptCtx([{ id: "cand-1", user_id: "user-1", review_status: "pending", direction: "expense", created_transaction_id: null }]),
+      acceptInput,
+    );
+
+    expect(result.status).toBe("created");
+    expect(releaseGmailCandidateAcceptanceLock).not.toHaveBeenCalled();
+  });
+
+  it("concurrent simulation: exactly one of two simultaneous requests creates a transaction", async () => {
+    // Simulate PostgreSQL row-level serialization: the first claim succeeds, the second returns null.
+    let claimCount = 0;
+    vi.mocked(claimGmailCandidateAcceptance).mockImplementation(async () => {
+      claimCount++;
+      return claimCount === 1 ? candidateRow() : null;
+    });
+
+    const pendingRow = { id: "cand-1", user_id: "user-1", review_status: "pending" as const, direction: "expense" as const, created_transaction_id: null };
+    const ctx = makeAcceptCtx([pendingRow]);
+
+    const [result1, result2] = await Promise.all([
+      acceptGmailCandidate(ctx, acceptInput),
+      acceptGmailCandidate(ctx, acceptInput),
+    ]);
+
+    // One request succeeds; the other returns not_acceptable (claim was held).
+    const statuses = [result1.status, result2.status].sort();
+    expect(statuses).toEqual(["created", "not_acceptable"]);
+
+    // createTransaction.execute called exactly ONCE — no duplicate transaction.
+    expect(createTransaction.execute).toHaveBeenCalledOnce();
+  });
+
+  it("concurrent simulation: multiple simultaneous requests — only the first creates a transaction", async () => {
+    let claimCount = 0;
+    vi.mocked(claimGmailCandidateAcceptance).mockImplementation(async () => {
+      claimCount++;
+      return claimCount === 1 ? candidateRow() : null;
+    });
+
+    const pendingRow = { id: "cand-1", user_id: "user-1", review_status: "pending" as const, direction: "expense" as const, created_transaction_id: null };
+    const ctx = makeAcceptCtx([pendingRow]);
+
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () => acceptGmailCandidate(ctx, acceptInput)),
+    );
+
+    expect(results.filter((r) => r.status === "created")).toHaveLength(1);
+    expect(results.filter((r) => r.status === "not_acceptable")).toHaveLength(4);
+    expect(createTransaction.execute).toHaveBeenCalledOnce();
   });
 });

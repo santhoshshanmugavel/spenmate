@@ -2066,6 +2066,7 @@ export type Database = {
       }
       gmail_financial_candidates: {
         Row: {
+          acceptance_locked_at: string | null
           account_id: string | null
           account_match_required: boolean
           candidate_type: Database["public"]["Enums"]["gmail_candidate_type"]
@@ -2099,6 +2100,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          acceptance_locked_at?: string | null
           account_id?: string | null
           account_match_required?: boolean
           candidate_type: Database["public"]["Enums"]["gmail_candidate_type"]
@@ -2131,6 +2133,7 @@ export type Database = {
           user_id: string
         }
         Update: {
+          acceptance_locked_at?: string | null
           account_id?: string | null
           account_match_required?: boolean
           candidate_type?: Database["public"]["Enums"]["gmail_candidate_type"]
