@@ -113,4 +113,17 @@ describe("beginGmailConnectAction — allowed path (preview env, flag enabled)",
     const result = await beginGmailConnectAction();
     expect(result.authUrl).toBeTruthy();
   });
+
+  it("sets the OAuth state cookie at path=/auth/gmail so the callback deletion matches", async () => {
+    // A6 regression: the deletion in the callback uses path:"/auth/gmail"; if the
+    // set path ever changes, this test fails and the mismatch is caught immediately.
+    const jar = { set: vi.fn(), get: vi.fn(), delete: vi.fn() };
+    mocks.cookies.mockResolvedValue(jar);
+
+    await beginGmailConnectAction();
+
+    expect(jar.set).toHaveBeenCalledOnce();
+    const [, , cookieOptions] = jar.set.mock.calls[0] as [string, string, Record<string, unknown>];
+    expect(cookieOptions).toMatchObject({ path: "/auth/gmail", httpOnly: true });
+  });
 });

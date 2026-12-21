@@ -32,19 +32,32 @@ function errorRedirect(request: NextRequest, reason: string): NextResponse {
  * Google OAuth callback for Gmail read-only connection.
  *
  * Security requirements implemented here:
+ * - Production environment is denied before any state is read.
  * - State cookie validated before any Google API call.
- * - State cookie cleared immediately after validation.
+ * - State cookie cleared with matching path — prevents replay regardless of outcome.
  * - Supabase session verified independently (never trusts client-supplied userId).
  * - Redirect URI read from the state cookie — not the current request URL.
  * - No token value appears in any redirect URL, HTML, or log entry.
  * - Code exchange errors redirect to the integrations page with a safe error code.
  */
 export async function GET(request: NextRequest): Promise<NextResponse> {
+  // Defense-in-depth production gate: the upstream beginGmailConnectAction is
+  // the primary control (it refuses to generate a state cookie in production),
+  // but mirror the check here so the callback itself is also fail-closed.
+  const vercelEnv = process.env.VERCEL_ENV;
+  const isProduction =
+    vercelEnv !== undefined ? vercelEnv === "production" : process.env.NODE_ENV === "production";
+  if (isProduction) {
+    return NextResponse.redirect(new URL("/settings/integrations", request.nextUrl.origin));
+  }
+
   const jar = await cookies();
   const rawStateCookie = jar.get(STATE_COOKIE)?.value ?? null;
 
-  // Clear state cookie immediately — prevents replay regardless of outcome.
-  jar.delete(STATE_COOKIE);
+  // Clear state cookie with matching path — delete must specify the same path
+  // as the set call (path: "/auth/gmail") or the browser treats them as different
+  // cookies and the original persists for its full 10-minute lifetime.
+  jar.delete({ name: STATE_COOKIE, path: "/auth/gmail" });
 
   // 1. Validate CSRF state before touching anything else.
   const { searchParams } = request.nextUrl;
