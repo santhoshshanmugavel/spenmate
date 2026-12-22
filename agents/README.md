@@ -9,6 +9,16 @@ This directory is the version-controlled source of truth for the Spencare specia
 4. Keep the OpenChamber agent name/slug aligned with the registry.
 5. Change definitions through pull requests and update `registry.json` when adding, renaming, or retiring agents.
 
+## Model selection
+Do not pin a model or variant in the agent registry, agent frontmatter, or generated
+OpenCode/OpenChamber agents. Subagents without a model inherit the parent session's
+selected model; primary agents use the session's selected model. Agent sync tools must
+preserve this behavior and reject model pins in their checks.
+
+Run `node agents/check-model-policy.mjs` to check the versioned registry and agent
+definitions. This does not check local OpenChamber settings or provider availability.
+Existing sessions retain their selected model, and provider usage limits still apply.
+
 ## Files
 - `registry.json`: machine-readable list of agent identities, roles, and skill assignments.
 - `<slug>/AGENT.md`: canonical system instructions for each specialist.
