@@ -1,18 +1,19 @@
-# Spencare Skills Catalog
+# Spenmate Skills Catalog
 
 This directory contains reusable, repository-grounded skills for agents working on Spencare.
 
 ## Install
 
-Register this repository as a skills catalog and use `skills/` as the optional subpath.
+Register `santhoshshanmugavel/spenmate` as a skills catalog with `skills` as its subpath.
+The skills use the session's selected model and declare no model, variant, or fallback.
 
 ## Skills
 
-- `spencare-product-context`: product vocabulary, user outcomes, and source-of-truth discovery.
-- `spencare-architecture`: monorepo boundaries, framework conventions, and safe change workflow.
-- `spencare-financial-integrity`: money arithmetic and financial-domain invariants.
-- `spencare-spensa-ai`: Spensa AI architecture, tool boundaries, and response safety.
-- `spencare-product-design`: UX, design-system reuse, accessibility, and responsive web quality.
+- `spenmate-product-context`: product vocabulary, user outcomes, and source-of-truth discovery.
+- `spenmate-architecture`: monorepo boundaries, framework conventions, and safe change workflow.
+- `spenmate-financial-integrity`: money arithmetic and financial-domain invariants.
+- `spenmate-spensa-ai`: Spensa AI architecture, tool boundaries, and response safety.
+- `spenmate-product-design`: UX, design-system reuse, accessibility, and responsive web quality.
 
 ## Maintenance rules
 

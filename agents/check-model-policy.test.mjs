@@ -15,6 +15,11 @@ test('rejects frontmatter model and variant settings', () => {
   assert.equal(checkFrontmatter('reviewer', '---\r\nmodel: provider/model\r\nvariant: high\r\n---\r\n').length, 2);
 });
 
+test('rejects defaults and fallbacks in registry and skill metadata', () => {
+  assert.equal(checkRegistry({ defaultModel: 'provider/model', agents: [{ slug: 'reviewer', fallback: {} }] }).length, 2);
+  assert.equal(checkFrontmatter('skill', '---\n"fallbackModel": provider/model\ndefault_model: provider/model\n---\n').length, 2);
+});
+
 test('rejects missing frontmatter', () => {
   assert.equal(checkFrontmatter('reviewer', 'No frontmatter').length, 1);
 });

@@ -6,6 +6,10 @@ This file is the permanent high-level context for all Codex sessions working in 
 repository. It describes what Spencare is, how it is built, and the invariants that must be
 preserved across every code change.
 
+For OpenChamber agent work, use the session's selected model. Keep the agent
+registry, agent definitions, and shared skills free of model, variant, and
+fallback settings. See [the agent registry](agents/README.md).
+
 ---
 
 ## 1. What Spencare Is

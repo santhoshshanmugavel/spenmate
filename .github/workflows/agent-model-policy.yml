@@ -19,3 +19,10 @@ jobs:
           node-version: 22
       - run: node agents/check-model-policy.mjs
       - run: node --test agents/check-model-policy.test.mjs
+      - name: Verify OpenChamber agent and skill sync
+        env:
+          SPENMATE_AGENT_SOURCE: local
+        run: |
+          bash .opencode/sync-skills.sh
+          node .opencode/sync-agents.mjs
+          node .opencode/sync-agents.mjs --check

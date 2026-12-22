@@ -4,12 +4,14 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const selectionFields = ['model', 'variant', 'defaultModel', 'defaultVariant', 'fallback',
+  'fallbackModel', 'fallbackVariant', 'default_model', 'fallback_model'];
 
 export function checkRegistry(registry) {
   const problems = [];
-  for (const agent of registry.agents ?? []) {
-    for (const key of ['model', 'variant']) {
-      if (Object.hasOwn(agent, key)) problems.push(`${agent.slug}: remove registry ${key}`);
+  for (const entry of [registry, ...(registry.agents ?? [])]) {
+    for (const key of selectionFields) {
+      if (Object.hasOwn(entry, key)) problems.push(`${entry.slug ?? 'registry'}: remove ${key}`);
     }
   }
   return problems;
@@ -19,8 +21,9 @@ export function checkFrontmatter(name, text) {
   const block = text.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
   if (!block) return [`${name}: missing frontmatter`];
   return block[1].split(/\r?\n/)
-    .filter((line) => /^(?:model|variant)\s*:/.test(line))
-    .map((line) => `${name}: remove agent ${line.split(':')[0]}`);
+    .map((line) => line.match(/^["']?([a-zA-Z_]+)["']?\s*:/)?.[1])
+    .filter((key) => selectionFields.includes(key))
+    .map((key) => `${name}: remove ${key}`);
 }
 
 export async function checkFiles(base = root) {
@@ -33,6 +36,11 @@ export async function checkFiles(base = root) {
     const text = await readFile(resolve(base, agent.definition), 'utf8');
     problems.push(...checkFrontmatter(agent.definition, text));
   }
+  for (const skill of registry.sharedSkills) {
+    const file = `skills/${skill}/SKILL.md`;
+    const text = await readFile(resolve(base, file), 'utf8');
+    problems.push(...checkFrontmatter(file, text));
+  }
   return problems;
 }
 
@@ -43,7 +51,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       for (const problem of problems) console.error(problem);
       process.exitCode = 1;
     } else {
-      console.log('Agent registry and definitions have no model pins.');
+      console.log('Agent registry, definitions, and shared skills have no model pins or fallbacks.');
     }
   } catch (error) {
     console.error(`Agent model policy check failed: ${error.message}`);
