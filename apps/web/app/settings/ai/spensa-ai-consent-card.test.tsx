@@ -170,9 +170,10 @@ describe("<SpensaAiConsentCard> — keyboard and semantic accessibility", () => 
 // ─── Disclosure wording ───────────────────────────────────────────────────────
 
 describe("<SpensaAiConsentCard> — disclosure content", () => {
-  it("grant state: explains what AI provider receives and what it never receives", () => {
+  it("grant state: explains Spensa needs consent first, then what the AI provider receives and never receives", () => {
     renderGrantState();
-    expect(screen.getByText(/What your AI provider receives/i)).toBeInTheDocument();
+    expect(screen.getByText(/Spensa\s+needs your consent before it can run/i)).toBeInTheDocument();
+    expect(screen.getByText(/After you grant consent, your AI provider receives/i)).toBeInTheDocument();
     expect(screen.getByText(/What your AI provider never receives/i)).toBeInTheDocument();
   });
 
@@ -183,9 +184,24 @@ describe("<SpensaAiConsentCard> — disclosure content", () => {
     ).toBeInTheDocument();
   });
 
-  it("grant state: mentions receipt and attachment processing is separate", () => {
-    renderGrantState();
-    expect(screen.getByText(/Receipt and attachment processing requires separate consent/i)).toBeInTheDocument();
+  it("consent-granted state: scopes consent to aggregate figures only (no unbacked receipt-consent claim)", () => {
+    renderConsentGrantedState();
+    expect(screen.getByText(/This consent covers aggregate figures only/i)).toBeInTheDocument();
+    expect(document.body.textContent ?? "").not.toMatch(
+      /Receipt and attachment processing requires separate consent/i,
+    );
+  });
+
+  it("consent-granted state: says revocation pauses Spensa while Gmail-derived transactions remain", () => {
+    renderConsentGrantedState();
+    expect(
+      screen.getByText(/Revoking consent pauses Spensa until you grant consent again/i),
+    ).toBeInTheDocument();
+  });
+
+  it("stale consent version: asks the user to review and grant consent again", () => {
+    renderStaleVersionState();
+    expect(screen.getByText(/Our Gmail data disclosure has changed/i)).toBeInTheDocument();
   });
 
   it("grant state: explains consent is revocable", () => {

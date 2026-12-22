@@ -61,14 +61,14 @@ export function SpensaAiConsentCard({
             <p>
               You&apos;ve allowed Spensa to include aggregate financial figures that may reflect
               Gmail-imported transactions when it sends context to your configured AI provider
-              (Gemini, OpenAI, or Anthropic). Spensa never sees individual email content —
-              only spending totals, Net Worth, and budget summaries.
+              (Gemini, OpenAI, or Anthropic). For Gmail-imported data, Spensa sees only
+              aggregate figures such as spending totals, Safe-to-Spend, Net Worth, and budget
+              usage — never individual email content.
             </p>
             <p>
               Connecting your AI provider alone does not grant this consent. This consent covers
               aggregate figures only. Individual Gmail transaction details are always excluded
-              from Spensa&apos;s tools, regardless of this setting. Receipt and attachment
-              processing requires separate consent.
+              from Spensa&apos;s tools, regardless of this setting.
             </p>
             <p>
               Consent granted{" "}
@@ -82,9 +82,11 @@ export function SpensaAiConsentCard({
               .
             </p>
             <p>
-              Revoking consent stops future Gmail-derived data from being included in Spensa
-              requests. Your existing Spensa conversation history is not automatically deleted —
-              it follows the same retention and deletion settings as all Spensa conversations.
+              While your account contains transactions created from Gmail, Spensa needs this
+              consent to run. Revoking consent pauses Spensa until you grant consent again or
+              delete those transactions. Your existing Spensa conversation history is not
+              automatically deleted — it follows the same retention and deletion settings as
+              all Spensa conversations.
             </p>
             <Button
               variant="outline"
@@ -98,14 +100,20 @@ export function SpensaAiConsentCard({
           </>
         ) : hasGmailDerivedTransactions ? (
           <>
+            {localConsentAt !== null && localConsentVersion !== currentVersion ? (
+              <p>
+                Our Gmail data disclosure has changed. Review this consent and grant it again
+                to keep using Spensa.
+              </p>
+            ) : null}
             <p>
-              Your account includes transactions created from Gmail. If you use Spensa, your
-              configured AI provider (Gemini, OpenAI, or Anthropic — whichever you have set
-              up in this page) will receive aggregate financial figures that may include those
-              transactions.
+              Your account includes transactions created from Gmail. While they remain, Spensa
+              needs your consent before it can run, because the context it sends to your
+              configured AI provider (Gemini, OpenAI, or Anthropic — whichever you have set up
+              in this page) may include aggregate figures that reflect those transactions.
             </p>
             <p>
-              <strong className="text-foreground">What your AI provider receives:</strong>{" "}
+              <strong className="text-foreground">After you grant consent, your AI provider receives:</strong>{" "}
               aggregate spending totals, Safe-to-Spend, Net Worth, and budget usage. These
               figures may reflect Gmail-imported transactions.
             </p>
@@ -113,8 +121,7 @@ export function SpensaAiConsentCard({
               <strong className="text-foreground">What your AI provider never receives:</strong>{" "}
               email subjects, message bodies, sender addresses, or any raw Gmail content.
               Individual Gmail transaction records (amount, merchant, date) are excluded from
-              Spensa&apos;s tools regardless of this setting. Receipt and attachment
-              processing requires separate consent.
+              Spensa&apos;s tools regardless of this setting.
             </p>
             <p>
               Connecting your AI provider key alone does not grant this consent. This consent is
@@ -138,8 +145,9 @@ export function SpensaAiConsentCard({
               are currently in your account, so this consent has no active effect.
             </p>
             <p>
-              Revoking consent stops future Gmail-derived data from being included in Spensa
-              requests. Your existing Spensa conversation history is not automatically deleted —
+              Revoking consent removes the stored consent. If Gmail-imported transactions are
+              present when you use Spensa, Spensa will require this consent again before it
+              can run. Your existing Spensa conversation history is not automatically deleted —
               it follows the same retention and deletion settings as all Spensa conversations.
             </p>
             <Button

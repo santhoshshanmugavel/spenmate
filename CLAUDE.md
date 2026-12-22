@@ -199,7 +199,7 @@ Supabase repository implementations. Each repo wraps one DB table or RPC.
 Core tables: `profiles`, `accounts`, `transactions`, `categories`, `budgets`, `goals`,
 `goal_contributions`, `bills`, `bill_payments`
 
-Gmail tables (retired integration; tables and stored tokens remain):
+Gmail tables (Gmail integration is implemented and feature-gated off in production):
 `gmail_connections`, `gmail_financial_candidates`
 
 AI tables: `ai_provider_credentials`
@@ -348,17 +348,46 @@ Does not contain secrets — only the Supabase project URL with features query p
 
 ---
 
-## 12. Gmail (retired)
+## 12. Gmail integration (implemented, gated off in production)
 
-The Gmail integration was retired in December 2026. The legacy sync code, Settings → Gmail
-surface, OAuth callback, and cron route were removed; the legal pages describe the retirement.
-The `gmail_connections` and `gmail_financial_candidates` tables and any stored OAuth tokens
-remain in the database for retention and cleanup reasons.
+The Gmail integration is implemented on the `spenmate-gmail-integration` branch and is
+feature-gated; it is **not enabled in production**. Historical context: earlier notes
+described Gmail as retired and its surfaces removed — that reflected the previous
+main-branch state and is superseded here.
 
-Gmail work belongs to a separate planned feature session. Do not describe Gmail as an active
-ingestion path, and do not add it back into the current web surfaces without that decision.
-Legacy Gmail environment variables (`GMAIL_TOKEN_ENCRYPTION_KEY`,
-`GMAIL_OAUTH_CLIENT_ID`/`_SECRET`) are no longer part of the active configuration.
+What exists on this branch (all gated):
+- OAuth 2.0 connect/callback (`apps/web/app/settings/actions.ts` `beginGmailConnectAction`,
+  `apps/web/app/auth/gmail/callback/route.ts`) with `gmail.readonly`, `openid` and `email`
+  scopes, a CSRF state cookie, and an AES-256-GCM encrypted refresh token.
+- Settings → Integrations Gmail manager and pre-connect disclosure
+  (`apps/web/app/settings/integrations/`).
+- Gmail sync engine (`packages/domain/application/src/commands/gmailSync.ts`) with a
+  per-user lease, bounded scans, metadata-first processing, body fetch only for matched
+  financial alerts, and no attachment fetch. Sync is reachable only through the test-only
+  `testSyncGmailAction` and is gated by `GMAIL_SYNC_TEST_ENABLED=true` outside production.
+- Gmail review queue (`apps/web/app/cash-flow/review/`) and atomic acceptance
+  (`public.accept_gmail_candidate_atomic`).
+- Spensa AI consent gate for Gmail-derived aggregate figures
+  (`profiles.spensa_ai_consent_at` / `_version`, `SPENSA_AI_CONSENT_VERSION_CURRENT`,
+  `packages/ai/src/orchestrator.ts`). Individual Gmail-derived transaction records are
+  always excluded from AI tools.
+
+Production gates (do not enable until satisfied):
+- `GMAIL_CONNECT_ENABLED` and `GMAIL_SYNC_TEST_ENABLED` are server-only flags that default
+  off; `beginGmailConnectAction` and the callback also refuse production deployments.
+- Production sync/cron is not enabled and no Gmail cron route exists.
+- Google OAuth verification (restricted `gmail.readonly` scope), CASA Tier 2 (if required)
+  and the related privacy/consent documentation alignment remain owner/external actions.
+- Privacy rules: Gmail message content is never sent to an AI provider. Aggregate figures
+  that may reflect Gmail-imported transactions reach Spensa only after separate, explicit
+  consent in Settings → AI (recorded with `spensa_ai_consent_version`); individual
+  Gmail-derived records stay excluded from AI transaction tools. Consent can be revoked in
+  Settings → AI; revocation pauses Spensa while Gmail-derived transactions remain (until
+  consent is granted again or those transactions are removed) and does not delete existing
+  Spensa conversation history.
+
+Gmail tables: `gmail_connections`, `gmail_financial_candidates` (with the RLS policies and
+privileges from migrations 20260904000001, 20261220*, 20261221*, 20261222*).
 
 ---
 
@@ -392,7 +421,7 @@ Budget thresholds (50/80/90/100/over), balance warnings (low/zero/negative),
 credit utilization (50/80/90/100), goal milestones (25/50/75/90/completed),
 bill reminders (7d/3d/1d/due/overdue/changed), large/unusual transactions,
 security events (password changed, new login, 2FA changed),
-connection events (MCP), daily/weekly/monthly summaries. Gmail notification types are legacy.
+connection events (MCP, Gmail connect/error), daily/weekly/monthly summaries.
 
 ### Telegram bot (deferred)
 - Bot: `@Spencare_bot`

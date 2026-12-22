@@ -151,9 +151,10 @@ function GmailConnectDisclosure({
               How your email is processed
             </p>
             <p className="text-muted-foreground">
-              Message metadata (sender, subject, date) is examined first. For messages that match
-              a supported bank or card alert pattern, the message body text is also fetched to
-              extract transaction details. Attachments are never fetched.
+              When email sync is enabled, message metadata (sender, subject, date) is examined
+              first. For messages that match a supported bank or card alert pattern, the
+              message body text is then fetched to extract transaction details. Attachments
+              are never fetched.
             </p>
             <p className="mt-2 text-muted-foreground">
               The raw email body and attachments are not stored. Extracted financial details form
@@ -180,7 +181,9 @@ function GmailConnectDisclosure({
               <li className="flex items-start gap-2">
                 <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
                 For matched alerts: sender domain, received date, extracted amount and date,
-                merchant name, Gmail message ID, extraction confidence and diagnostics
+                merchant name, Gmail message ID, other fields stated in the alert (for example
+                last four digits, balance, or available credit), extraction confidence and
+                diagnostics
               </li>
               <li className="flex items-start gap-2">
                 <XCircle className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/60" aria-hidden="true" />
@@ -213,7 +216,8 @@ function GmailConnectDisclosure({
               Connecting Gmail is optional. You can disconnect at any time from this page.
               Disconnecting removes your stored credentials immediately and deletes any
               unreviewed candidates. Reviewed candidates linked to confirmed transactions
-              are retained for your records.
+              are retained for your records, and your Gmail connection record is retained for
+              audit unless you request its deletion.
             </p>
             <p className="mt-2 text-muted-foreground">
               Read the{" "}
@@ -279,7 +283,7 @@ export function GmailManager({
   // Show a success toast when the page loads after a successful OAuth return.
   useEffect(() => {
     if (justConnected) {
-      toastConfirmed("Gmail connected. Financial-alert review will be available shortly.");
+      toastConfirmed("Gmail connected. Financial-alert review is available when email sync is enabled.");
     }
   }, [justConnected]);
 
@@ -367,7 +371,8 @@ export function GmailManager({
             <StatusBadge connection={connection} />
           </div>
           <p className="text-sm text-muted-foreground">
-            Connect a Google account to review bank and card alert emails as transactions.
+            Connect a Google account so bank and card alert emails can be reviewed as
+            transactions when email sync is enabled.
           </p>
         </div>
       </div>
@@ -447,9 +452,10 @@ export function GmailManager({
           </li>
         </ul>
         <p className="mt-3 text-muted-foreground">
-          Spenmate reads sender metadata first. For messages matching a supported bank or card
-          alert pattern, it fetches the body text, extracts transaction details, and surfaces
-          them for your review. You confirm everything before it enters your records.
+          When email sync is enabled, Spenmate reads sender metadata first. For messages
+          matching a supported bank or card alert pattern, it fetches the body text, extracts
+          transaction details, and surfaces them for your review. You confirm everything
+          before it enters your records.
         </p>
         <p className="mt-3 text-muted-foreground">
           Read the{" "}
