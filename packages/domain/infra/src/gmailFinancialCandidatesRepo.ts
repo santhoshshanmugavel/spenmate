@@ -290,13 +290,18 @@ export interface AcceptGmailCandidateAtomicInput {
  *
  * Returns the transaction and candidate rows on success.
  * Throws a PostgrestError with a domain code on failure:
+ *   'not_authorized'               — caller role/identity not permitted (fail-closed)
  *   'not_found'                    — candidate absent or cross-user
  *   'already_reviewed'             — candidate already in a terminal state
- *   'direction_not_acceptable'     — transfer/unknown direction
+ *   'direction_not_acceptable'     — transfer or unknown (NULL) direction
  *   'already_accepted_no_transaction' — previous acceptance's transaction was deleted
  *   Other codes from create_transaction (account_not_eligible, invalid_amount, …)
  *
- * Service-role ONLY.
+ * Authorization is enforced inside the function and fails closed: `service_role`
+ * (the intended server-side caller, used here) may act for any `p_user_id`; an
+ * `authenticated` caller must present a non-NULL `auth.uid()` equal to
+ * `p_user_id`; every other role is refused. EXECUTE is revoked from PUBLIC/anon.
+ * Always call this with the service-role client, passing the server-derived user id.
  */
 export async function callAcceptGmailCandidateAtomic(
   serviceClient: TypedSupabaseClient,
