@@ -55,8 +55,9 @@ export default async function AiProviderSettingsPage() {
       <SettingsShell active="ai">
         <h1 className="text-2xl font-semibold text-foreground">AI Provider</h1>
         <p className="text-sm text-muted-foreground">
-          Connect your own API key to power Spensa. Your key is encrypted and only ever used
-          server-side to talk to your chosen provider.
+          {status
+            ? "Spensa is using your own API key. It is encrypted and only ever used server-side to talk to your chosen provider."
+            : "Spensa works out of the box with Spencare's default AI, with a daily message limit. Connect your own API key for unlimited use; it is encrypted and only used server-side."}
         </p>
 
         <Card>
