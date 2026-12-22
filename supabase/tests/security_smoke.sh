@@ -1239,20 +1239,20 @@ check "user2 cannot read user1's gmail candidate" "[]" "$R"
 
 R=$(curl -s -o /dev/null -w "%{http_code}" -X PATCH "$BASE/rest/v1/gmail_financial_candidates?id=eq.$GMAILCANDID" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN2" \
   -H "Content-Type: application/json" -d '{"review_status":"rejected"}')
-check "user2 cannot action (reject/accept/edit) user1's gmail candidate (RLS, HTTP 204/0 rows)" "204" "$R"
+check "user2 cannot action (reject/accept/edit) user1's gmail candidate (no table write privilege for authenticated, HTTP 403)" "403" "$R"
 
 R=$(curl -s "$BASE/rest/v1/gmail_financial_candidates?id=eq.$GMAILCANDID&select=review_status" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN1" | python3 -c "import json,sys;print(json.load(sys.stdin)[0]['review_status'])")
 check "user1's candidate still pending after user2's spoofed action attempt" "pending" "$R"
 
 R=$(curl -s -o /dev/null -w "%{http_code}" -X DELETE "$BASE/rest/v1/gmail_financial_candidates?id=eq.$GMAILCANDID" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN1")
-check "even the real owner cannot hard-delete a gmail candidate via raw REST (no delete policy -- review_status transitions only, HTTP 204/0 rows)" "204" "$R"
+check "even the real owner cannot hard-delete a gmail candidate via raw REST (no DELETE privilege for authenticated; lifecycle writes are service-role only, HTTP 403)" "403" "$R"
 
 R=$(curl -s "$BASE/rest/v1/gmail_financial_candidates?id=eq.$GMAILCANDID&select=id" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN1" | python3 -c "import json,sys;print(len(json.load(sys.stdin)))")
 check "the candidate row still exists after the owner's attempted DELETE" "1" "$R"
 
 R=$(curl -s -o /dev/null -w "%{http_code}" -X PATCH "$BASE/rest/v1/gmail_financial_candidates?id=eq.$GMAILCANDID" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN1" \
   -H "Content-Type: application/json" -d '{"review_status":"rejected"}')
-check "user1 (real owner) can reject their own candidate (own RLS-scoped update, exactly what rejectGmailCandidate does)" "204" "$R"
+check "user1 (real owner) cannot reject their own candidate via raw REST -- candidate writes are service-role only (migration 20261222000001, HTTP 403)" "403" "$R"
 echo
 
 echo "== Gmail: Accept routes through the SAME confirm_command cascade, source=actor=gmail (Phase 19) =="
