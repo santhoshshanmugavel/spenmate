@@ -23,7 +23,7 @@
 
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(49);
+select plan(51);
 
 -- ── Fixtures (as the migration owner) ───────────────────────────────────────
 insert into auth.users(id, email) values
@@ -167,6 +167,18 @@ select is((select count(*)::int from public.gmail_financial_candidates
   0, 'B11 authenticated cannot read another user''s candidate (RLS)');
 select is((select count(*)::int from public.gmail_financial_candidates),
   7, 'B12 authenticated sees no row that is not their own');
+
+select throws_ok($$
+  update public.gmail_financial_candidates set review_status = 'rejected'
+   where id = 'f7000000-0000-4000-8000-000000000003'
+$$, '42501', 'permission denied for table gmail_financial_candidates',
+  'B13 authenticated cannot UPDATE another user''s candidate (refused at the table privilege, before RLS)');
+
+select throws_ok($$
+  delete from public.gmail_financial_candidates
+   where id = 'f7000000-0000-4000-8000-000000000003'
+$$, '42501', 'permission denied for table gmail_financial_candidates',
+  'B14 authenticated cannot DELETE another user''s candidate');
 
 reset role;
 
