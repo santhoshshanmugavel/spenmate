@@ -412,8 +412,10 @@ export type AcceptGmailCandidateResult =
  * function returns the linked transaction (idempotency path).
  *
  * After a committed expense, Smart Save capture runs as it does for
- * `createTransaction`. It is best-effort and idempotent: a failure never changes
- * the result, because the transaction is already committed.
+ * `createTransaction`. It is best-effort: a failure never changes the result,
+ * because the transaction is already committed. Running capture again on a
+ * replay leaves an active allocation unchanged; a reversed allocation is
+ * re-confirmed in place by the shared capture path (see captureSmartSaveBestEffort).
  */
 export async function acceptGmailCandidate(
   ctx: AuthContext,
@@ -494,7 +496,12 @@ function mapAcceptError(e: unknown): AcceptGmailCandidateResult {
  * Smart Save capture for a just-accepted expense, mirroring `createTransaction`.
  * The transaction is already committed, so a failure here is logged to
  * smart_save_events (picked up by the lazy retry and the recovery cron) and
- * never surfaced as a failed acceptance. Capture is idempotent per transaction.
+ * never surfaced as a failed acceptance. Capture never creates a second
+ * allocation for the transaction: an active allocation (confirmed, pending_cc
+ * or released) is returned unchanged, and a reversed allocation is re-confirmed
+ * through the shared recapture path (`recapture_smart_save`), with the
+ * contribution recomputed from the transaction. A replayed acceptance therefore
+ * recaptures a reversed allocation.
  */
 async function captureSmartSaveBestEffort(ctx: AuthContext, row: TransactionRow): Promise<void> {
   try {
