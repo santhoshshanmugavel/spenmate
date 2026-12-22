@@ -1,5 +1,7 @@
 # Agent Collaboration & Quality Gates
 
+> **PAUSED — NOT CANCELLED:** the platform-default AI (OpenCode). Do not work on it unless the owner says to resume. BYOK is unaffected. See [docs/default-ai-paused.md](../docs/default-ai-paused.md).
+
 ## Default delivery sequence
 1. Product Manager frames the problem, scope, non-goals, and acceptance criteria.
 2. Product Designer / Researcher / Service Designer clarify user journey and evidence when relevant.
