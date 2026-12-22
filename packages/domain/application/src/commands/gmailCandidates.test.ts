@@ -9,6 +9,11 @@ vi.mock("@spencare/domain-infra", () => ({
   updatePendingGmailCandidate: vi.fn(),
   resolvePendingGmailCandidate: vi.fn(),
   listGmailCandidates: vi.fn(),
+  logSmartSaveCaptureFailure: vi.fn(),
+}));
+// Smart Save capture has its own tests; here only the call contract matters.
+vi.mock("./smartSave.js", () => ({
+  captureExpenseSmartSave: vi.fn(),
 }));
 
 import {
@@ -17,8 +22,10 @@ import {
   insertGmailCandidateIfAbsent,
   updatePendingGmailCandidate,
   resolvePendingGmailCandidate,
+  logSmartSaveCaptureFailure,
   type GmailCandidateRow,
 } from "@spencare/domain-infra";
+import { captureExpenseSmartSave } from "./smartSave.js";
 import {
   persistGmailCandidate,
   processGmailMessageForCandidates,
@@ -386,10 +393,15 @@ describe("acceptGmailCandidate", () => {
     };
   }
 
+  // Real UUIDs: acceptGmailCandidate validates ids exactly like createTransaction does.
+  const CAND_ID = "d0000000-0000-4000-8000-000000000001";
+  const ACCT_ID = "a0000000-0000-4000-8000-000000000001";
+  const CAT_ID = "c0000000-0000-4000-8000-000000000001";
+
   const acceptInput = {
-    candidateId: "cand-1",
-    accountId: "acct-1",
-    categoryId: "cat-1",
+    candidateId: CAND_ID,
+    accountId: ACCT_ID,
+    categoryId: CAT_ID,
     amountMinor: 2000,
     occurredAt: "2026-12-11",
     merchant: "Asrin Store",
@@ -398,8 +410,10 @@ describe("acceptGmailCandidate", () => {
   const mockTransaction = {
     id: "txn-1",
     user_id: "user-1",
+    account_id: ACCT_ID,
     type: "expense" as const,
     amount_minor: 2000,
+    currency: "INR",
   };
 
   beforeEach(() => {
@@ -407,6 +421,8 @@ describe("acceptGmailCandidate", () => {
       transaction: mockTransaction as unknown as Record<string, unknown>,
       candidate: candidateRow({ review_status: "accepted", created_transaction_id: "txn-1" }),
     });
+    vi.mocked(captureExpenseSmartSave).mockResolvedValue(null);
+    vi.mocked(logSmartSaveCaptureFailure).mockResolvedValue(undefined);
   });
 
   // ── Mock-based tests (supplementary) ──────────────────────────────────────
@@ -425,9 +441,14 @@ describe("acceptGmailCandidate", () => {
     // a p_user_id different from their own auth.uid(). The application layer maps
     // this to not_found so callers cannot distinguish "doesn't exist" from
     // "exists but belongs to another user". Regression test for migration 20261221000005.
-    vi.mocked(callAcceptGmailCandidateAtomic).mockRejectedValue({ message: "not_authorized" });
-    const result = await acceptGmailCandidate(makeAcceptCtx(), acceptInput);
-    expect(result.status).toBe("not_found");
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      vi.mocked(callAcceptGmailCandidateAtomic).mockRejectedValue({ message: "not_authorized" });
+      const result = await acceptGmailCandidate(makeAcceptCtx(), acceptInput);
+      expect(result.status).toBe("not_found");
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("returns not_acceptable when the candidate is already reviewed", async () => {
@@ -465,7 +486,7 @@ describe("acceptGmailCandidate", () => {
     }
   });
 
-  it("returns create_failed for a business-validation error from create_transaction", async () => {
+  it("returns create_failed with a friendly sentence for a business-validation error from create_transaction", async () => {
     vi.mocked(callAcceptGmailCandidateAtomic).mockRejectedValue({
       message: "account_not_eligible",
       code: "P0001",
@@ -473,17 +494,56 @@ describe("acceptGmailCandidate", () => {
     const result = await acceptGmailCandidate(makeAcceptCtx(), acceptInput);
     expect(result.status).toBe("create_failed");
     if (result.status === "create_failed") {
-      expect(result.message).toBe("account_not_eligible");
+      // The raw database code is shown to nobody; it is mapped like createTransaction's errors.
+      expect(result.message).toBe("That account can't be used for this transaction.");
+      expect(result.message).not.toContain("account_not_eligible");
     }
   });
 
-  it("returns create_failed for an invalid_amount error from create_transaction", async () => {
-    vi.mocked(callAcceptGmailCandidateAtomic).mockRejectedValue({
-      message: "invalid_amount",
-      code: "P0001",
-    });
-    const result = await acceptGmailCandidate(makeAcceptCtx(), acceptInput);
-    expect(result.status).toBe("create_failed");
+  it("maps invalid_amount and category errors from create_transaction to friendly sentences", async () => {
+    vi.mocked(callAcceptGmailCandidateAtomic).mockRejectedValueOnce({ message: "invalid_amount", code: "P0001" });
+    const amount = await acceptGmailCandidate(makeAcceptCtx(), acceptInput);
+    expect(amount).toEqual({ status: "create_failed", message: "Enter a valid amount." });
+
+    vi.mocked(callAcceptGmailCandidateAtomic).mockRejectedValueOnce({ message: "category_not_found", code: "P0001" });
+    const category = await acceptGmailCandidate(makeAcceptCtx(), acceptInput);
+    expect(category).toEqual({ status: "create_failed", message: "Choose a valid category." });
+  });
+
+  it("never shows unrecognised database text to the user, and logs it for operators", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      vi.mocked(callAcceptGmailCandidateAtomic).mockRejectedValue({
+        message: 'duplicate key value violates unique constraint "transactions_pkey"',
+        code: "23505",
+        details: "Key (id)=(secret-row-id) already exists.",
+      });
+      const result = await acceptGmailCandidate(makeAcceptCtx(), acceptInput);
+      expect(result).toEqual({ status: "create_failed", message: "Couldn't save this transaction. Try again." });
+      expect(spy).toHaveBeenCalledTimes(1);
+      const logged = JSON.stringify(spy.mock.calls[0]);
+      expect(logged).toContain("23505");
+      // details can carry row values: they are not logged.
+      expect(logged).not.toContain("secret-row-id");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("logs not_authorized for operators without any identifier, while still answering not_found", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      vi.mocked(callAcceptGmailCandidateAtomic).mockRejectedValue({ message: "not_authorized", code: "42501" });
+      const result = await acceptGmailCandidate(makeAcceptCtx(), acceptInput);
+      expect(result).toEqual({ status: "not_found" });
+      expect(spy).toHaveBeenCalledTimes(1);
+      const logged = JSON.stringify(spy.mock.calls[0]);
+      expect(logged).toContain("not_authorized");
+      expect(logged).not.toContain("user-1");
+      expect(logged).not.toContain(CAND_ID);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("returns created with transaction and candidate on success", async () => {
@@ -498,11 +558,13 @@ describe("acceptGmailCandidate", () => {
       expect.anything(),
       "user-1",
       {
-        candidateId: "cand-1",
-        accountId: "acct-1",
-        categoryId: "cat-1",
+        candidateId: CAND_ID,
+        accountId: ACCT_ID,
+        categoryId: CAT_ID,
         amountMinor: 2000,
-        occurredAt: "2026-12-11",
+        // A date-only value is normalized to IST midnight (same as createTransaction),
+        // not left for the database to read in its own session time zone.
+        occurredAt: "2026-12-11T00:00:00+05:30",
         merchant: "Asrin Store",
         description: undefined,
       },
@@ -557,5 +619,155 @@ describe("acceptGmailCandidate", () => {
     expect(statuses).toEqual(["created", "not_acceptable"]);
     // Both went through the atomic DB function — no application-level serialization.
     expect(callAcceptGmailCandidateAtomic).toHaveBeenCalledTimes(2);
+  });
+
+  // ── Validation parity with createTransaction ──────────────────────────────
+  // The server action forwards client-controlled input, so the command validates
+  // and normalizes it before the database function ever sees it.
+
+  describe("input validation", () => {
+    it.each([
+      ["a non-UUID candidate id", { candidateId: "cand-1" }],
+      ["a non-UUID account id", { accountId: "acct-1" }],
+      ["a non-UUID category id", { categoryId: "cat-1" }],
+      ["a zero amount", { amountMinor: 0 }],
+      ["a negative amount", { amountMinor: -5 }],
+      ["a fractional amount (minor units are integers)", { amountMinor: 20.5 }],
+      ["an amount above the 1e12 ceiling", { amountMinor: 1_000_000_000_001 }],
+      ["NaN as the amount", { amountMinor: Number.NaN }],
+      ["an unparseable date", { occurredAt: "not a date" }],
+      ["a merchant longer than 120 characters", { merchant: "m".repeat(121) }],
+      ["a description longer than 500 characters", { description: "d".repeat(501) }],
+    ])("rejects %s without touching the database", async (_label, patch) => {
+      const result = await acceptGmailCandidate(makeAcceptCtx(), { ...acceptInput, ...patch });
+      expect(result.status).toBe("create_failed");
+      expect(callAcceptGmailCandidateAtomic).not.toHaveBeenCalled();
+      expect(captureExpenseSmartSave).not.toHaveBeenCalled();
+    });
+
+    it("reports a readable validation message, not an exception", async () => {
+      const result = await acceptGmailCandidate(makeAcceptCtx(), { ...acceptInput, amountMinor: 0 });
+      expect(result).toEqual({ status: "create_failed", message: "Amount must be greater than zero." });
+    });
+
+    it("accepts an amount of exactly 1e12 minor units", async () => {
+      const result = await acceptGmailCandidate(makeAcceptCtx(), { ...acceptInput, amountMinor: 1_000_000_000_000 });
+      expect(result.status).toBe("created");
+    });
+
+    it("keeps a full timestamp (with its offset) exactly as supplied", async () => {
+      await acceptGmailCandidate(makeAcceptCtx(), { ...acceptInput, occurredAt: "2026-12-11T23:45:10-05:00" });
+      expect(callAcceptGmailCandidateAtomic).toHaveBeenCalledWith(
+        expect.anything(),
+        "user-1",
+        expect.objectContaining({ occurredAt: "2026-12-11T23:45:10-05:00" }),
+      );
+    });
+
+    it("trims merchant and description before they reach the database", async () => {
+      await acceptGmailCandidate(makeAcceptCtx(), {
+        ...acceptInput,
+        merchant: "  Asrin Store  ",
+        description: "  Dec groceries ",
+      });
+      expect(callAcceptGmailCandidateAtomic).toHaveBeenCalledWith(
+        expect.anything(),
+        "user-1",
+        expect.objectContaining({ merchant: "Asrin Store", description: "Dec groceries" }),
+      );
+    });
+
+    it("accepts the exact payload the review form sends when merchant and description are empty", async () => {
+      // gmail-candidate-detail-sheet.tsx: merchant: values.merchant || null, description: values.description || null
+      const uiPayload = {
+        candidateId: CAND_ID,
+        accountId: ACCT_ID,
+        categoryId: CAT_ID,
+        amountMinor: 2000,
+        occurredAt: "2026-12-11",
+        merchant: null,
+        description: null,
+      };
+      const result = await acceptGmailCandidate(makeAcceptCtx(), uiPayload);
+      expect(result.status).toBe("created");
+      expect(callAcceptGmailCandidateAtomic).toHaveBeenCalledWith(
+        expect.anything(),
+        "user-1",
+        expect.objectContaining({ merchant: null, description: null, occurredAt: "2026-12-11T00:00:00+05:30" }),
+      );
+    });
+
+    it("always acts for the authenticated user, never for an id taken from the input", async () => {
+      await acceptGmailCandidate(makeAcceptCtx(), { ...acceptInput, userId: "someone-else" } as never);
+      const [, userId, payload] = vi.mocked(callAcceptGmailCandidateAtomic).mock.calls[0]!;
+      expect(userId).toBe("user-1");
+      expect(payload).not.toHaveProperty("userId");
+    });
+  });
+
+  // ── Smart Save parity with createTransaction ──────────────────────────────
+
+  describe("Smart Save capture", () => {
+    it("captures Smart Save for an accepted expense, after the transaction is committed", async () => {
+      const ctx = makeAcceptCtx();
+      const result = await acceptGmailCandidate(ctx, acceptInput);
+      expect(result.status).toBe("created");
+      expect(captureExpenseSmartSave).toHaveBeenCalledTimes(1);
+      expect(captureExpenseSmartSave).toHaveBeenCalledWith(ctx, "txn-1", ACCT_ID, 2000, "INR");
+      const rpcOrder = vi.mocked(callAcceptGmailCandidateAtomic).mock.invocationCallOrder[0]!;
+      const captureOrder = vi.mocked(captureExpenseSmartSave).mock.invocationCallOrder[0]!;
+      expect(captureOrder).toBeGreaterThan(rpcOrder);
+    });
+
+    it("does not capture Smart Save for an accepted income", async () => {
+      vi.mocked(callAcceptGmailCandidateAtomic).mockResolvedValue({
+        transaction: { ...mockTransaction, type: "income" } as unknown as Record<string, unknown>,
+        candidate: candidateRow({ review_status: "accepted", created_transaction_id: "txn-1" }),
+      });
+      const result = await acceptGmailCandidate(makeAcceptCtx(), acceptInput);
+      expect(result.status).toBe("created");
+      expect(captureExpenseSmartSave).not.toHaveBeenCalled();
+    });
+
+    it("never captures when the acceptance itself failed", async () => {
+      vi.mocked(callAcceptGmailCandidateAtomic).mockRejectedValue({ message: "account_not_eligible" });
+      await acceptGmailCandidate(makeAcceptCtx(), acceptInput);
+      expect(captureExpenseSmartSave).not.toHaveBeenCalled();
+    });
+
+    it("still reports created when capture throws, and logs the failure for retry", async () => {
+      vi.mocked(captureExpenseSmartSave).mockRejectedValue(new Error("smart save rpc down"));
+      const ctx = makeAcceptCtx();
+      const result = await acceptGmailCandidate(ctx, acceptInput);
+      // The transaction is committed: a Smart Save problem must not look like a failed acceptance.
+      expect(result.status).toBe("created");
+      expect(logSmartSaveCaptureFailure).toHaveBeenCalledTimes(1);
+      expect(logSmartSaveCaptureFailure).toHaveBeenCalledWith(
+        ctx.supabase, "user-1", "txn-1", 2000, "INR", ACCT_ID, "smart save rpc down",
+      );
+    });
+
+    it("still reports created when capture throws a non-Error value", async () => {
+      vi.mocked(captureExpenseSmartSave).mockRejectedValue("boom");
+      const result = await acceptGmailCandidate(makeAcceptCtx(), acceptInput);
+      expect(result.status).toBe("created");
+      expect(vi.mocked(logSmartSaveCaptureFailure).mock.calls[0]![6]).toBe("boom");
+    });
+
+    it("still reports created when the failure log itself also throws", async () => {
+      vi.mocked(captureExpenseSmartSave).mockRejectedValue(new Error("smart save rpc down"));
+      vi.mocked(logSmartSaveCaptureFailure).mockRejectedValue(new Error("log rpc down"));
+      const result = await acceptGmailCandidate(makeAcceptCtx(), acceptInput);
+      expect(result.status).toBe("created");
+    });
+
+    it("captures on an idempotent replay too (capture is idempotent per transaction)", async () => {
+      // A retry after a crash that happened after the commit but before capture
+      // gets the same transaction back and gets another chance to capture.
+      await acceptGmailCandidate(makeAcceptCtx(), acceptInput);
+      await acceptGmailCandidate(makeAcceptCtx(), acceptInput);
+      expect(captureExpenseSmartSave).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(captureExpenseSmartSave).mock.calls.map((c) => c[1])).toEqual(["txn-1", "txn-1"]);
+    });
   });
 });

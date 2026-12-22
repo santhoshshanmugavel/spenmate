@@ -24,10 +24,12 @@ import {
   type GmailExtractionEventType,
   type GmailMessageEvidence,
 } from "@spencare/domain-core";
+import { acceptGmailCandidateSchema } from "@spencare/validation";
 import {
   callAcceptGmailCandidateAtomic,
   getGmailCandidateByMessageKey,
   insertGmailCandidateIfAbsent,
+  logSmartSaveCaptureFailure,
   resolvePendingGmailCandidate,
   updatePendingGmailCandidate,
   type GmailCandidateDirection,
@@ -37,6 +39,8 @@ import {
   type TransactionRow,
 } from "@spencare/domain-infra";
 import type { AuthContext } from "../types.js";
+import { captureExpenseSmartSave } from "./smartSave.js";
+import { mapTransactionErrorMessage } from "./transactionErrors.js";
 
 /** Events that represent an actual money movement (candidate_type transaction). */
 const TRANSACTION_EVENT_TYPES: ReadonlySet<GmailExtractionEventType> = new Set([
@@ -388,8 +392,13 @@ export type AcceptGmailCandidateResult =
  * Accepts a pending Gmail candidate by creating a canonical transaction and
  * marking the candidate accepted.
  *
- * Delegates to the `accept_gmail_candidate_atomic` Postgres function which
- * executes all writes in a single database transaction:
+ * Validation and normalization are the same as `createTransaction`'s (UUID ids,
+ * a positive integer amount in minor units up to 1e12, bounded merchant and
+ * description, and a date-only `occurredAt` expanded to IST midnight), so a Gmail
+ * acceptance cannot store anything a manual entry would have refused.
+ *
+ * Delegates the writes to the `accept_gmail_candidate_atomic` Postgres function,
+ * which executes them in a single database transaction:
  *   1. SELECT … FOR UPDATE on the candidate (serializes concurrent requests)
  *   2. create_transaction (full financial validation, balance update, audit log)
  *   3. UPDATE gmail_financial_candidates SET review_status='accepted', created_transaction_id=…
@@ -401,48 +410,109 @@ export type AcceptGmailCandidateResult =
  * because the previous attempt's transaction was rolled back with the
  * candidate update. If the candidate is already accepted when retried, the
  * function returns the linked transaction (idempotency path).
+ *
+ * After a committed expense, Smart Save capture runs as it does for
+ * `createTransaction`. It is best-effort and idempotent: a failure never changes
+ * the result, because the transaction is already committed.
  */
 export async function acceptGmailCandidate(
   ctx: AuthContext,
   input: AcceptGmailCandidateInput,
 ): Promise<AcceptGmailCandidateResult> {
-  try {
-    const result = await callAcceptGmailCandidateAtomic(ctx.serviceRoleSupabase, ctx.userId, {
-      candidateId: input.candidateId,
-      accountId: input.accountId,
-      categoryId: input.categoryId,
-      amountMinor: input.amountMinor,
-      occurredAt: input.occurredAt,
-      merchant: input.merchant,
-      description: input.description,
-    });
+  const parsed = acceptGmailCandidateSchema.safeParse(input);
+  if (!parsed.success) {
     return {
-      status: "created",
-      transaction: result.transaction as unknown as TransactionRow,
-      candidate: result.candidate,
+      status: "create_failed",
+      message: parsed.error.issues[0]?.message ?? "Invalid transaction details.",
     };
-  } catch (err) {
-    const pgErr = err as { message?: string; details?: string; code?: string };
-    const msg = pgErr.message ?? "";
-    if (msg === "not_found") return { status: "not_found" };
-    if (msg === "not_authorized") return { status: "not_found" };
-    if (msg === "already_reviewed") {
-      return { status: "not_acceptable", reason: `Candidate is already ${pgErr.details ?? "reviewed"}.` };
+  }
+  const fields = parsed.data;
+
+  let accepted: { transaction: Record<string, unknown>; candidate: GmailCandidateRow };
+  try {
+    accepted = await callAcceptGmailCandidateAtomic(ctx.serviceRoleSupabase, ctx.userId, {
+      candidateId: fields.candidateId,
+      accountId: fields.accountId,
+      categoryId: fields.categoryId,
+      amountMinor: fields.amountMinor,
+      occurredAt: fields.occurredAt,
+      merchant: fields.merchant,
+      description: fields.description,
+    });
+  } catch (e) {
+    return mapAcceptError(e);
+  }
+
+  const transaction = accepted.transaction as unknown as TransactionRow;
+  if (transaction.type === "expense") {
+    await captureSmartSaveBestEffort(ctx, transaction);
+  }
+  return { status: "created", transaction, candidate: accepted.candidate };
+}
+
+/** Maps an error raised by `accept_gmail_candidate_atomic` to a result the UI can show. */
+function mapAcceptError(e: unknown): AcceptGmailCandidateResult {
+  const pgErr = e as { message?: string; details?: string; code?: string } | null;
+  const msg = pgErr?.message ?? "";
+  if (msg === "not_found") return { status: "not_found" };
+  if (msg === "not_authorized") {
+    // Shown as not_found so a caller cannot tell "absent" from "someone else's". On the
+    // service-role path this should never happen, so record it for operators (no ids).
+    console.error("[gmailCandidates] accept_gmail_candidate_atomic raised not_authorized", {
+      code: pgErr?.code ?? null,
+    });
+    return { status: "not_found" };
+  }
+  if (msg === "already_reviewed") {
+    return { status: "not_acceptable", reason: `Candidate is already ${pgErr?.details ?? "reviewed"}.` };
+  }
+  if (msg === "direction_not_acceptable") {
+    return {
+      status: "not_acceptable",
+      reason: pgErr?.details ?? "Cannot accept this candidate direction.",
+    };
+  }
+  if (msg === "already_accepted_no_transaction") {
+    return {
+      status: "not_acceptable",
+      reason:
+        "A previous acceptance created a transaction that no longer exists. " +
+        "Please check your transactions and reject this candidate if needed.",
+    };
+  }
+  const friendly = mapTransactionErrorMessage(msg, "");
+  if (friendly) return { status: "create_failed", message: friendly };
+  // Unrecognised: keep the raw database text out of the UI but leave a trace for operators.
+  console.error("[gmailCandidates] accept_gmail_candidate_atomic failed", {
+    code: pgErr?.code ?? null,
+    message: msg || null,
+  });
+  return { status: "create_failed", message: "Couldn't save this transaction. Try again." };
+}
+
+/**
+ * Smart Save capture for a just-accepted expense, mirroring `createTransaction`.
+ * The transaction is already committed, so a failure here is logged to
+ * smart_save_events (picked up by the lazy retry and the recovery cron) and
+ * never surfaced as a failed acceptance. Capture is idempotent per transaction.
+ */
+async function captureSmartSaveBestEffort(ctx: AuthContext, row: TransactionRow): Promise<void> {
+  try {
+    await captureExpenseSmartSave(ctx, row.id, row.account_id, row.amount_minor, row.currency);
+  } catch (e) {
+    try {
+      await logSmartSaveCaptureFailure(
+        ctx.supabase,
+        ctx.userId,
+        row.id,
+        row.amount_minor,
+        row.currency,
+        row.account_id,
+        e instanceof Error ? e.message : String(e),
+      );
+    } catch {
+      // Logging is best effort too; the recovery cron cannot retry what was never logged,
+      // but the accepted transaction itself is unaffected.
     }
-    if (msg === "direction_not_acceptable") {
-      return {
-        status: "not_acceptable",
-        reason: pgErr.details ?? "Cannot accept this candidate direction.",
-      };
-    }
-    if (msg === "already_accepted_no_transaction") {
-      return {
-        status: "not_acceptable",
-        reason:
-          "A previous acceptance created a transaction that no longer exists. " +
-          "Please check your transactions and reject this candidate if needed.",
-      };
-    }
-    return { status: "create_failed", message: msg || "unexpected error" };
   }
 }

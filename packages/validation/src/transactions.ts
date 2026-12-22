@@ -98,6 +98,26 @@ export const createTransactionSchema = z.discriminatedUnion("kind", [
 export type CreateTransactionInput = z.infer<typeof createTransactionSchema>;
 
 /**
+ * Fields a reviewer confirms when accepting a Gmail candidate. The transaction
+ * type (income or expense) is decided inside `accept_gmail_candidate_atomic`
+ * from the candidate's own direction, so this derives from the shared
+ * income/expense field validators (account, category, amount bounds, merchant and
+ * description lengths, and the date-only -> IST-midnight `occurredAt`
+ * normalization) instead of copying them: a Gmail acceptance is validated and
+ * normalized exactly like `createTransaction`. A test pins the expense and income
+ * field validators together so this derivation cannot silently drift.
+ */
+export const acceptGmailCandidateSchema = createExpenseSchema
+  .omit({ kind: true, itemName: true })
+  .extend({
+    candidateId: z.string().uuid("Invalid candidate."),
+    // The review form sends `null` (not a missing key) for a field the reviewer left empty.
+    merchant: merchantSchema.nullable(),
+    description: descriptionSchema.nullable(),
+  });
+export type AcceptGmailCandidateFields = z.infer<typeof acceptGmailCandidateSchema>;
+
+/**
  * Optional expense-only itemization. The parent amount is still the only
  * account movement; item amounts only allocate category spend.
  */
