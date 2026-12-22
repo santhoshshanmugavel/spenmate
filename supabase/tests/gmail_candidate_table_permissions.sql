@@ -23,7 +23,7 @@
 
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(51);
+select plan(53);
 
 -- ── Fixtures (as the migration owner) ───────────────────────────────────────
 insert into auth.users(id, email) values
@@ -97,8 +97,21 @@ select is(
   (select count(*)::int from pg_class c, lateral aclexplode(coalesce(c.relacl, '{}'::aclitem[])) a
     where c.oid = 'public.gmail_financial_candidates'::regclass and a.grantee = 0),
   0, 'A14 no PUBLIC privileges remain on gmail_financial_candidates');
+select is(
+  (select count(*)::int from pg_attribute
+    where attrelid = 'public.gmail_financial_candidates'::regclass and attacl is not null),
+  0, 'A15 no column-level privilege grants exist (table ACL is the whole story)');
 
--- ── B. Authenticated attempts (u1): every write is refused before any row ───
+-- ── B. PostgREST client roles: every write is refused before any row ────────
+set local role anon;
+select pg_temp.claims('{"role":"anon"}');
+select throws_ok($$
+  update public.gmail_financial_candidates set review_status = 'accepted'
+   where id = 'f7000000-0000-4000-8000-000000000001'
+$$, '42501', 'permission denied for table gmail_financial_candidates',
+  'B0 anon cannot UPDATE a candidate (no table privilege)');
+reset role;
+
 set local role authenticated;
 select pg_temp.claims('{"sub":"f0000000-0000-4000-8000-000000000001","role":"authenticated"}');
 
