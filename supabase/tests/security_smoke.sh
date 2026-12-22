@@ -1253,6 +1253,9 @@ check "the candidate row still exists after the owner's attempted DELETE" "1" "$
 R=$(curl -s -o /dev/null -w "%{http_code}" -X PATCH "$BASE/rest/v1/gmail_financial_candidates?id=eq.$GMAILCANDID" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN1" \
   -H "Content-Type: application/json" -d '{"review_status":"rejected"}')
 check "user1 (real owner) cannot reject their own candidate via raw REST -- candidate writes are service-role only (migration 20261222000001, HTTP 403)" "403" "$R"
+
+R=$(curl -s "$BASE/rest/v1/gmail_financial_candidates?id=eq.$GMAILCANDID&select=review_status" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN1" | python3 -c "import json,sys;print(json.load(sys.stdin)[0]['review_status'])")
+check "the candidate is still pending after the refused owner PATCH" "pending" "$R"
 echo
 
 echo "== Gmail: Accept routes through the SAME confirm_command cascade, source=actor=gmail (Phase 19) =="

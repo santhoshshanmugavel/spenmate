@@ -23,7 +23,7 @@
 
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(53);
+select plan(54);
 
 -- ── Fixtures (as the migration owner) ───────────────────────────────────────
 insert into auth.users(id, email) values
@@ -101,6 +101,8 @@ select is(
   (select count(*)::int from pg_attribute
     where attrelid = 'public.gmail_financial_candidates'::regclass and attacl is not null),
   0, 'A15 no column-level privilege grants exist (table ACL is the whole story)');
+select ok(not has_table_privilege('authenticated', 'public.gmail_financial_candidates', 'MAINTAIN'),
+  'A16 authenticated has no MAINTAIN (REVOKE ALL also removes PostgreSQL 17 MAINTAIN)');
 
 -- ── B. PostgREST client roles: every write is refused before any row ────────
 set local role anon;
