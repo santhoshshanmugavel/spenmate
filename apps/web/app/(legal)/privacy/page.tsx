@@ -9,7 +9,7 @@ export default function PrivacyPolicyPage() {
   return (
     <>
       <h1>Privacy Policy</h1>
-      <p className="text-muted-foreground">Last updated: 20 December 2026</p>
+      <p className="text-muted-foreground">Last updated: 22 December 2026</p>
 
       <p>
         Spenmate (&ldquo;we&rdquo;, &ldquo;us&rdquo;, &ldquo;our&rdquo;) is a personal finance
