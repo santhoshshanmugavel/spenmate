@@ -101,18 +101,25 @@ describe("legal page content integrity", () => {
     expect(privacy).toMatch(/train generalized AI|generalized AI or machine-learning/i);
   });
 
-  it("does not imply consent to AI-provider transfers of Gmail data", () => {
+  it("describes the shipped Gmail-derived AI consent model accurately", () => {
     const privacy = renderPage(PrivacyPage).container.textContent ?? "";
     // The previous implied-consent model must be gone
     expect(privacy).not.toMatch(/simultaneous.*use.*consent|establishes your consent/i);
-    // A separate, explicit opt-in is required if such a transfer is ever introduced
-    expect(privacy).toMatch(/separate, explicit opt-in|explicit opt-in/i);
+    // A separate, explicit consent governs aggregate Gmail-derived context
+    expect(privacy).toMatch(/separate,\s*explicit consent/i);
     expect(privacy).toMatch(/is not consent/i);
-    // Gmail-derived records are excluded from AI, and Spensa fails closed
-    expect(privacy).toMatch(/Gmail-derived transaction records are excluded from Spensa/i);
-    expect(privacy).toMatch(/Spensa is unavailable/i);
-    // Gmail message content never reaches AI
-    expect(privacy).toMatch(/gmail message content is never sent to an AI provider/i);
+    expect(privacy).toMatch(/aggregate financial figures that may reflect Gmail-imported transactions/i);
+    // Individual Gmail-derived records remain excluded
+    expect(privacy).toMatch(/Individual Gmail-derived\s+transaction records remain excluded/i);
+    // Revocation semantics are stated honestly
+    expect(privacy).toMatch(/revoke consent at any\s+time/i);
+    expect(privacy).toMatch(/does not delete existing Spensa conversation history/i);
+    // Gmail message content never reaches an AI provider
+    expect(privacy).toMatch(/Gmail message content[\s\S]{0,140}never sent to an AI provider/i);
+    // The retired "Spensa is unavailable / future opt-in" wording is gone
+    expect(privacy).not.toMatch(/Spensa is unavailable/i);
+    expect(privacy).not.toMatch(/Gmail-derived transaction records are excluded from Spensa/i);
+    expect(privacy).not.toMatch(/We will update this policy and obtain your separate/i);
   });
 
   it("separates the current connection phase from future email sync and attachment behavior", () => {

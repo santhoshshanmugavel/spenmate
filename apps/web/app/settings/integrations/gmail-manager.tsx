@@ -195,9 +195,12 @@ function GmailConnectDisclosure({
               Gmail data and AI
             </p>
             <p className="text-muted-foreground">
-              Gmail-derived data is not sent to any AI provider. Spensa, Spenmate&rsquo;s AI
-              assistant, cannot access your Gmail data. Any future AI processing would require
-              separate explicit consent.
+              Your Gmail messages are never sent to an AI provider, and Spensa never sees
+              individual Gmail-derived transaction records. If you choose, you can give
+              separate, explicit consent in Settings &rarr; AI for Spensa to include aggregate
+              financial figures that may reflect Gmail-imported transactions in the context
+              sent to your configured AI provider. Connecting Gmail does not give that
+              consent.
             </p>
           </section>
 
@@ -439,7 +442,8 @@ export function GmailManager({
           </li>
           <li className="flex items-start gap-2">
             <XCircle className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/60" aria-hidden="true" />
-            Gmail data is not sent to any AI provider.
+            Gmail message content and individual records are never sent to AI; aggregate
+            Gmail-derived figures require separate consent in Settings &rarr; AI.
           </li>
         </ul>
         <p className="mt-3 text-muted-foreground">

@@ -215,14 +215,18 @@ describe("GmailManager — disclosure dialog content accuracy", () => {
     expect(dialog.textContent).toMatch(/raw email.*not stored|raw.*body.*not.*stored/i);
   });
 
-  it("states Gmail data is not sent to any AI provider", async () => {
+  it("states Gmail messages are never sent to an AI provider and Spensa never sees individual records", async () => {
     const dialog = await openDisclosure();
-    expect(dialog.textContent).toMatch(/not sent to any AI provider|no.*AI provider/i);
+    expect(dialog.textContent).toMatch(/never sent to an AI provider/i);
+    expect(dialog.textContent).toMatch(/Spensa never sees\s+individual Gmail-derived transaction records/i);
   });
 
-  it("states Spensa cannot access Gmail data", async () => {
+  it("explains the separate consent required for aggregate Gmail-derived figures in Spensa", async () => {
     const dialog = await openDisclosure();
-    expect(dialog.textContent).toMatch(/Spensa.*cannot access|AI assistant.*cannot access/i);
+    expect(dialog.textContent).toMatch(/separate, explicit consent/i);
+    expect(dialog.textContent).toMatch(/aggregate\s+financial figures that may reflect Gmail-imported transactions/i);
+    expect(dialog.textContent).toMatch(/Connecting Gmail does not give that\s+consent/i);
+    expect(dialog.textContent).not.toMatch(/not sent to any AI provider/i);
   });
 
   it("explains the user can disconnect", async () => {
@@ -309,10 +313,12 @@ describe("GmailManager — permissions section accuracy", () => {
     expect(link).toHaveAttribute("href", "/privacy");
   });
 
-  it("states Gmail data is not sent to AI providers", () => {
+  it("states Gmail content is never sent to AI and aggregate figures require separate consent", () => {
     render(<GmailManager initialConnection={null} />);
     const text = document.body.textContent ?? "";
-    expect(text).toMatch(/not sent to any AI provider|Gmail data.*not.*AI/i);
+    expect(text).toMatch(/never sent to AI/i);
+    expect(text).toMatch(/aggregate\s+Gmail-derived figures require separate consent/i);
+    expect(text).not.toMatch(/not sent to any AI provider/i);
   });
 
   it("states raw email content or attachments are not stored", () => {

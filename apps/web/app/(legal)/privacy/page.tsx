@@ -202,10 +202,12 @@ export default function PrivacyPolicyPage() {
         <li>
           <strong>Limited Use:</strong> We use Google user data, and data derived from it,
           only to provide or improve user-facing features of Spenmate that are prominent in
-          the interface: the Gmail connection, and the financial-email review once available.
-          Gmail-derived transaction records are excluded from Spensa, and no Gmail-derived
-          data is sent to an AI provider (see the AI providers item below). We do not use
-          Google user data for any other purpose.
+          the interface: the Gmail connection, the financial-email review, and &mdash; only
+          after separate, explicit consent &mdash; aggregate financial figures included in
+          Spensa. Gmail message content and individual Gmail-derived transaction records are
+          never sent to an AI provider; only aggregate figures that may reflect Gmail-imported
+          transactions can be included in Spensa context after that consent (see the AI
+          providers item below). We do not use Google user data for any other purpose.
         </li>
         <li>
           <strong>No advertising:</strong> we do not use Google user data to serve you
@@ -221,14 +223,19 @@ export default function PrivacyPolicyPage() {
           This applies to Gmail content and to the financial fields extracted from it.
         </li>
         <li>
-          <strong>AI providers:</strong> Gmail message content is never sent to an AI
-          provider, and extracted Gmail candidate data is not sent to an AI provider. If your
-          records contain transactions created from Gmail candidates, Spensa is unavailable
-          until you delete those transactions; individual Gmail-derived records are also
-          excluded from Spensa&rsquo;s transaction search and transaction-detail tools. We
-          will update this policy and obtain your separate, explicit opt-in before making
-          Spensa available to such records; connecting Gmail, configuring an AI provider key,
-          or using Spensa is not consent.
+          <strong>AI providers:</strong> Gmail message content (subjects, bodies, senders and
+          attachments) and extracted Gmail candidate data are never sent to an AI provider. If
+          your records contain transactions created from Gmail candidates, Spensa requires
+          your separate, explicit consent, given in Settings &rarr; AI. With that consent,
+          Spensa may include aggregate financial figures that may reflect Gmail-imported
+          transactions (for example Safe-to-Spend, Net Worth, spending totals and budget
+          usage) in the context sent to your configured AI provider. Individual Gmail-derived
+          transaction records remain excluded from Spensa&rsquo;s transaction search and
+          transaction-detail tools regardless of that consent. You can revoke consent at any
+          time; revocation stops future Spensa requests from including those aggregate
+          figures, but it does not delete existing Spensa conversation history, which follows
+          the retention and deletion settings described in this policy. Connecting Gmail,
+          configuring an AI provider key, or using Spensa is not consent.
         </li>
         <li>
           <strong>Third-party disclosure:</strong> we do not transfer Google user data to third
@@ -260,8 +267,10 @@ export default function PrivacyPolicyPage() {
         <li>
           To power Spensa, the AI assistant, using the AI provider key you supply. Spensa
           reads your financial data to answer questions and suggest actions. Gmail message
-          content is never provided to Spensa or any AI provider. When Privacy Mode is active,
-          all financial figures are masked before Spensa or any AI provider sees them.
+          content is never provided to Spensa or any AI provider; aggregate figures that may
+          reflect Gmail-imported transactions are included only after separate, explicit
+          consent in Settings &rarr; AI. When Privacy Mode is active, all financial figures
+          are masked before Spensa or any AI provider sees them.
         </li>
         <li>To authenticate you and protect your account (passwords, 2FA, session tokens).</li>
         <li>To improve the product via aggregated, anonymised usage analytics.</li>
@@ -307,10 +316,11 @@ export default function PrivacyPolicyPage() {
           <strong>AI providers you configure:</strong> Google Gemini, OpenAI, or Anthropic
           Claude. When you use Spensa, your query and relevant (possibly masked) financial
           context are sent to the provider whose key you configured. No Gmail message content
-          or Gmail candidate data is sent to these providers; see Section 3 for the commitment
-          covering Gmail-derived data. Each provider has its own data-processing terms. We do
-          not use your AI provider key for any purpose other than powering Spensa on your
-          behalf.
+          or individually extracted Gmail candidate record is sent to these providers; with
+          your separate, explicit consent, aggregate financial figures that may reflect
+          Gmail-imported transactions can be. See Section 3 for the commitment covering
+          Gmail-derived data. Each provider has its own data-processing terms. We do not use
+          your AI provider key for any purpose other than powering Spensa on your behalf.
         </li>
         <li>
           <strong>Vercel</strong> (Vercel Inc., USA) &mdash; hosting and serverless functions.
@@ -404,9 +414,13 @@ export default function PrivacyPolicyPage() {
           in Section 12 (Contact) to request deletion.
         </li>
         <li>
-          <strong>Delete Gmail-derived transactions:</strong> delete the transaction in Cash
-          Flow. Once no live transaction created from a Gmail candidate remains, Spensa
-          becomes available again.
+          <strong>Gmail-derived transactions and Spensa:</strong> Spensa includes aggregate
+          figures that may reflect Gmail-imported transactions only after separate, explicit
+          consent granted in Settings &rarr; AI. You can grant or revoke that consent at any
+          time from Settings &rarr; AI; revoking stops future Spensa requests from including
+          those aggregate figures and does not delete existing Spensa conversation history.
+          Deleting a Gmail-derived transaction from Cash Flow removes that transaction from
+          your records (and from any figure it would otherwise affect).
         </li>
         <li>
           <strong>Remove AI provider key:</strong> Settings &rarr; AI &rarr; remove your key.
