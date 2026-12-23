@@ -2,6 +2,7 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import {
   insertGmailCandidateIfAbsent,
   getGmailCandidateByMessageKey,
+  getGmailCandidateById,
   updatePendingGmailCandidate,
   resolvePendingGmailCandidate,
   listGmailCandidates,
@@ -110,6 +111,28 @@ describe("getGmailCandidateByMessageKey", () => {
   it("returns null when absent", async () => {
     const c = makeChain({ data: null, error: null });
     expect(await getGmailCandidateByMessageKey(c as never, "u1", "msg-1", "")).toBeNull();
+  });
+});
+
+describe("getGmailCandidateById", () => {
+  it("queries by id scoped to the owning user", async () => {
+    const c = makeChain({ data: ROW, error: null });
+    const row = await getGmailCandidateById(c as never, "u1", "cand-1");
+    expect(row?.id).toBe("cand-1");
+    const eqArgs = (c.eq as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[1]);
+    expect(eqArgs).toEqual(["u1", "cand-1"]);
+  });
+
+  it("returns null when the candidate is missing or not owned by this user", async () => {
+    const c = makeChain({ data: null, error: null });
+    expect(await getGmailCandidateById(c as never, "u1", "cand-1")).toBeNull();
+  });
+
+  it("throws on database error", async () => {
+    const c = makeChain({ data: null, error: { message: "db error" } });
+    await expect(getGmailCandidateById(c as never, "u1", "cand-1")).rejects.toMatchObject({
+      message: "db error",
+    });
   });
 });
 

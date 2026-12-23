@@ -8,6 +8,11 @@ import { CashFlowTabs } from "@/components/spencare/cash-flow-tabs";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 import { GmailReviewList } from "./gmail-review-list";
+import {
+  toGmailReviewAccountOption,
+  toGmailReviewCandidateView,
+  toGmailReviewCategoryOption,
+} from "./gmail-review-view";
 
 export default async function GmailReviewPage() {
   const supabase = await createServerSupabaseClient();
@@ -34,6 +39,15 @@ export default async function GmailReviewPage() {
   const navAvatarUrl: string | null =
     displayProfile?.avatarSignedUrl ??
     (user.user_metadata?.avatar_url as string | null ?? null);
+
+  const masked = profile?.privacy_mode_enabled ?? false;
+  // Redact at the server boundary so masked values never enter the RSC payload
+  // or browser memory. Only UI-needed fields are serialized.
+  const reviewCandidates = pendingCandidates.map((candidate) =>
+    toGmailReviewCandidateView(candidate, masked),
+  );
+  const reviewAccounts = accounts.map(toGmailReviewAccountOption);
+  const reviewCategories = categories.map(toGmailReviewCategoryOption);
 
   return (
     <AppShell
@@ -65,10 +79,10 @@ export default async function GmailReviewPage() {
           </p>
         </div>
         <GmailReviewList
-          candidates={pendingCandidates}
-          accounts={accounts}
-          categories={categories}
-          masked={profile?.privacy_mode_enabled ?? false}
+          candidates={reviewCandidates}
+          accounts={reviewAccounts}
+          categories={reviewCategories}
+          masked={masked}
         />
       </div>
     </AppShell>

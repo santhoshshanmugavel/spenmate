@@ -147,6 +147,25 @@ export async function insertGmailCandidateIfAbsent(
   return { inserted: false, row: existing };
 }
 
+/**
+ * Fetches a single candidate by id, scoped to the owning user.
+ * Service-role ONLY: callers must pass a server-derived userId.
+ */
+export async function getGmailCandidateById(
+  serviceClient: TypedSupabaseClient,
+  userId: string,
+  candidateId: string,
+): Promise<GmailCandidateRow | null> {
+  const { data, error } = await serviceClient
+    .from("gmail_financial_candidates")
+    .select(CANDIDATE_COLUMNS)
+    .eq("user_id", userId)
+    .eq("id", candidateId)
+    .maybeSingle();
+  if (error) throw error;
+  return (data as unknown as GmailCandidateRow) ?? null;
+}
+
 /** Fetches a candidate by its idempotency key. Service-role ONLY. */
 export async function getGmailCandidateByMessageKey(
   serviceClient: TypedSupabaseClient,

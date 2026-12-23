@@ -230,7 +230,7 @@ export {
   type SearchTransactionsForPlanResult,
 } from "./queries/transactions.js";
 export { listGmailDerivedTransactionIds } from "./queries/gmailDerivedTransactions.js";
-export { listGmailCandidatesByStatus } from "./queries/gmailCandidates.js";
+export { getGmailCandidateById, listGmailCandidatesByStatus } from "./queries/gmailCandidates.js";
 export {
   listBudgets,
   getBudget,

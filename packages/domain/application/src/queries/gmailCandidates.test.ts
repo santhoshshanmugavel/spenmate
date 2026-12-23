@@ -4,10 +4,11 @@ import type { AuthContext } from "../types.js";
 
 vi.mock("@spencare/domain-infra", () => ({
   listGmailCandidates: vi.fn(),
+  getGmailCandidateById: vi.fn(),
 }));
 
-import { listGmailCandidates } from "@spencare/domain-infra";
-import { listGmailCandidatesByStatus } from "./gmailCandidates.js";
+import { getGmailCandidateById as getGmailCandidateByIdRepo, listGmailCandidates } from "@spencare/domain-infra";
+import { getGmailCandidateById, listGmailCandidatesByStatus } from "./gmailCandidates.js";
 
 function makeCtx(): AuthContext {
   return {
@@ -60,5 +61,19 @@ describe("listGmailCandidatesByStatus", () => {
     const ctx = makeCtx();
     await listGmailCandidatesByStatus(ctx);
     expect(listGmailCandidates).toHaveBeenCalledWith(ctx.serviceRoleSupabase, "user-1", undefined);
+  });
+});
+
+describe("getGmailCandidateById", () => {
+  it("delegates to the owned single-row lookup with the service-role client", async () => {
+    vi.mocked(getGmailCandidateByIdRepo).mockResolvedValue(pendingRow);
+    const ctx = makeCtx();
+    const result = await getGmailCandidateById(ctx, "cand-1");
+    expect(result).toEqual(pendingRow);
+    expect(getGmailCandidateByIdRepo).toHaveBeenCalledWith(
+      ctx.serviceRoleSupabase,
+      "user-1",
+      "cand-1",
+    );
   });
 });

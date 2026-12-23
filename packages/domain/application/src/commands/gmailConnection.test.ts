@@ -68,11 +68,11 @@ describe("connectGmail", () => {
     ];
     const result = await connectGmail(makeCtx(), {
       googleEmail: "test@gmail.com",
-      refreshToken: "ya29.real-refresh-token",
+      refreshToken: "test-refresh-token",
       grantedScopes,
     });
 
-    expect(encryptSecret).toHaveBeenCalledWith("ya29.real-refresh-token", TEST_KEY);
+    expect(encryptSecret).toHaveBeenCalledWith("test-refresh-token", TEST_KEY);
     expect(upsertGmailConnection).toHaveBeenCalledWith(
       expect.anything(),
       "user-1",
@@ -122,9 +122,9 @@ describe("granted Gmail scopes", () => {
 
 describe("disconnectGmail", () => {
   it("retrieves token, calls Google revocation, then disconnects locally", async () => {
-    const encToken = Buffer.from("enc:ya29.token");
+    const encToken = Buffer.from("enc:mock-token");
     vi.mocked(getGmailEncryptedToken).mockResolvedValue(encToken);
-    vi.mocked(decryptSecret).mockReturnValue("ya29.token");
+    vi.mocked(decryptSecret).mockReturnValue("mock-token");
     vi.mocked(disconnectGmailConnection).mockResolvedValue(undefined);
     vi.mocked(purgePendingGmailCandidates).mockResolvedValue(3);
 

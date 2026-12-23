@@ -1,13 +1,11 @@
 "use client";
 
-import { useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { AlertTriangle, Info } from "lucide-react";
-import type { GmailCandidateRow } from "@spencare/domain-application";
-import type { AccountRow, CategoryRow } from "@spencare/domain-application";
-import { ACCOUNT_TYPE_LABELS, filterByCapability } from "@spencare/domain-core";
+import { ACCOUNT_TYPE_LABELS, filterByCapability, Money as DomainMoney } from "@spencare/domain-core";
 import {
   Sheet,
   SheetContent,
@@ -20,32 +18,78 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { FormField, errorId } from "@/components/spencare/form-field";
-import { toastConfirmed, toastError } from "@/lib/toast";
-import { formatMinorUnits, currencySymbol } from "@/lib/currency-format";
+import { Money } from "@/components/spencare/money";
+import { toastConfirmed } from "@/lib/toast";
+import { currencySymbol } from "@/lib/currency-format";
 import { parseMoneyInput, minorUnitsToDisplay } from "@/lib/money-input";
 import { acceptGmailCandidateAction, rejectGmailCandidateAction } from "./actions";
+import { ReviewActionError } from "./review-action-error";
+import {
+  formatGmailReviewDate,
+  type GmailReviewAccountOption,
+  type GmailReviewCandidateView,
+  type GmailReviewCategoryOption,
+} from "./gmail-review-view";
 
-const acceptSchema = z.object({
+const acceptBaseFields = {
   accountId: z.string().uuid("Select an account."),
   categoryId: z.string().uuid("Select a category."),
-  amountDisplay: z.string().min(1, "Enter an amount."),
+  amountDisplay: z.string(),
   occurredAt: z.string().min(1, "Enter a date."),
-  merchant: z.string().max(120).optional(),
-  description: z.string().max(500).optional(),
-});
-type AcceptFormValues = z.infer<typeof acceptSchema>;
+  merchant: z.string().max(120, "Merchant must be 120 characters or fewer.").optional(),
+  description: z.string().max(500, "Description must be 500 characters or fewer.").optional(),
+};
+// Amount validation needs the candidate's currency (for fraction-digit rules),
+// so the schema is built per-render rather than once at module scope. This
+// also moves parseMoneyInput's error into RHF's error state so it renders
+// inline (aria-invalid/aria-describedby) instead of a toast the input itself
+// never references.
+function makeAcceptSchema(currency: string) {
+  return z.object({
+    ...acceptBaseFields,
+    amountDisplay: z
+      .string()
+      .min(1, "Enter an amount.")
+      .superRefine((value, ctx) => {
+        const parsed = parseMoneyInput(value, currency);
+        if (parsed.error) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, message: parsed.error });
+        }
+      }),
+  });
+}
+// While Privacy Mode is on the client does not receive the real amount or
+// merchant; the masked form intentionally submits without them and the server
+// resolves the canonical values from the owned candidate row.
+function makeMaskedAcceptSchema() {
+  return z.object(acceptBaseFields);
+}
+type AcceptFormValues = z.infer<ReturnType<typeof makeAcceptSchema>>;
 
 function formatDate(isoDate: string | null): string {
   if (!isoDate) return new Date().toISOString().slice(0, 10);
   return isoDate.slice(0, 10);
 }
 
-function EvidenceRow({ label, value, uncertain }: { label: string; value: string | null; uncertain?: boolean }) {
+function EvidenceRow({
+  label,
+  value,
+  uncertain,
+  valueAriaLabel,
+}: {
+  label: string;
+  value: string | null;
+  uncertain?: boolean;
+  valueAriaLabel?: string;
+}) {
   if (!value) return null;
   return (
     <div className="flex items-start justify-between gap-4 py-1.5 border-b border-border last:border-0">
       <span className="text-xs text-muted-foreground shrink-0">{label}</span>
-      <span className={`text-xs text-right ${uncertain ? "text-amber-700 dark:text-amber-400" : "text-foreground"}`}>
+      <span
+        className={`text-xs text-right ${uncertain ? "text-warning-text" : "text-foreground"}`}
+        aria-label={valueAriaLabel}
+      >
         {value}
         {uncertain ? (
           <AlertTriangle className="ml-1 inline h-3 w-3" aria-label="uncertain" />
@@ -56,14 +100,15 @@ function EvidenceRow({ label, value, uncertain }: { label: string; value: string
 }
 
 export interface GmailCandidateDetailSheetProps {
-  candidate: GmailCandidateRow;
-  accounts: AccountRow[];
-  categories: CategoryRow[];
+  candidate: GmailReviewCandidateView;
+  accounts: GmailReviewAccountOption[];
+  categories: GmailReviewCategoryOption[];
   masked?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onAccepted: () => void;
   onRejected: () => void;
+  onReconcile?: () => void;
 }
 
 export function GmailCandidateDetailSheet({
@@ -75,6 +120,7 @@ export function GmailCandidateDetailSheet({
   onOpenChange,
   onAccepted,
   onRejected,
+  onReconcile,
 }: GmailCandidateDetailSheetProps) {
   const isTransfer = candidate.direction === "transfer";
   const isUnknownType = candidate.direction === null;
@@ -83,12 +129,9 @@ export function GmailCandidateDetailSheet({
   const currency = candidate.currency ?? "INR";
   const symbol = currencySymbol(currency);
 
-  const warnings = candidate.extraction_warnings as Record<string, unknown> | null;
-  const warningList: string[] = Array.isArray(warnings?.warnings)
-    ? (warnings!.warnings as string[])
-    : [];
+  const warningList = candidate.warnings;
   // Stored as { amount, occurredAt, instrument, ... } where "present" = confident, anything else = uncertain.
-  const uncertainty = (warnings?.uncertainty as Record<string, string> | null) ?? {};
+  const uncertainty = candidate.uncertainty;
   const isUncertain = (key: string) => !!uncertainty[key] && uncertainty[key] !== "present";
 
   const capabilityFiltered = isAcceptable
@@ -102,76 +145,192 @@ export function GmailCandidateDetailSheet({
     ? capabilityFiltered.filter((a) => a.currency === candidate.currency)
     : capabilityFiltered;
 
-  const defaultAmount =
+  const maskedAmountValue = candidate.has_amount
+    ? (() => {
+        try {
+          return `${currencySymbol(currency)}***`;
+        } catch {
+          return "••••";
+        }
+      })()
+    : "Not detected";
+
+  const rawDefaultAmount =
     candidate.normalized_amount_minor != null
       ? minorUnitsToDisplay(candidate.normalized_amount_minor, currency)
       : "";
+  const rawDefaultMerchant = candidate.normalized_merchant
+    ? candidate.normalized_merchant.replace(/\w\S*/g, (t: string) => t.charAt(0).toUpperCase() + t.slice(1).toLowerCase())
+    : "";
+
+  const resolver = useMemo(
+    () => zodResolver(masked ? makeMaskedAcceptSchema() : makeAcceptSchema(currency)),
+    [masked, currency],
+  );
 
   const {
     register,
     control,
     handleSubmit,
+    setValue,
     formState: { errors },
   } = useForm<AcceptFormValues>({
-    resolver: zodResolver(acceptSchema),
+    resolver,
     defaultValues: {
       accountId: candidate.account_id ?? "",
       categoryId: "",
-      amountDisplay: defaultAmount,
+      amountDisplay: masked ? "" : rawDefaultAmount,
       occurredAt: formatDate(candidate.normalized_date),
-      merchant: candidate.normalized_merchant
-        ? candidate.normalized_merchant.replace(/\w\S*/g, (t: string) => t.charAt(0).toUpperCase() + t.slice(1).toLowerCase())
-        : "",
+      merchant: masked ? "" : rawDefaultMerchant,
       description: "",
     },
   });
 
-  const [submitting, startSubmit] = useTransition();
-  const [rejecting, startReject] = useTransition();
+  // Sync only the protected fields when Privacy Mode toggles (or refreshed
+  // server props change their canonical values). Other edits/defaults are
+  // preserved. When masked, never leave real amount/merchant in form state.
+  useEffect(() => {
+    setValue("amountDisplay", masked ? "" : rawDefaultAmount, { shouldValidate: false });
+    setValue("merchant", masked ? "" : rawDefaultMerchant, { shouldValidate: false });
+  }, [masked, candidate.id, rawDefaultAmount, rawDefaultMerchant, setValue]);
+
+  const [submitting, setSubmitting] = useState(false);
+  const [rejecting, setRejecting] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [failedAction, setFailedAction] = useState<"accept" | "reject" | null>(null);
+  const inFlightRef = useRef(false);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const preventFocusRestoreRef = useRef(false);
+
+  async function runSubmit() {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    setActionError(null);
+    let enteredAccept = false;
+    try {
+      await handleSubmit(async (values) => {
+        enteredAccept = true;
+        await onAccept(values);
+      })();
+    } finally {
+      if (!enteredAccept) inFlightRef.current = false;
+    }
+  }
 
   async function onAccept(values: AcceptFormValues) {
-    const parsed = parseMoneyInput(values.amountDisplay, currency);
-    if (parsed.error) {
-      toastError(parsed.error);
-      return;
-    }
-    startSubmit(async () => {
-      const result = await acceptGmailCandidateAction({
-        candidateId: candidate.id,
-        accountId: values.accountId,
-        categoryId: values.categoryId,
-        amountMinor: parsed.minor,
-        occurredAt: values.occurredAt,
-        merchant: values.merchant || null,
-        description: values.description || null,
-      });
+    try {
+      let actionInput: Parameters<typeof acceptGmailCandidateAction>[0];
+      if (masked) {
+        // Masked mode: amount/merchant are never present client-side. The
+        // server resolves the detected values from the owned candidate row.
+        actionInput = {
+          candidateId: candidate.id,
+          accountId: values.accountId,
+          categoryId: values.categoryId,
+          occurredAt: values.occurredAt,
+          description: values.description || null,
+        };
+      } else {
+        // makeAcceptSchema's superRefine already validated amountDisplay
+        // against this same `currency`, so parsing here cannot fail.
+        const { minor } = parseMoneyInput(values.amountDisplay, currency);
+        actionInput = {
+          candidateId: candidate.id,
+          accountId: values.accountId,
+          categoryId: values.categoryId,
+          amountMinor: minor,
+          occurredAt: values.occurredAt,
+          merchant: values.merchant || null,
+          description: values.description || null,
+        };
+      }
+      setSubmitting(true);
+      setActionError(null);
+      setFailedAction(null);
+      const result = await acceptGmailCandidateAction(actionInput);
       if (result.ok) {
+        preventFocusRestoreRef.current = true;
         toastConfirmed("Transaction saved from Gmail.");
         onAccepted();
       } else {
-        toastError(result.message ?? "Could not save transaction.");
+        const terminal =
+          result.result?.status === "not_found" || result.result?.status === "not_acceptable";
+        setActionError(result.message ?? "Couldn't save this transaction. Please try again.");
+        setFailedAction(terminal ? null : "accept");
+        if (terminal) onReconcile?.();
       }
-    });
+    } catch {
+      setActionError("Couldn't confirm whether this transaction was saved. Please try again — retrying won't save it twice.");
+      setFailedAction("accept");
+      onReconcile?.();
+    } finally {
+      setSubmitting(false);
+      inFlightRef.current = false;
+    }
   }
 
   async function handleReject() {
-    startReject(async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    setActionError(null);
+    setFailedAction(null);
+    setRejecting(true);
+    try {
       const result = await rejectGmailCandidateAction(candidate.id);
       if (result.ok) {
+        preventFocusRestoreRef.current = true;
         toastConfirmed("Candidate dismissed.");
         onRejected();
       } else {
-        toastError(result.message ?? "Could not dismiss candidate.");
+        const message = result.message ?? "Couldn't dismiss this item. Please try again.";
+        const terminal = /already reviewed|no longer available/i.test(message);
+        setActionError(message);
+        setFailedAction(terminal ? null : "reject");
+        onReconcile?.();
       }
-    });
+    } catch {
+      setActionError("Couldn't dismiss this item. Please try again.");
+      setFailedAction("reject");
+      onReconcile?.();
+    } finally {
+      setRejecting(false);
+      inFlightRef.current = false;
+    }
+  }
+
+  function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void runSubmit();
+  }
+
+  function handleRetry() {
+    // Keep focus inside the sheet when the inline alert unmounts on retry.
+    contentRef.current?.focus();
+    if (failedAction === "accept") {
+      void runSubmit();
+    } else if (failedAction === "reject") {
+      void handleReject();
+    }
+  }
+
+  function handleOpenChange(nextOpen: boolean) {
+    if (!nextOpen && (submitting || rejecting || inFlightRef.current)) return;
+    if (nextOpen) preventFocusRestoreRef.current = false;
+    setActionError(null);
+    setFailedAction(null);
+    onOpenChange(nextOpen);
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
+    <Sheet open={open} onOpenChange={handleOpenChange}>
       <SheetContent
         side="right"
         className="w-full max-w-md overflow-y-auto"
         aria-label="Gmail candidate details"
+        aria-busy={submitting || rejecting}
+        onCloseAutoFocus={(event) => {
+          if (preventFocusRestoreRef.current) event.preventDefault();
+        }}
       >
         <SheetHeader>
           <SheetTitle>Review detected transaction</SheetTitle>
@@ -181,40 +340,64 @@ export function GmailCandidateDetailSheet({
           </SheetDescription>
         </SheetHeader>
 
-        <div className="space-y-5 py-4">
+        <div ref={contentRef} tabIndex={-1} className="space-y-5 py-4">
+          {masked ? (
+            <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+              Privacy Mode is on. The amount, merchant, sender, and reference are hidden.
+              Detected values are saved unchanged. Turn off Privacy Mode to review or edit
+              them.
+            </p>
+          ) : null}
+
           {/* Evidence section */}
           <section aria-label="Extracted evidence">
             <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">
               What was detected
             </h3>
             <div className="rounded-md border border-border bg-muted/40 px-3 py-1">
-              <EvidenceRow
-                label="Amount"
-                value={
-                  masked
-                    ? "••••"
-                    : candidate.normalized_amount_minor != null && candidate.currency
-                      ? (() => {
-                          try {
-                            const f = formatMinorUnits(BigInt(candidate.normalized_amount_minor), candidate.currency);
-                            return `${f.symbol}${f.integerPart}${f.decimalPart ? `.${f.decimalPart}` : ""}`;
-                          } catch {
-                            return null;
-                          }
-                        })()
-                      : null
-                }
-                uncertain={isUncertain("amount")}
-              />
+              {masked ? (
+                candidate.has_amount ? (
+                  <div className="flex items-start justify-between gap-4 py-1.5 border-b border-border last:border-0">
+                    <span className="text-xs text-muted-foreground shrink-0">Amount</span>
+                    <Money
+                      value={DomainMoney.fromMinorUnits(0n, currency)}
+                      masked
+                      size="body"
+                      className="text-xs!"
+                    />
+                  </div>
+                ) : null
+              ) : candidate.normalized_amount_minor != null && candidate.currency ? (
+                <div className="flex items-start justify-between gap-4 py-1.5 border-b border-border last:border-0">
+                  <span className="text-xs text-muted-foreground shrink-0">Amount</span>
+                  <span className="text-right">
+                    <Money
+                      value={DomainMoney.fromMinorUnits(
+                        BigInt(candidate.normalized_amount_minor),
+                        candidate.currency,
+                      )}
+                      size="body"
+                      className="text-xs!"
+                    />
+                    {isUncertain("amount") ? (
+                      <AlertTriangle
+                        className="ml-1 inline h-3 w-3 text-warning-text"
+                        aria-label="uncertain"
+                      />
+                    ) : null}
+                  </span>
+                </div>
+              ) : null}
               <EvidenceRow
                 label="Date"
-                value={candidate.normalized_date}
+                value={formatGmailReviewDate(candidate.normalized_date)}
                 uncertain={isUncertain("occurredAt")}
               />
               <EvidenceRow
                 label="Merchant"
-                value={masked ? "••••" : candidate.normalized_merchant}
+                value={masked ? (candidate.has_merchant ? "••••" : null) : candidate.normalized_merchant}
                 uncertain={isUncertain("descriptor")}
+                valueAriaLabel={masked ? "Merchant hidden — Privacy Mode is on" : undefined}
               />
               <EvidenceRow
                 label="Type"
@@ -228,8 +411,18 @@ export function GmailCandidateDetailSheet({
                         : "Unknown"
                 }
               />
-              <EvidenceRow label="Source" value={candidate.sender} />
-              <EvidenceRow label="Reference" value={candidate.reference_id} />
+              <EvidenceRow
+                label="Source"
+                value={masked ? (candidate.has_sender ? "••••" : null) : candidate.sender}
+                valueAriaLabel={masked ? "Sender hidden — Privacy Mode is on" : undefined}
+              />
+              <EvidenceRow
+                label="Reference"
+                value={
+                  masked ? (candidate.has_reference ? "••••" : null) : candidate.reference_id
+                }
+                valueAriaLabel={masked ? "Reference hidden — Privacy Mode is on" : undefined}
+              />
               <EvidenceRow
                 label="Confidence"
                 value={`${Math.round(candidate.confidence_score * 100)}%`}
@@ -240,16 +433,16 @@ export function GmailCandidateDetailSheet({
           {/* Warnings */}
           {warningList.length > 0 ? (
             <section aria-label="Extraction warnings">
-              <div className="rounded-md border border-amber-200 bg-amber-50 p-3 dark:border-amber-800 dark:bg-amber-900/20">
+              <div className="rounded-md border border-warning/30 bg-warning/5 p-3">
                 <div className="flex items-center gap-2 mb-2">
-                  <AlertTriangle className="h-4 w-4 text-amber-700 dark:text-amber-400 shrink-0" aria-hidden />
-                  <span className="text-xs font-semibold text-amber-800 dark:text-amber-300">
+                  <AlertTriangle className="h-4 w-4 text-warning-text shrink-0" aria-hidden />
+                  <span className="text-xs font-semibold text-warning-text">
                     Extraction notes
                   </span>
                 </div>
                 <ul className="space-y-1 list-disc list-inside">
                   {warningList.map((w) => (
-                    <li key={w} className="text-xs text-amber-800 dark:text-amber-300">
+                    <li key={w} className="text-xs text-warning-text">
                       {humaniseWarning(w)}
                     </li>
                   ))}
@@ -281,7 +474,7 @@ export function GmailCandidateDetailSheet({
           {isAcceptable ? (
             <form
               id="accept-form"
-              onSubmit={handleSubmit(onAccept)}
+              onSubmit={handleFormSubmit}
               className="space-y-4"
               aria-label="Save as transaction"
               noValidate
@@ -295,10 +488,12 @@ export function GmailCandidateDetailSheet({
                   name="accountId"
                   control={control}
                   render={({ field }) => (
-                    <Select value={field.value} onValueChange={field.onChange}>
+                    <Select value={field.value} onValueChange={field.onChange} disabled={submitting || rejecting}>
                       <SelectTrigger
+                        ref={field.ref}
                         id="cf-review-account"
                         className="w-full"
+                        disabled={submitting || rejecting}
                         aria-invalid={!!errors.accountId}
                         aria-describedby={errors.accountId ? errorId("cf-review-account") : undefined}
                       >
@@ -321,10 +516,12 @@ export function GmailCandidateDetailSheet({
                   name="categoryId"
                   control={control}
                   render={({ field }) => (
-                    <Select value={field.value} onValueChange={field.onChange}>
+                    <Select value={field.value} onValueChange={field.onChange} disabled={submitting || rejecting}>
                       <SelectTrigger
+                        ref={field.ref}
                         id="cf-review-category"
                         className="w-full"
+                        disabled={submitting || rejecting}
                         aria-invalid={!!errors.categoryId}
                         aria-describedby={errors.categoryId ? errorId("cf-review-category") : undefined}
                       >
@@ -343,33 +540,101 @@ export function GmailCandidateDetailSheet({
               </FormField>
 
               <FormField id="cf-review-amount" label={`Amount (${symbol})`} error={errors.amountDisplay?.message}>
-                <Input
-                  id="cf-review-amount"
-                  inputMode="decimal"
-                  aria-invalid={!!errors.amountDisplay}
-                  aria-describedby={errors.amountDisplay ? errorId("cf-review-amount") : undefined}
-                  {...register("amountDisplay")}
-                />
+                {masked ? (
+                  <Input
+                    key="cf-review-amount-masked"
+                    id="cf-review-amount"
+                    readOnly
+                    disabled={submitting || rejecting}
+                    value={maskedAmountValue}
+                    aria-label={
+                      candidate.has_amount
+                        ? "Amount hidden — Privacy Mode is on"
+                        : "Amount not detected"
+                    }
+                  />
+                ) : (
+                  <Input
+                    key="cf-review-amount-editable"
+                    id="cf-review-amount"
+                    inputMode="decimal"
+                    disabled={submitting || rejecting}
+                    aria-invalid={!!errors.amountDisplay}
+                    aria-describedby={errors.amountDisplay ? errorId("cf-review-amount") : undefined}
+                    {...register("amountDisplay")}
+                  />
+                )}
               </FormField>
 
               <FormField id="cf-review-date" label="Date" error={errors.occurredAt?.message}>
                 <Input
                   id="cf-review-date"
                   type="date"
+                  disabled={submitting || rejecting}
                   aria-invalid={!!errors.occurredAt}
                   aria-describedby={errors.occurredAt ? errorId("cf-review-date") : undefined}
                   {...register("occurredAt")}
                 />
               </FormField>
 
-              <FormField id="cf-review-merchant" label="Merchant (optional)">
-                <Input id="cf-review-merchant" {...register("merchant")} />
+              <FormField
+                id="cf-review-merchant"
+                label={masked ? "Merchant" : "Merchant (optional)"}
+                error={masked ? undefined : errors.merchant?.message}
+              >
+                {masked ? (
+                  <Input
+                    key="cf-review-merchant-masked"
+                    id="cf-review-merchant"
+                    readOnly
+                    disabled={submitting || rejecting}
+                    value={candidate.has_merchant ? "••••" : "Not detected"}
+                    aria-label={
+                      candidate.has_merchant
+                        ? "Merchant hidden — Privacy Mode is on"
+                        : "Merchant not detected"
+                    }
+                  />
+                ) : (
+                  <Input
+                    key="cf-review-merchant-editable"
+                    id="cf-review-merchant"
+                    disabled={submitting || rejecting}
+                    aria-invalid={!!errors.merchant}
+                    aria-describedby={errors.merchant ? errorId("cf-review-merchant") : undefined}
+                    {...register("merchant")}
+                  />
+                )}
               </FormField>
 
-              <FormField id="cf-review-description" label="Description (optional)">
-                <Input id="cf-review-description" {...register("description")} />
+              <FormField
+                id="cf-review-description"
+                label="Description (optional)"
+                error={errors.description?.message}
+              >
+                <Input
+                  id="cf-review-description"
+                  disabled={submitting || rejecting}
+                  aria-invalid={!!errors.description}
+                  aria-describedby={errors.description ? errorId("cf-review-description") : undefined}
+                  {...register("description")}
+                />
               </FormField>
+
+              {masked && !candidate.has_amount ? (
+                <p className="text-xs text-muted-foreground">
+                  No amount was detected for this item. Turn off Privacy Mode to enter it manually,
+                  or dismiss this item.
+                </p>
+              ) : null}
             </form>
+          ) : null}
+
+          {actionError ? (
+            <ReviewActionError
+              message={actionError}
+              onRetry={failedAction ? handleRetry : undefined}
+            />
           ) : null}
         </div>
 
@@ -378,8 +643,12 @@ export function GmailCandidateDetailSheet({
             <Button
               type="submit"
               form="accept-form"
-              onClick={() => handleSubmit(onAccept)()}
-              disabled={submitting || rejecting}
+              disabled={
+                submitting ||
+                rejecting ||
+                (!!actionError && !failedAction) ||
+                (masked && !candidate.has_amount)
+              }
               className="w-full sm:w-auto"
             >
               {submitting ? "Saving…" : "Save as transaction"}
@@ -397,7 +666,7 @@ export function GmailCandidateDetailSheet({
           <Button
             type="button"
             variant="ghost"
-            onClick={() => onOpenChange(false)}
+            onClick={() => handleOpenChange(false)}
             disabled={submitting || rejecting}
             className="w-full sm:w-auto"
           >

@@ -44,6 +44,7 @@
   --color-success-foreground: var(--success-foreground);
   --color-warning: var(--warning);
   --color-warning-foreground: var(--warning-foreground);
+  --color-warning-text: var(--warning-text);
   --color-tinted: var(--tinted);
   --color-tinted-foreground: var(--tinted-foreground);
   /* Financial semantic tokens */
@@ -95,6 +96,10 @@
   --success-foreground: oklch(1 0 0);
   --warning: oklch(0.64 0.14 75);
   --warning-foreground: oklch(1 0 0);
+  /* AA-safe variant of --warning for small/body text on light surfaces.
+     Plain --warning is ~3.4:1 against --card/--muted here (fails the 4.5:1
+     text minimum); same hue/chroma at a lower lightness reaches ~5:1. */
+  --warning-text: oklch(0.53 0.14 75);
   --tinted: oklch(0.96 0.015 296);
   --tinted-foreground: oklch(0.3 0.1 296);
   --border: oklch(0.9 0 0);
@@ -150,6 +155,8 @@
   --success-foreground: oklch(0.12 0.02 296);
   --warning: oklch(0.78 0.16 75);
   --warning-foreground: oklch(0.2 0.05 75);
+  /* Already ~9.3:1 against --card/--muted in dark mode — no darkening needed. */
+  --warning-text: oklch(0.78 0.16 75);
   --tinted: oklch(0.23 0.04 296);
   --tinted-foreground: oklch(0.95 0.01 296);
   --border: oklch(1 0 0 / 10%);
