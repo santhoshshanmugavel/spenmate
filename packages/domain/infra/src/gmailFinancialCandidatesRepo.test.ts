@@ -18,7 +18,7 @@ import {
 function makeChain(terminal: { data: unknown; error: unknown }) {
   const chain: Record<string, unknown> = {};
   const noop = () => chain;
-  for (const method of ["from", "select", "insert", "upsert", "update", "delete", "eq", "is", "in", "or", "neq", "order", "limit"]) {
+  for (const method of ["from", "select", "insert", "upsert", "update", "delete", "eq", "is", "in", "or", "filter", "neq", "order", "limit"]) {
     chain[method] = vi.fn(noop);
   }
   chain.maybeSingle = vi.fn(async () => terminal);
@@ -229,14 +229,17 @@ describe("findCandidatesWithMatchingIdentifiers (DE08-A)", () => {
     expect(c.neq).toHaveBeenCalledWith("id", "cand-src");
   });
 
-  it("builds a containment OR clause for each authoritative identifier", async () => {
+  it("issues one filter query per authoritative identifier with cs containment", async () => {
     const c = makeChain({ data: [], error: null });
     const UTR: GmailCandidateIdentifier = { type: "utr", value: "UTR-456" };
     await findCandidatesWithMatchingIdentifiers(c as never, "u1", "cand-1", [UPI_REF, UTR]);
-    const orCall = (c.or as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as string;
-    expect(orCall).toContain(`reference_ids.cs.`);
-    expect(orCall).toContain(UPI_REF.value);
-    expect(orCall).toContain(UTR.value);
+    const filterCalls = (c.filter as ReturnType<typeof vi.fn>).mock.calls;
+    // One .filter() call per authoritative identifier
+    expect(filterCalls).toHaveLength(2);
+    const filterValues = filterCalls.map((call) => call[2] as string);
+    expect(filterValues.some((v) => v.includes(UPI_REF.value))).toBe(true);
+    expect(filterValues.some((v) => v.includes(UTR.value))).toBe(true);
+    expect(filterCalls.every((call) => call[0] === "reference_ids" && call[1] === "cs")).toBe(true);
   });
 
   it("applies a limit to cap the result set", async () => {

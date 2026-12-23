@@ -345,26 +345,41 @@ export async function findCandidatesWithMatchingIdentifiers(
   );
   if (authoritativeIds.length === 0) return [];
 
-  // Build OR filters: one `reference_ids @> '[{"type":T,"value":V}]'` per identifier.
-  // PostgREST surfaces jsonb containment via the `cs` (contains) filter operator.
-  // NOTE: PostgREST's or() splits on commas. Identifier values from UPI/UTR/bank_ref
-  // rails are purely alphanumeric and never contain commas, so this is safe. If
-  // identifier formats ever change to include commas, switch to separate .filter() calls.
-  const orClauses = authoritativeIds
-    .map((id) => `reference_ids.cs.${JSON.stringify([{ type: id.type, value: id.value }])}`)
-    .join(",");
+  // PostgREST's or() parser splits on all commas, including structural commas inside JSON
+  // object literals like {"type":"upi_ref","value":"X"}, causing a 400 parse error.
+  // Fix: issue one query per authoritative identifier using a direct .filter() call (which
+  // URL-encodes the value and avoids the or() parser) then union results by id in JS.
+  const perIdResults = await Promise.all(
+    authoritativeIds.map((id) =>
+      serviceClient
+        .from("gmail_financial_candidates")
+        .select(MATCH_COLUMNS)
+        .eq("user_id", userId)
+        .neq("id", currentCandidateId)
+        .filter(
+          "reference_ids",
+          "cs",
+          JSON.stringify([{ type: id.type, value: id.value }]),
+        )
+        .limit(10),
+    ),
+  );
 
-  const { data, error } = await serviceClient
-    .from("gmail_financial_candidates")
-    .select(MATCH_COLUMNS)
-    .eq("user_id", userId)
-    .neq("id", currentCandidateId)
-    .or(orClauses)
-    .limit(10);
+  for (const { error } of perIdResults) {
+    if (error) throw error;
+  }
 
-  if (error) throw error;
+  // Union by id — a candidate matching multiple identifiers appears once.
+  type MatchRow = NonNullable<(typeof perIdResults)[0]["data"]>[number];
+  const seen = new Map<string, MatchRow>();
+  for (const { data } of perIdResults) {
+    for (const row of data ?? []) {
+      if (!seen.has(row.id as string)) seen.set(row.id as string, row);
+    }
+  }
+  const rows = Array.from(seen.values()).slice(0, 10);
 
-  return (data ?? []).map((row) => {
+  return rows.map((row) => {
     const rowIds: GmailCandidateIdentifier[] = Array.isArray(row.reference_ids)
       ? (row.reference_ids as unknown as GmailCandidateIdentifier[])
       : [];

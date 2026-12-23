@@ -210,7 +210,13 @@ export function GmailCandidateDetailSheet({
   }, [candidate.id, open]);
   const inFlightRef = useRef(false);
   const contentRef = useRef<HTMLDivElement>(null);
+  const duplicateWarningRef = useRef<HTMLElement>(null);
   const preventFocusRestoreRef = useRef(false);
+
+  // Move focus to the warning section when it appears (WCAG 2.4.3 Focus Order).
+  useEffect(() => {
+    if (possibleDuplicateMatch) duplicateWarningRef.current?.focus();
+  }, [possibleDuplicateMatch]);
 
   async function runSubmit() {
     if (inFlightRef.current) return;
@@ -449,8 +455,9 @@ export function GmailCandidateDetailSheet({
           {/* Possible-duplicate advisory (DE08-A) */}
           {possibleDuplicateMatch && !acknowledgedDuplicate ? (
             <section
+              ref={duplicateWarningRef}
+              tabIndex={-1}
               aria-label="Possible duplicate warning"
-              aria-live="polite"
               role="alert"
             >
               <div className="rounded-md border border-warning/30 bg-warning/5 p-3">
@@ -462,7 +469,7 @@ export function GmailCandidateDetailSheet({
                       : "This payment looks similar to an existing entry"}
                   </span>
                 </div>
-                <p className="text-xs text-warning-text mb-3">
+                <p id="duplicate-warning-desc" className="text-xs text-warning-text mb-3">
                   {possibleDuplicateMatch.strength === "strong"
                     ? "Check the existing entry before adding another."
                     : "Review the details to make sure it isn't already recorded."}
@@ -473,6 +480,7 @@ export function GmailCandidateDetailSheet({
                     variant="outline"
                     size="sm"
                     className="text-xs"
+                    aria-describedby="duplicate-warning-desc"
                     onClick={() => {
                       setPossibleDuplicateMatch(null);
                       setAcknowledgedDuplicate(true);
@@ -485,6 +493,7 @@ export function GmailCandidateDetailSheet({
                     variant="ghost"
                     size="sm"
                     className="text-xs"
+                    aria-describedby="duplicate-warning-desc"
                     onClick={() => setPossibleDuplicateMatch(null)}
                   >
                     Review first
