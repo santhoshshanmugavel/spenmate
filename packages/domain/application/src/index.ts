@@ -758,15 +758,20 @@ export {
   isAllowedGmailCandidateTransition,
   type PersistGmailCandidateInput,
   type PersistGmailCandidateResult,
+  classifyReferenceMatch,
   type AcceptGmailCandidateInput,
   type AcceptGmailCandidateResult,
+  type ReferenceMatchResult,
+  type ReferenceMatchStrength,
 } from "./commands/gmailCandidates.js";
 
 export {
   getGmailConnection,
   type GmailConnectionStatus,
   type GmailCandidateRow,
+  type GmailCandidateIdentifier,
   type GmailCandidateReviewStatus,
   type GmailCandidateDirection,
   type GmailCandidateType,
+  type MatchingCandidateSummary,
 } from "@spencare/domain-infra";

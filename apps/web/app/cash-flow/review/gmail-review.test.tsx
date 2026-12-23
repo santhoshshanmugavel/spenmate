@@ -2,8 +2,8 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import type { GmailCandidateRow } from "@spencare/domain-application";
-import type { AccountRow, CategoryRow } from "@spencare/domain-application";
+import type { GmailCandidateRow, AccountRow, CategoryRow } from "@spencare/domain-application";
+import type { AcceptGmailCandidateActionResult } from "./actions";
 import { GmailReviewList } from "./gmail-review-list";
 import { GmailCandidateDetailSheet } from "./gmail-candidate-detail-sheet";
 import GmailReviewError from "./error";
@@ -81,6 +81,7 @@ function rawCandidate(overrides: Partial<GmailCandidateRow> = {}): GmailCandidat
     normalized_date: "2026-12-11",
     normalized_merchant: "asrin store",
     reference_id: "REF123",
+    reference_ids: [],
     confidence_score: 0.85,
     account_match_required: false,
     extraction_warnings: {
@@ -947,8 +948,8 @@ describe("GmailCandidateDetailSheet", () => {
 
   it("prevents duplicate acceptance from repeated submit events", async () => {
     const user = userEvent.setup();
-    let resolveAccept!: (value: { ok: boolean }) => void;
-    const pending = new Promise<{ ok: boolean }>((resolve) => {
+    let resolveAccept!: (value: AcceptGmailCandidateActionResult) => void;
+    const pending = new Promise<AcceptGmailCandidateActionResult>((resolve) => {
       resolveAccept = resolve;
     });
     vi.mocked(acceptGmailCandidateAction).mockImplementationOnce(() => pending);
@@ -970,8 +971,8 @@ describe("GmailCandidateDetailSheet", () => {
 
   it("shows an accessible processing state and disables controls while saving", async () => {
     const user = userEvent.setup();
-    let resolveAccept!: (value: { ok: boolean }) => void;
-    const pending = new Promise<{ ok: boolean }>((resolve) => {
+    let resolveAccept!: (value: AcceptGmailCandidateActionResult) => void;
+    const pending = new Promise<AcceptGmailCandidateActionResult>((resolve) => {
       resolveAccept = resolve;
     });
     vi.mocked(acceptGmailCandidateAction).mockImplementationOnce(() => pending);
@@ -1256,9 +1257,9 @@ describe("GmailCandidateDetailSheet", () => {
 
   it("passes accessibility audit while a save is in flight and after a failed save shows the inline alert", async () => {
     const user = userEvent.setup();
-    let resolveSave: (value: { ok: boolean; message?: string }) => void = () => undefined;
+    let resolveSave: (value: AcceptGmailCandidateActionResult) => void = () => undefined;
     vi.mocked(acceptGmailCandidateAction).mockImplementation(
-      () => new Promise((resolve) => { resolveSave = resolve; }),
+      () => new Promise<AcceptGmailCandidateActionResult>((resolve) => { resolveSave = resolve; }),
     );
     render(<GmailCandidateDetailSheet {...defaultProps} />);
     await selectCategory(user);

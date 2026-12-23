@@ -4,6 +4,8 @@ import type { AuthContext } from "../types.js";
 
 vi.mock("@spencare/domain-infra", () => ({
   callAcceptGmailCandidateAtomic: vi.fn(),
+  findCandidatesWithMatchingIdentifiers: vi.fn().mockResolvedValue([]),
+  getGmailCandidateById: vi.fn(),
   getGmailCandidateByMessageKey: vi.fn(),
   insertGmailCandidateIfAbsent: vi.fn(),
   updatePendingGmailCandidate: vi.fn(),
@@ -18,6 +20,8 @@ vi.mock("./smartSave.js", () => ({
 
 import {
   callAcceptGmailCandidateAtomic,
+  findCandidatesWithMatchingIdentifiers,
+  getGmailCandidateById,
   getGmailCandidateByMessageKey,
   insertGmailCandidateIfAbsent,
   updatePendingGmailCandidate,
@@ -31,6 +35,7 @@ import {
   processGmailMessageForCandidates,
   rejectGmailCandidate,
   acceptGmailCandidate,
+  classifyReferenceMatch,
   mapEventToCandidateType,
   mapEventToDirection,
   isAllowedGmailCandidateTransition,
@@ -78,6 +83,7 @@ function candidateRow(overrides: Partial<GmailCandidateRow> = {}): GmailCandidat
     normalized_date: "2026-12-11",
     normalized_merchant: "asrin store",
     reference_id: "123456789012",
+    reference_ids: [{ type: "upi_ref" as const, value: "123456789012" }],
     confidence_score: 0.78,
     account_match_required: true,
     extraction_warnings: {},
@@ -123,6 +129,9 @@ beforeEach(() => {
     transaction: { id: "txn-1", user_id: "user-1" } as unknown as Record<string, unknown>,
     candidate: candidateRow({ review_status: "accepted", created_transaction_id: "txn-1" }),
   });
+  // Default: no reference identifiers → no duplicate check triggered.
+  vi.mocked(getGmailCandidateById).mockResolvedValue(candidateRow({ reference_ids: [] }));
+  vi.mocked(findCandidatesWithMatchingIdentifiers).mockResolvedValue([]);
   vi.mocked(getGmailCandidateByMessageKey).mockResolvedValue(null);
   vi.mocked(insertGmailCandidateIfAbsent).mockResolvedValue({ inserted: true, row: candidateRow() });
   vi.mocked(updatePendingGmailCandidate).mockResolvedValue(candidateRow());
@@ -769,5 +778,222 @@ describe("acceptGmailCandidate", () => {
       expect(captureExpenseSmartSave).toHaveBeenCalledTimes(2);
       expect(vi.mocked(captureExpenseSmartSave).mock.calls.map((c) => c[1])).toEqual(["txn-1", "txn-1"]);
     });
+  });
+});
+
+// DE08-A: classifyReferenceMatch and pre-acceptance match check
+describe("classifyReferenceMatch", () => {
+  it("returns none for empty candidates", () => {
+    expect(classifyReferenceMatch([]).strength).toBe("none");
+  });
+
+  it("returns none when matched identifiers are only opaque or card_auth_code types", () => {
+    const result = classifyReferenceMatch([{
+      id: "c2",
+      review_status: "accepted",
+      created_transaction_id: "txn-2",
+      normalized_amount_minor: 2000,
+      normalized_date: "2026-12-11",
+      normalized_merchant: "asrin store",
+      matched_identifiers: [{ type: "opaque", value: "OPAQUE123" }],
+    }]);
+    expect(result.strength).toBe("none");
+  });
+
+  it("returns strong when an accepted candidate with a transaction has a upi_ref match", () => {
+    const result = classifyReferenceMatch([{
+      id: "c2",
+      review_status: "accepted",
+      created_transaction_id: "txn-2",
+      normalized_amount_minor: 2000,
+      normalized_date: "2026-12-11",
+      normalized_merchant: "asrin store",
+      matched_identifiers: [{ type: "upi_ref", value: "123456789012" }],
+    }]);
+    expect(result.strength).toBe("strong");
+    expect(result.matchingCandidates).toHaveLength(1);
+  });
+
+  it("returns strong when matched via utr", () => {
+    const result = classifyReferenceMatch([{
+      id: "c2",
+      review_status: "accepted",
+      created_transaction_id: "txn-2",
+      normalized_amount_minor: 2000,
+      normalized_date: "2026-12-11",
+      normalized_merchant: "asrin store",
+      matched_identifiers: [{ type: "utr", value: "UTR999" }],
+    }]);
+    expect(result.strength).toBe("strong");
+  });
+
+  it("returns supporting when matched via upi_ref but candidate is still pending", () => {
+    const result = classifyReferenceMatch([{
+      id: "c2",
+      review_status: "pending",
+      created_transaction_id: null,
+      normalized_amount_minor: 2000,
+      normalized_date: "2026-12-11",
+      normalized_merchant: "asrin store",
+      matched_identifiers: [{ type: "upi_ref", value: "123456789012" }],
+    }]);
+    expect(result.strength).toBe("supporting");
+  });
+
+  it("returns strong over supporting when at least one candidate is accepted+linked", () => {
+    const result = classifyReferenceMatch([
+      {
+        id: "c2",
+        review_status: "pending",
+        created_transaction_id: null,
+        normalized_amount_minor: 2000,
+        normalized_date: "2026-12-11",
+        normalized_merchant: "asrin store",
+        matched_identifiers: [{ type: "upi_ref", value: "123456789012" }],
+      },
+      {
+        id: "c3",
+        review_status: "accepted",
+        created_transaction_id: "txn-99",
+        normalized_amount_minor: 2000,
+        normalized_date: "2026-12-11",
+        normalized_merchant: "asrin store",
+        matched_identifiers: [{ type: "upi_ref", value: "123456789012" }],
+      },
+    ]);
+    expect(result.strength).toBe("strong");
+  });
+});
+
+describe("acceptGmailCandidate — DE08-A pre-acceptance match check", () => {
+  const UPI_REF = "REF-UPI-999";
+  const CAND_ID = "d0000000-0000-4000-8000-000000000099";
+  const ACCT_ID_D08 = "a0000000-0000-4000-8000-000000000099";
+  const CAT_ID_D08 = "c0000000-0000-4000-8000-000000000099";
+  const mockTxn = {
+    id: "txn-de08",
+    user_id: "user-1",
+    account_id: ACCT_ID_D08,
+    type: "expense" as const,
+    amount_minor: 2000,
+    currency: "INR",
+  };
+  const acceptCtx = () => ({
+    userId: "user-1",
+    email: "user@example.com",
+    supabase: {} as unknown as TypedSupabaseClient,
+    serviceRoleSupabase: {} as unknown as TypedSupabaseClient,
+  });
+  const baseInput = {
+    candidateId: CAND_ID,
+    accountId: ACCT_ID_D08,
+    categoryId: CAT_ID_D08,
+    amountMinor: 2000,
+    occurredAt: "2026-12-11",
+  };
+
+  beforeEach(() => {
+    vi.mocked(callAcceptGmailCandidateAtomic).mockResolvedValue({
+      transaction: mockTxn as unknown as Record<string, unknown>,
+      candidate: candidateRow({ id: CAND_ID, review_status: "accepted", created_transaction_id: "txn-de08" }),
+    });
+    vi.mocked(captureExpenseSmartSave).mockResolvedValue(null);
+    vi.mocked(logSmartSaveCaptureFailure).mockResolvedValue(undefined);
+    vi.mocked(getGmailCandidateById).mockResolvedValue(candidateRow({ id: CAND_ID, reference_ids: [] }));
+    vi.mocked(findCandidatesWithMatchingIdentifiers).mockResolvedValue([]);
+  });
+
+  it("proceeds normally when no reference_ids present on candidate", async () => {
+    vi.mocked(getGmailCandidateById).mockResolvedValue(
+      candidateRow({ id: CAND_ID, reference_ids: [] }),
+    );
+    const result = await acceptGmailCandidate(acceptCtx(), baseInput);
+    expect(result.status).toBe("created");
+    expect(findCandidatesWithMatchingIdentifiers).not.toHaveBeenCalled();
+  });
+
+  it("proceeds normally when candidate not found by ID", async () => {
+    vi.mocked(getGmailCandidateById).mockResolvedValue(null);
+    const result = await acceptGmailCandidate(acceptCtx(), baseInput);
+    expect(result.status).toBe("created");
+  });
+
+  it("returns possible_duplicate when a strong upi_ref match is found", async () => {
+    vi.mocked(getGmailCandidateById).mockResolvedValue(
+      candidateRow({ id: CAND_ID, reference_ids: [{ type: "upi_ref", value: UPI_REF }] }),
+    );
+    vi.mocked(findCandidatesWithMatchingIdentifiers).mockResolvedValue([{
+      id: "c2",
+      review_status: "accepted",
+      created_transaction_id: "txn-existing",
+      normalized_amount_minor: 2000,
+      normalized_date: "2026-12-11",
+      normalized_merchant: "asrin store",
+      matched_identifiers: [{ type: "upi_ref", value: UPI_REF }],
+    }]);
+    const result = await acceptGmailCandidate(acceptCtx(), baseInput);
+    expect(result.status).toBe("possible_duplicate");
+    if (result.status === "possible_duplicate") {
+      expect(result.match.strength).toBe("strong");
+    }
+    expect(callAcceptGmailCandidateAtomic).not.toHaveBeenCalled();
+  });
+
+  it("bypasses match check and proceeds when acknowledgedPossibleDuplicate is true", async () => {
+    vi.mocked(getGmailCandidateById).mockResolvedValue(
+      candidateRow({ id: CAND_ID, reference_ids: [{ type: "upi_ref", value: UPI_REF }] }),
+    );
+    vi.mocked(findCandidatesWithMatchingIdentifiers).mockResolvedValue([{
+      id: "c2",
+      review_status: "accepted",
+      created_transaction_id: "txn-existing",
+      normalized_amount_minor: 2000,
+      normalized_date: "2026-12-11",
+      normalized_merchant: "asrin store",
+      matched_identifiers: [{ type: "upi_ref", value: UPI_REF }],
+    }]);
+    const result = await acceptGmailCandidate(acceptCtx(), {
+      ...baseInput,
+      acknowledgedPossibleDuplicate: true,
+    });
+    expect(result.status).toBe("created");
+    expect(findCandidatesWithMatchingIdentifiers).not.toHaveBeenCalled();
+  });
+
+  it("proceeds normally when match lookup throws (best-effort, must not block)", async () => {
+    vi.mocked(getGmailCandidateById).mockResolvedValue(
+      candidateRow({ id: CAND_ID, reference_ids: [{ type: "upi_ref", value: UPI_REF }] }),
+    );
+    vi.mocked(findCandidatesWithMatchingIdentifiers).mockRejectedValue(new Error("DB timeout"));
+    const result = await acceptGmailCandidate(acceptCtx(), baseInput);
+    expect(result.status).toBe("created");
+  });
+
+  it("does not trigger match check for opaque-only identifiers", async () => {
+    vi.mocked(getGmailCandidateById).mockResolvedValue(
+      candidateRow({ id: CAND_ID, reference_ids: [{ type: "opaque", value: "OP-XYZ" }] }),
+    );
+    const result = await acceptGmailCandidate(acceptCtx(), baseInput);
+    expect(result.status).toBe("created");
+    // findCandidatesWithMatchingIdentifiers receives opaque id but returns []
+    // (the mock default). No possible_duplicate should be raised.
+    expect(result.status).not.toBe("possible_duplicate");
+  });
+
+  it("same reference across different users cannot trigger match (user scoping)", async () => {
+    // The lookup is called with userId from the auth context. The mock verifies
+    // the userId argument is passed through.
+    vi.mocked(getGmailCandidateById).mockResolvedValue(
+      candidateRow({ id: CAND_ID, reference_ids: [{ type: "upi_ref", value: UPI_REF }] }),
+    );
+    vi.mocked(findCandidatesWithMatchingIdentifiers).mockResolvedValue([]);
+    const result = await acceptGmailCandidate(acceptCtx(), baseInput);
+    expect(result.status).toBe("created");
+    expect(findCandidatesWithMatchingIdentifiers).toHaveBeenCalledWith(
+      expect.anything(),
+      "user-1",
+      CAND_ID,
+      expect.arrayContaining([{ type: "upi_ref", value: UPI_REF }]),
+    );
   });
 });

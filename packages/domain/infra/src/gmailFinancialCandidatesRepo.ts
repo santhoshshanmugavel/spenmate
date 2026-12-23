@@ -32,6 +32,12 @@ export type GmailCandidateType = "transaction" | "bill" | "statement" | "other";
 
 export type GmailCandidateDirection = "income" | "expense" | "transfer" | null;
 
+/** Typed identifier extracted from an email (mirrors IdentifierEvidence in domain-core). */
+export interface GmailCandidateIdentifier {
+  type: "upi_ref" | "utr" | "bank_ref" | "card_auth_code" | "opaque";
+  value: string;
+}
+
 export interface GmailCandidateRow {
   id: string;
   user_id: string;
@@ -50,6 +56,8 @@ export interface GmailCandidateRow {
   normalized_date: string | null;
   normalized_merchant: string | null;
   reference_id: string | null;
+  /** All typed identifiers from the extraction. See migration 20261223000001. */
+  reference_ids: GmailCandidateIdentifier[];
   confidence_score: number;
   account_match_required: boolean;
   extraction_warnings: unknown;
@@ -61,7 +69,7 @@ export interface GmailCandidateRow {
 }
 
 const CANDIDATE_COLUMNS =
-  "id, user_id, gmail_message_id, gmail_thread_id, gmail_attachment_id, sender, received_at, extracted_at, parser_version, candidate_type, direction, account_id, normalized_amount_minor, currency, normalized_date, normalized_merchant, reference_id, confidence_score, account_match_required, extraction_warnings, review_status, created_transaction_id, duplicate_of_transaction_id, created_at, updated_at";
+  "id, user_id, gmail_message_id, gmail_thread_id, gmail_attachment_id, sender, received_at, extracted_at, parser_version, candidate_type, direction, account_id, normalized_amount_minor, currency, normalized_date, normalized_merchant, reference_id, reference_ids, confidence_score, account_match_required, extraction_warnings, review_status, created_transaction_id, duplicate_of_transaction_id, created_at, updated_at";
 
 export interface InsertGmailCandidateInput {
   userId: string;
@@ -80,6 +88,8 @@ export interface InsertGmailCandidateInput {
   normalizedDate: string | null;
   normalizedMerchant: string | null;
   referenceId: string | null;
+  /** All typed identifiers from the extraction (see migration 20261223000001). */
+  referenceIds: GmailCandidateIdentifier[];
   /** 0.000 - 1.000, stored in numeric(4,3). */
   confidenceScore: number;
   accountMatchRequired: boolean;
@@ -121,6 +131,7 @@ export async function insertGmailCandidateIfAbsent(
         normalized_date: input.normalizedDate,
         normalized_merchant: input.normalizedMerchant,
         reference_id: input.referenceId,
+        reference_ids: input.referenceIds as unknown as Json,
         confidence_score: input.confidenceScore,
         account_match_required: input.accountMatchRequired,
         extraction_warnings: input.extractionWarnings as Json,
@@ -194,6 +205,7 @@ export interface UpdatePendingGmailCandidateInput {
   normalizedDate?: string | null;
   normalizedMerchant?: string | null;
   referenceId?: string | null;
+  referenceIds?: GmailCandidateIdentifier[];
   confidenceScore?: number;
   accountMatchRequired?: boolean;
   extractionWarnings?: Record<string, unknown>;
@@ -222,6 +234,7 @@ export async function updatePendingGmailCandidate(
   if ("normalizedDate" in patch) update.normalized_date = patch.normalizedDate;
   if ("normalizedMerchant" in patch) update.normalized_merchant = patch.normalizedMerchant;
   if ("referenceId" in patch) update.reference_id = patch.referenceId;
+  if ("referenceIds" in patch) update.reference_ids = patch.referenceIds as unknown as Json;
   if (patch.confidenceScore !== undefined) update.confidence_score = patch.confidenceScore;
   if (patch.accountMatchRequired !== undefined) update.account_match_required = patch.accountMatchRequired;
   if (patch.extractionWarnings !== undefined) update.extraction_warnings = patch.extractionWarnings as Json;
@@ -287,6 +300,87 @@ export async function listGmailCandidates(
   const { data, error } = await query;
   if (error) throw error;
   return (data ?? []) as unknown as GmailCandidateRow[];
+}
+
+/** Lightweight cross-candidate match result — only fields needed for classification. */
+export interface MatchingCandidateSummary {
+  id: string;
+  review_status: GmailCandidateReviewStatus;
+  created_transaction_id: string | null;
+  normalized_amount_minor: number | null;
+  normalized_date: string | null;
+  normalized_merchant: string | null;
+  /** The specific identifier(s) that caused the match. */
+  matched_identifiers: GmailCandidateIdentifier[];
+}
+
+const MATCH_COLUMNS =
+  "id, review_status, created_transaction_id, normalized_amount_minor, normalized_date, normalized_merchant, reference_ids";
+
+/**
+ * Finds other candidates for the same user whose reference_ids share at least
+ * one typed identifier with the supplied list.
+ *
+ * Uses jsonb @> containment for each candidate identifier. Only authoritative
+ * identifier types (upi_ref, utr, bank_ref) are used for matching — opaque
+ * strings and card_auth_codes are excluded because they are too ambiguous or
+ * short-lived to serve as reliable financial-event keys across email sources.
+ *
+ * Rules:
+ *  - User-scoped: only the authenticated user's own candidates are searched.
+ *  - Excludes the source candidate (currentCandidateId).
+ *  - Excludes candidates with empty reference_ids arrays.
+ *  - Returns up to 10 results (candidates per user are typically dozens).
+ *  - Service-role ONLY.
+ */
+export async function findCandidatesWithMatchingIdentifiers(
+  serviceClient: TypedSupabaseClient,
+  userId: string,
+  currentCandidateId: string,
+  referenceIds: GmailCandidateIdentifier[],
+): Promise<MatchingCandidateSummary[]> {
+  const AUTHORITATIVE_TYPES = new Set(["upi_ref", "utr", "bank_ref"]);
+  const authoritativeIds = referenceIds.filter(
+    (id) => AUTHORITATIVE_TYPES.has(id.type) && id.value.trim().length > 0,
+  );
+  if (authoritativeIds.length === 0) return [];
+
+  // Build OR filters: one `reference_ids @> '[{"type":T,"value":V}]'` per identifier.
+  // PostgREST surfaces jsonb containment via the `cs` (contains) filter operator.
+  // NOTE: PostgREST's or() splits on commas. Identifier values from UPI/UTR/bank_ref
+  // rails are purely alphanumeric and never contain commas, so this is safe. If
+  // identifier formats ever change to include commas, switch to separate .filter() calls.
+  const orClauses = authoritativeIds
+    .map((id) => `reference_ids.cs.${JSON.stringify([{ type: id.type, value: id.value }])}`)
+    .join(",");
+
+  const { data, error } = await serviceClient
+    .from("gmail_financial_candidates")
+    .select(MATCH_COLUMNS)
+    .eq("user_id", userId)
+    .neq("id", currentCandidateId)
+    .or(orClauses)
+    .limit(10);
+
+  if (error) throw error;
+
+  return (data ?? []).map((row) => {
+    const rowIds: GmailCandidateIdentifier[] = Array.isArray(row.reference_ids)
+      ? (row.reference_ids as unknown as GmailCandidateIdentifier[])
+      : [];
+    const matched = authoritativeIds.filter((qId) =>
+      rowIds.some((rId) => rId.type === qId.type && rId.value === qId.value),
+    );
+    return {
+      id: row.id as string,
+      review_status: row.review_status as GmailCandidateReviewStatus,
+      created_transaction_id: (row.created_transaction_id as string | null) ?? null,
+      normalized_amount_minor: (row.normalized_amount_minor as number | null) ?? null,
+      normalized_date: (row.normalized_date as string | null) ?? null,
+      normalized_merchant: (row.normalized_merchant as string | null) ?? null,
+      matched_identifiers: matched,
+    };
+  });
 }
 
 export interface AcceptGmailCandidateAtomicInput {

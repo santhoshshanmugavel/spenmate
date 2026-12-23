@@ -2089,6 +2089,7 @@ export type Database = {
           parser_version: string
           received_at: string | null
           reference_id: string | null
+          reference_ids: Json
           review_status: Database["public"]["Enums"]["staged_review_status"]
           sender: string | null
           subject: string | null
@@ -2122,6 +2123,7 @@ export type Database = {
           parser_version: string
           received_at?: string | null
           reference_id?: string | null
+          reference_ids?: Json
           review_status?: Database["public"]["Enums"]["staged_review_status"]
           sender?: string | null
           subject?: string | null
@@ -2154,6 +2156,7 @@ export type Database = {
           parser_version?: string
           received_at?: string | null
           reference_id?: string | null
+          reference_ids?: Json
           review_status?: Database["public"]["Enums"]["staged_review_status"]
           sender?: string | null
           subject?: string | null

@@ -47,6 +47,7 @@ function rawCandidate(overrides: Partial<GmailCandidateRow> = {}): GmailCandidat
     normalized_date: "2026-12-11",
     normalized_merchant: "asrin store",
     reference_id: "REF123",
+    reference_ids: [],
     confidence_score: 0.85,
     account_match_required: false,
     extraction_warnings: { warnings: [] },
@@ -125,9 +126,11 @@ describe("acceptGmailCandidateAction — Privacy Mode resolution", () => {
 
     const result = await acceptGmailCandidateAction(baseInput);
 
-    expect(result.ok).toBe(false);
-    expect(result.result).toEqual({ status: "not_found" });
-    expect(result.message).toMatch(/already reviewed|no longer available/i);
+    expect(result).toMatchObject({
+      ok: false,
+      result: { status: "not_found" },
+      message: expect.stringMatching(/already reviewed|no longer available/i),
+    });
     expect(mocks.accept).not.toHaveBeenCalled();
     expect(mocks.revalidatePath).not.toHaveBeenCalled();
   });
@@ -138,9 +141,11 @@ describe("acceptGmailCandidateAction — Privacy Mode resolution", () => {
 
     const result = await acceptGmailCandidateAction(baseInput);
 
-    expect(result.ok).toBe(false);
-    expect(result.result?.status).toBe("not_acceptable");
-    expect(result.message).toMatch(/doesn't include a usable amount/i);
+    expect(result).toMatchObject({
+      ok: false,
+      result: { status: "not_acceptable" },
+      message: expect.stringMatching(/doesn't include a usable amount/i),
+    });
     expect(mocks.accept).not.toHaveBeenCalled();
   });
 
@@ -171,10 +176,12 @@ describe("acceptGmailCandidateAction — Privacy Mode resolution", () => {
 
     const result = await acceptGmailCandidateAction(baseInput);
 
-    expect(result.ok).toBe(false);
-    expect(result.result?.status).toBe("create_failed");
-    expect(result.message).toMatch(/enter an amount/i);
-    expect(result.message).toMatch(/privacy mode changed/i);
+    expect(result).toMatchObject({
+      ok: false,
+      result: { status: "create_failed" },
+      message: expect.stringMatching(/enter an amount/i),
+    });
+    expect((result as { message?: string }).message).toMatch(/privacy mode changed/i);
     expect(mocks.accept).not.toHaveBeenCalled();
   });
 
@@ -188,5 +195,42 @@ describe("acceptGmailCandidateAction — Privacy Mode resolution", () => {
       message: "Couldn't save this transaction. Please try again.",
     });
     expect(mocks.accept).not.toHaveBeenCalled();
+  });
+
+  it("surfaces possible_duplicate from the domain layer with the match classification", async () => {
+    mocks.getProfile.mockResolvedValue({ privacy_mode_enabled: false });
+    const matchResult = {
+      strength: "strong" as const,
+      matchingCandidates: [{
+        id: "c2",
+        review_status: "accepted" as const,
+        created_transaction_id: "txn-99",
+        normalized_amount_minor: 2000,
+        normalized_date: "2026-12-11",
+        normalized_merchant: "asrin store",
+        matched_identifiers: [{ type: "upi_ref" as const, value: "REF-999" }],
+      }],
+    };
+    mocks.accept.mockResolvedValue({ status: "possible_duplicate", match: matchResult });
+
+    const result = await acceptGmailCandidateAction({ ...baseInput, amountMinor: 2000 });
+
+    expect(result).toEqual({ ok: false, possibleDuplicate: true, match: matchResult });
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("forwards acknowledgedPossibleDuplicate to the domain layer", async () => {
+    mocks.getProfile.mockResolvedValue({ privacy_mode_enabled: false });
+
+    await acceptGmailCandidateAction({
+      ...baseInput,
+      amountMinor: 2000,
+      acknowledgedPossibleDuplicate: true,
+    });
+
+    expect(mocks.accept).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ acknowledgedPossibleDuplicate: true }),
+    );
   });
 });

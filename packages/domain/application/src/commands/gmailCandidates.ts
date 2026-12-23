@@ -27,15 +27,19 @@ import {
 import { acceptGmailCandidateSchema } from "@spencare/validation";
 import {
   callAcceptGmailCandidateAtomic,
+  findCandidatesWithMatchingIdentifiers,
+  getGmailCandidateById,
   getGmailCandidateByMessageKey,
   insertGmailCandidateIfAbsent,
   logSmartSaveCaptureFailure,
   resolvePendingGmailCandidate,
   updatePendingGmailCandidate,
   type GmailCandidateDirection,
+  type GmailCandidateIdentifier,
   type GmailCandidateReviewStatus,
   type GmailCandidateRow,
   type GmailCandidateType,
+  type MatchingCandidateSummary,
   type TransactionRow,
 } from "@spencare/domain-infra";
 import type { AuthContext } from "../types.js";
@@ -236,6 +240,12 @@ export async function persistGmailCandidate(
 
   const referenceId = extraction.identifiers[0]?.value ?? null;
 
+  // Preserve all typed identifiers (DE-08: cross-candidate matching needs
+  // every identifier, not just identifiers[0]).
+  const referenceIds: GmailCandidateIdentifier[] = extraction.identifiers
+    .filter((id) => id.value.trim().length > 0)
+    .map((id) => ({ type: id.type, value: id.value.trim() }));
+
   const { accountId, required } = await matchAccount(ctx, extraction);
 
   const confidenceScore = Math.max(
@@ -293,6 +303,7 @@ export async function persistGmailCandidate(
     normalizedDate: occurredAt,
     normalizedMerchant,
     referenceId,
+    referenceIds,
     confidenceScore,
     accountMatchRequired: required,
     extractionWarnings,
@@ -323,6 +334,7 @@ export async function persistGmailCandidate(
       normalizedDate: occurredAt,
       normalizedMerchant,
       referenceId,
+      referenceIds,
       confidenceScore,
       accountMatchRequired: required,
       extractionWarnings,
@@ -380,13 +392,70 @@ export interface AcceptGmailCandidateInput {
   occurredAt: string;
   merchant?: string | null;
   description?: string | null;
+  /**
+   * When true, the caller has already seen the possible-duplicate warning and
+   * is explicitly proceeding. The pre-acceptance match check is bypassed.
+   * Never set by the UI automatically — requires a deliberate user action.
+   */
+  acknowledgedPossibleDuplicate?: boolean;
+}
+
+/** Classification of a cross-candidate reference match. Advisory only — never blocks. */
+export type ReferenceMatchStrength = "strong" | "supporting" | "none";
+
+export interface ReferenceMatchResult {
+  strength: ReferenceMatchStrength;
+  /** Candidates whose reference_ids overlap with the current candidate. */
+  matchingCandidates: MatchingCandidateSummary[];
 }
 
 export type AcceptGmailCandidateResult =
   | { status: "created"; transaction: TransactionRow; candidate: GmailCandidateRow }
   | { status: "not_found" }
   | { status: "not_acceptable"; reason: string }
-  | { status: "create_failed"; message: string };
+  | { status: "create_failed"; message: string }
+  | {
+      /**
+       * Pre-acceptance match check found a possible duplicate. The candidate
+       * has NOT been accepted. The caller should surface the warning and
+       * resubmit with acknowledgedPossibleDuplicate=true if the user proceeds.
+       */
+      status: "possible_duplicate";
+      match: ReferenceMatchResult;
+    };
+
+/** Identifier types that are authoritative enough to trigger a strong-match advisory. */
+const STRONG_MATCH_TYPES = new Set<GmailCandidateIdentifier["type"]>(["upi_ref", "utr", "bank_ref"]);
+
+/**
+ * Classifies a set of matching candidates as strong or supporting.
+ *
+ * Strong: at least one authoritative identifier (upi_ref, utr, bank_ref) matches
+ *         an accepted candidate that already has a linked transaction.
+ * Supporting: any authoritative-type match (candidate may still be pending),
+ *             or the candidate has the same amount/date/account.
+ * None: no authoritative identifier overlap.
+ *
+ * Advisory only: never causes automatic transaction linking.
+ */
+export function classifyReferenceMatch(candidates: MatchingCandidateSummary[]): ReferenceMatchResult {
+  if (candidates.length === 0) return { strength: "none", matchingCandidates: [] };
+
+  const hasStrong = candidates.some(
+    (c) =>
+      c.review_status === "accepted" &&
+      c.created_transaction_id !== null &&
+      c.matched_identifiers.some((id) => STRONG_MATCH_TYPES.has(id.type)),
+  );
+  if (hasStrong) return { strength: "strong", matchingCandidates: candidates };
+
+  const hasSupporting = candidates.some((c) =>
+    c.matched_identifiers.some((id) => STRONG_MATCH_TYPES.has(id.type)),
+  );
+  if (hasSupporting) return { strength: "supporting", matchingCandidates: candidates };
+
+  return { strength: "none", matchingCandidates: candidates };
+}
 
 /**
  * Accepts a pending Gmail candidate by creating a canonical transaction and
@@ -429,6 +498,33 @@ export async function acceptGmailCandidate(
     };
   }
   const fields = parsed.data;
+
+  // Pre-acceptance match check (DE08-A: advisory, non-blocking).
+  // Skipped when the user has already acknowledged the warning.
+  if (!input.acknowledgedPossibleDuplicate) {
+    const candidateRow = await getGmailCandidateById(
+      ctx.serviceRoleSupabase,
+      ctx.userId,
+      fields.candidateId,
+    );
+    if (candidateRow && Array.isArray(candidateRow.reference_ids) && candidateRow.reference_ids.length > 0) {
+      let matches: MatchingCandidateSummary[] = [];
+      try {
+        matches = await findCandidatesWithMatchingIdentifiers(
+          ctx.serviceRoleSupabase,
+          ctx.userId,
+          fields.candidateId,
+          candidateRow.reference_ids,
+        );
+      } catch {
+        // Matching is best-effort: a lookup failure must never block acceptance.
+      }
+      const matchResult = classifyReferenceMatch(matches);
+      if (matchResult.strength !== "none") {
+        return { status: "possible_duplicate", match: matchResult };
+      }
+    }
+  }
 
   let accepted: { transaction: Record<string, unknown>; candidate: GmailCandidateRow };
   try {

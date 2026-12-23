@@ -37,6 +37,7 @@ const pendingRow: GmailCandidateRow = {
   normalized_date: "2026-12-11",
   normalized_merchant: "asrin store",
   reference_id: null,
+  reference_ids: [],
   confidence_score: 0.8,
   account_match_required: true,
   extraction_warnings: {},

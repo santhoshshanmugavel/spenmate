@@ -9,6 +9,7 @@ import {
   type AcceptGmailCandidateInput,
   type AcceptGmailCandidateResult,
   type AuthContext,
+  type ReferenceMatchResult,
 } from "@spencare/domain-application";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
@@ -53,12 +54,18 @@ export async function rejectGmailCandidateAction(
  * command / atomic RPC. When Privacy Mode is off the client-supplied values are
  * used exactly as before.
  */
+export type AcceptGmailCandidateActionResult =
+  | { ok: true }
+  | { ok: false; possibleDuplicate?: false; result?: AcceptGmailCandidateResult; message?: string }
+  | { ok: false; possibleDuplicate: true; match: ReferenceMatchResult };
+
 export async function acceptGmailCandidateAction(
   input: Omit<AcceptGmailCandidateInput, "amountMinor" | "merchant"> & {
     amountMinor?: number;
     merchant?: string | null;
+    acknowledgedPossibleDuplicate?: boolean;
   },
-): Promise<{ ok: boolean; result?: AcceptGmailCandidateResult; message?: string }> {
+): Promise<AcceptGmailCandidateActionResult> {
   try {
     const ctx = await requireAuthContext();
     const profile = await getProfile(ctx);
@@ -88,6 +95,7 @@ export async function acceptGmailCandidateAction(
         occurredAt: input.occurredAt,
         merchant: candidate.normalized_merchant,
         description: input.description ?? null,
+        acknowledgedPossibleDuplicate: input.acknowledgedPossibleDuplicate,
       };
     } else {
       if (typeof input.amountMinor !== "number") {
@@ -107,6 +115,7 @@ export async function acceptGmailCandidateAction(
         occurredAt: input.occurredAt,
         merchant: input.merchant ?? null,
         description: input.description ?? null,
+        acknowledgedPossibleDuplicate: input.acknowledgedPossibleDuplicate,
       };
     }
 
@@ -118,6 +127,11 @@ export async function acceptGmailCandidateAction(
       // Do not serialize the created transaction/candidate back to the client;
       // the sheet only needs the success outcome and revalidated server state.
       return { ok: true };
+    }
+    if (result.status === "possible_duplicate") {
+      // Surface the match classification to the UI; the client can show a warning
+      // and resubmit with acknowledgedPossibleDuplicate=true if the user proceeds.
+      return { ok: false, possibleDuplicate: true, match: result.match };
     }
     const errorMessage =
       result.status === "create_failed"

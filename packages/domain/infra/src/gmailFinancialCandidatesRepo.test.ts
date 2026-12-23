@@ -6,7 +6,9 @@ import {
   updatePendingGmailCandidate,
   resolvePendingGmailCandidate,
   listGmailCandidates,
+  findCandidatesWithMatchingIdentifiers,
   type InsertGmailCandidateInput,
+  type GmailCandidateIdentifier,
 } from "./gmailFinancialCandidatesRepo.js";
 
 /**
@@ -42,6 +44,7 @@ const INPUT: InsertGmailCandidateInput = {
   normalizedDate: "2026-12-11",
   normalizedMerchant: "asrin store",
   referenceId: "123456789012",
+  referenceIds: [{ type: "upi_ref" as const, value: "123456789012" }],
   confidenceScore: 0.78,
   accountMatchRequired: true,
   extractionWarnings: { eventType: "upi_payment" },
@@ -53,6 +56,7 @@ const ROW = {
   gmail_message_id: "msg-1",
   gmail_attachment_id: "",
   review_status: "pending",
+  reference_ids: [],
 };
 
 beforeEach(() => vi.clearAllMocks());
@@ -191,5 +195,95 @@ describe("listGmailCandidates", () => {
     const eqArgs = (c.eq as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[1]);
     expect(eqArgs).toContain("u1");
     expect(eqArgs).toContain("pending");
+  });
+});
+
+describe("findCandidatesWithMatchingIdentifiers (DE08-A)", () => {
+  const UPI_REF: GmailCandidateIdentifier = { type: "upi_ref", value: "REF-123" };
+  const OPAQUE: GmailCandidateIdentifier = { type: "opaque", value: "OP-XYZ" };
+
+  it("returns [] without querying the DB when no authoritative identifiers are present", async () => {
+    const c = makeChain({ data: [], error: null });
+    const result = await findCandidatesWithMatchingIdentifiers(c as never, "u1", "cand-1", [OPAQUE]);
+    expect(result).toEqual([]);
+    expect(c.from).not.toHaveBeenCalled();
+  });
+
+  it("returns [] without querying the DB when referenceIds is empty", async () => {
+    const c = makeChain({ data: [], error: null });
+    const result = await findCandidatesWithMatchingIdentifiers(c as never, "u1", "cand-1", []);
+    expect(result).toEqual([]);
+    expect(c.from).not.toHaveBeenCalled();
+  });
+
+  it("applies user_id filter to scope results to the authenticated user", async () => {
+    const c = makeChain({ data: [], error: null });
+    await findCandidatesWithMatchingIdentifiers(c as never, "user-99", "cand-1", [UPI_REF]);
+    const eqArgs = (c.eq as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[1]);
+    expect(eqArgs).toContain("user-99");
+  });
+
+  it("excludes the source candidate from the result set", async () => {
+    const c = makeChain({ data: [], error: null });
+    await findCandidatesWithMatchingIdentifiers(c as never, "u1", "cand-src", [UPI_REF]);
+    expect(c.neq).toHaveBeenCalledWith("id", "cand-src");
+  });
+
+  it("builds a containment OR clause for each authoritative identifier", async () => {
+    const c = makeChain({ data: [], error: null });
+    const UTR: GmailCandidateIdentifier = { type: "utr", value: "UTR-456" };
+    await findCandidatesWithMatchingIdentifiers(c as never, "u1", "cand-1", [UPI_REF, UTR]);
+    const orCall = (c.or as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as string;
+    expect(orCall).toContain(`reference_ids.cs.`);
+    expect(orCall).toContain(UPI_REF.value);
+    expect(orCall).toContain(UTR.value);
+  });
+
+  it("applies a limit to cap the result set", async () => {
+    const c = makeChain({ data: [], error: null });
+    await findCandidatesWithMatchingIdentifiers(c as never, "u1", "cand-1", [UPI_REF]);
+    expect(c.limit).toHaveBeenCalledWith(10);
+  });
+
+  it("maps rows to MatchingCandidateSummary and identifies matched_identifiers", async () => {
+    const matchingRow = {
+      id: "cand-2",
+      review_status: "accepted",
+      created_transaction_id: "txn-99",
+      normalized_amount_minor: 2000,
+      normalized_date: "2026-12-11",
+      normalized_merchant: "asrin store",
+      reference_ids: [UPI_REF, OPAQUE],
+    };
+    const c = makeChain({ data: [matchingRow], error: null });
+    const results = await findCandidatesWithMatchingIdentifiers(c as never, "u1", "cand-1", [UPI_REF]);
+    expect(results).toHaveLength(1);
+    expect(results[0]!.id).toBe("cand-2");
+    expect(results[0]!.review_status).toBe("accepted");
+    expect(results[0]!.created_transaction_id).toBe("txn-99");
+    expect(results[0]!.matched_identifiers).toEqual([UPI_REF]);
+  });
+
+  it("excludes opaque identifiers from matched_identifiers even if present in the row", async () => {
+    const matchingRow = {
+      id: "cand-2",
+      review_status: "pending",
+      created_transaction_id: null,
+      normalized_amount_minor: null,
+      normalized_date: null,
+      normalized_merchant: null,
+      reference_ids: [OPAQUE, UPI_REF],
+    };
+    const c = makeChain({ data: [matchingRow], error: null });
+    const results = await findCandidatesWithMatchingIdentifiers(c as never, "u1", "cand-1", [UPI_REF]);
+    expect(results[0]!.matched_identifiers).not.toContainEqual(OPAQUE);
+    expect(results[0]!.matched_identifiers).toContainEqual(UPI_REF);
+  });
+
+  it("throws when the database returns an error", async () => {
+    const c = makeChain({ data: null, error: { message: "timeout" } });
+    await expect(
+      findCandidatesWithMatchingIdentifiers(c as never, "u1", "cand-1", [UPI_REF]),
+    ).rejects.toMatchObject({ message: "timeout" });
   });
 });

@@ -22,7 +22,7 @@ import { Money } from "@/components/spencare/money";
 import { toastConfirmed } from "@/lib/toast";
 import { currencySymbol } from "@/lib/currency-format";
 import { parseMoneyInput, minorUnitsToDisplay } from "@/lib/money-input";
-import { acceptGmailCandidateAction, rejectGmailCandidateAction } from "./actions";
+import { acceptGmailCandidateAction, rejectGmailCandidateAction, type AcceptGmailCandidateActionResult } from "./actions";
 import { ReviewActionError } from "./review-action-error";
 import {
   formatGmailReviewDate,
@@ -198,6 +198,16 @@ export function GmailCandidateDetailSheet({
   const [rejecting, setRejecting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [failedAction, setFailedAction] = useState<"accept" | "reject" | null>(null);
+  const [possibleDuplicateMatch, setPossibleDuplicateMatch] = useState<
+    Extract<AcceptGmailCandidateActionResult, { possibleDuplicate: true }>["match"] | null
+  >(null);
+  const [acknowledgedDuplicate, setAcknowledgedDuplicate] = useState(false);
+
+  // Reset duplicate warning state when candidate changes or sheet closes.
+  useEffect(() => {
+    setPossibleDuplicateMatch(null);
+    setAcknowledgedDuplicate(false);
+  }, [candidate.id, open]);
   const inFlightRef = useRef(false);
   const contentRef = useRef<HTMLDivElement>(null);
   const preventFocusRestoreRef = useRef(false);
@@ -247,11 +257,17 @@ export function GmailCandidateDetailSheet({
       setSubmitting(true);
       setActionError(null);
       setFailedAction(null);
-      const result = await acceptGmailCandidateAction(actionInput);
+      const result = await acceptGmailCandidateAction({
+        ...actionInput,
+        acknowledgedPossibleDuplicate: acknowledgedDuplicate || undefined,
+      });
       if (result.ok) {
         preventFocusRestoreRef.current = true;
         toastConfirmed("Transaction saved from Gmail.");
         onAccepted();
+      } else if (result.possibleDuplicate === true) {
+        setPossibleDuplicateMatch(result.match);
+        return; // finally handles setSubmitting(false) and inFlightRef.current = false
       } else {
         const terminal =
           result.result?.status === "not_found" || result.result?.status === "not_acceptable";
@@ -429,6 +445,54 @@ export function GmailCandidateDetailSheet({
               />
             </div>
           </section>
+
+          {/* Possible-duplicate advisory (DE08-A) */}
+          {possibleDuplicateMatch && !acknowledgedDuplicate ? (
+            <section
+              aria-label="Possible duplicate warning"
+              aria-live="polite"
+              role="alert"
+            >
+              <div className="rounded-md border border-warning/30 bg-warning/5 p-3">
+                <div className="flex items-center gap-2 mb-2">
+                  <AlertTriangle className="h-4 w-4 text-warning-text shrink-0" aria-hidden />
+                  <span className="text-xs font-semibold text-warning-text">
+                    {possibleDuplicateMatch.strength === "strong"
+                      ? "This payment may already be recorded"
+                      : "This payment looks similar to an existing entry"}
+                  </span>
+                </div>
+                <p className="text-xs text-warning-text mb-3">
+                  {possibleDuplicateMatch.strength === "strong"
+                    ? "Check the existing entry before adding another."
+                    : "Review the details to make sure it isn't already recorded."}
+                </p>
+                <div className="flex gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="text-xs"
+                    onClick={() => {
+                      setPossibleDuplicateMatch(null);
+                      setAcknowledgedDuplicate(true);
+                    }}
+                  >
+                    Add anyway
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="text-xs"
+                    onClick={() => setPossibleDuplicateMatch(null)}
+                  >
+                    Review first
+                  </Button>
+                </div>
+              </div>
+            </section>
+          ) : null}
 
           {/* Warnings */}
           {warningList.length > 0 ? (
