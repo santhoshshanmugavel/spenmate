@@ -10,7 +10,7 @@ export default async function VerifyTwoFactorPage(props: PageProps<"/verify-2fa"
       <div className="w-full max-w-md space-y-8">
         <div className="text-center">
           <span className="text-2xl font-bold text-primary">
-            Spencare
+            Spenmate
           </span>
         </div>
         <Card>

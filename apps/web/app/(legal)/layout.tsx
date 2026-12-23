@@ -6,7 +6,7 @@ export default function LegalLayout({ children }: { children: ReactNode }) {
     <div className="min-h-dvh bg-background px-4 py-12 sm:px-6">
       <div className="mx-auto max-w-2xl space-y-8">
         <div className="flex items-center justify-between">
-          <span className="text-xl font-bold tracking-tight text-primary">Spencare</span>
+          <span className="text-xl font-bold tracking-tight text-primary">Spenmate</span>
           <Link href="/login" className="text-sm text-muted-foreground hover:text-foreground hover:underline">
             ← Back to sign in
           </Link>
@@ -17,7 +17,7 @@ export default function LegalLayout({ children }: { children: ReactNode }) {
             <Link href="/privacy-policy" className="hover:underline">Privacy Policy</Link>
             <Link href="/terms" className="hover:underline">Terms of Service</Link>
           </div>
-          <p className="mt-2">© {new Date().getFullYear()} Spencare. All rights reserved.</p>
+          <p className="mt-2">© {new Date().getFullYear()} Spenmate. All rights reserved.</p>
         </footer>
       </div>
     </div>

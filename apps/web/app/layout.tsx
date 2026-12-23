@@ -37,8 +37,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Spencare",
-  description: "Spend smarter with Spencare",
+  title: "Spenmate",
+  description: "Spend smarter with Spenmate",
   icons: {
     icon: [
       { url: "/favicon.svg", type: "image/svg+xml" },

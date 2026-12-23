@@ -300,9 +300,9 @@ function toUserSafeReason(technicalMessage: string): string {
     technicalMessage.includes("permission denied") ||
     technicalMessage.includes("not_authorized")
   ) {
-    return "Spencare encountered an internal error and could not record this payment automatically. The team has been alerted.";
+    return "Spenmate encountered an internal error and could not record this payment automatically. The team has been alerted.";
   }
-  return "Spencare could not record this payment automatically. Please record it manually.";
+  return "Spenmate could not record this payment automatically. Please record it manually.";
 }
 
 function computeAllowedNextDate(

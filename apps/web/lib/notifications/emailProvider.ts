@@ -44,7 +44,7 @@ export async function sendNotificationEmail(opts: {
     title: opts.title,
     body: opts.body,
     actionUrl: opts.actionUrl,
-    actionLabel: opts.actionLabel ?? (opts.actionUrl ? "View in Spencare" : undefined),
+    actionLabel: opts.actionLabel ?? (opts.actionUrl ? "View in Spenmate" : undefined),
     eventType: opts.eventType,
     financialContext: opts.financialContext,
   });
@@ -55,7 +55,7 @@ export async function sendRawEmail(opts: SendEmailOptions): Promise<EmailDeliver
     return { ok: false, error: `Invalid recipient address: ${opts.to ?? "(empty)"}` };
   }
 
-  const fromName = process.env.NOTIFICATION_FROM_NAME ?? "Spencare";
+  const fromName = process.env.NOTIFICATION_FROM_NAME ?? "Spenmate";
   const fromEmail =
     process.env.NOTIFICATION_FROM_EMAIL ?? "notifications@spencare.santhoshdesign.com";
   const appUrl = (process.env.NEXT_PUBLIC_APP_URL ?? "https://spencare.vercel.app").replace(
@@ -125,7 +125,7 @@ const CATEGORIES: Record<string, CategoryStyle> = {
   vehicleOverdue:    { label: "Vehicle",       badgeBg: "#fef3c7", badgeColor: "#92400e" },
   vehicleDoc:        { label: "Vehicle",       badgeBg: "#fef3c7", badgeColor: "#92400e" },
   vehicleExpired:    { label: "Vehicle",       badgeBg: "#fee2e2", badgeColor: "#991b1b" },
-  general:           { label: "Spencare",      badgeBg: "#ede9fe", badgeColor: "#5b21b6" },
+  general:           { label: "Spenmate",      badgeBg: "#ede9fe", badgeColor: "#5b21b6" },
 };
 
 function getCategory(eventType?: string): CategoryStyle {
@@ -173,7 +173,7 @@ function buildEmailHtml(
   const cat = getCategory(eventType);
   const logoUrl = `${appUrl}/spencare-logo.svg`;
   const manageUrl = `${appUrl}/settings/notifications`;
-  const label = escapeHtml(actionLabel ?? "View in Spencare");
+  const label = escapeHtml(actionLabel ?? "View in Spenmate");
 
   const ctaRow = actionUrl
     ? `<tr>
@@ -217,7 +217,7 @@ function buildEmailHtml(
           <!-- Brand header — dark violet (#2e1065), matches app sidebar palette -->
           <tr>
             <td style="background-color:#2e1065;border-radius:12px 12px 0 0;padding:22px 32px;" class="header-pad">
-              <img src="${escapeAttr(logoUrl)}" alt="Spencare" height="28" style="display:block;height:28px;border:0;color:#ffffff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:18px;font-weight:700;" />
+              <img src="${escapeAttr(logoUrl)}" alt="Spenmate" height="28" style="display:block;height:28px;border:0;color:#ffffff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:18px;font-weight:700;" />
             </td>
           </tr>
 
@@ -257,7 +257,7 @@ function buildEmailHtml(
                 <tr>
                   <td style="background-color:#f9f8ff;border-top:1px solid #ede9fe;border-radius:0 0 12px 12px;padding:18px 32px;" class="footer-pad">
                     <p style="margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:12px;color:#9ca3af;text-align:center;line-height:1.6;">
-                      You're receiving this because notifications are enabled on your Spencare account.<br>
+                      You're receiving this because notifications are enabled on your Spenmate account.<br>
                       <a href="${escapeAttr(manageUrl)}" target="_blank" style="color:#7c3aed;text-decoration:none;font-weight:500;">Manage notifications</a>
                     </p>
                   </td>
@@ -387,7 +387,7 @@ function buildDailySummaryEmailHtml(
       </td>
     </tr>` : "";
 
-  const ctaLabel = hasActivity ? "Review today's activity" : "Open Spencare";
+  const ctaLabel = hasActivity ? "Review today's activity" : "Open Spenmate";
   const ctaRow = ctaUrl ? `
     <tr>
       <td style="padding:24px 32px 0 32px;" class="content-pad">
@@ -424,7 +424,7 @@ function buildDailySummaryEmailHtml(
 
           <tr>
             <td style="background-color:#2e1065;border-radius:12px 12px 0 0;padding:22px 32px;" class="header-pad">
-              <img src="${escapeAttr(logoUrl)}" alt="Spencare" height="28" style="display:block;height:28px;border:0;color:#ffffff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:18px;font-weight:700;" />
+              <img src="${escapeAttr(logoUrl)}" alt="Spenmate" height="28" style="display:block;height:28px;border:0;color:#ffffff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:18px;font-weight:700;" />
             </td>
           </tr>
 
@@ -461,7 +461,7 @@ function buildDailySummaryEmailHtml(
                 <tr>
                   <td style="background-color:#f9f8ff;border-top:1px solid #ede9fe;border-radius:0 0 12px 12px;padding:18px 32px;" class="footer-pad">
                     <p style="margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:12px;color:#9ca3af;text-align:center;line-height:1.6;">
-                      You're receiving this because notifications are enabled on your Spencare account.<br>
+                      You're receiving this because notifications are enabled on your Spenmate account.<br>
                       <a href="${escapeAttr(manageUrl)}" target="_blank" style="color:#7c3aed;text-decoration:none;font-weight:500;">Manage notifications</a>
                     </p>
                   </td>

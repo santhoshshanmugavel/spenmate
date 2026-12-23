@@ -135,12 +135,12 @@ function StepHowItWorks() {
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
-        Each time you record an expense, Spencare calculates a small contribution based on the
+        each time you record an expense, Spenmate calculates a small contribution based on the
         transaction amount and adds it to your Smart Save pool.
       </p>
       <div className="space-y-3">
         {[
-          { label: "Record an expense", desc: "Add any expense as usual in Spencare." },
+          { label: "Record an expense", desc: "Add any expense as usual in Spenmate." },
           { label: "Contribution calculated", desc: "Smart Save picks the right tier and sets aside an amount." },
           { label: "Pool grows silently", desc: "Your reserved total grows with each purchase." },
           { label: "Release when ready", desc: "Transfer the pool balance to your savings account any time." },

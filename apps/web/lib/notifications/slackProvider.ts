@@ -179,7 +179,7 @@ export function buildAlertBlocks(opts: {
       elements: [
         {
           type: "button",
-          text: { type: "plain_text", text: opts.urlLabel ?? "Open in Spencare", emoji: true },
+          text: { type: "plain_text", text: opts.urlLabel ?? "Open in Spenmate", emoji: true },
           url: opts.url,
           action_id: "open_spencare",
         },

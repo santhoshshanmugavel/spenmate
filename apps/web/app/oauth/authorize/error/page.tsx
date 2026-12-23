@@ -21,7 +21,7 @@ export default async function OAuthAuthorizeErrorPage(props: PageProps<"/oauth/a
       <CardContent className="space-y-3 text-sm text-muted-foreground">
         <p>
           {reason === "invalid_redirect_uri"
-            ? "This app's redirect address doesn't match what's registered with Spencare, so nothing was sent back to it."
+            ? "This app's redirect address doesn't match what's registered with Spenmate, so nothing was sent back to it."
             : "Something went wrong completing this authorization request."}
         </p>
         <p>Close this window and try connecting again from the app you were setting up.</p>

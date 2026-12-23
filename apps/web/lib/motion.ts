@@ -1,4 +1,4 @@
-/** Spencare motion presets — centralized so every animation stays consistent. */
+/** Spenmate motion presets — centralized so every animation stays consistent. */
 
 export const spring = {
   /** Quick snappy spring — for toggles, chips, small state changes. */

@@ -16,10 +16,10 @@ export default function NotFound() {
             This page slipped through the cracks. Let&apos;s get you back to your money.
           </p>
           <Link
-            href="https://spencare.vercel.app/"
+            href="https://app.spenmate.com/"
             className="inline-flex items-center justify-center rounded-full border border-white/40 bg-white/10 px-6 py-2.5 text-sm font-medium text-white backdrop-blur transition hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
           >
-            Back to Spencare
+            Back to Spenmate
           </Link>
         </div>
       </FallingGlitch>

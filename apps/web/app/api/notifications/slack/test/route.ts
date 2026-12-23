@@ -27,7 +27,7 @@ export async function POST() {
   }
 
   const result = await sendCustomerSlackDm(meta.bot_token, meta.installer_user_id, {
-    text: "Spencare test notification: Your Slack connection is working!",
+    text: "Spenmate test notification: Your Slack connection is working!",
   });
 
   if (!result.ok) {

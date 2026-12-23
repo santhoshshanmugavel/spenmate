@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Privacy Policy — Spencare",
+  title: "Privacy Policy — Spenmate",
 };
 
 export default function PrivacyPolicyPage() {
@@ -11,9 +11,9 @@ export default function PrivacyPolicyPage() {
       <p className="text-muted-foreground">Last updated: December 2026</p>
 
       <p>
-        Spencare (&ldquo;we&rdquo;, &ldquo;us&rdquo;, &ldquo;our&rdquo;) is a personal finance
+        Spenmate (&ldquo;we&rdquo;, &ldquo;us&rdquo;, &ldquo;our&rdquo;) is a personal finance
         management application. This policy describes what data we collect, how we use it, and
-        your rights over it. Spencare is a single-tenant app: your financial data is yours and
+        your rights over it. Spenmate is a single-tenant app: your financial data is yours and
         is never shared with other users.
       </p>
 
@@ -38,13 +38,13 @@ export default function PrivacyPolicyPage() {
           stored in Supabase Storage under your account and are not accessible to anyone else.
         </li>
         <li>
-          <strong>Device notification text (Android) — retired:</strong> the Spencare Android
+          <strong>Device notification text (Android) — retired:</strong> the Spenmate Android
           app and notification-capture feature were retired in December 2026. We no longer
-          collect device notification data. If you previously installed the Spencare Android app
+          collect device notification data. If you previously installed the Spenmate Android app
           and granted notification-listener access, removing the server-side capture code does
           not automatically revoke that permission on your device. You should uninstall the app
           and remove its notification-listener permission in Android Settings &rarr; Apps &rarr;
-          Special app access &rarr; Notification access &rarr; Spencare. For questions about
+          Special app access &rarr; Notification access &rarr; Spenmate. For questions about
           historical notification data, contact <strong>hello@spencare.app</strong>.
         </li>
         <li>
@@ -83,7 +83,7 @@ export default function PrivacyPolicyPage() {
 
       <h2>2. How We Use Your Data</h2>
       <ul>
-        <li>To provide and operate the Spencare service.</li>
+        <li>To provide and operate the Spenmate service.</li>
         <li>To deliver in-app, Telegram, and email notifications you opt into.</li>
         <li>
           To send a daily financial summary at your configured local time (you can disable
@@ -127,7 +127,7 @@ export default function PrivacyPolicyPage() {
         </li>
         <li>
           <strong>Telegram</strong> (Telegram FZ-LLC, UAE) — optional push notifications via
-          the @Spencare_bot bot. Used only if you connect Telegram in Settings.
+          the @Spenmate_bot bot. Used only if you connect Telegram in Settings.
         </li>
         <li>
           <strong>Resend</strong> (Resend Inc., USA) — transactional email delivery (currently
@@ -162,7 +162,7 @@ export default function PrivacyPolicyPage() {
           myaccount.google.com/permissions
         </a>
         ) invalidates your OAuth token at Google&rsquo;s end but does not delete records stored
-        in Spencare&rsquo;s database. To request earlier deletion, contact{" "}
+        in Spenmate&rsquo;s database. To request earlier deletion, contact{" "}
         <strong>hello@spencare.app</strong>.
       </p>
       <p>
@@ -198,8 +198,8 @@ export default function PrivacyPolicyPage() {
           <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">
             myaccount.google.com/permissions
           </a>{" "}
-          and remove Spencare. Note: revoking OAuth access does not delete records already
-          stored in Spencare&rsquo;s database. To request deletion of stored data, contact{" "}
+          and remove Spenmate. Note: revoking OAuth access does not delete records already
+          stored in Spenmate&rsquo;s database. To request deletion of stored data, contact{" "}
           <strong>hello@spencare.app</strong>.
         </li>
         <li>
@@ -211,9 +211,9 @@ export default function PrivacyPolicyPage() {
         </li>
         <li>
           <strong>Remove Android notification access:</strong> the notification-capture
-          feature has been retired. If you previously installed the Spencare Android app,
+          feature has been retired. If you previously installed the Spenmate Android app,
           uninstall it and remove its notification-listener permission in Android Settings
-          &rarr; Apps &rarr; Special app access &rarr; Notification access &rarr; Spencare.
+          &rarr; Apps &rarr; Special app access &rarr; Notification access &rarr; Spenmate.
         </li>
         <li>
           <strong>Disable analytics:</strong> enable Privacy Mode in Settings &rarr; Privacy.
@@ -231,7 +231,7 @@ export default function PrivacyPolicyPage() {
 
       <h2>8. Children</h2>
       <p>
-        Spencare is not directed at children under 13. We do not knowingly collect data from
+        Spenmate is not directed at children under 13. We do not knowingly collect data from
         children. If you believe a child has provided us with personal data, please contact us.
       </p>
 

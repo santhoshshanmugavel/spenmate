@@ -154,7 +154,7 @@ export function McpSessionManager({ initialSessions, mcpServerUrl = "" }: { init
           <ol className="space-y-1 px-4 pb-3 pt-2 text-xs text-muted-foreground list-decimal list-inside">
             <li>Open Claude and go to its MCP / connector settings.</li>
             <li>Add a remote MCP server and paste the URL above.</li>
-            <li>Complete Spencare authorization when prompted.</li>
+            <li>Complete Spenmate authorization when prompted.</li>
             <li>Approve the requested permissions.</li>
             <li>Return to Claude and try: &ldquo;Show my account balances.&rdquo;</li>
           </ol>

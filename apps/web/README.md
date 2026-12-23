@@ -1,4 +1,4 @@
-# Spencare
+# Spenmate
 
 Personal finance management application. Track spending, manage accounts, plan budgets,
 progress toward savings goals, manage recurring bills, and get AI-powered insights via Spensa.
