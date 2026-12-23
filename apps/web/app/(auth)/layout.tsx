@@ -13,11 +13,11 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
     <div className="flex min-h-dvh w-full items-center justify-center bg-background px-4 py-12 sm:px-6">
       <div className="w-full max-w-md space-y-8">
         <div className="flex justify-center">
-          <span className="text-2xl font-bold tracking-tight text-primary">Spencare</span>
+          <span className="text-2xl font-bold tracking-tight text-primary">Spenmate</span>
         </div>
         {children}
         <p className="text-center text-xs text-muted-foreground">
-          <Link href="/privacy-policy" className="hover:underline">Privacy Policy</Link>
+          <Link href="/privacy" className="hover:underline">Privacy Policy</Link>
           {" · "}
           <Link href="/terms" className="hover:underline">Terms of Service</Link>
         </p>
