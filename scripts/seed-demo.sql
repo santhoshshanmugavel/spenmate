@@ -127,10 +127,10 @@ BEGIN
   RAISE NOTICE 'Accounts: done';
 
   -- ── Goals ─────────────────────────────────────────────────────────────
-  INSERT INTO goals (id, user_id, name, target_amount_minor, target_date, funding_account_id, saved_amount_minor, status) VALUES
-    (g_emergency, demo_id, 'Emergency Fund (6 months)',  60000000, '2027-12-31', a_hdfc,  420000, 'active'),
-    (g_goa,       demo_id, 'Goa Trip — March 2027',       2500000, '2027-02-28', a_hdfc,  110000, 'active'),
-    (g_laptop,    demo_id, 'MacBook Pro M4',              1999000, '2027-07-01', a_hdfc,   40000, 'active')
+  INSERT INTO goals (id, user_id, name, target_amount_minor, target_date, funding_account_id, saved_amount_minor, status, image_url) VALUES
+    (g_emergency, demo_id, 'Emergency Fund (6 months)',  60000000, '2027-12-31', a_hdfc,  420000, 'active', demo_id::text || '/d3200001-0000-4000-8000-000000000001/cover.jpg'),
+    (g_goa,       demo_id, 'Goa Trip — March 2027',       2500000, '2027-02-28', a_hdfc,  110000, 'active', demo_id::text || '/d3200002-0000-4000-8000-000000000002/cover.jpg'),
+    (g_laptop,    demo_id, 'MacBook Pro M4',              1999000, '2027-07-01', a_hdfc,   40000, 'active', demo_id::text || '/d3200003-0000-4000-8000-000000000003/cover.jpg')
   ON CONFLICT (id) DO NOTHING;
   RAISE NOTICE 'Goals: done';
 
@@ -447,9 +447,10 @@ BEGIN
 
   -- ── Vehicle ───────────────────────────────────────────────────────────
   INSERT INTO vehicles
-    (id, user_id, name, vehicle_type, make, model, variant, manufacturing_year, registration_number, fuel_type, transmission, odometer_unit, fuel_unit, status)
+    (id, user_id, name, vehicle_type, make, model, variant, manufacturing_year, registration_number, fuel_type, transmission, odometer_unit, fuel_unit, status, photo_storage_path)
   VALUES
-    (v_honda, demo_id, 'Honda City ZX', 'car', 'Honda', 'City', 'ZX CVT Petrol', 2023, 'KA03MJ4821', 'petrol', 'automatic', 'km', 'litre', 'active')
+    (v_honda, demo_id, 'Honda City ZX', 'car', 'Honda', 'City', 'ZX CVT Petrol', 2023, 'KA03MJ4821', 'petrol', 'automatic', 'km', 'litre', 'active',
+     demo_id::text || '/d3800001-0000-4000-8000-000000000001/photo.jpg')
   ON CONFLICT (id) DO NOTHING;
 
   INSERT INTO vehicle_fuel_entries
@@ -474,9 +475,10 @@ BEGIN
 
   -- ── Financial plan ────────────────────────────────────────────────────
   INSERT INTO financial_plans
-    (id, user_id, name, status, base_currency, start_date, end_date, original_budget_minor, current_budget_minor)
+    (id, user_id, name, status, base_currency, start_date, end_date, original_budget_minor, current_budget_minor, cover_image_url)
   VALUES
-    (fp_goa, demo_id, 'Goa Trip — March 2027', 'active', 'INR', '2027-03-13', '2027-03-17', 2500000, 2500000)
+    (fp_goa, demo_id, 'Goa Trip — March 2027', 'active', 'INR', '2027-03-13', '2027-03-17', 2500000, 2500000,
+     demo_id::text || '/d4100001-0000-4000-8000-000000000001/cover.jpg')
   ON CONFLICT (id) DO NOTHING;
 
   INSERT INTO financial_plan_items
