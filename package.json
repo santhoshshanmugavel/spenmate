@@ -13,6 +13,7 @@
     "typecheck": "turbo run typecheck",
     "lint": "turbo run lint",
     "conformance": "depcruise --config .dependency-cruiser.cjs apps packages",
+    "brand:check": "node tools/check-brand-references.mjs",
     "secret:scan": "pnpm --filter @spencare/web exec node scripts/secret-scan.mjs --root ../.."
   },
   "devDependencies": {

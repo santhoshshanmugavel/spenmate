@@ -87,7 +87,7 @@ export function PinOtpInput({
   }
 
   return (
-    <div role="group" aria-label={masked ? "Enter your PIN" : "Enter verification code"} className={cn("flex gap-2", className)}>
+    <div role="group" aria-label={masked ? "Enter your PIN" : "Enter verification code"} className={cn("flex gap-1.5 sm:gap-2", className)}>
       {digits.map((digit, index) => (
         <input
           key={index}
@@ -106,7 +106,7 @@ export function PinOtpInput({
           onKeyDown={(e) => handleKeyDown(index, e)}
           onPaste={handlePaste}
           className={cn(
-            "size-12 rounded-lg border text-center text-lg tabular-nums outline-none transition-colors",
+            "h-10 min-w-0 max-w-10 flex-1 rounded-lg border text-center text-lg tabular-nums outline-none transition-colors sm:h-12 sm:max-w-12",
             "focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50",
             error ? "border-destructive" : "border-border",
             disabled && "pointer-events-none opacity-50",

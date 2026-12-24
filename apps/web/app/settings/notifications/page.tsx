@@ -65,7 +65,6 @@ export default async function NotificationsSettingsPage({
     <AppShell
       rail={
         <NavigationRail
-          brand={<img src="/spencare-icon.svg" alt="Spenmate" width={24} height={24} className="shrink-0" />}
           items={PRIMARY_NAV_ITEMS}
           extraFooterSlot={<><PrivacyModeToggle initialEnabled={profile?.privacy_mode_enabled ?? false} /><NotificationBell /></>}
           userProfile={{ name: profile?.display_name ?? null, email: user.email ?? "", avatarUrl: navAvatarUrl }}
@@ -76,7 +75,7 @@ export default async function NotificationsSettingsPage({
         <div>
           <h1 className="text-2xl font-semibold text-foreground">Notifications</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Spenmate notifies you about what matters. You're in control of when and where.
+            Spenmate notifies you about what matters. You&rsquo;re in control of when and where.
           </p>
         </div>
 

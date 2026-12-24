@@ -70,7 +70,7 @@ export default async function ApproveMcpTransferPage({
       <Card>
         <CardHeader><CardTitle>Review MCP transfer</CardTitle></CardHeader>
         <CardContent className="space-y-4">
-          <p>Approve this exact transfer for <strong>{mcpSession.client_name}</strong>. No money moves until that session confirms it.</p>
+          <p>Approve this exact transfer for <strong>{mcpSession.client_name}</strong>. Approving records it in Spenmate; nothing further happens in your assistant.</p>
           <dl className="space-y-2 text-sm">
             <div><dt className="font-medium">From</dt><dd>{from.name}</dd></div>
             <div><dt className="font-medium">To</dt><dd>{to.name}</dd></div>

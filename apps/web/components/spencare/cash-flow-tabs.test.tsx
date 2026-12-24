@@ -20,6 +20,26 @@ describe("<CashFlowTabs>", () => {
     expect(screen.queryByRole("link", { name: "Investigate" })).toBeNull();
   });
 
+  it("renders the Review tab linking to /cash-flow/review", () => {
+    render(<CashFlowTabs active="transactions" />);
+    expect(screen.getByRole("link", { name: /review/i })).toHaveAttribute("href", "/cash-flow/review");
+  });
+
+  it("shows a pending badge on the Review tab when pendingReviewCount > 0", () => {
+    render(<CashFlowTabs active="transactions" pendingReviewCount={3} />);
+    expect(screen.getByLabelText("3 pending")).toBeInTheDocument();
+  });
+
+  it("does not show a badge when pendingReviewCount is 0", () => {
+    render(<CashFlowTabs active="transactions" pendingReviewCount={0} />);
+    expect(screen.queryByLabelText(/pending/i)).not.toBeInTheDocument();
+  });
+
+  it("caps the badge at 99+", () => {
+    render(<CashFlowTabs active="transactions" pendingReviewCount={150} />);
+    expect(screen.getByText("99+")).toBeInTheDocument();
+  });
+
   it("marks the active tab distinctly from the others", () => {
     render(<CashFlowTabs active="upcoming" />);
     const upcoming = screen.getByRole("link", { name: "Commitments" });

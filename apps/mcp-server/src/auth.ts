@@ -28,13 +28,13 @@ export class McpAuthenticationError extends Error {
       case "missing_env":
         return "SPENCARE_SUPABASE_URL and SPENCARE_SUPABASE_SERVICE_ROLE_KEY must be set in this server's environment.";
       case "missing_token":
-        return "SPENCARE_MCP_TOKEN is not set. Generate a token in Spencare (Settings -> MCP) and set it in this server's environment.";
+        return "SPENCARE_MCP_TOKEN is not set. Generate a token in Spenmate (Settings -> MCP) and set it in this server's environment.";
       case "invalid_token":
         return "That MCP token is not recognized.";
       case "session_revoked":
-        return "This MCP session has been revoked. Generate a new token in Spencare.";
+        return "This MCP session has been revoked. Generate a new token in Spenmate.";
       case "session_expired":
-        return "This MCP session has expired. Generate a new token in Spencare.";
+        return "This MCP session has expired. Generate a new token in Spenmate.";
     }
   }
 }

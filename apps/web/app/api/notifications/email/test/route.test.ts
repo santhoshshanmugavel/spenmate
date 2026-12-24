@@ -23,7 +23,7 @@ describe("POST /api/notifications/email/test", () => {
   beforeEach(() => {
     vi.stubEnv("EMAIL_CHANNEL_ENABLED", "true");
     vi.stubEnv("RESEND_API_KEY", "re_test_key");
-    vi.stubEnv("NOTIFICATION_FROM_EMAIL", "hello@spencare.app");
+    vi.stubEnv("NOTIFICATION_FROM_EMAIL", "santhosh@spenmate.com");
     mockGetUser.mockResolvedValue({ data: { user: { id: "user-xyz", email: "user@example.com" } } });
     mockSendNotificationEmail.mockResolvedValue({ ok: true, messageId: "msg-123" });
   });

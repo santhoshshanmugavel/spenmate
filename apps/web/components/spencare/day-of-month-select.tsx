@@ -4,7 +4,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 
 /**
  * Sentinel value for "last day of the month" -- same 1-32 convention used
- * throughout Spencare for recurring day-of-month fields (commitments'
+ * throughout Spenmate for recurring day-of-month fields (commitments'
  * payment_day_rule/saving_day_rule, credit card statement_close_day/
  * payment_due_day). 32 is never a literal day; it means "whatever day the
  * month actually ends on."

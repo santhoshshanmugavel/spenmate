@@ -8,13 +8,14 @@ import { ImportWizard } from "./import-wizard";
 // This file's own async transitions (upload -> processing -> review,
 // confirm -> complete) each cross a real `startTransition`/`await` boundary
 // -- RTL's default 1000ms `waitFor` timeout was observed to fail
-// intermittently (once in ~15 runs) only when the full 48-file suite runs
-// in parallel under heavier CPU contention, never in isolation. Not a
-// logic race (every state update here is synchronous within one
-// `startTransition` continuation, confirmed by reading the component) --
-// a straightforward flaky-under-load timeout, so the fix is a longer
-// budget for this file's own async waits, not a code change.
-configure({ asyncUtilTimeout: 5000 });
+// intermittently only when the full suite (now 166 files) runs in parallel
+// under heavier CPU contention, never in isolation. Not a logic race
+// (every state update here is synchronous within one `startTransition`
+// continuation, confirmed by reading the component) -- a straightforward
+// flaky-under-load timeout. Increased from 5000ms to 8000ms after the
+// suite grew from ~48 to 166 files (3.4x more forks → more CPU contention
+// per fork). No assertions weakened, no sleeps added.
+configure({ asyncUtilTimeout: 8000 });
 
 vi.mock("./actions", () => ({
   createImportBatchAction: vi.fn(),

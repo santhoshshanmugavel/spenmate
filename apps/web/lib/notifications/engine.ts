@@ -6,6 +6,7 @@
  * caller (rules layer) — this module only delivers.
  */
 
+import { appBaseUrl } from "@/lib/app-url";
 import {
   createNotification,
   createNotificationDelivery,
@@ -57,7 +58,7 @@ function escHtml(s: string): string {
 function toAbsoluteUrl(relativeOrAbsolute: string | undefined): string | undefined {
   if (!relativeOrAbsolute) return relativeOrAbsolute;
   if (relativeOrAbsolute.startsWith("http")) return relativeOrAbsolute;
-  const base = (process.env.NEXT_PUBLIC_APP_URL ?? "https://spencare.vercel.app").replace(/\/$/, "");
+  const base = appBaseUrl();
   return `${base}${relativeOrAbsolute}`;
 }
 

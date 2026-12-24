@@ -8,7 +8,7 @@ export interface OAuthClientPublicInfo {
 /**
  * The one piece of client metadata the consent screen (`/oauth/authorize`)
  * needs BEFORE it renders anything -- the registered client's display
- * name (so the screen can honestly say "Connect Spencare to X" instead of
+ * name (so the screen can honestly say "Connect Spenmate to X" instead of
  * a raw client_id) and its redirect_uri allow-list, which the authorize
  * page must check the presented `redirect_uri` against before showing
  * any consent UI at all. Returns `null` for an unregistered client_id --

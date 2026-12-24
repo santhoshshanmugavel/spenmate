@@ -1,15 +1,15 @@
 ---
-name: spenmate-product-context
-description: Understand Spencare's product purpose, terminology, user workflows, and source-of-truth documents before planning or implementing product changes.
+name: spencare-product-context
+description: Understand Spenmate's product purpose, terminology, user workflows, and source-of-truth documents before planning or implementing product changes.
 ---
 
-# Spencare Product Context
+# Spenmate Product Context
 
 ## Mission
-Help agents make changes that fit the real Spencare product rather than inventing features or assumptions.
+Help agents make changes that fit the real Spenmate product rather than inventing features or assumptions.
 
 ## Product
-Spencare is a personal finance management application for tracking spending, managing accounts, planning budgets, progressing savings goals, managing recurring bills, and understanding a user's financial picture with Spensa.
+Spenmate is a personal finance management application for tracking spending, managing accounts, planning budgets, progressing savings goals, managing recurring bills, and understanding a user's financial picture with Spensa.
 
 The repository handbook describes a single-user financial workspace with manually recorded or imported data. Do not assume bank syncing, shared ledgers, or capabilities not present in current code and specifications.
 

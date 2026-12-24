@@ -3,7 +3,7 @@ import { cn } from "@/lib/utils";
 import { formatMinorUnits } from "@/lib/currency-format";
 
 /**
- * <Money> — the SOLE amount-rendering component in Spencare. Every financial
+ * <Money> — the SOLE amount-rendering component in Spenmate. Every financial
  * value in the product must pass through this component (design-system-
  * specification.md §2, §9). It consumes an already-validated domain Money
  * instance and owns: Indian digit grouping, currency symbol, tabular-numeric

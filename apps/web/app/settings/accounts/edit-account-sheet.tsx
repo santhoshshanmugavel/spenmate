@@ -318,7 +318,7 @@ export function EditAccountSheet({
             <FormField
               id="edit-payment-source"
               label="Pay from account"
-              hint="Spencare reserves this card's balance from your bank account so you don't accidentally spend money you owe. No money is moved."
+              hint="Spenmate reserves this card's balance from your bank account so you don't accidentally spend money you owe. No money is moved."
             >
               <Select value={selectedPaymentAccountId} onValueChange={setSelectedPaymentAccountId}>
                 <SelectTrigger id="edit-payment-source">

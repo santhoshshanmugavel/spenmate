@@ -83,7 +83,7 @@ async function post(opts: ChatPostMessageArguments): Promise<SlackDeliveryResult
 // ── Public API ─────────────────────────────────────────────────────────────────
 
 /**
- * Post a message to an internal Spencare Slack channel.
+ * Post a message to an internal Spenmate Slack channel.
  * Use this for operational alerts, deployment notifications, etc.
  */
 export async function sendSlackChannel(

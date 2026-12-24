@@ -57,7 +57,6 @@ export function SpenmateLandingPage({ content }: SpenmateLandingPageProps) {
           "Safe-to-Spend calculation with planned commitments reserved",
           "Tracked bank, cash, credit card, and investment accounts",
           "CSV and PDF statement import review",
-          "Gmail alert extraction queue with user confirmation",
           "Category budgets with alert thresholds and Telegram, Slack, or Email notifications",
           "Savings goals, Smart Save virtual round-ups, and Financial Plans",
           "Spensa AI assistant and MCP permissions with confirmation-first edits",

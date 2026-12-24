@@ -5,8 +5,10 @@ import { useState, useRef, useEffect } from "react";
 import { usePathname } from "next/navigation";
 import { LogOut } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { BrandMark } from "@/components/brand/brand-mark";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { isNavItemActive } from "@/lib/navigation";
+import { FOCUS_RING } from "@/lib/focus";
 import { signOutAction } from "@/app/(auth)/actions";
 
 /**
@@ -43,7 +45,8 @@ export interface NavigationRailUserProfile {
 }
 
 export interface NavigationRailProps {
-  brand: ReactNode;
+  /** Optional override; defaults to the shared Spenmate brand mark. */
+  brand?: ReactNode;
   items: NavigationRailItem[];
   avatar?: ReactNode;
   /** Renders above the avatar -- the privacy/hide-balances toggle observed in some screens (CF-D03, not yet approved -- see design-decisions.md CF-04). */
@@ -85,7 +88,7 @@ function ProfileButton({ profile }: { profile: NavigationRailUserProfile }) {
               profile.avatarUrl
                 ? "border-2 border-sidebar-border hover:border-sidebar-primary/60"
                 : "bg-sidebar-accent text-sidebar-primary hover:bg-sidebar-accent/80",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              FOCUS_RING,
             )}
           >
             {profile.avatarUrl ? (
@@ -136,12 +139,13 @@ export function NavigationRail({
   return (
     <nav
       aria-label="Primary"
+      data-testid="navigation-rail"
       className={cn(
         "flex h-full w-16 shrink-0 flex-col items-center gap-1 border-r border-sidebar-border bg-sidebar py-4",
         className,
       )}
     >
-      <div className="mb-4">{brand}</div>
+      <div className="mb-4">{brand ?? <BrandMark />}</div>
 
       <ul className="flex flex-1 flex-col items-center gap-1">
         {items.map((item) => {
@@ -161,7 +165,7 @@ export function NavigationRail({
                     }}
                     className={cn(
                       "flex size-11 items-center justify-center rounded-full transition-colors",
-                      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      FOCUS_RING,
                       active
                         ? "bg-sidebar-primary/20 text-sidebar-primary"
                         : "text-sidebar-foreground/50 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",

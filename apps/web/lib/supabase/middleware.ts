@@ -6,7 +6,7 @@ import type { Database } from "@spencare/domain-infra";
  * Machine-to-machine API routes that authenticate themselves independently
  * (an `Authorization: Bearer <token>` MCP session token; a `CRON_SECRET`
  * bearer token) and never carry a browser session cookie at all -- a real
- * caller (Vercel Cron, a remote MCP client) has no Spencare login session
+ * caller (Vercel Cron, a remote MCP client) has no Spenmate login session
  * to present. Phase 22 forensic finding: scheduled `/api/cron/*` routes
  * and `/api/mcp` (built in Phase 22) were BOTH silently broken
  * by this middleware's default "redirect to /login when there's no user"
@@ -35,8 +35,10 @@ import type { Database } from "@spencare/domain-infra";
 const SELF_AUTHENTICATING_API_PATHS = ["/api/cron", "/api/admin", "/api/mcp", "/api/telegram", "/api/mobile", "/oauth/token", "/oauth/register", "/.well-known"];
 
 // Public legal pages are linked from the signed-out landing page and must
-// remain reachable without a browser session.
-const PUBLIC_LEGAL_PATHS = ["/privacy-policy", "/terms"];
+// remain reachable without a browser session. Exact matches only -- never
+// convert to prefix matching. "/privacy-policy" is the retired URL
+// (permanently redirected to "/privacy" by proxy.ts before this runs).
+const PUBLIC_LEGAL_PATHS = ["/privacy", "/privacy-policy", "/terms"];
 
 const PUBLIC_PATHS = ["/login", "/signup", "/forgot-password", "/reset-password", "/auth"];
 const MFA_EXEMPT_PATHS = ["/verify-2fa", "/auth", "/logout"];
@@ -50,10 +52,20 @@ const ONBOARDING_EXEMPT_PATHS = ["/onboarding", ...MFA_EXEMPT_PATHS];
  * that is same-origin and relative -- never an absolute URL or a
  * protocol-relative `//host` value, which browsers treat as an external
  * redirect. A `redirect` query param is untrusted input.
+ *
+ * A leading "/" is NOT sufficient. The WHATWG URL parser (browsers and
+ * Next's client router) treats "\" like "/" for http(s) URLs and silently
+ * removes ASCII tab, line feed and carriage return, so "/\evil.example" or
+ * "/<TAB>/evil.example" resolve to "//evil.example" -- a different origin.
+ * Backslashes are therefore rejected outright, and -- defensively, since only
+ * TAB/LF/CR are actually stripped -- all C0/DEL control characters too.
+ * middleware.test.ts asserts for every accepted value that resolving it
+ * against the app origin stays on that origin.
  */
 function safeRedirectTarget(candidate: string | null): string | null {
   if (!candidate) return null;
   if (!candidate.startsWith("/") || candidate.startsWith("//")) return null;
+  if (/[\\\u0000-\u001F\u007F]/.test(candidate)) return null;
   return candidate;
 }
 

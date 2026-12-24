@@ -1,6 +1,6 @@
 # Spenmate Skills Catalog
 
-This directory contains reusable, repository-grounded skills for agents working on Spencare.
+This directory contains reusable, repository-grounded skills for agents working on Spenmate.
 
 ## Install
 

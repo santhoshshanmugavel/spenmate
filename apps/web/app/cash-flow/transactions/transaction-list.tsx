@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { PiggyBank, Search } from "lucide-react";
+import { ArrowLeft, PiggyBank, Search } from "lucide-react";
 import { Money as DomainMoney, getTransactionDisplay } from "@spencare/domain-core";
 import type {
   AccountRow,
@@ -93,6 +93,9 @@ export function TransactionList({
   smartSaveAllocationMap,
   initialMerchantById,
   initialItemSummaryById,
+  initialHighlightId,
+  initialHighlightTransaction,
+  fromReview,
 }: {
   initialTransactions: TransactionRow[];
   initialNextCursor: Cursor;
@@ -107,10 +110,20 @@ export function TransactionList({
   /** Pre-fetched merchant display data (canonical name + signed logo URL) keyed by transaction id. */
   initialMerchantById?: Record<string, MerchantDisplay>;
   initialItemSummaryById?: Record<string, { itemCount: number; categoryIds: string[] }>;
+  /** Transaction ID to highlight and auto-open detail dialog on mount (from ?highlight= param). */
+  initialHighlightId?: string;
+  /** Pre-fetched transaction for the highlight ID. Null means the transaction was not found (deleted/unauthorized). */
+  initialHighlightTransaction?: TransactionRow | null;
+  /** When true, a "Back to Gmail review" button is shown so the user can return to their review context. */
+  fromReview?: boolean;
 }) {
   const router = useRouter();
   const [addOpen, setAddOpen] = useState(false);
-  const [detail, setDetail] = useState<TransactionRow | null>(null);
+  const [detail, setDetail] = useState<TransactionRow | null>(() => {
+    if (!initialHighlightId) return null;
+    const inList = initialTransactions.find((t) => t.id === initialHighlightId);
+    return inList ?? initialHighlightTransaction ?? null;
+  });
   const [quickDeleting, setQuickDeleting] = useState<TransactionRow | null>(null);
 
   const [query, setQuery] = useState("");
@@ -230,8 +243,34 @@ export function TransactionList({
   const grouped = groupByDate(transactions, (t) => toLocalDate(t.occurred_at));
   const hasAnyBase = initialTransactions.length > 0 || transactions.length > 0;
 
+  const highlightNotFound =
+    !!initialHighlightId && !initialHighlightTransaction &&
+    !initialTransactions.some((t) => t.id === initialHighlightId);
+
   return (
     <div className="space-y-6">
+      {fromReview ? (
+        <div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="gap-1.5 text-muted-foreground hover:text-foreground -ml-2"
+            onClick={() => router.back()}
+          >
+            <ArrowLeft className="h-4 w-4" aria-hidden />
+            Back to Gmail review
+          </Button>
+        </div>
+      ) : null}
+      {highlightNotFound ? (
+        <div
+          role="status"
+          className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
+        >
+          The referenced entry could not be found — it may have been deleted.
+        </div>
+      ) : null}
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-semibold text-foreground">Transactions</h1>
         <div className="flex items-center gap-2">

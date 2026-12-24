@@ -641,7 +641,7 @@ export function GoalWizardSheet({
                     </p>
                   )}
                   <p className="mt-1.5 text-xs text-muted-foreground">
-                    Reminder only — Spencare won&apos;t move money automatically.
+                    Reminder only — Spenmate won&apos;t move money automatically.
                   </p>
                 </div>
               )}

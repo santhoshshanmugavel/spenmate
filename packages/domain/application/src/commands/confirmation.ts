@@ -2,6 +2,7 @@ import {
   callConfirmCommand,
   callConfirmApprovedMcpTransfer,
   cancelConfirmation,
+  cancelMcpConfirmation,
   getPendingConfirmation,
   proposeConfirmation,
   getPlannedCommitment,
@@ -217,9 +218,9 @@ const CONFIRM_ERROR_MESSAGES: Record<string, string> = {
   confirmation_not_pending: "That proposal was already confirmed, cancelled, or has expired.",
   confirmation_expired: "That proposal has expired. Ask again to propose a new one.",
   not_authorized: "You're not authorized to confirm that proposal.",
-  human_approval_required: "Review and approve this transfer in the authenticated Spencare MCP settings before confirming it.",
-  human_approval_expired: "The transfer approval expired. Review it again in Spencare.",
-  proposal_changed: "The proposed transfer changed after approval. Review it again in Spencare.",
+  human_approval_required: "Review and approve this transfer in the authenticated Spenmate MCP settings before confirming it.",
+  human_approval_expired: "The transfer approval expired. Review it again in Spenmate.",
+  proposal_changed: "The proposed transfer changed after approval. Review it again in Spenmate.",
   mcp_session_not_authorized: "This MCP session is no longer authorized to confirm the transfer.",
   // create_transaction / mark_bill_paid / transfer
   account_not_eligible: "That account can't be used for this transaction — it may be archived or the wrong type.",
@@ -316,6 +317,11 @@ export async function confirmCommand(ctx: AuthContext, confirmationId: string, a
 
 export async function cancelPendingCommand(ctx: AuthContext, confirmationId: string): Promise<void> {
   await cancelConfirmation(ctx.supabase, ctx.userId, confirmationId);
+}
+
+/** MCP cancellation is limited to MCP-created proposals; returns whether one changed. */
+export async function cancelMcpPendingCommand(ctx: AuthContext, confirmationId: string): Promise<boolean> {
+  return cancelMcpConfirmation(ctx.supabase, ctx.userId, confirmationId);
 }
 
 export async function getProposal(ctx: AuthContext, confirmationId: string) {

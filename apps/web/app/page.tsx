@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { landingContent } from "@/lib/landing-content";
+import { BRAND_APPLE_ICON_SRC, BRAND_ICON_192_SRC, BRAND_MARK_SRC } from "@/lib/brand";
 import { SpenmateLandingPage } from "@/components/landing/spenmate-landing-page";
 
 export const metadata: Metadata = {
@@ -29,11 +30,11 @@ export const metadata: Metadata = {
   },
   icons: {
     icon: [
-      { url: "/images/brand/spenmate-icon-bg.png", sizes: "55x55", type: "image/png" },
-      { url: "/favicon.svg", type: "image/svg+xml" },
+      { url: BRAND_ICON_192_SRC, sizes: "192x192", type: "image/png" },
+      { url: BRAND_MARK_SRC, type: "image/svg+xml" },
     ],
-    apple: [{ url: "/images/brand/spenmate-icon-bg.png" }],
-    shortcut: ["/favicon.png"],
+    apple: [{ url: BRAND_APPLE_ICON_SRC }],
+    shortcut: [BRAND_ICON_192_SRC],
   },
   openGraph: {
     type: "website",
@@ -65,6 +66,11 @@ export const metadata: Metadata = {
  * Public Spenmate landing page for signed-out visitors.
  * Signed-in visitors continue directly to `/home` (while middleware
  * also preserves `/onboarding` and `/verify-2fa` gates when applicable).
+ *
+ * Host note: this is the marketing page on the apex (spenmate.com), the legacy
+ * host, Vercel previews and localhost. On the app host (app.spenmate.com)
+ * proxy.ts redirects "/" to the application entry (/login or /home) BEFORE this
+ * page renders -- see `resolveAppRoot` in lib/hosts.ts.
  */
 export default async function RootPage() {
   let isSignedIn = false;

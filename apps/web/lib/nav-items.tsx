@@ -29,3 +29,28 @@ export const PRIMARY_NAV_ITEMS: NavigationRailItem[] = [
   { key: "vehicles", label: "Vehicles", icon: <Car className="size-5" />, href: "/vehicles" },
   { key: "settings", label: "Settings", icon: <SettingsIcon className="size-5" />, href: "/settings/profile" },
 ];
+
+/**
+ * Mobile navigation split (narrow web viewports only).
+ *
+ * Eight destinations cannot share a 360px bottom bar without clipping labels
+ * or pushing items off-screen. The bar keeps the four highest-frequency
+ * finance/assistant journeys; every other destination stays one tap away in a
+ * labeled "More" sheet. Both lists are derived from PRIMARY_NAV_ITEMS so a new
+ * destination can never silently disappear from mobile navigation.
+ */
+const MOBILE_PRIMARY_KEYS = ["home", "spensa", "cash-flow", "goals"] as const;
+
+const navItemsByKey = new Map(PRIMARY_NAV_ITEMS.map((item) => [item.key, item]));
+
+function requireNavItem(key: string): NavigationRailItem {
+  const item = navItemsByKey.get(key);
+  if (!item) throw new Error(`Mobile navigation references an unknown destination: ${key}`);
+  return item;
+}
+
+export const MOBILE_PRIMARY_NAV_ITEMS: NavigationRailItem[] = MOBILE_PRIMARY_KEYS.map(requireNavItem);
+
+export const MOBILE_SECONDARY_NAV_ITEMS: NavigationRailItem[] = PRIMARY_NAV_ITEMS.filter(
+  (item) => !(MOBILE_PRIMARY_KEYS as readonly string[]).includes(item.key),
+);

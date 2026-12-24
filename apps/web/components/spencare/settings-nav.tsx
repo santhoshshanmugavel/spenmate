@@ -1,6 +1,6 @@
 import type { ReactNode, JSX } from "react";
 import Link from "next/link";
-import { Landmark, Sparkles, User, ShieldCheck, DatabaseBackup, Plug, EyeOff, Tag, Bell, PiggyBank } from "lucide-react";
+import { Landmark, Sparkles, User, ShieldCheck, DatabaseBackup, Plug, EyeOff, Tag, Bell, PiggyBank, Share2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /**
@@ -44,7 +44,7 @@ import { cn } from "@/lib/utils";
  * reused portion of the IA stays recognizable against its source.
  */
 
-export type SettingsNavKey = "accounts" | "ai" | "profile" | "privacy" | "security" | "data-backup" | "mcp" | "categories" | "notifications" | "smart-save";
+export type SettingsNavKey = "accounts" | "ai" | "profile" | "privacy" | "security" | "data-backup" | "mcp" | "categories" | "notifications" | "smart-save" | "integrations";
 
 interface SettingsNavItem {
   key: SettingsNavKey;
@@ -64,6 +64,7 @@ const SETTINGS_NAV_ITEMS: SettingsNavItem[] = [
   { key: "categories", label: "Categories", href: "/settings/categories", icon: <Tag className="size-4" aria-hidden="true" /> },
   { key: "notifications", label: "Notifications", href: "/settings/notifications", icon: <Bell className="size-4" aria-hidden="true" /> },
   { key: "smart-save", label: "Smart Save", href: "/settings/smart-save", icon: <PiggyBank className="size-4" aria-hidden="true" /> },
+  { key: "integrations", label: "Integrations", href: "/settings/integrations", icon: <Share2 className="size-4" aria-hidden="true" /> },
 ];
 
 /**

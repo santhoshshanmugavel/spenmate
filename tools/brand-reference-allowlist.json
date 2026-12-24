@@ -1,0 +1,198 @@
+{
+  "version": 1,
+  "description": "Intentional legacy Spencare references in the Spenmate repository. Technical identifiers stay 'spencare' during the initial rebrand; display-name occurrences must match a rule below or the brand check fails.",
+  "scan": {
+    "token": "Spencare",
+    "caseSensitive": true,
+    "note": "Lowercase identifiers (spencare.vercel.app, @spencare/*, spencare_mfa_pending) are documented in retainedIdentifiers and are not treated as brand-copy defects."
+  },
+  "retainedIdentifiers": [
+    {
+      "id": "package-scope",
+      "value": "@spencare/*",
+      "category": "technical-identifier",
+      "reason": "Workspace package scope used by imports, tsconfig paths, vitest mocks and the build graph (8 packages, 454 importing files).",
+      "deferred": true,
+      "owner": "Engineering"
+    },
+    {
+      "id": "mcp-env-names",
+      "value": "SPENCARE_SUPABASE_URL, SPENCARE_SUPABASE_SERVICE_ROLE_KEY, SPENCARE_MCP_TOKEN",
+      "category": "technical-identifier",
+      "reason": "Stdio MCP server environment contract consumed by existing client configurations.",
+      "deferred": true,
+      "owner": "MCP platform"
+    },
+    {
+      "id": "mfa-cookie",
+      "value": "spencare_mfa_pending",
+      "category": "security-identifier",
+      "reason": "2FA gate continuity across middleware, auth callback, sign-in actions and verify-2fa. Renaming requires an atomic migration and a regression test.",
+      "deferred": true,
+      "owner": "Application security"
+    },
+    {
+      "id": "mcp-server-name",
+      "value": "serverInfo.name = \"spencare\"",
+      "category": "protocol-identifier",
+      "reason": "MCP clients may cache or namespace credentials by server name; display title migration is preferred first.",
+      "deferred": true,
+      "owner": "MCP platform"
+    },
+    {
+      "id": "token-prefixes",
+      "value": "spc_mcp_, spc_client_, spc_oauth_code_",
+      "category": "credential-format",
+      "reason": "Persisted MCP tokens, OAuth clients and authorization codes. The prefix has no verification semantics, so renaming adds churn and breaks stored credentials.",
+      "deferred": true,
+      "owner": "Application security"
+    },
+    {
+      "id": "slack-identifiers",
+      "value": "#spencare-alerts, #spencare-dev, #spencare-notifications, action_id open_spencare",
+      "category": "third-party-identifier",
+      "reason": "Slack workspace channel names and app action id; changing them is an external workspace operation.",
+      "deferred": true,
+      "owner": "Operations"
+    },
+    {
+      "id": "legacy-domain",
+      "value": "spencare.vercel.app",
+      "category": "compatibility-url",
+      "reason": "Must remain attached through migration and rollback. Referenced by Telegram webhook registration, pg_cron jobs, notification links, Slack/Resend configuration and a stored merchant-logo URL.",
+      "deferred": true,
+      "owner": "DevOps"
+    },
+    {
+      "id": "telegram-bot",
+      "value": "@Spencare_bot",
+      "category": "third-party-identity",
+      "reason": "Telegram bot username is an external identity. Telegram integration is explicitly deferred in this phase.",
+      "deferred": true,
+      "owner": "Product owner"
+    },
+    {
+      "id": "email-identities",
+      "value": "hello@spencare.app, notifications@spencare.santhoshdesign.com",
+      "category": "external-identity",
+      "reason": "Sending/contact domains require verified DNS and a monitored mailbox. spencare.app registration is unconfirmed; do not advertise it until the owner decides the canonical address.",
+      "deferred": false,
+      "owner": "Product owner + legal"
+    },
+    {
+      "id": "project-identifiers",
+      "value": "GitHub santhoshshanmugavel/spencare, Vercel project/team 'spencare', Supabase ref wjaxxoselhlbjrtuhqlq, local project_id 'spencare'",
+      "category": "internal-project-identifier",
+      "reason": "Repository and deployment identity is kept initially per the owner decision.",
+      "deferred": true,
+      "owner": "DevOps"
+    },
+    {
+      "id": "legacy-mobile-scheme",
+      "value": "spencare://auth/callback",
+      "category": "compatibility-identifier",
+      "reason": "Still allowlisted for installed clients even though apps/mobile and apps/android were removed from origin/main.",
+      "deferred": true,
+      "owner": "Mobile retirement owner"
+    },
+    {
+      "id": "database-guc",
+      "value": "spencare.account_deletion",
+      "category": "database-identifier",
+      "reason": "Session GUC checked by the account-deletion safety path; renaming requires a migration.",
+      "deferred": true,
+      "owner": "Database security"
+    },
+    {
+      "id": "component-path",
+      "value": "apps/web/components/spencare/",
+      "category": "source-path",
+      "reason": "Internal directory name; not user-visible. Renaming would create churn across imports and tests.",
+      "deferred": true,
+      "owner": "Frontend architecture"
+    },
+    {
+      "id": "legacy-asset-paths",
+      "value": "/spencare-icon.svg, /spencare-logo.svg, /favicon.svg, /favicon.png",
+      "category": "compatibility-asset",
+      "reason": "Already-sent emails and cached bookmarks reference these URLs; files remain served while new Spenmate assets are additive.",
+      "deferred": true,
+      "owner": "Design systems"
+    },
+    {
+      "id": "export-filename",
+      "value": "spenmate-export-YYYY-MM-DD.json",
+      "category": "resolved",
+      "reason": "Renamed from spencare-export to spenmate-export in commit 4fc5f4d. No compatibility break — no documented support scripts parse this filename.",
+      "deferred": false,
+      "owner": "Product operations"
+    },
+    {
+      "id": "test-email-domain",
+      "value": "spencare.test",
+      "category": "test-fixture",
+      "reason": "Synthetic domain used by e2e and historical SQL/shell tests.",
+      "deferred": true,
+      "owner": "QA"
+    }
+  ],
+  "rules": [
+    {
+      "id": "brand-guard",
+      "pathPattern": "^tools/(brand-reference-allowlist\\.json|check-brand-references\\.mjs)$",
+      "category": "brand-guard",
+      "reason": "The allowlist and its validator necessarily contain the token they classify.",
+      "deferred": false
+    },
+    {
+      "id": "tests-and-fixtures",
+      "pathPattern": "(^|/)(e2e/)|\\.(test|spec)\\.",
+      "category": "test-fixture",
+      "reason": "Assertions, mocks and synthetic data that deliberately pin legacy copy or credentials.",
+      "deferred": true
+    },
+    {
+      "id": "legal-history",
+      "pathPattern": "^apps/web/app/\\(legal\\)/",
+      "category": "historical-legal",
+      "reason": "Legal copy mixes current product identity with historical facts (retired Android app, past Gmail grants) and the unresolved contact identity. Owner/legal review required; history must not be rewritten.",
+      "deferred": false
+    },
+    {
+      "id": "applied-migrations",
+      "pathPattern": "^supabase/migrations/",
+      "category": "historical-migration",
+      "reason": "Applied, append-only migration records. Never edit; new behavior uses new migrations.",
+      "deferred": true
+    },
+    {
+      "id": "generated-agent-config",
+      "pathPattern": "^\\.opencode/",
+      "category": "generated-agent-config",
+      "reason": "Generated from agents/ and skills/; edit the source and regenerate, never the output.",
+      "deferred": true
+    },
+    {
+      "id": "documentation",
+      "pathPattern": "\\.md$",
+      "category": "documentation",
+      "reason": "Historical phase reports and audit records must keep their original wording; current docs are updated separately.",
+      "deferred": true
+    },
+    {
+      "id": "env-example",
+      "pathPattern": "(^|/)\\.env\\.example$",
+      "category": "internal-configuration",
+      "reason": "Developer-facing placeholder files; remaining references name external apps or historical setup.",
+      "deferred": true
+    },
+    {
+      "id": "source-comments",
+      "pathPattern": "\\.(ts|tsx|js|mjs|cjs|kt|kts|java|css)$",
+      "lineKind": "comment",
+      "category": "internal-source-comment",
+      "reason": "Non-visible developer comments. Customer-facing strings are not allowed by this rule.",
+      "deferred": true
+    }
+  ]
+}

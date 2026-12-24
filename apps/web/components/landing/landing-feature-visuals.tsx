@@ -901,12 +901,8 @@ function KeepCurrentVisual({ scene }: { scene: LandingKeepCurrentSceneData }) {
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="text-sm font-semibold text-[#0B0D1F]">{scene.gmailHeading}</p>
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[#D1FAE5] px-2.5 py-0.5 text-[11px] font-semibold text-[#065F46]">
-                      <span
-                        aria-hidden="true"
-                        className="h-1.5 w-1.5 rounded-full bg-[#10B981] motion-safe:animate-pulse"
-                      />
-                      <span>{scene.gmailSyncBadge}</span>
+                    <span className="inline-flex items-center rounded-full bg-[#0B0D1F]/6 px-2.5 py-0.5 text-[11px] font-semibold text-[#0B0D1F]/70">
+                      {scene.gmailSyncBadge}
                     </span>
                   </div>
                   <p className="mt-1 text-xs leading-relaxed text-[#0B0D1F]/72">
@@ -915,6 +911,10 @@ function KeepCurrentVisual({ scene }: { scene: LandingKeepCurrentSceneData }) {
                 </div>
               </div>
             </div>
+
+            <p className="text-xs leading-relaxed text-[#0B0D1F]/62">
+              Illustrative preview. Gmail sync and the review queue are not yet available.
+            </p>
 
             <ul className="divide-y divide-[#0B0D1F]/8">
               {scene.gmailRows.map((item) => {
@@ -1002,10 +1002,10 @@ function KeepCurrentVisual({ scene }: { scene: LandingKeepCurrentSceneData }) {
                             }`}
                           >
                             {decision === "accepted"
-                              ? "Accepted · Reset"
+                              ? "Accepted (demo) · Reset"
                               : decision === "edited"
-                                ? "Edited & saved · Reset"
-                                : "Rejected · Reset"}
+                                ? "Edited (demo) · Reset"
+                                : "Rejected (demo) · Reset"}
                           </button>
                         )}
                       </div>

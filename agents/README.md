@@ -1,6 +1,8 @@
 # Spenmate Agent Registry
 
-This directory is the version-controlled source of truth for the Spenmate specialist-agent definitions. The OpenChamber skill catalog uses `santhoshshanmugavel/spenmate` with `skills` as its subpath.
+This directory is the version-controlled source of truth for the Spenmate specialist-agent definitions. It contains portable role instructions, not executable OpenChamber configuration.
+
+Agent slugs and shared skill IDs keep the `spencare-` prefix as technical identifiers during the rebrand; `repository` in `registry.json` still points at the `spencare` GitHub repository.
 
 ## Use
 1. Open an agent definition and copy its role prompt into the matching OpenChamber agent.
@@ -8,18 +10,6 @@ This directory is the version-controlled source of truth for the Spenmate specia
 3. Configure tool permissions in OpenChamber using `agents/PERMISSIONS.md`; prompts are not a security boundary.
 4. Keep the OpenChamber agent name/slug aligned with the registry.
 5. Change definitions through pull requests and update `registry.json` when adding, renaming, or retiring agents.
-
-## Model selection
-Leave model, variant, and fallback settings out of agent and skill definitions.
-Select a compatible chat model in OpenChamber for each session. Primary agents use
-that selection, and delegated subagents inherit the parent session's model.
-In OpenChamber's session defaults, leave Default model and Fallback model unset
-and keep automatic routing off to avoid configuring a separate model switch.
-
-Run `node agents/check-model-policy.mjs` to check the versioned registry, agents,
-and shared skills. Existing sessions retain their selected model, and provider
-usage limits still apply. OpenCode can suggest a catalog model for a new session
-when no model is configured; select the intended model before sending.
 
 ## Files
 - `registry.json`: machine-readable list of agent identities, roles, and skill assignments.
@@ -29,7 +19,7 @@ when no model is configured; select the intended model before sending.
 - `workflows/`: shared delivery playbooks.
 
 ## Shared skill IDs
-Only these five skills currently exist in `skills/`: `spenmate-product-context`, `spenmate-architecture`, `spenmate-financial-integrity`, `spenmate-spensa-ai`, and `spenmate-product-design`. Agent assignments use these real IDs; do not assume other proposed skills exist.
+Only these five skills currently exist in `skills/`: `spencare-product-context`, `spencare-architecture`, `spencare-financial-integrity`, `spencare-spensa-ai`, and `spencare-product-design`. Agent assignments use these real IDs; do not assume other proposed skills exist.
 
 ## Important
-Follow [the sync instructions](../.opencode/README.md) to install the OpenChamber agents and shared skills. Prompt instructions do not enforce permissions.
+The registry does not automatically create or synchronize OpenChamber agents. Import/copy each definition using the supported OpenChamber workflow and configure tool access there. Do not treat instructions in an agent prompt as enforcement of permissions.

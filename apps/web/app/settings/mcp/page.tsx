@@ -48,7 +48,6 @@ export default async function McpSettingsPage() {
     <AppShell
       rail={
         <NavigationRail
-          brand={<img src="/spencare-icon.svg" alt="Spencare" width={24} height={24} className="shrink-0" />}
           items={PRIMARY_NAV_ITEMS}
           extraFooterSlot={<><PrivacyModeToggle initialEnabled={profile?.privacy_mode_enabled ?? false} /><NotificationBell /></>}
           userProfile={{ name: profile?.display_name ?? null, email: user.email ?? "", avatarUrl: navAvatarUrl }}
@@ -59,8 +58,8 @@ export default async function McpSettingsPage() {
         <h1 className="text-2xl font-semibold text-foreground">MCP Access</h1>
         <p className="text-sm text-muted-foreground">
           Generate a token to let an MCP client (like Claude Desktop) read your finances or
-          propose changes on your behalf. Every write still needs your explicit confirmation --
-          nothing is ever applied automatically.
+          propose changes. An MCP client can never confirm or execute a proposal: financial
+          confirmation happens only in Spenmate.
         </p>
 
         <Card>

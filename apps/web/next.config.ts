@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { STRICT_TRANSPORT_SECURITY } from "./lib/hsts";
 
 /**
  * Phase 26 fix (found live): Next.js's Server Actions default to a 1MB
@@ -45,6 +46,10 @@ const _csp = [
 ].join("; ");
 
 const nextConfig: NextConfig = {
+  // NOTE: no `redirects()` here on purpose. The retired /privacy-policy ->
+  // /privacy redirect lives in proxy.ts (lib/hosts.ts retiredLegalRedirect):
+  // config redirects run before headers() and the proxy, so they would skip the
+  // unknown-host gate and ship without HSTS/CSP.
   async headers() {
     return [
       {
@@ -53,7 +58,7 @@ const nextConfig: NextConfig = {
           { key: "X-Frame-Options", value: "DENY" },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-          { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
+          { key: "Strict-Transport-Security", value: STRICT_TRANSPORT_SECURITY },
           { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
           { key: "Content-Security-Policy", value: _csp },
         ],

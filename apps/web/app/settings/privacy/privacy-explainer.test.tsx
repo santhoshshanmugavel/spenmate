@@ -24,7 +24,7 @@ describe("<PrivacyExplainer>", () => {
       </TooltipProvider>,
     );
     expect(
-      screen.getByText(/privacy mode hides financial amounts while you're using spencare/i),
+      screen.getByText(/privacy mode hides financial amounts while you're using spenmate/i),
     ).toBeInTheDocument();
   });
 

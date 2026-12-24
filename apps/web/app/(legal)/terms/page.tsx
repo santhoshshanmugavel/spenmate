@@ -2,13 +2,14 @@ import type { Metadata } from "next";
 
 export const metadata: Metadata = {
   title: "Terms of Service — Spenmate",
+  alternates: { canonical: "/terms" },
 };
 
 export default function TermsPage() {
   return (
     <>
       <h1>Terms of Service</h1>
-      <p className="text-muted-foreground">Last updated: December 2026</p>
+      <p className="text-muted-foreground">Last updated: 20 December 2026</p>
 
       <p>
         By creating an account or using Spenmate, you agree to these Terms of Service
@@ -37,7 +38,7 @@ export default function TermsPage() {
       <h2>3. Your Account</h2>
       <p>
         You are responsible for keeping your password and two-factor authentication credentials
-        confidential. Notify us immediately at <strong>hello@spencare.app</strong> if you
+        confidential. Notify us immediately using the details in Section 14 (Contact) if you
         suspect unauthorised access to your account.
       </p>
       <p>
@@ -90,42 +91,49 @@ export default function TermsPage() {
         financial, investment, tax, or legal advice.
       </p>
 
-      <h2>7. Notification Access (Android) — Retired</h2>
+      <h2>7. Gmail Integration</h2>
       <p>
-        The Spenmate Android app and notification-capture feature were retired in December 2026
-        and are no longer available. No new notification data is collected by Spenmate.
+        Spenmate offers an optional Gmail integration that you can connect via Settings &rarr;
+        Integrations. By connecting Gmail, you authorise Spenmate to access your Google account
+        using OAuth 2.0 with the <code>gmail.readonly</code> scope (read-only access to your
+        Gmail messages) and the <code>openid</code> and <code>email</code> scopes used to
+        identify the Google account you connected. We do not send, delete, or modify any Gmail
+        messages, and we do not read or process email attachments.
       </p>
       <p>
-        Removing the server-side capture code does not automatically revoke the
-        notification-listener permission from any device that previously had the app installed.
-        If you installed the Spenmate Android app and granted notification-listener access, you
-        should uninstall the app and remove its permission in Android Settings &rarr; Apps &rarr;
-        Special app access &rarr; Notification access &rarr; Spenmate.
+        The integration is currently in its connection phase: Spenmate stores an encrypted
+        OAuth refresh token and connection metadata, and email sync is not enabled. We do not
+        read Gmail message content in this release.
       </p>
       <p>
-        For questions about historical notification data, contact us at{" "}
-        <strong>hello@spencare.app</strong>.
-      </p>
-
-      <h2>8. Gmail Integration — Retired</h2>
-      <p>
-        The Gmail integration was retired in December 2026 and is no longer available.
-        Settings &rarr; Gmail no longer exists in the application.
+        If email sync is enabled in a future release, Spenmate will identify bank and payment
+        alert emails and stage extracted transaction details for your review. Nothing will be
+        added to your financial records without your explicit confirmation. Rejected
+        candidates are retained for audit unless you request their deletion.
       </p>
       <p>
-        If you previously connected Gmail, your OAuth authorisation to Spenmate may remain
-        active at Google unless you revoke it. To revoke it, visit your Google Account at{" "}
+        You may disconnect Gmail at any time from Settings &rarr; Integrations. Disconnection
+        requests revocation of your OAuth token at Google (best-effort), clears your stored
+        credentials, and deletes pending unreviewed candidates. Your Gmail connection record is
+        retained for audit unless you request deletion, and financial transactions you have
+        already confirmed from Gmail data remain in your records. See the Privacy Policy at{" "}
+        <a href="/privacy" target="_blank" rel="noopener noreferrer">
+          spenmate.com/privacy
+        </a>{" "}
+        for full detail on data collection, storage, retention, deletion, and your rights.
+      </p>
+      <p>
+        You may also revoke Spenmate&rsquo;s Gmail access at any time via your Google Account
+        at{" "}
         <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">
           myaccount.google.com/permissions
-        </a>{" "}
-        and remove Spenmate&rsquo;s access. Revoking access at Google does not delete records
-        already stored in Spenmate&rsquo;s database. If you delete your Spenmate account
-        (Settings &rarr; Data &amp; Backup), all associated Gmail-derived records are
-        permanently removed. To request earlier deletion, contact{" "}
-        <strong>hello@spencare.app</strong>.
+        </a>
+        . Revoking at Google does not delete records already stored in our database; use
+        Settings &rarr; Integrations to fully disconnect, or contact us using the details in
+        Section 14 (Contact).
       </p>
 
-      <h2>9. No Warranties</h2>
+      <h2>8. No Warranties</h2>
       <p>
         Spenmate is provided &ldquo;as is&rdquo; and &ldquo;as available&rdquo; without
         warranties of any kind, express or implied, including but not limited to warranties
@@ -139,7 +147,7 @@ export default function TermsPage() {
         does not replace professional financial advice or accounting.
       </p>
 
-      <h2>10. Limitation of Liability</h2>
+      <h2>9. Limitation of Liability</h2>
       <p>
         To the fullest extent permitted by applicable law, Spenmate and its operators shall
         not be liable for any indirect, incidental, special, consequential, or exemplary
@@ -147,13 +155,13 @@ export default function TermsPage() {
         use of or inability to use the service.
       </p>
 
-      <h2>11. Changes to the Service</h2>
+      <h2>10. Changes to the Service</h2>
       <p>
         We may add, change, or discontinue features of the service at any time. We will
         provide reasonable notice of material changes where possible.
       </p>
 
-      <h2>12. Changes to These Terms</h2>
+      <h2>11. Changes to These Terms</h2>
       <p>
         We may update these Terms. If we make material changes, we will notify you by
         email or in-app before the changes take effect. Continued use of the service after
@@ -162,22 +170,22 @@ export default function TermsPage() {
         revision.
       </p>
 
-      <h2>13. Termination</h2>
+      <h2>12. Termination</h2>
       <p>
         You may stop using Spenmate at any time. You can permanently delete your account
         and all data in Settings &rarr; Data &amp; Backup. We reserve the right to suspend
         or terminate accounts that violate these Terms.
       </p>
 
-      <h2>14. Governing Law</h2>
+      <h2>13. Governing Law</h2>
       <p>
         These Terms are governed by the laws of the jurisdiction in which the service
         operator is based, without regard to conflict-of-law principles.
       </p>
 
-      <h2>15. Contact</h2>
+      <h2>14. Contact</h2>
       <p>
-        Questions about these Terms: <strong>hello@spencare.app</strong>
+        Questions about these Terms: <strong>santhosh@spenmate.com</strong>
       </p>
     </>
   );

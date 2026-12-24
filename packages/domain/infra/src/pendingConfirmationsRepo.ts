@@ -79,6 +79,27 @@ export async function cancelConfirmation(client: TypedSupabaseClient, userId: st
 }
 
 /**
+ * MCP-originated cancellation. Same atomic pending-only update, additionally
+ * scoped to proposals an MCP session created, so an MCP token cannot discard
+ * Spensa/web proposals. Returns whether a row actually changed -- callers must
+ * not report success for a no-op. Because the update is conditional on
+ * status='pending', it cannot overwrite a row that web confirmation already
+ * executed (confirm_command locks and flips the status in one transaction).
+ */
+export async function cancelMcpConfirmation(client: TypedSupabaseClient, userId: string, confirmationId: string): Promise<boolean> {
+  const { data, error } = await client
+    .from("pending_confirmations")
+    .update({ status: "cancelled", cancelled_at: new Date().toISOString() })
+    .eq("id", confirmationId)
+    .eq("user_id", userId)
+    .eq("source", "mcp")
+    .eq("status", "pending")
+    .select("id");
+  if (error) throw error;
+  return (data?.length ?? 0) > 0;
+}
+
+/**
  * Calls the `confirm_command` SECURITY DEFINER RPC -- see the migration for
  * the full atomicity/locking rationale. Returns the created record (a
  * transaction, budget, or goal, depending on command_type).

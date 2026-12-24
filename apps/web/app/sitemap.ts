@@ -11,19 +11,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
       priority: 1,
     },
     {
-      url: "https://spenmate.com/signup",
-      lastModified,
-      changeFrequency: "monthly",
-      priority: 0.8,
-    },
-    {
-      url: "https://spenmate.com/login",
-      lastModified,
-      changeFrequency: "monthly",
-      priority: 0.6,
-    },
-    {
-      url: "https://spenmate.com/privacy-policy",
+      url: "https://spenmate.com/privacy",
       lastModified,
       changeFrequency: "monthly",
       priority: 0.4,

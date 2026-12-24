@@ -28,6 +28,7 @@ import {
 } from "@spencare/domain-infra";
 import { err, ok, type AuthContext, type Command, type Result } from "../types.js";
 import { captureExpenseSmartSave, recaptureExpenseSmartSave } from "./smartSave.js";
+import { mapTransactionError } from "./transactionErrors.js";
 import { resolveMerchant } from "../services/merchantResolver.js";
 import { countActiveRefundMoneyEventsForTransaction } from "../services/refundService.js";
 
@@ -435,21 +436,3 @@ export const deleteTransaction: Command<DeleteTransactionInput, void> = {
     }
   },
 };
-
-function mapTransactionError(e: unknown, fallback: string): string {
-  const msg = e instanceof Error ? e.message : String(e);
-  if (msg.includes("account_not_eligible")) return "That account can't be used for this transaction.";
-  if (msg.includes("category_not_found") || msg.includes("category_required")) return "Choose a valid category.";
-  if (msg.includes("invalid_amount")) return "Enter a valid amount.";
-  if (msg.includes("same_account")) return "Choose two different accounts.";
-  if (msg.includes("currency_mismatch")) return "Both accounts must use the same currency.";
-  if (msg.includes("transaction_not_found")) return "That transaction no longer exists.";
-  if (msg.includes("item_total_mismatch")) return "The total must equal the sum of the item amounts.";
-  if (msg.includes("refund_exceeds_item_amount")) return "The refund is greater than the item's remaining refundable amount.";
-  if (msg.includes("item_has_refunds")) return "This item has a refund. Delete the refund before changing or removing this item.";
-  if (msg.includes("transaction_item_not_found")) return "That item no longer exists.";
-  if (msg.includes("duplicate_item_id")) return "An item was included more than once.";
-  if (msg.includes("not_authorized")) return "You don't have permission to do that.";
-  if (msg.includes("reversal_failed")) return "Couldn't undo the payment link. The transaction was not changed.";
-  return fallback;
-}

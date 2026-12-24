@@ -18,6 +18,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Progress } from "@/components/ui/progress";
 import { FormField, errorId } from "@/components/spencare/form-field";
+import { BrandWordmark } from "@/components/brand/brand-wordmark";
 import { toastError } from "@/lib/toast";
 import { parseMoneyInput } from "@/lib/money-input";
 import { signOutAction } from "../(auth)/actions";
@@ -195,7 +196,7 @@ export function OnboardingWizard({ initial }: { initial: OnboardingInitialValues
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center gap-6 px-4 py-12">
       <div className="flex items-center justify-between">
-        <span className="text-sm font-semibold text-primary">Spenmate</span>
+        <BrandWordmark className="h-5" />
         <form action={signOutAction}>
           <Button type="submit" variant="ghost" size="sm">
             Sign out

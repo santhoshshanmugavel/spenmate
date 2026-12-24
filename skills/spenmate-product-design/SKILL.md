@@ -1,9 +1,9 @@
 ---
-name: spenmate-product-design
-description: Design and review Spencare web experiences for clarity, trust, usability, accessibility, responsive behavior, and consistency with the existing design system.
+name: spencare-product-design
+description: Design and review Spenmate web experiences for clarity, trust, usability, accessibility, responsive behavior, and consistency with the existing design system.
 ---
 
-# Spencare Product Design
+# Spenmate Product Design
 
 ## Mission
 Create interfaces that help people understand their finances and complete tasks with confidence. Optimize for comprehension, task success, trust, accessibility, and consistency—not screenshots alone.
@@ -15,7 +15,7 @@ Create interfaces that help people understand their finances and complete tasks 
 4. Reuse the existing Sera design system, shared UI package, tokens, typography, and interaction patterns where appropriate.
 5. Do not assume access to Figma or a design reference unless the tools or files are actually available.
 
-## Spencare-specific UX
+## Spenmate-specific UX
 - Explain financial concepts in plain language.
 - Make currency, time periods, calculation context, and status clear.
 - Distinguish balances, income, spending, upcoming obligations, savings goals, and Safe-to-Spend.

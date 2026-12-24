@@ -1,3 +1,4 @@
+import { appBaseUrl } from "@/lib/app-url";
 import { NextResponse, type NextRequest } from "next/server";
 
 /**
@@ -19,7 +20,7 @@ export async function POST(request: NextRequest) {
   if (!botToken) return NextResponse.json({ error: "Bot token not configured" }, { status: 503 });
 
   const webhookSecret = process.env.TELEGRAM_WEBHOOK_SECRET;
-  const webhookUrl = "https://spencare.vercel.app/api/telegram/webhook";
+  const webhookUrl = `${appBaseUrl()}/api/telegram/webhook`;
 
   const body: Record<string, string> = { url: webhookUrl };
   if (webhookSecret) body.secret_token = webhookSecret;
