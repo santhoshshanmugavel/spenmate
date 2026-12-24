@@ -3,6 +3,7 @@ import type { AuthContext } from "@spencare/domain-application";
 import { AnthropicAdapter } from "./adapters/anthropicAdapter.js";
 import { OpenAiAdapter } from "./adapters/openaiAdapter.js";
 import { GeminiAdapter } from "./adapters/geminiAdapter.js";
+import { OpenCodeAdapter, OPENCODE_CONSOLE_CHAT_BASE_URL, DEFAULT_OPENCODE_MANAGED_MODEL } from "./adapters/opencodeAdapter.js";
 import { NoProviderConfiguredError, ProviderNotImplementedError, DailyQuotaExhaustedError } from "./provider.js";
 import type { AiProviderAdapter } from "./provider.js";
 import { computeQuotaPeriod } from "./quotaPeriod.js";
@@ -107,15 +108,6 @@ export async function resolveProviderAdapter(ctx: AuthContext): Promise<Provider
 /** Default AI messages per user per calendar day; override with DEFAULT_AI_DAILY_LIMIT env var. */
 export const DEFAULT_AI_DAILY_LIMIT = 40;
 
-/** OpenCode Console Anthropic-compatible endpoint. */
-const OPENCODE_CONSOLE_BASE_URL = "https://opencode.ai/inference/anthropic";
-
-/**
- * Managed-default model via OpenCode Console; override with OPENCODE_MANAGED_MODEL.
- * Independent of any BYOK model selection.
- */
-const DEFAULT_MANAGED_OPENCODE_MODEL = "claude-haiku-5-5";
-
 /**
  * No BYOK key: fall back to the platform-managed OpenCode Console provider when
  * `OPENCODE_API_KEY` is set, capped per user per calendar day in their saved
@@ -175,6 +167,6 @@ async function resolveDefaultAdapter(ctx: AuthContext): Promise<ProviderResoluti
     }
   };
 
-  const managedModel = process.env.OPENCODE_MANAGED_MODEL?.trim() || DEFAULT_MANAGED_OPENCODE_MODEL;
-  return { adapter: new AnthropicAdapter(key, managedModel, OPENCODE_CONSOLE_BASE_URL), releaseQuota, isManaged: true };
+  const managedModel = process.env.OPENCODE_MANAGED_MODEL?.trim() || DEFAULT_OPENCODE_MANAGED_MODEL;
+  return { adapter: new OpenCodeAdapter(key, managedModel, OPENCODE_CONSOLE_CHAT_BASE_URL), releaseQuota, isManaged: true };
 }

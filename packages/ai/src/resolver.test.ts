@@ -4,6 +4,7 @@ import { DailyQuotaExhaustedError, NoProviderConfiguredError, ProviderNotImpleme
 import { AnthropicAdapter } from "./adapters/anthropicAdapter.js";
 import { OpenAiAdapter } from "./adapters/openaiAdapter.js";
 import { GeminiAdapter } from "./adapters/geminiAdapter.js";
+import { OpenCodeAdapter } from "./adapters/opencodeAdapter.js";
 
 /**
  * Phase 29 Section 12-16: Spensa is now genuinely provider-agnostic --
@@ -97,7 +98,7 @@ describe("resolveProviderAdapter -- managed OpenCode Console default fallback", 
     mocks.getActiveEncryptedCredential.mockResolvedValue(null);
     mocks.reserveManagedAiQuota.mockResolvedValue({ allowed: true, usedCount: 1 });
     const resolution = await resolveProviderAdapter(makeCtx());
-    expect(resolution.adapter).toBeInstanceOf(AnthropicAdapter);
+    expect(resolution.adapter).toBeInstanceOf(OpenCodeAdapter);
     expect(resolution.isManaged).toBe(true);
     expect(typeof resolution.releaseQuota).toBe("function");
     expect(mocks.reserveManagedAiQuota).toHaveBeenCalledWith(
@@ -166,29 +167,30 @@ describe("resolveProviderAdapter -- managed OpenCode Console default fallback", 
     mocks.getProfile.mockRejectedValue(new Error("db error"));
     mocks.reserveManagedAiQuota.mockResolvedValue({ allowed: true, usedCount: 1 });
     const resolution = await resolveProviderAdapter(makeCtx());
-    expect(resolution.adapter).toBeInstanceOf(AnthropicAdapter);
+    expect(resolution.adapter).toBeInstanceOf(OpenCodeAdapter);
     expect(resolution.isManaged).toBe(true);
   });
 
-  it("managed path uses the default model (claude-haiku-5-5) when OPENCODE_MANAGED_MODEL is unset", async () => {
+  it("managed path uses the default model (minimax-m3.1-flash) when OPENCODE_MANAGED_MODEL is unset", async () => {
     vi.stubEnv("OPENCODE_API_KEY", "test-managed-key");
     vi.stubEnv("OPENCODE_MANAGED_MODEL", "");
     const mocks = await infraMocks();
     mocks.getActiveEncryptedCredential.mockResolvedValue(null);
     mocks.reserveManagedAiQuota.mockResolvedValue({ allowed: true, usedCount: 1 });
     const resolution = await resolveProviderAdapter(makeCtx());
-    expect(resolution.adapter).toBeInstanceOf(AnthropicAdapter);
-    expect(resolution.adapter.provider).toBe("anthropic");
+    expect(resolution.adapter).toBeInstanceOf(OpenCodeAdapter);
+    // OpenCodeAdapter wraps the OpenAI Chat Completions protocol
+    expect(resolution.adapter.provider).toBe("openai");
   });
 
   it("managed path uses OPENCODE_MANAGED_MODEL when set", async () => {
     vi.stubEnv("OPENCODE_API_KEY", "test-managed-key");
-    vi.stubEnv("OPENCODE_MANAGED_MODEL", "claude-sonnet-5-5");
+    vi.stubEnv("OPENCODE_MANAGED_MODEL", "minimax-m3");
     const mocks = await infraMocks();
     mocks.getActiveEncryptedCredential.mockResolvedValue(null);
     mocks.reserveManagedAiQuota.mockResolvedValue({ allowed: true, usedCount: 1 });
     const resolution = await resolveProviderAdapter(makeCtx());
-    expect(resolution.adapter).toBeInstanceOf(AnthropicAdapter);
+    expect(resolution.adapter).toBeInstanceOf(OpenCodeAdapter);
   });
 
   it("GEMINI_API_KEY alone does not activate the managed path — managed provider is OpenCode Console only", async () => {

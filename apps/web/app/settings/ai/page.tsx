@@ -83,7 +83,7 @@ export default async function AiProviderSettingsPage() {
         {managedUsage ? (
           <>
             <p className="text-xs text-muted-foreground">
-              Spensa AI is included with Spenmate — no key required. Powered by OpenCode Console.{" "}
+              Spensa AI — Powered by OpenCode. No key required.{" "}
               <a href="/privacy" className="underline underline-offset-2">Privacy policy</a>.
             </p>
           <Card>
