@@ -75,7 +75,7 @@ export default async function NotificationsSettingsPage({
         <div>
           <h1 className="text-2xl font-semibold text-foreground">Notifications</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Spenmate notifies you about what matters. You're in control of when and where.
+            Spenmate notifies you about what matters. You&rsquo;re in control of when and where.
           </p>
         </div>
 
