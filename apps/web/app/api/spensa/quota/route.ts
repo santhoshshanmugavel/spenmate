@@ -6,7 +6,7 @@ import { DEFAULT_AI_DAILY_LIMIT } from "@spencare/ai";
 import { computeQuotaPeriod, formatResetTime } from "@spencare/ai";
 
 export interface QuotaStatusResponse {
-  /** Whether the user is on managed Gemini (no BYOK configured). */
+  /** Whether the user is on managed OpenCode Console (no BYOK configured). */
   isManagedPath: boolean;
   /** Configured daily limit (or null if BYOK — quota does not apply). */
   limit: number | null;
@@ -65,7 +65,7 @@ export async function GET(_request: NextRequest): Promise<NextResponse> {
   }
 
   // Managed path — read quota status.
-  const managedKeyPresent = !!process.env.GEMINI_API_KEY?.trim();
+  const managedKeyPresent = !!process.env.OPENCODE_API_KEY?.trim();
   if (!managedKeyPresent) {
     // No managed key configured; quota info is not meaningful.
     return NextResponse.json({

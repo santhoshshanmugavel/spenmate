@@ -17,7 +17,7 @@ export {
 export { AnthropicAdapter } from "./adapters/anthropicAdapter.js";
 export { FakeAiProviderAdapter, type FakeScenario } from "./adapters/fakeAdapter.js";
 
-export { resolveProviderAdapter, buildAdapterForProvider, isProviderImplemented, IMPLEMENTED_PROVIDERS } from "./resolver.js";
+export { resolveProviderAdapter, buildAdapterForProvider, isProviderImplemented, IMPLEMENTED_PROVIDERS, type ProviderResolution } from "./resolver.js";
 export { buildAiContext, type AiContext, type AiCreditCardSummary } from "./context.js";
 
 export {

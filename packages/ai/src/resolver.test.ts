@@ -4,6 +4,7 @@ import { DailyQuotaExhaustedError, NoProviderConfiguredError, ProviderNotImpleme
 import { AnthropicAdapter } from "./adapters/anthropicAdapter.js";
 import { OpenAiAdapter } from "./adapters/openaiAdapter.js";
 import { GeminiAdapter } from "./adapters/geminiAdapter.js";
+import { OpenCodeAdapter } from "./adapters/opencodeAdapter.js";
 
 /**
  * Phase 29 Section 12-16: Spensa is now genuinely provider-agnostic --
@@ -61,6 +62,7 @@ vi.mock("@spencare/domain-infra", async (importOriginal) => {
     getActiveEncryptedCredential: vi.fn().mockResolvedValue(null),
     getProfile: vi.fn().mockResolvedValue({ timezone: "UTC" }),
     reserveManagedAiQuota: vi.fn().mockResolvedValue({ allowed: true, usedCount: 1 }),
+    releaseManagedAiQuota: vi.fn().mockResolvedValue(undefined),
     decryptSecret: vi.fn().mockReturnValue("decrypted-api-key"),
   };
 });
@@ -71,6 +73,7 @@ function infraMocks() {
     getActiveEncryptedCredential: ReturnType<typeof vi.fn>;
     getProfile: ReturnType<typeof vi.fn>;
     reserveManagedAiQuota: ReturnType<typeof vi.fn>;
+    releaseManagedAiQuota: ReturnType<typeof vi.fn>;
     decryptSecret: ReturnType<typeof vi.fn>;
   }>;
 }
@@ -88,30 +91,33 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-describe("resolveProviderAdapter -- managed Gemini default fallback", () => {
-  it("uses managed Gemini when the user has no BYOK key and GEMINI_API_KEY is set", async () => {
-    vi.stubEnv("GEMINI_API_KEY", "test-managed-key");
+describe("resolveProviderAdapter -- managed OpenCode Console default fallback", () => {
+  it("uses managed OpenCode Console when the user has no BYOK key and OPENCODE_API_KEY is set", async () => {
+    vi.stubEnv("OPENCODE_API_KEY", "test-managed-key");
     const mocks = await infraMocks();
     mocks.getActiveEncryptedCredential.mockResolvedValue(null);
     mocks.reserveManagedAiQuota.mockResolvedValue({ allowed: true, usedCount: 1 });
-    expect(await resolveProviderAdapter(makeCtx())).toBeInstanceOf(GeminiAdapter);
+    const resolution = await resolveProviderAdapter(makeCtx());
+    expect(resolution.adapter).toBeInstanceOf(OpenCodeAdapter);
+    expect(resolution.isManaged).toBe(true);
+    expect(typeof resolution.releaseQuota).toBe("function");
     expect(mocks.reserveManagedAiQuota).toHaveBeenCalledWith(
       expect.anything(),
       "u1",
-      expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), // local date string
+      expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
       DEFAULT_AI_DAILY_LIMIT,
     );
   });
 
-  it("throws NoProviderConfiguredError when there is no BYOK key and GEMINI_API_KEY is unset", async () => {
-    vi.stubEnv("GEMINI_API_KEY", "");
+  it("throws NoProviderConfiguredError when there is no BYOK key and OPENCODE_API_KEY is unset", async () => {
+    vi.stubEnv("OPENCODE_API_KEY", "");
     const mocks = await infraMocks();
     mocks.getActiveEncryptedCredential.mockResolvedValue(null);
     await expect(resolveProviderAdapter(makeCtx())).rejects.toBeInstanceOf(NoProviderConfiguredError);
   });
 
   it("throws DailyQuotaExhaustedError when the daily cap is exhausted", async () => {
-    vi.stubEnv("GEMINI_API_KEY", "test-managed-key");
+    vi.stubEnv("OPENCODE_API_KEY", "test-managed-key");
     const mocks = await infraMocks();
     mocks.getActiveEncryptedCredential.mockResolvedValue(null);
     mocks.reserveManagedAiQuota.mockResolvedValue({ allowed: false, usedCount: 40 });
@@ -119,7 +125,7 @@ describe("resolveProviderAdapter -- managed Gemini default fallback", () => {
   });
 
   it("quota error message includes the configured limit", async () => {
-    vi.stubEnv("GEMINI_API_KEY", "test-managed-key");
+    vi.stubEnv("OPENCODE_API_KEY", "test-managed-key");
     vi.stubEnv("DEFAULT_AI_DAILY_LIMIT", "10");
     const mocks = await infraMocks();
     mocks.getActiveEncryptedCredential.mockResolvedValue(null);
@@ -131,7 +137,7 @@ describe("resolveProviderAdapter -- managed Gemini default fallback", () => {
   });
 
   it("quota payload carries timezone info from the user's profile", async () => {
-    vi.stubEnv("GEMINI_API_KEY", "test-managed-key");
+    vi.stubEnv("OPENCODE_API_KEY", "test-managed-key");
     const mocks = await infraMocks();
     mocks.getActiveEncryptedCredential.mockResolvedValue(null);
     mocks.getProfile.mockResolvedValue({ timezone: "Asia/Kolkata" });
@@ -144,7 +150,7 @@ describe("resolveProviderAdapter -- managed Gemini default fallback", () => {
   });
 
   it("falls back to UTC when user profile timezone is missing", async () => {
-    vi.stubEnv("GEMINI_API_KEY", "test-managed-key");
+    vi.stubEnv("OPENCODE_API_KEY", "test-managed-key");
     const mocks = await infraMocks();
     mocks.getActiveEncryptedCredential.mockResolvedValue(null);
     mocks.getProfile.mockResolvedValue(null);
@@ -155,54 +161,70 @@ describe("resolveProviderAdapter -- managed Gemini default fallback", () => {
   });
 
   it("falls back to UTC when profile read fails (non-fatal)", async () => {
-    vi.stubEnv("GEMINI_API_KEY", "test-managed-key");
+    vi.stubEnv("OPENCODE_API_KEY", "test-managed-key");
     const mocks = await infraMocks();
     mocks.getActiveEncryptedCredential.mockResolvedValue(null);
     mocks.getProfile.mockRejectedValue(new Error("db error"));
     mocks.reserveManagedAiQuota.mockResolvedValue({ allowed: true, usedCount: 1 });
-    // Should not throw from profile error — still resolves to adapter
-    await expect(resolveProviderAdapter(makeCtx())).resolves.toBeInstanceOf(GeminiAdapter);
+    const resolution = await resolveProviderAdapter(makeCtx());
+    expect(resolution.adapter).toBeInstanceOf(OpenCodeAdapter);
+    expect(resolution.isManaged).toBe(true);
   });
 
-  it("managed Gemini uses the default model (gemini-3.5-flash-lite) when GEMINI_MANAGED_MODEL is unset", async () => {
-    vi.stubEnv("GEMINI_API_KEY", "test-managed-key");
-    vi.stubEnv("GEMINI_MANAGED_MODEL", "");
+  it("managed path uses the default model (minimax-m3.1-flash) when OPENCODE_MANAGED_MODEL is unset", async () => {
+    vi.stubEnv("OPENCODE_API_KEY", "test-managed-key");
+    vi.stubEnv("OPENCODE_MANAGED_MODEL", "");
     const mocks = await infraMocks();
     mocks.getActiveEncryptedCredential.mockResolvedValue(null);
     mocks.reserveManagedAiQuota.mockResolvedValue({ allowed: true, usedCount: 1 });
-    const adapter = await resolveProviderAdapter(makeCtx());
-    expect(adapter).toBeInstanceOf(GeminiAdapter);
-    expect((adapter as GeminiAdapter).provider).toBe("google");
+    const resolution = await resolveProviderAdapter(makeCtx());
+    expect(resolution.adapter).toBeInstanceOf(OpenCodeAdapter);
+    // OpenCodeAdapter wraps the OpenAI Chat Completions protocol
+    expect(resolution.adapter.provider).toBe("openai");
   });
 
-  it("managed Gemini uses GEMINI_MANAGED_MODEL when set, without affecting BYOK model defaults", async () => {
-    vi.stubEnv("GEMINI_API_KEY", "test-managed-key");
-    vi.stubEnv("GEMINI_MANAGED_MODEL", "gemini-3.5-flash-lite");
+  it("managed path uses OPENCODE_MANAGED_MODEL when set", async () => {
+    vi.stubEnv("OPENCODE_API_KEY", "test-managed-key");
+    vi.stubEnv("OPENCODE_MANAGED_MODEL", "minimax-m3");
     const mocks = await infraMocks();
     mocks.getActiveEncryptedCredential.mockResolvedValue(null);
     mocks.reserveManagedAiQuota.mockResolvedValue({ allowed: true, usedCount: 1 });
-    const adapter = await resolveProviderAdapter(makeCtx());
-    expect(adapter).toBeInstanceOf(GeminiAdapter);
+    const resolution = await resolveProviderAdapter(makeCtx());
+    expect(resolution.adapter).toBeInstanceOf(OpenCodeAdapter);
   });
 
-  it("ANTHROPIC_API_KEY alone does not activate the managed path — managed provider is Gemini only", async () => {
-    vi.stubEnv("ANTHROPIC_API_KEY", "anthropic-key");
-    vi.stubEnv("GEMINI_API_KEY", "");
+  it("GEMINI_API_KEY alone does not activate the managed path — managed provider is OpenCode Console only", async () => {
+    vi.stubEnv("GEMINI_API_KEY", "gemini-key");
+    vi.stubEnv("OPENCODE_API_KEY", "");
     const mocks = await infraMocks();
     mocks.getActiveEncryptedCredential.mockResolvedValue(null);
     await expect(resolveProviderAdapter(makeCtx())).rejects.toBeInstanceOf(NoProviderConfiguredError);
   });
 
   it("quota check uses period_date derived from user's timezone (calendar-day, not UTC 86400s)", async () => {
-    vi.stubEnv("GEMINI_API_KEY", "test-managed-key");
+    vi.stubEnv("OPENCODE_API_KEY", "test-managed-key");
     const mocks = await infraMocks();
     mocks.getActiveEncryptedCredential.mockResolvedValue(null);
     mocks.getProfile.mockResolvedValue({ timezone: "Asia/Kolkata" });
     mocks.reserveManagedAiQuota.mockResolvedValue({ allowed: true, usedCount: 1 });
     await resolveProviderAdapter(makeCtx());
-    // period_date must be a valid YYYY-MM-DD string
     const callArg = mocks.reserveManagedAiQuota.mock.calls[0]?.[2] as string;
     expect(callArg).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+
+  it("releaseQuota calls releaseManagedAiQuota on the correct user and period", async () => {
+    vi.stubEnv("OPENCODE_API_KEY", "test-managed-key");
+    const mocks = await infraMocks();
+    mocks.getActiveEncryptedCredential.mockResolvedValue(null);
+    mocks.getProfile.mockResolvedValue({ timezone: "UTC" });
+    mocks.reserveManagedAiQuota.mockResolvedValue({ allowed: true, usedCount: 1 });
+    const resolution = await resolveProviderAdapter(makeCtx());
+    await resolution.releaseQuota!();
+    expect(mocks.releaseManagedAiQuota).toHaveBeenCalledWith(
+      expect.anything(),
+      "u1",
+      expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+    );
   });
 });
 
@@ -214,9 +236,10 @@ describe("resolveProviderAdapter -- BYOK credential takes precedence", () => {
     mocks.getActiveEncryptedCredential.mockResolvedValue({ provider: "anthropic", encryptedApiKey: "encrypted" });
     mocks.decryptSecret.mockReturnValue("byok-key");
     // BYOK path: reserveManagedAiQuota must NOT be called
-    const result = resolveProviderAdapter(makeCtx());
-    // decryptSecret doesn't throw in mock, so it builds an AnthropicAdapter
-    await expect(result).resolves.toBeInstanceOf(AnthropicAdapter);
+    const resolution = await resolveProviderAdapter(makeCtx());
+    expect(resolution.adapter).toBeInstanceOf(AnthropicAdapter);
+    expect(resolution.isManaged).toBe(false);
+    expect(resolution.releaseQuota).toBeUndefined();
     expect(mocks.reserveManagedAiQuota).not.toHaveBeenCalled();
   });
 
@@ -225,8 +248,9 @@ describe("resolveProviderAdapter -- BYOK credential takes precedence", () => {
     const mocks = await infraMocks();
     mocks.getActiveEncryptedCredential.mockResolvedValue({ provider: "google", encryptedApiKey: "encrypted-google" });
     mocks.decryptSecret.mockReturnValue("byok-gemini-key");
-    const adapter = await resolveProviderAdapter(makeCtx());
-    expect(adapter).toBeInstanceOf(GeminiAdapter);
+    const resolution = await resolveProviderAdapter(makeCtx());
+    expect(resolution.adapter).toBeInstanceOf(GeminiAdapter);
+    expect(resolution.isManaged).toBe(false);
     expect(mocks.reserveManagedAiQuota).not.toHaveBeenCalled();
   });
 

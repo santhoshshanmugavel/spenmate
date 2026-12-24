@@ -21,10 +21,19 @@ export class AnthropicAdapter implements AiProviderAdapter {
   provider = "anthropic" as const;
   private client: Anthropic;
   private model: string;
+  private baseURL: string | undefined;
 
-  constructor(apiKey: string, model?: string) {
-    this.client = new Anthropic({ apiKey });
+  /**
+   * @param apiKey   Anthropic API key (BYOK) or OpenCode Console API key (managed).
+   * @param model    Optional model override. Defaults to claude-sonnet-5.
+   * @param baseURL  Optional base URL override. Defaults to Anthropic's own API.
+   *                 Set to "https://opencode.ai/inference/anthropic" to route via
+   *                 OpenCode Console instead of calling Anthropic directly.
+   */
+  constructor(apiKey: string, model?: string, baseURL?: string) {
+    this.client = new Anthropic({ apiKey, ...(baseURL ? { baseURL } : {}) });
     this.model = model ?? "claude-sonnet-5";
+    this.baseURL = baseURL;
   }
 
   /**
@@ -44,7 +53,7 @@ export class AnthropicAdapter implements AiProviderAdapter {
    */
   async validateKey(key: string): Promise<{ valid: boolean; error?: string }> {
     try {
-      const client = new Anthropic({ apiKey: key });
+      const client = new Anthropic({ apiKey: key, ...(this.baseURL ? { baseURL: this.baseURL } : {}) });
       await client.messages.create({
         model: "claude-haiku-4-5-20251001",
         max_tokens: 1,

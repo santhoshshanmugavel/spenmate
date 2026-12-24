@@ -1,8 +1,9 @@
-import { reserveManagedAiQuota, decryptSecret, getActiveEncryptedCredential, getProfile, type AiProvider } from "@spencare/domain-infra";
+import { reserveManagedAiQuota, releaseManagedAiQuota, decryptSecret, getActiveEncryptedCredential, getProfile, type AiProvider } from "@spencare/domain-infra";
 import type { AuthContext } from "@spencare/domain-application";
 import { AnthropicAdapter } from "./adapters/anthropicAdapter.js";
 import { OpenAiAdapter } from "./adapters/openaiAdapter.js";
 import { GeminiAdapter } from "./adapters/geminiAdapter.js";
+import { OpenCodeAdapter, OPENCODE_CONSOLE_CHAT_BASE_URL, DEFAULT_OPENCODE_MANAGED_MODEL } from "./adapters/opencodeAdapter.js";
 import { NoProviderConfiguredError, ProviderNotImplementedError, DailyQuotaExhaustedError } from "./provider.js";
 import type { AiProviderAdapter } from "./provider.js";
 import { computeQuotaPeriod } from "./quotaPeriod.js";
@@ -23,6 +24,26 @@ export const IMPLEMENTED_PROVIDERS: readonly AiProvider[] = ["anthropic", "opena
 
 export function isProviderImplemented(provider: AiProvider): boolean {
   return IMPLEMENTED_PROVIDERS.includes(provider);
+}
+
+/**
+ * Result of resolving a provider. BYOK paths carry no release callback and
+ * isManaged=false. The managed OpenCode Console path carries a releaseQuota
+ * callback (async, non-fatal) and isManaged=true so the orchestrator can:
+ *   a) release the reservation if the provider call fails, and
+ *   b) show a managed-specific error message instead of BYOK error copy.
+ */
+export interface ProviderResolution {
+  adapter: AiProviderAdapter;
+  /**
+   * Releases the quota reservation atomically incremented before this call.
+   * Must be called (and awaited, errors caught) on any error path that returns
+   * before a successful customer-visible response is delivered.
+   * Undefined for BYOK paths — those never enter the managed quota lifecycle.
+   */
+  releaseQuota?: () => Promise<void>;
+  /** True when this resolution used the platform-managed OpenCode Console key. */
+  isManaged: boolean;
 }
 
 /**
@@ -57,7 +78,7 @@ export function buildAdapterForProvider(provider: AiProvider, apiKey: string): A
  * encrypted credential, decrypts it server-side ONLY (never returned,
  * never logged), and picks the matching adapter.
  */
-export async function resolveProviderAdapter(ctx: AuthContext): Promise<AiProviderAdapter> {
+export async function resolveProviderAdapter(ctx: AuthContext): Promise<ProviderResolution> {
   const credential = await getActiveEncryptedCredential(ctx.serviceRoleSupabase, ctx.userId);
   if (!credential) {
     return resolveDefaultAdapter(ctx);
@@ -69,7 +90,7 @@ export async function resolveProviderAdapter(ctx: AuthContext): Promise<AiProvid
   const apiKey = decryptSecret(credential.encryptedApiKey, process.env.AI_PROVIDER_ENCRYPTION_KEY);
 
   try {
-    return buildAdapterForProvider(credential.provider, apiKey);
+    return { adapter: buildAdapterForProvider(credential.provider, apiKey), isManaged: false };
   } catch (err) {
     if (err instanceof ProviderNotImplementedError) {
       // A stored credential for a not-yet-implemented provider should be
@@ -88,14 +109,8 @@ export async function resolveProviderAdapter(ctx: AuthContext): Promise<AiProvid
 export const DEFAULT_AI_DAILY_LIMIT = 40;
 
 /**
- * Managed-default Gemini model; override with GEMINI_MANAGED_MODEL.
- * Independent of any BYOK model selection (BYOK Gemini uses GEMINI_MODEL).
- */
-const DEFAULT_MANAGED_GEMINI_MODEL = "gemini-3.5-flash-lite";
-
-/**
- * No BYOK key: fall back to the platform-managed Gemini provider when
- * `GEMINI_API_KEY` is set, capped per user per calendar day in their saved
+ * No BYOK key: fall back to the platform-managed OpenCode Console provider when
+ * `OPENCODE_API_KEY` is set, capped per user per calendar day in their saved
  * account timezone (UTC fallback when no valid timezone is saved).
  *
  * Throws `DailyQuotaExhaustedError` (not `ProviderRateLimitError`) so the
@@ -103,11 +118,9 @@ const DEFAULT_MANAGED_GEMINI_MODEL = "gemini-3.5-flash-lite";
  * reset time + timezone) rather than a generic rate-limit message.
  *
  * BYOK users never reach this path and are never subject to this cap.
- * The managed model is configured independently via `GEMINI_MANAGED_MODEL`
- * (never reads `GEMINI_MODEL`, which is reserved for BYOK Gemini only).
  */
-async function resolveDefaultAdapter(ctx: AuthContext): Promise<AiProviderAdapter> {
-  const key = process.env.GEMINI_API_KEY?.trim();
+async function resolveDefaultAdapter(ctx: AuthContext): Promise<ProviderResolution> {
+  const key = process.env.OPENCODE_API_KEY?.trim();
   if (!key) throw new NoProviderConfiguredError();
 
   // Read the user's saved timezone for calendar-day period calculation.
@@ -143,6 +156,17 @@ async function resolveDefaultAdapter(ctx: AuthContext): Promise<AiProviderAdapte
     });
   }
 
-  const managedModel = process.env.GEMINI_MANAGED_MODEL?.trim() || DEFAULT_MANAGED_GEMINI_MODEL;
-  return new GeminiAdapter(key, managedModel);
+  // Release callback: called by the orchestrator if the provider call fails
+  // before delivering a successful customer-visible response. Non-fatal.
+  const releaseQuota = async (): Promise<void> => {
+    try {
+      await releaseManagedAiQuota(ctx.serviceRoleSupabase, ctx.userId, period.periodDate);
+    } catch {
+      // Non-fatal: a failed release is logged server-side but must never
+      // propagate as a new error to the customer.
+    }
+  };
+
+  const managedModel = process.env.OPENCODE_MANAGED_MODEL?.trim() || DEFAULT_OPENCODE_MANAGED_MODEL;
+  return { adapter: new OpenCodeAdapter(key, managedModel, OPENCODE_CONSOLE_CHAT_BASE_URL), releaseQuota, isManaged: true };
 }

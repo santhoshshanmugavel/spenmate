@@ -14,7 +14,7 @@ import {
 } from "./provider.js";
 
 // ---------------------------------------------------------------------------
-// Anthropic mock
+// Anthropic mock (BYOK Anthropic path, routed via adapters/receiptHelpers.ts)
 // ---------------------------------------------------------------------------
 const { createMessage } = vi.hoisted(() => ({ createMessage: vi.fn() }));
 vi.mock("@anthropic-ai/sdk", () => ({
@@ -24,7 +24,7 @@ vi.mock("@anthropic-ai/sdk", () => ({
 }));
 
 // ---------------------------------------------------------------------------
-// Gemini mock
+// Gemini mock (BYOK Gemini path, routed via adapters/receiptHelpers.ts)
 // ---------------------------------------------------------------------------
 const { generateContent } = vi.hoisted(() => ({ generateContent: vi.fn() }));
 vi.mock("@google/genai", async (importOriginal) => {
@@ -36,6 +36,25 @@ vi.mock("@google/genai", async (importOriginal) => {
     },
   };
 });
+
+// ---------------------------------------------------------------------------
+// OpenAI mock (managed OpenCode Console path, routed via adapters/receiptHelpers.ts)
+// ---------------------------------------------------------------------------
+const { openaiChatCreate } = vi.hoisted(() => ({ openaiChatCreate: vi.fn() }));
+vi.mock("openai", () => ({
+  default: class MockOpenAI {
+    chat = { completions: { create: openaiChatCreate } };
+    static RateLimitError = class extends Error {};
+    static AuthenticationError = class extends Error {};
+    static PermissionDeniedError = class extends Error {};
+    static NotFoundError = class extends Error {};
+    static BadRequestError = class extends Error {};
+    static UnprocessableEntityError = class extends Error {};
+    static APIConnectionError = class extends Error {};
+    static InternalServerError = class extends Error {};
+    static APIError = class extends Error {};
+  },
+}));
 
 // ---------------------------------------------------------------------------
 // Domain mocks — shared default: Anthropic BYOK credential
@@ -51,6 +70,7 @@ const domainInfraMock = vi.hoisted(() => ({
   decryptSecret: vi.fn().mockReturnValue("test-key"),
   getProfile: vi.fn().mockResolvedValue({ timezone: "UTC" }),
   reserveManagedAiQuota: vi.fn().mockResolvedValue({ allowed: true, usedCount: 1 }),
+  releaseManagedAiQuota: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("@spencare/domain-infra", async (importOriginal) => ({
   ...await importOriginal<typeof import("@spencare/domain-infra")>(),
@@ -58,6 +78,7 @@ vi.mock("@spencare/domain-infra", async (importOriginal) => ({
   decryptSecret: domainInfraMock.decryptSecret,
   getProfile: domainInfraMock.getProfile,
   reserveManagedAiQuota: domainInfraMock.reserveManagedAiQuota,
+  releaseManagedAiQuota: domainInfraMock.releaseManagedAiQuota,
 }));
 
 const ctx = { serviceRoleSupabase: {}, supabase: {}, userId: "user" } as AuthContext;
@@ -69,8 +90,10 @@ afterEach(() => {
   domainInfraMock.decryptSecret.mockReturnValue("test-key");
   domainInfraMock.getProfile.mockResolvedValue({ timezone: "UTC" });
   domainInfraMock.reserveManagedAiQuota.mockResolvedValue({ allowed: true, usedCount: 1 });
+  domainInfraMock.releaseManagedAiQuota.mockReset();
   createMessage.mockReset();
   generateContent.mockReset();
+  openaiChatCreate.mockReset();
 });
 
 // ---------------------------------------------------------------------------
@@ -254,86 +277,73 @@ describe("receipt extraction — Gemini BYOK", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Gemini extraction — managed default (no BYOK credential)
+// OpenCode Console extraction — managed default (no BYOK credential)
+// Managed path uses MiniMax M3.1 Flash via OpenAI-compatible Chat Completions.
 // ---------------------------------------------------------------------------
-describe("receipt extraction — managed Gemini (no BYOK credential)", () => {
+describe("receipt extraction — managed OpenCode Console (no BYOK credential)", () => {
   beforeEach(() => {
     domainInfraMock.getActiveEncryptedCredential.mockResolvedValue(null);
     domainInfraMock.reserveManagedAiQuota.mockClear();
-    vi.stubEnv("GEMINI_API_KEY", "managed-gemini-key");
+    vi.stubEnv("OPENCODE_API_KEY", "managed-opencode-key");
   });
 
-  it("uses managed Gemini when no BYOK credential and GEMINI_API_KEY is set", async () => {
-    generateContent.mockResolvedValue({
-      text: JSON.stringify({
+  it("uses managed OpenCode Console (OpenAI-compatible) when no BYOK credential and OPENCODE_API_KEY is set", async () => {
+    openaiChatCreate.mockResolvedValue({
+      choices: [{ message: { content: JSON.stringify({
         documentKind: "receipt", merchantName: "Swiggy", amountMinor: 38000, currency: "INR", confidence: "high", items: [],
-      }),
+      }) } }],
     });
     const result = await extractReceiptFromImage(ctx, "aW1n", "image/jpeg");
-    expect(generateContent).toHaveBeenCalledWith(expect.objectContaining({
-      contents: [expect.objectContaining({
-        parts: expect.arrayContaining([
-          { inlineData: { mimeType: "image/jpeg", data: "aW1n" } },
-        ]),
-      })],
-    }));
+    expect(openaiChatCreate).toHaveBeenCalledOnce();
+    expect(createMessage).not.toHaveBeenCalled();
+    expect(generateContent).not.toHaveBeenCalled();
     expect(result.merchantName).toBe("Swiggy");
     expect(result.amountMinor).toBe(38000);
-    expect(createMessage).not.toHaveBeenCalled();
   });
 
-  it("uses Gemini (not Anthropic) even when ANTHROPIC_API_KEY is set — managed path is Gemini only", async () => {
-    vi.stubEnv("ANTHROPIC_API_KEY", "anthropic-key-must-not-be-used");
-    generateContent.mockResolvedValue({
-      text: JSON.stringify({ documentKind: "receipt", confidence: "low", items: [] }),
-    });
-    await extractReceiptFromImage(ctx, "aW1n", "image/png");
-    expect(generateContent).toHaveBeenCalledTimes(1);
-    expect(createMessage).not.toHaveBeenCalled();
-  });
-
-  it("throws NoProviderConfiguredError when GEMINI_API_KEY is also unset", async () => {
-    vi.stubEnv("GEMINI_API_KEY", "");
+  it("throws NoProviderConfiguredError when OPENCODE_API_KEY is also unset", async () => {
+    vi.stubEnv("OPENCODE_API_KEY", "");
     await expect(extractReceiptFromImage(ctx, "aW1n", "image/png")).rejects.toBeInstanceOf(NoProviderConfiguredError);
+    expect(openaiChatCreate).not.toHaveBeenCalled();
     expect(createMessage).not.toHaveBeenCalled();
     expect(generateContent).not.toHaveBeenCalled();
   });
 
-  it("uses GEMINI_MANAGED_MODEL when set for extraction — mirrors resolver managed model logic", async () => {
-    vi.stubEnv("GEMINI_MANAGED_MODEL", "gemini-3.5-flash-lite");
-    generateContent.mockResolvedValue({
-      text: JSON.stringify({ documentKind: "receipt", confidence: "low", items: [] }),
+  it("uses OPENCODE_MANAGED_MODEL when set for extraction", async () => {
+    vi.stubEnv("OPENCODE_MANAGED_MODEL", "minimax-m3");
+    openaiChatCreate.mockResolvedValue({
+      choices: [{ message: { content: JSON.stringify({ documentKind: "receipt", confidence: "low", items: [] }) } }],
     });
     await extractReceiptFromImage(ctx, "aW1n", "image/png");
-    expect(generateContent).toHaveBeenCalledWith(expect.objectContaining({ model: "gemini-3.5-flash-lite" }));
+    expect(openaiChatCreate).toHaveBeenCalledWith(expect.objectContaining({ model: "minimax-m3" }));
   });
 
-  it("defaults to gemini-3.5-flash-lite when GEMINI_MANAGED_MODEL is unset — matches resolver default", async () => {
-    vi.stubEnv("GEMINI_MANAGED_MODEL", "");
-    generateContent.mockResolvedValue({
-      text: JSON.stringify({ documentKind: "receipt", confidence: "low", items: [] }),
+  it("defaults to minimax-m3.1-flash when OPENCODE_MANAGED_MODEL is unset", async () => {
+    vi.stubEnv("OPENCODE_MANAGED_MODEL", "");
+    openaiChatCreate.mockResolvedValue({
+      choices: [{ message: { content: JSON.stringify({ documentKind: "receipt", confidence: "low", items: [] }) } }],
     });
     await extractReceiptFromImage(ctx, "aW1n", "image/png");
-    expect(generateContent).toHaveBeenCalledWith(expect.objectContaining({ model: "gemini-3.5-flash-lite" }));
+    expect(openaiChatCreate).toHaveBeenCalledWith(expect.objectContaining({ model: "minimax-m3.1-flash" }));
   });
 
-  it("GEMINI_MANAGED_MODEL does not affect BYOK Gemini model — BYOK uses GEMINI_MODEL env var", async () => {
-    vi.stubEnv("GEMINI_MANAGED_MODEL", "gemini-3.5-flash-lite");
+  it("OPENCODE_MANAGED_MODEL does not affect BYOK Gemini model — BYOK uses GEMINI_MODEL env var", async () => {
+    vi.stubEnv("OPENCODE_MANAGED_MODEL", "minimax-m3");
     vi.stubEnv("GEMINI_MODEL", "gemini-3.8-flash");
     domainInfraMock.getActiveEncryptedCredential.mockResolvedValueOnce({ provider: "google", encryptedApiKey: "enc" });
     generateContent.mockResolvedValue({
       text: JSON.stringify({ documentKind: "receipt", confidence: "low", items: [] }),
     });
     await extractReceiptFromImage(ctx, "aW1n", "image/png");
-    // BYOK Gemini uses GEMINI_MODEL, not GEMINI_MANAGED_MODEL
     expect(generateContent).toHaveBeenCalledWith(expect.objectContaining({ model: "gemini-3.8-flash" }));
-    // Quota must NOT be charged for BYOK users
+    expect(openaiChatCreate).not.toHaveBeenCalled();
+    expect(createMessage).not.toHaveBeenCalled();
     expect(domainInfraMock.reserveManagedAiQuota).not.toHaveBeenCalled();
   });
 
   it("charges managed quota for the extraction — BYOK users are unaffected", async () => {
-    generateContent.mockResolvedValue({
-      text: JSON.stringify({ documentKind: "receipt", confidence: "high", items: [] }),
+    openaiChatCreate.mockResolvedValue({
+      choices: [{ message: { content: JSON.stringify({ documentKind: "receipt", confidence: "high", items: [] }) } }],
     });
     await extractReceiptFromImage(ctx, "aW1n", "image/png");
     expect(domainInfraMock.reserveManagedAiQuota).toHaveBeenCalledOnce();
@@ -342,8 +352,29 @@ describe("receipt extraction — managed Gemini (no BYOK credential)", () => {
   it("throws DailyQuotaExhaustedError when managed quota is exhausted", async () => {
     domainInfraMock.reserveManagedAiQuota.mockResolvedValueOnce({ allowed: false, usedCount: 40 });
     await expect(extractReceiptFromImage(ctx, "aW1n", "image/png")).rejects.toBeInstanceOf(DailyQuotaExhaustedError);
+    expect(openaiChatCreate).not.toHaveBeenCalled();
     expect(generateContent).not.toHaveBeenCalled();
     expect(createMessage).not.toHaveBeenCalled();
+  });
+
+  it("throws ReceiptExtractionCapabilityError for PDF documents (MiniMax M3.1 Flash is images only)", async () => {
+    openaiChatCreate.mockResolvedValue({ choices: [] });
+    await expect(extractReceiptFromImage(ctx, "cGRm", "application/pdf")).rejects.toBeInstanceOf(ReceiptExtractionCapabilityError);
+    expect(openaiChatCreate).not.toHaveBeenCalled();
+  });
+
+  it("releases managed quota when PDF is rejected — user is not charged for a capability mismatch", async () => {
+    await expect(extractReceiptFromImage(ctx, "cGRm", "application/pdf")).rejects.toBeInstanceOf(ReceiptExtractionCapabilityError);
+    expect(domainInfraMock.reserveManagedAiQuota).toHaveBeenCalledOnce();
+    expect(domainInfraMock.releaseManagedAiQuota).toHaveBeenCalledOnce();
+    expect(openaiChatCreate).not.toHaveBeenCalled();
+  });
+
+  it("releases managed quota when the provider call fails — user is not charged for a failed extraction", async () => {
+    openaiChatCreate.mockRejectedValue(new Error("provider outage"));
+    await expect(extractReceiptFromImage(ctx, "aW1n", "image/jpeg")).rejects.toThrow("provider outage");
+    expect(domainInfraMock.reserveManagedAiQuota).toHaveBeenCalledOnce();
+    expect(domainInfraMock.releaseManagedAiQuota).toHaveBeenCalledOnce();
   });
 });
 
@@ -389,13 +420,14 @@ describe("D4 mandatory-security scan -- binary encodings", () => {
     expect(generateContent).not.toHaveBeenCalled();
   });
 
-  it("blocks a UTF-16LE text layer (managed Gemini path)", async () => {
+  it("blocks a UTF-16LE text layer (managed OpenCode Console path)", async () => {
     domainInfraMock.getActiveEncryptedCredential.mockResolvedValue(null);
-    vi.stubEnv("GEMINI_API_KEY", "managed-key");
+    vi.stubEnv("OPENCODE_API_KEY", "managed-key");
     const data = Buffer.from(`key ${SECRET}`, "utf16le").toString("base64");
-    await expect(extractReceiptFromImage(ctx, data, "application/pdf")).rejects.toThrow();
+    await expect(extractReceiptFromImage(ctx, data, "image/jpeg")).rejects.toThrow();
     expect(createMessage).not.toHaveBeenCalled();
     expect(generateContent).not.toHaveBeenCalled();
+    expect(openaiChatCreate).not.toHaveBeenCalled();
   });
 });
 
