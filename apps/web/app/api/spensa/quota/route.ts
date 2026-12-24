@@ -65,7 +65,7 @@ export async function GET(_request: NextRequest): Promise<NextResponse> {
   }
 
   // Managed path — read quota status.
-  const managedKeyPresent = !!process.env.GEMINI_API_KEY?.trim();
+  const managedKeyPresent = !!process.env.OPENCODE_API_KEY?.trim();
   if (!managedKeyPresent) {
     // No managed key configured; quota info is not meaningful.
     return NextResponse.json({

@@ -5,7 +5,7 @@
  * The caller must pipe the structured result through the existing proposal /
  * confirmation flow before any transaction is created.
  *
- * Supported providers: Anthropic (BYOK only), Google Gemini (BYOK + managed default).
+ * Supported providers: Anthropic (BYOK + managed default via OpenCode Console), Google Gemini (BYOK only).
  * Other providers get a clear capability error instead of a fabricated result.
  */
 
@@ -51,10 +51,13 @@ export interface ReceiptItemExtraction {
 
 export class ReceiptExtractionCapabilityError extends Error {
   constructor(provider: string) {
-    super(`Receipt extraction is not yet supported for provider '${provider}'. Connect an Anthropic or Gemini provider to use this feature.`);
+    super(`Receipt extraction is not yet supported for provider '${provider}'. Connect an Anthropic or Google Gemini provider to use this feature.`);
     this.name = "ReceiptExtractionCapabilityError";
   }
 }
+
+/** OpenCode Console Anthropic-compatible endpoint for managed receipt extraction. */
+const OPENCODE_CONSOLE_BASE_URL = "https://opencode.ai/inference/anthropic";
 
 const EXTRACTION_PROMPT = `You are a receipt parser. Extract structured information from the provided receipt, invoice, or financial document.
 
@@ -107,20 +110,25 @@ export async function extractReceiptFromImage(
 
   // Determine provider and API key.
   // Resolution order mirrors resolveProviderAdapter in resolver.ts:
-  //   no credential → managed Gemini (GEMINI_API_KEY, GEMINI_MANAGED_MODEL)
-  //   google        → Gemini BYOK (GEMINI_MODEL)
+  //   no credential → managed OpenCode Console (OPENCODE_API_KEY, OPENCODE_MANAGED_MODEL)
   //   anthropic     → Anthropic BYOK
+  //   google        → Gemini BYOK (GEMINI_MODEL)
   //   anything else → capability error
   let providerName: "anthropic" | "google";
   let apiKey: string;
-  // geminiModel is set for both the managed Gemini path and BYOK Gemini.
+  // geminiModel is set for BYOK Gemini only.
   let geminiModel: string | undefined;
+  // baseURL and model override for the managed path (OpenCode Console).
+  let anthropicBaseURL: string | undefined;
+  let anthropicModel: string | undefined;
 
   if (!credential) {
-    const managedKey = process.env.GEMINI_API_KEY?.trim();
+    const managedKey = process.env.OPENCODE_API_KEY?.trim();
     if (!managedKey) throw new NoProviderConfiguredError();
-    providerName = "google";
+    providerName = "anthropic";
     apiKey = managedKey;
+    anthropicBaseURL = OPENCODE_CONSOLE_BASE_URL;
+    anthropicModel = process.env.OPENCODE_MANAGED_MODEL?.trim() || undefined;
 
     // Charge one managed allowance unit for a user-initiated extraction.
     // Uses the same timezone-aware calendar-day logic as the chat resolver.
@@ -143,17 +151,14 @@ export async function extractReceiptFromImage(
         isUtcFallback: period.isUtcFallback,
       });
     }
-    // Mirror the same model-resolution logic as resolveDefaultAdapter in resolver.ts.
-    // GEMINI_MANAGED_MODEL is independent of GEMINI_MODEL (the BYOK model override).
-    geminiModel = process.env.GEMINI_MANAGED_MODEL?.trim() || "gemini-3.5-flash-lite";
+  } else if (credential.provider === "anthropic") {
+    providerName = "anthropic";
+    apiKey = decryptSecret(credential.encryptedApiKey, process.env.AI_PROVIDER_ENCRYPTION_KEY);
   } else if (credential.provider === "google") {
     providerName = "google";
     apiKey = decryptSecret(credential.encryptedApiKey, process.env.AI_PROVIDER_ENCRYPTION_KEY);
     // Same default as DEFAULT_GEMINI_MODEL in geminiAdapter.ts
     geminiModel = process.env.GEMINI_MODEL?.trim() || "gemini-3.8-flash";
-  } else if (credential.provider === "anthropic") {
-    providerName = "anthropic";
-    apiKey = decryptSecret(credential.encryptedApiKey, process.env.AI_PROVIDER_ENCRYPTION_KEY);
   } else {
     throw new ReceiptExtractionCapabilityError(credential.provider);
   }
@@ -190,7 +195,7 @@ export async function extractReceiptFromImage(
   const responseText =
     providerName === "google"
       ? await callGemini(apiKey, geminiModel!, imageBase64, mimeType)
-      : await callAnthropic(apiKey, imageBase64, mimeType);
+      : await callAnthropic(apiKey, imageBase64, mimeType, anthropicModel, anthropicBaseURL);
 
   return parseExtractionResponse(responseText, mimeType);
 }
@@ -199,9 +204,10 @@ async function callAnthropic(
   apiKey: string,
   imageBase64: string,
   mimeType: SupportedMimeType,
-  model = "claude-haiku-4-5-20251001",
+  model = "claude-haiku-5-5",
+  baseURL?: string,
 ): Promise<string | null> {
-  const client = new Anthropic({ apiKey });
+  const client = new Anthropic({ apiKey, ...(baseURL ? { baseURL } : {}) });
   const response = await client.messages.create({
     model,
     max_tokens: 2500,

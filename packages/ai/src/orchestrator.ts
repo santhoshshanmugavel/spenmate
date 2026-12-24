@@ -12,7 +12,7 @@ import {
   type AiMessageRow,
 } from "@spencare/domain-infra";
 import { buildAiContext } from "./context.js";
-import { resolveProviderAdapter } from "./resolver.js";
+import { resolveProviderAdapter, type ProviderResolution } from "./resolver.js";
 import { getToolDefinitions, executeTool } from "./tools/registry.js";
 import type { AiEvent, AiProviderAdapter, ChatMessage, ToolDefinition } from "./provider.js";
 import {
@@ -96,7 +96,11 @@ export type OrchestratorEvent =
 
 export interface SendMessageOptions {
   uiContext?: { currentScreen?: string; selectedAccountFilter?: string };
-  /** Injectable for tests -- production callers omit this and get the real resolver. */
+  /**
+   * Injectable for tests -- production callers omit this and get the real resolver.
+   * Accepts a plain AiProviderAdapter; the orchestrator wraps it into a ProviderResolution
+   * with no releaseQuota callback (test adapters never enter the managed quota lifecycle).
+   */
   adapterOverride?: AiProviderAdapter;
   /**
    * Internal-only: skips persisting a NEW `user`-role message for
@@ -169,9 +173,11 @@ export async function* sendMessage(ctx: AuthContext, rawInput: SendMessageInput,
   const profile = await getProfile(ctx);
   const privacyModeEnabled = profile?.privacy_mode_enabled ?? true;
 
-  let adapter: AiProviderAdapter;
+  let resolution: ProviderResolution;
   try {
-    adapter = options.adapterOverride ?? (await resolveProviderAdapter(ctx));
+    resolution = options.adapterOverride
+      ? { adapter: options.adapterOverride, isManaged: false }
+      : await resolveProviderAdapter(ctx);
   } catch (err) {
     if (err instanceof DailyQuotaExhaustedError) {
       const message = err.message;
@@ -184,6 +190,12 @@ export async function* sendMessage(ctx: AuthContext, rawInput: SendMessageInput,
     yield { type: "error", message };
     return;
   }
+  const adapter = resolution.adapter;
+  // releaseQuota is called on any error path before returning. Once a
+  // successful message_complete is about to be yielded, releasing is no
+  // longer correct — the quota was earned. Set to undefined after release
+  // to prevent accidental double-release.
+  let releaseQuota: (() => Promise<void>) | undefined = resolution.releaseQuota;
 
   const aiContext = await buildAiContext(ctx, options.uiContext, privacyModeEnabled, profile?.preferred_currency);
   const tools = getToolDefinitions();
@@ -211,6 +223,8 @@ export async function* sendMessage(ctx: AuthContext, rawInput: SendMessageInput,
     const outbound = JSON.stringify(messages);
     if (containsSecret(outbound)) {
       const message = "I can't send that to the AI provider because it contains something that looks like a credential or secret. Remove it and try again.";
+      await releaseQuota?.();
+      releaseQuota = undefined;
       await insertMessage(ctx.supabase, conversationId, "assistant", { kind: "error", message });
       yield { type: "error", message };
       return;
@@ -237,6 +251,8 @@ export async function* sendMessage(ctx: AuthContext, rawInput: SendMessageInput,
           }
         } else if (event.type === "error") {
           const message = redactFinancialText(event.message, privacyModeEnabled);
+          await releaseQuota?.();
+          releaseQuota = undefined;
           await insertMessage(ctx.supabase, conversationId, "assistant", { kind: "error", message });
           yield { type: "error", message };
           return;
@@ -285,7 +301,18 @@ export async function* sendMessage(ctx: AuthContext, rawInput: SendMessageInput,
         err instanceof ProviderPermissionError ||
         err instanceof ProviderModelNotFoundError ||
         err instanceof ProviderInvalidRequestError;
-      const message = isKnownProviderError ? redactFinancialText((err as Error).message, privacyModeEnabled) : "Spensa is unavailable right now.";
+      // For managed path auth/permission failures, tell the user the quota
+      // was not charged rather than leaking that our managed key had a problem.
+      const isManagedAuthFailure =
+        resolution.isManaged &&
+        (err instanceof ProviderAuthenticationError || err instanceof ProviderPermissionError);
+      const message = isManagedAuthFailure
+        ? "Spensa AI is temporarily unavailable. This is on our end — your daily count was not charged."
+        : isKnownProviderError
+          ? redactFinancialText((err as Error).message, privacyModeEnabled)
+          : "Spensa is unavailable right now.";
+      await releaseQuota?.();
+      releaseQuota = undefined;
       await insertMessage(ctx.supabase, conversationId, "assistant", { kind: "error", message });
       yield { type: "error", message };
       return;

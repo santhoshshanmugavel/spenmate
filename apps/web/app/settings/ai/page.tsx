@@ -44,7 +44,7 @@ export default async function AiProviderSettingsPage() {
 
   // Managed usage: only relevant when no BYOK key is configured and the managed key is present.
   let managedUsage: { used: number; limit: number; remaining: number; resetAt: Date; resetDescription: string; isNearLimit: boolean; isExhausted: boolean } | null = null;
-  if (!status && process.env.GEMINI_API_KEY?.trim()) {
+  if (!status && process.env.OPENCODE_API_KEY?.trim()) {
     try {
       const period = computeQuotaPeriod(profile?.timezone ?? null);
       const limit = Number(process.env.DEFAULT_AI_DAILY_LIMIT) || DEFAULT_AI_DAILY_LIMIT;
@@ -83,8 +83,7 @@ export default async function AiProviderSettingsPage() {
         {managedUsage ? (
           <>
             <p className="text-xs text-muted-foreground">
-              Spensa is powered by Google Gemini. Your queries and financial context are sent to Google&apos;s API.
-              On the free tier, Google may use this data to improve its models.{" "}
+              Spensa AI is included with Spenmate — no key required. Powered by OpenCode Console.{" "}
               <a href="/privacy" className="underline underline-offset-2">Privacy policy</a>.
             </p>
           <Card>
