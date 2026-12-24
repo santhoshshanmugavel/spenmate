@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { buildAdapterForProvider, IMPLEMENTED_PROVIDERS, isProviderImplemented } from "./resolver.js";
-import { ProviderNotImplementedError } from "./provider.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { buildAdapterForProvider, IMPLEMENTED_PROVIDERS, isProviderImplemented, resolveProviderAdapter } from "./resolver.js";
+import { NoProviderConfiguredError, ProviderNotImplementedError, ProviderRateLimitError } from "./provider.js";
+import { OpenCodeAdapter } from "./adapters/opencodeAdapter.js";
 import { AnthropicAdapter } from "./adapters/anthropicAdapter.js";
 import { OpenAiAdapter } from "./adapters/openaiAdapter.js";
 import { GeminiAdapter } from "./adapters/geminiAdapter.js";
@@ -45,5 +46,34 @@ describe("buildAdapterForProvider", () => {
     expect(buildAdapterForProvider("anthropic", "k").provider).toBe("anthropic");
     expect(buildAdapterForProvider("openai", "k").provider).toBe("openai");
     expect(buildAdapterForProvider("google", "k").provider).toBe("google");
+  });
+});
+
+describe("resolveProviderAdapter -- platform default fallback", () => {
+  // No stored BYOK credential; the rate-limit RPC answer is injectable.
+  const ctxWith = (rpcAllows: boolean) => {
+    const rpc = vi.fn(async () => ({ data: rpcAllows, error: null }));
+    const query = { select: () => query, eq: () => query, maybeSingle: async () => ({ data: null, error: null }) };
+    const ctx = { userId: "u1", serviceRoleSupabase: { from: () => query, rpc } } as never;
+    return { ctx, rpc };
+  };
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("uses the OpenCode default when the user has no key and the platform key is set", async () => {
+    vi.stubEnv("OPENCODE_API_KEY", "test-platform-key");
+    const { ctx, rpc } = ctxWith(true);
+    expect(await resolveProviderAdapter(ctx)).toBeInstanceOf(OpenCodeAdapter);
+    expect(rpc).toHaveBeenCalledWith("check_and_increment_rate_limit", expect.objectContaining({ p_bucket_key: "default_ai:u1", p_window_seconds: 86400 }));
+  });
+
+  it("throws NoProviderConfiguredError when there is no BYOK key and no platform key", async () => {
+    vi.stubEnv("OPENCODE_API_KEY", "");
+    await expect(resolveProviderAdapter(ctxWith(true).ctx)).rejects.toBeInstanceOf(NoProviderConfiguredError);
+  });
+
+  it("throws a rate-limit error pointing at BYOK once the daily cap is used", async () => {
+    vi.stubEnv("OPENCODE_API_KEY", "test-platform-key");
+    await expect(resolveProviderAdapter(ctxWith(false).ctx)).rejects.toThrow(ProviderRateLimitError);
   });
 });

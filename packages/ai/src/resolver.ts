@@ -1,9 +1,10 @@
-import { decryptSecret, getActiveEncryptedCredential, type AiProvider } from "@spencare/domain-infra";
+import { checkAndIncrementRateLimit, decryptSecret, getActiveEncryptedCredential, type AiProvider } from "@spencare/domain-infra";
 import type { AuthContext } from "@spencare/domain-application";
 import { AnthropicAdapter } from "./adapters/anthropicAdapter.js";
 import { OpenAiAdapter } from "./adapters/openaiAdapter.js";
 import { GeminiAdapter } from "./adapters/geminiAdapter.js";
-import { NoProviderConfiguredError, ProviderNotImplementedError } from "./provider.js";
+import { OpenCodeAdapter } from "./adapters/opencodeAdapter.js";
+import { NoProviderConfiguredError, ProviderNotImplementedError, ProviderRateLimitError } from "./provider.js";
 import type { AiProviderAdapter } from "./provider.js";
 
 /**
@@ -59,7 +60,7 @@ export function buildAdapterForProvider(provider: AiProvider, apiKey: string): A
 export async function resolveProviderAdapter(ctx: AuthContext): Promise<AiProviderAdapter> {
   const credential = await getActiveEncryptedCredential(ctx.serviceRoleSupabase, ctx.userId);
   if (!credential) {
-    throw new NoProviderConfiguredError();
+    return resolveDefaultAdapter(ctx);
   }
 
   // Named per-secret-type env var, matching the established
@@ -81,4 +82,24 @@ export async function resolveProviderAdapter(ctx: AuthContext): Promise<AiProvid
     }
     throw err;
   }
+}
+
+/** Default AI messages per user per UTC day; override with DEFAULT_AI_DAILY_LIMIT. */
+const DEFAULT_AI_DAILY_LIMIT = 40;
+
+/**
+ * No BYOK key: fall back to the platform default (OpenCode Go) when
+ * `OPENCODE_API_KEY` is set, capped per user so one account can't drain
+ * the shared allowance. BYOK users never reach this and are never capped.
+ */
+async function resolveDefaultAdapter(ctx: AuthContext): Promise<AiProviderAdapter> {
+  const key = process.env.OPENCODE_API_KEY?.trim();
+  if (!key) throw new NoProviderConfiguredError();
+
+  const limit = Number(process.env.DEFAULT_AI_DAILY_LIMIT) || DEFAULT_AI_DAILY_LIMIT;
+  const allowed = await checkAndIncrementRateLimit(ctx.serviceRoleSupabase, `default_ai:${ctx.userId}`, limit, 86400);
+  if (!allowed) {
+    throw new ProviderRateLimitError("You've used today's free Spensa messages. Add your own AI key in Settings → AI for unlimited use, or try again tomorrow.");
+  }
+  return new OpenCodeAdapter(key);
 }

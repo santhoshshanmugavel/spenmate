@@ -1,8 +1,14 @@
 # Spenmate (Spencare) — Codex Project Context
 
+> **PAUSED — NOT CANCELLED:** the platform-default AI (OpenCode). Do not work on it unless the owner says to resume. BYOK is unaffected. See [docs/default-ai-paused.md](docs/default-ai-paused.md).
+
 This file is the permanent high-level context for all Codex sessions working in this
 repository. It describes what Spenmate is, how it is built, and the invariants that must be
 preserved across every code change.
+
+For OpenChamber agent work, use the session's selected model. Keep the agent
+registry, agent definitions, and shared skills free of model, variant, and
+fallback settings. See [the agent registry](agents/README.md).
 
 ---
 

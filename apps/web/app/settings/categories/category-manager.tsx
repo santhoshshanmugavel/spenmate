@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Pencil, Trash2, Plus, Lock, Tag } from "lucide-react";
+import { Pencil, Trash2, Plus, Tag } from "lucide-react";
 import type { CategoryRow } from "@spencare/domain-application";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -221,7 +221,6 @@ export function CategoryManager({ initialCategories }: { initialCategories: Cate
   const [editing, setEditing] = useState<CategoryRow | null>(null);
   const [deleting, setDeleting] = useState<CategoryRow | null>(null);
 
-  const systemCategories = categories.filter((c) => c.is_system);
   const customCategories = categories.filter((c) => !c.is_system);
 
   function handleMutated() {
@@ -301,28 +300,6 @@ export function CategoryManager({ initialCategories }: { initialCategories: Cate
             </ul>
           </Card>
         )}
-      </section>
-
-      {/* System categories */}
-      <section aria-labelledby="system-heading">
-        <div className="mb-3 flex items-center gap-3">
-          <h2 id="system-heading" className="shrink-0 text-xs font-semibold uppercase tracking-wide text-muted-foreground">System</h2>
-          <div className="flex-1 h-px bg-border" />
-        </div>
-        <Card>
-          <ul className="divide-y">
-            {systemCategories.map((cat) => (
-              <li key={cat.id} className="flex items-center gap-3 px-4 py-3">
-                <CategoryIconDisplay iconName={cat.icon} name={cat.name} />
-                <span className="min-w-0 flex-1 truncate text-sm font-medium">{cat.name}</span>
-                <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
-                  <Lock className="size-3" aria-hidden="true" />
-                  System
-                </span>
-              </li>
-            ))}
-          </ul>
-        </Card>
       </section>
 
       {/* Create sheet */}

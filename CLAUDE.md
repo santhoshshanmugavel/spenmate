@@ -1,5 +1,7 @@
 # Spenmate (Spencare) — Claude Code Project Context
 
+> **PAUSED — NOT CANCELLED:** the platform-default AI (OpenCode). Do not work on it unless the owner says to resume. BYOK is unaffected. See [docs/default-ai-paused.md](docs/default-ai-paused.md).
+
 This file is the permanent high-level context for all Claude Code sessions working in this
 repository. It describes what Spenmate is, how it is built, and the invariants that must be
 preserved across every code change.
@@ -302,8 +304,10 @@ Unset fields must not erase existing data. Always read the current row and merge
 
 Spensa is the AI assistant. Key design rules:
 
-- **No platform-wide AI API key.** Every user connects their own key via Settings → AI.
-  Keys are encrypted at rest with `AI_PROVIDER_ENCRYPTION_KEY` (AES-256-GCM).
+- **BYOK first, platform default as fallback.** A user's own key (Settings → AI) always wins. Users
+  without one get the platform default (OpenCode Go via `OPENCODE_API_KEY`/`OPENCODE_MODEL`), capped
+  per user per day (`DEFAULT_AI_DAILY_LIMIT`, default 40). Keys are encrypted at rest with
+  `AI_PROVIDER_ENCRYPTION_KEY` (AES-256-GCM).
 - Supported providers: Google Gemini (default), OpenAI, Anthropic Claude
 - The `@spencare/ai` package abstracts all providers behind `AiProviderAdapter`
 - Provider selection and key retrieval happen server-side in the `/api/spensa/chat` route
@@ -634,7 +638,7 @@ configured in the development environment.
 - **Propose, never confirm.** Spensa can only propose write actions; the user confirms in UI.
 - **Service-role is server-only.** Never let service-role credentials reach client code.
 - **Ownership checks are required** wherever Security Definer functions or service-role bypass RLS.
-- **No platform AI key.** Users supply their own AI provider keys.
+- **BYOK wins over the platform default AI.** The default (OpenCode Go) is a capped fallback only.
 - **Transfers excluded from income/expense.** Always filter by type AND transfer_pair_id.
 - **Soft-delete aware.** Always filter `deleted_at IS NULL` in user-facing queries.
 - **Minor units always.** All monetary storage and arithmetic in integer minor units.
