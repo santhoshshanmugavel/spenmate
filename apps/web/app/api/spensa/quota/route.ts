@@ -6,7 +6,7 @@ import { DEFAULT_AI_DAILY_LIMIT } from "@spencare/ai";
 import { computeQuotaPeriod, formatResetTime } from "@spencare/ai";
 
 export interface QuotaStatusResponse {
-  /** Whether the user is on managed Gemini (no BYOK configured). */
+  /** Whether the user is on managed OpenCode Console (no BYOK configured). */
   isManagedPath: boolean;
   /** Configured daily limit (or null if BYOK — quota does not apply). */
   limit: number | null;
