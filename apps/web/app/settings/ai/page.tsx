@@ -81,6 +81,12 @@ export default async function AiProviderSettingsPage() {
         </p>
 
         {managedUsage ? (
+          <>
+            <p className="text-xs text-muted-foreground">
+              Spensa is powered by Google Gemini. Your queries and financial context are sent to Google&apos;s API.
+              On the free tier, Google may use this data to improve its models.{" "}
+              <a href="/privacy" className="underline underline-offset-2">Privacy policy</a>.
+            </p>
           <Card>
             <CardHeader>
               <CardTitle className="text-base">Today&apos;s Usage</CardTitle>
@@ -116,6 +122,7 @@ export default async function AiProviderSettingsPage() {
               )}
             </CardContent>
           </Card>
+          </>
         ) : null}
 
         <Card>

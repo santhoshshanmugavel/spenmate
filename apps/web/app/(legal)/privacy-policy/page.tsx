@@ -62,7 +62,8 @@ export default function PrivacyPolicyPage() {
           <strong>AI provider keys (optional):</strong> if you configure an AI provider (Google
           Gemini, OpenAI, or Anthropic Claude), we store your API key encrypted at rest using
           AES-256-GCM. Your key is used only on your behalf to power Spensa, the in-app AI
-          assistant. We have no platform-wide AI key — your key is yours.
+          assistant. If you do not configure a key, Spensa uses a platform-managed
+           Google Gemini key — see “Third-Party Services” below.
         </li>
         <li>
           <strong>Telegram chat ID (optional):</strong> if you connect Telegram for
@@ -90,9 +91,11 @@ export default function PrivacyPolicyPage() {
           this in Settings &rarr; Notifications).
         </li>
         <li>
-          To power Spensa, the AI assistant, using the AI provider key you supply. Spensa
-          reads your financial data to answer questions and suggest actions. When Privacy Mode
-          is active, all financial figures are masked before Spensa or any AI provider sees
+          To power Spensa, the AI assistant. When you have configured your own AI provider
+          key, Spensa uses it. When you have not, Spensa uses a platform-managed Google
+          Gemini key (see “Third-Party Services” below). In both cases, your query and
+          relevant financial context are sent to the AI provider. When Privacy Mode is
+          active, all financial figures are masked before Spensa or any AI provider sees
           them.
         </li>
         <li>To authenticate you and protect your account (passwords, 2FA, session tokens).</li>
@@ -112,9 +115,19 @@ export default function PrivacyPolicyPage() {
           .
         </li>
         <li>
-          <strong>Google</strong> (Alphabet Inc., USA) — optional social sign-in
-          (&ldquo;Sign in with Google&rdquo;). The Gmail integration (gmail.readonly scope)
-          was retired in December 2026 and is no longer active.
+          <strong>Google</strong> (Google LLC, USA) — optional social sign-in
+          (&ldquo;Sign in with Google&rdquo;) and AI query processing via the Gemini API.
+          When you use Spensa without your own provider key (Settings → AI),
+          your query and financial context are sent to Google’s Gemini API.
+          On the current free-tier API, Google may use submitted content to improve
+          its models and human reviewers may read inputs. To prevent this, configure
+          your own AI key in Settings → AI, or enable Privacy Mode to mask
+          financial figures. Google’s{" "}
+          <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">
+            privacy policy
+          </a>
+          {" "}applies. The Gmail integration was retired in December 2026 and is
+          no longer active.
         </li>
         <li>
           <strong>Microsoft Clarity</strong> (Microsoft Corp., USA) — session replay and
