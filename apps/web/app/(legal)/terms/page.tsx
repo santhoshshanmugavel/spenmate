@@ -29,8 +29,8 @@ export default function TermsPage() {
 
       <h2>2. Eligibility</h2>
       <p>
-        You must be at least 13 years old to use Spenmate. By creating an account you
-        represent that you are at least 13 and that you have the authority to enter into
+        You must be at least 18 years old to use Spenmate. By creating an account you
+        represent that you are at least 18 and that you have the authority to enter into
         these Terms.
       </p>
 

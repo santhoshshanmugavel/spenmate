@@ -231,8 +231,8 @@ export default function PrivacyPolicyPage() {
 
       <h2>8. Children</h2>
       <p>
-        Spenmate is not directed at children under 13. We do not knowingly collect data from
-        children. If you believe a child has provided us with personal data, please contact us.
+        Spenmate is not directed at individuals under 18. We do not knowingly collect data from
+        anyone under 18. If you believe an underage person has provided us with personal data, please contact us.
       </p>
 
       <h2>9. Changes to This Policy</h2>
