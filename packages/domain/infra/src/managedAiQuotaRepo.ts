@@ -11,7 +11,7 @@ export interface ManagedAiQuotaReserveResult {
  * Atomically reserve one unit of the managed AI daily quota.
  *
  * Called from the resolver (service-role client) BEFORE dispatching any
- * managed Gemini provider call. Calls the `reserve_managed_ai_quota`
+ * managed OpenCode Console provider call. Calls the `reserve_managed_ai_quota`
  * SECURITY DEFINER RPC (migration 20261224000001).
  *
  * Concurrency guarantee: two concurrent requests at the final slot each
@@ -43,8 +43,8 @@ export async function reserveManagedAiQuota(
 /**
  * Release one previously reserved unit of the managed AI daily quota.
  *
- * Called from server-side code when a managed Gemini provider call fails
- * before a successful customer-visible response is delivered. The
+ * Called from server-side code when a managed OpenCode Console provider call
+ * fails before a successful customer-visible response is delivered. The
  * reservation was optimistically incremented by reserveManagedAiQuota;
  * this undoes that increment so the customer is not charged for a failed
  * request.

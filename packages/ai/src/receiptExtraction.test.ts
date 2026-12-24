@@ -70,6 +70,7 @@ const domainInfraMock = vi.hoisted(() => ({
   decryptSecret: vi.fn().mockReturnValue("test-key"),
   getProfile: vi.fn().mockResolvedValue({ timezone: "UTC" }),
   reserveManagedAiQuota: vi.fn().mockResolvedValue({ allowed: true, usedCount: 1 }),
+  releaseManagedAiQuota: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("@spencare/domain-infra", async (importOriginal) => ({
   ...await importOriginal<typeof import("@spencare/domain-infra")>(),
@@ -77,6 +78,7 @@ vi.mock("@spencare/domain-infra", async (importOriginal) => ({
   decryptSecret: domainInfraMock.decryptSecret,
   getProfile: domainInfraMock.getProfile,
   reserveManagedAiQuota: domainInfraMock.reserveManagedAiQuota,
+  releaseManagedAiQuota: domainInfraMock.releaseManagedAiQuota,
 }));
 
 const ctx = { serviceRoleSupabase: {}, supabase: {}, userId: "user" } as AuthContext;
@@ -88,6 +90,7 @@ afterEach(() => {
   domainInfraMock.decryptSecret.mockReturnValue("test-key");
   domainInfraMock.getProfile.mockResolvedValue({ timezone: "UTC" });
   domainInfraMock.reserveManagedAiQuota.mockResolvedValue({ allowed: true, usedCount: 1 });
+  domainInfraMock.releaseManagedAiQuota.mockReset();
   createMessage.mockReset();
   generateContent.mockReset();
   openaiChatCreate.mockReset();
@@ -358,6 +361,20 @@ describe("receipt extraction — managed OpenCode Console (no BYOK credential)",
     openaiChatCreate.mockResolvedValue({ choices: [] });
     await expect(extractReceiptFromImage(ctx, "cGRm", "application/pdf")).rejects.toBeInstanceOf(ReceiptExtractionCapabilityError);
     expect(openaiChatCreate).not.toHaveBeenCalled();
+  });
+
+  it("releases managed quota when PDF is rejected — user is not charged for a capability mismatch", async () => {
+    await expect(extractReceiptFromImage(ctx, "cGRm", "application/pdf")).rejects.toBeInstanceOf(ReceiptExtractionCapabilityError);
+    expect(domainInfraMock.reserveManagedAiQuota).toHaveBeenCalledOnce();
+    expect(domainInfraMock.releaseManagedAiQuota).toHaveBeenCalledOnce();
+    expect(openaiChatCreate).not.toHaveBeenCalled();
+  });
+
+  it("releases managed quota when the provider call fails — user is not charged for a failed extraction", async () => {
+    openaiChatCreate.mockRejectedValue(new Error("provider outage"));
+    await expect(extractReceiptFromImage(ctx, "aW1n", "image/jpeg")).rejects.toThrow("provider outage");
+    expect(domainInfraMock.reserveManagedAiQuota).toHaveBeenCalledOnce();
+    expect(domainInfraMock.releaseManagedAiQuota).toHaveBeenCalledOnce();
   });
 });
 

@@ -11,7 +11,7 @@
  */
 
 import { containsSecret } from "@spencare/domain-core";
-import { decryptSecret, getActiveEncryptedCredential, getProfile, reserveManagedAiQuota } from "@spencare/domain-infra";
+import { decryptSecret, getActiveEncryptedCredential, getProfile, reserveManagedAiQuota, releaseManagedAiQuota } from "@spencare/domain-infra";
 import type { AuthContext } from "@spencare/domain-application";
 import {
   NoProviderConfiguredError,
@@ -106,6 +106,9 @@ export async function extractReceiptFromImage(
   const credential = await getActiveEncryptedCredential(ctx.serviceRoleSupabase, ctx.userId);
 
   let path: ExtractionPath;
+  // Non-fatal callback to undo a managed quota reservation on any failure
+  // after reservation. Set only on the managed path; always undefined for BYOK.
+  let releaseExtractQuota: (() => Promise<void>) | undefined;
 
   if (!credential) {
     const managedKey = process.env.OPENCODE_API_KEY?.trim();
@@ -132,6 +135,10 @@ export async function extractReceiptFromImage(
         isUtcFallback: period.isUtcFallback,
       });
     }
+
+    releaseExtractQuota = async () => {
+      try { await releaseManagedAiQuota(ctx.serviceRoleSupabase, ctx.userId, period.periodDate); } catch {}
+    };
 
     const model = process.env.OPENCODE_MANAGED_MODEL?.trim() || DEFAULT_OPENCODE_MANAGED_MODEL;
     path = { kind: "opencode", apiKey: managedKey, model };
@@ -177,13 +184,19 @@ export async function extractReceiptFromImage(
 
   // MiniMax M3.1 Flash (managed path) supports images only; not PDF documents.
   if (path.kind === "opencode" && mimeType === "application/pdf") {
+    await releaseExtractQuota?.();
     throw new ReceiptExtractionCapabilityError("opencode-managed");
   }
 
   // Provider call -- all paths return the raw text the model produced.
   let responseText: string | null;
   if (path.kind === "opencode") {
-    responseText = await callOpenCodeForReceipt(path.apiKey, path.model, imageBase64, mimeType as ImageMimeType, EXTRACTION_PROMPT);
+    try {
+      responseText = await callOpenCodeForReceipt(path.apiKey, path.model, imageBase64, mimeType as ImageMimeType, EXTRACTION_PROMPT);
+    } catch (err) {
+      await releaseExtractQuota?.();
+      throw err;
+    }
   } else if (path.kind === "anthropic") {
     responseText = await callAnthropicForReceipt(path.apiKey, imageBase64, mimeType, EXTRACTION_PROMPT, path.model);
   } else {
