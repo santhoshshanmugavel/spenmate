@@ -2019,6 +2019,8 @@ export type Database = {
           last_sync_error: string | null
           revoked_at: string | null
           scopes: string[]
+          sync_lock_expires_at: string | null
+          sync_lock_owner: string | null
           sync_status: Database["public"]["Enums"]["gmail_sync_status"]
           updated_at: string
           user_id: string
@@ -2036,6 +2038,8 @@ export type Database = {
           last_sync_error?: string | null
           revoked_at?: string | null
           scopes: string[]
+          sync_lock_expires_at?: string | null
+          sync_lock_owner?: string | null
           sync_status?: Database["public"]["Enums"]["gmail_sync_status"]
           updated_at?: string
           user_id: string
@@ -2052,6 +2056,8 @@ export type Database = {
           last_sync_error?: string | null
           revoked_at?: string | null
           scopes?: string[]
+          sync_lock_expires_at?: string | null
+          sync_lock_owner?: string | null
           sync_status?: Database["public"]["Enums"]["gmail_sync_status"]
           updated_at?: string
           user_id?: string
@@ -2083,6 +2089,7 @@ export type Database = {
           parser_version: string
           received_at: string | null
           reference_id: string | null
+          reference_ids: Json
           review_status: Database["public"]["Enums"]["staged_review_status"]
           sender: string | null
           subject: string | null
@@ -2116,6 +2123,7 @@ export type Database = {
           parser_version: string
           received_at?: string | null
           reference_id?: string | null
+          reference_ids?: Json
           review_status?: Database["public"]["Enums"]["staged_review_status"]
           sender?: string | null
           subject?: string | null
@@ -2148,6 +2156,7 @@ export type Database = {
           parser_version?: string
           received_at?: string | null
           reference_id?: string | null
+          reference_ids?: Json
           review_status?: Database["public"]["Enums"]["staged_review_status"]
           sender?: string | null
           subject?: string | null
@@ -3331,6 +3340,8 @@ export type Database = {
           onboarding_completed_at: string | null
           preferred_currency: string
           privacy_mode_enabled: boolean
+          spensa_ai_consent_at: string | null
+          spensa_ai_consent_version: string | null
           timezone: string
           updated_at: string
           user_id: string
@@ -3347,6 +3358,8 @@ export type Database = {
           onboarding_completed_at?: string | null
           preferred_currency?: string
           privacy_mode_enabled?: boolean
+          spensa_ai_consent_at?: string | null
+          spensa_ai_consent_version?: string | null
           timezone?: string
           updated_at?: string
           user_id: string
@@ -3362,6 +3375,8 @@ export type Database = {
           onboarding_completed_at?: string | null
           preferred_currency?: string
           privacy_mode_enabled?: boolean
+          spensa_ai_consent_at?: string | null
+          spensa_ai_consent_version?: string | null
           timezone?: string
           updated_at?: string
           user_id?: string
@@ -4852,6 +4867,19 @@ export type Database = {
           p_allocation_id: string
           p_idempotency_key: string
           p_user_id: string
+        }
+        Returns: Json
+      }
+      accept_gmail_candidate_atomic: {
+        Args: {
+          p_user_id: string
+          p_candidate_id: string
+          p_account_id: string
+          p_category_id: string
+          p_amount_minor: number
+          p_occurred_at: string
+          p_merchant?: string | null
+          p_description?: string | null
         }
         Returns: Json
       }

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
@@ -11,6 +11,15 @@ vi.mock("next/font/google", () => ({
 import { SpenmateLandingPage } from "./spenmate-landing-page";
 
 describe("SpenmateLandingPage", () => {
+  // The landing page has several setInterval-driven carousels (vehicles 4.5s, activity 4.5s,
+  // etc.). Under CPU pressure in the full suite, these intervals fire before the test reaches
+  // assertions that depend on the initial carousel state, causing non-deterministic failures
+  // (wrong vehicle image, wrong activity row, etc.). Faking only setInterval/clearInterval
+  // pins carousel state to t=0 for the entire test, while leaving setTimeout real so that
+  // userEvent's internal async event dispatch continues to work without timeouts.
+  beforeEach(() => vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] }));
+  afterEach(() => vi.useRealTimers());
+
   it("renders minimal header, reference-matched Safe-to-Spend hero, single-row feature tabs without mid-page signup clutter, and clean auth/legal links", () => {
     const { container } = render(<SpenmateLandingPage content={landingContent} />);
 
@@ -102,7 +111,7 @@ describe("SpenmateLandingPage", () => {
     );
     expect(screen.getByRole("link", { name: "Privacy Policy" })).toHaveAttribute(
       "href",
-      "/privacy-policy",
+      "/privacy",
     );
     expect(screen.getByRole("link", { name: "Terms of Service" })).toHaveAttribute("href", "/terms");
   });
@@ -218,7 +227,11 @@ describe("SpenmateLandingPage", () => {
       "src",
       "/images/providers/gmail.svg",
     );
-    expect(within(gmailPanel).getByText("Syncing live")).toBeInTheDocument();
+    expect(within(gmailPanel).getByText("Coming soon")).toBeInTheDocument();
+    expect(within(gmailPanel).queryByText("Syncing live")).not.toBeInTheDocument();
+    expect(within(gmailPanel).getByText(/soon staged for review/i)).toBeInTheDocument();
+    expect(within(gmailPanel).getByText(/Illustrative preview/i)).toBeInTheDocument();
+    expect(within(gmailPanel).getByText(/When email sync launches/i)).toBeInTheDocument();
     expect(within(gmailPanel).getByText("Swiggy")).toBeInTheDocument();
     expect(within(gmailPanel).getByText("Uber")).toBeInTheDocument();
     expect(within(gmailPanel).getByText("Airtel")).toBeInTheDocument();
@@ -228,7 +241,7 @@ describe("SpenmateLandingPage", () => {
     expect(within(gmailPanel).getAllByRole("button", { name: "Edit" })).toHaveLength(4);
     expect(within(gmailPanel).getAllByRole("button", { name: "Reject" })).toHaveLength(4);
     await user.click(within(gmailPanel).getAllByRole("button", { name: "Accept" })[0]!);
-    expect(within(gmailPanel).getByText(/Accepted · Reset/i)).toBeInTheDocument();
+    expect(within(gmailPanel).getByText(/Accepted \(demo\) · Reset/i)).toBeInTheDocument();
 
     // Plan upcoming payments: 16 rotating examples mixing One time, Monthly, Quarterly, Half-yearly, Yearly & reserve progress
     expect(screen.getByText("Showing 1–4 of 16 examples")).toBeInTheDocument();
@@ -352,6 +365,12 @@ describe("SpenmateLandingPage", () => {
     });
     await user.click(smartSaveFaq);
     expect(screen.getByText(/rounding a ₹987 expense to ₹1,000 to set aside ₹13/i)).toBeVisible();
+
+    const gmailFaq = screen.getByRole("button", {
+      name: "Does Gmail access scan all email or post transactions automatically?",
+    });
+    await user.click(gmailFaq);
+    expect(screen.getByText(/Gmail sync is not active yet/i)).toBeVisible();
   });
 
   it("supports section ordering and toggling via config", () => {

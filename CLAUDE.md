@@ -1,22 +1,38 @@
-# Spencare — Claude Code Project Context
+# Spenmate (Spencare) — Claude Code Project Context
 
 > **PAUSED — NOT CANCELLED:** the platform-default AI (OpenCode). Do not work on it unless the owner says to resume. BYOK is unaffected. See [docs/default-ai-paused.md](docs/default-ai-paused.md).
 
 This file is the permanent high-level context for all Claude Code sessions working in this
-repository. It describes what Spencare is, how it is built, and the invariants that must be
+repository. It describes what Spenmate is, how it is built, and the invariants that must be
 preserved across every code change.
 
 ---
 
-## 1. What Spencare Is
+## 1. What Spenmate Is
 
-Spencare is a personal finance management application. It helps users track spending, manage
+Spenmate is a personal finance management application. It helps users track spending, manage
 accounts, plan budgets, progress toward savings goals, manage recurring bills, and understand
 their financial picture through an AI assistant called Spensa.
 
-Spencare is a single-tenant app: every user manages their own financial data. There is no
+Spenmate is a single-tenant app: every user manages their own financial data. There is no
 shared ledger, no multi-tenant concept, and no bank sync — all data is manually recorded or
-imported. The application is production-live at **https://spencare.vercel.app**.
+imported.
+
+The public site is **https://spenmate.com**. One Vercel project (`spencare`) serves every
+host through host-aware routing (`apps/web/lib/hosts.ts`, `apps/web/proxy.ts`):
+`spenmate.com` is the marketing page plus `/privacy` and `/terms`; `www.spenmate.com`
+permanently redirects to the apex; `app.spenmate.com` is the application, and its root `/`
+is the application entry (a temporary redirect to `/login`, or to `/home` when a Supabase
+session cookie is present) -- never the marketing page; `spencare.vercel.app` (legacy) and
+Vercel previews keep serving the combined app unchanged (marketing page at `/` for signed-out
+visitors). Attaching domains, DNS and Vercel settings are owner-controlled and are not changed
+by code.
+
+**Naming:** Spenmate is the product name; Spensa is the AI assistant. Technical identifiers
+intentionally remain "spencare" during the rebrand: the `@spencare/*` package scope,
+`SPENCARE_*` environment variables, cookies, token prefixes, the MCP server name `spencare`,
+`spencare.vercel.app`, `@Spencare_bot`, and the Supabase/Vercel/GitHub project names. Do not
+rename them in documentation or code without an explicit migration decision.
 
 ---
 
@@ -25,18 +41,17 @@ imported. The application is production-live at **https://spencare.vercel.app**.
 ```
 GitHub (santhoshshanmugavel/spencare)
     ↓ push triggers deploy
-Vercel (spencare.vercel.app)
+Vercel (spencare.vercel.app; public site spenmate.com)
     ↓ server-side reads/writes
 Supabase (wjaxxoselhlbjrtuhqlq, ap-southeast-2)
     ↓ pg_cron calls Vercel hourly
 Supabase pg_cron → /api/cron/daily-summary
     ↓ notifications sent to
-Telegram Bot (@Spencare_bot)
+Telegram Bot (@Spencare_bot)          ← integration present; deferred
 
 External AI providers (user-supplied keys):
   Google Gemini, OpenAI, Anthropic Claude
-Gmail OAuth (gmail.readonly — financial transaction extraction)
-Microsoft Clarity (client-side analytics)
+Microsoft Clarity (client-side analytics)  ← deferred
 Resend (transactional email — integrated, currently disabled)
 ```
 
@@ -67,13 +82,14 @@ Resend (transactional email — integrated, currently disabled)
 ## 4. Monorepo Structure
 
 ```
-spencare/
+spencare/                       ← monorepo root (product name: Spenmate)
 ├── apps/
 │   ├── web/                   ← Next.js app (Vercel production)
 │   └── mcp-server/            ← stdio MCP server (local Claude Desktop use)
 ├── packages/
 │   ├── ai/                    ← AI provider adapters + Spensa orchestration
 │   ├── validation/            ← Zod schemas (shared across app + server)
+│   ├── ui/                    ← design-system extraction target (currently unpopulated)
 │   └── domain/
 │       ├── core/              ← Value objects: Money, enums, pure logic
 │       ├── application/       ← Commands, queries, notification composers
@@ -82,7 +98,7 @@ spencare/
 │   ├── config.toml            ← Local dev Supabase config
 │   ├── migrations/            ← All schema migrations (chronological)
 │   └── tests/                 ← pgTAP database tests
-├── docs/                      ← Phase-by-phase reports (phases 21–39+)
+├── docs/                      ← Phase reports, security docs, archived design guidance
 ├── Logos/                     ← Master design assets (SVGs, PNG)
 ├── CLAUDE.md                  ← This file
 ├── turbo.json
@@ -102,24 +118,36 @@ app/
 ├── (auth)/          ← Login, signup, forgot/reset password, 2FA verify
 ├── (legal)/         ← Terms, Privacy policy
 ├── home/            ← Dashboard (Safe-to-Spend, Net Worth, accounts, upcoming bills)
-├── cash-flow/       ← Transactions, budgets, bills, CSV import
+├── cash-flow/       ← Transactions, budgets, bills, upcoming commitments, CSV import
 ├── goals/           ← Savings goals
+├── plans/           ← Financial plans
+├── smart-save/      ← Smart Save
+├── vehicles/        ← Vehicles, maintenance, fuel, documents
 ├── spensa/          ← AI chat (Spensa)
 ├── settings/        ← Profile, AI, accounts, privacy, security, data backup,
-│                       MCP, Gmail, categories, notifications
+│                       MCP, categories, notifications, Smart Save
 ├── onboarding/      ← First-run wizard
 ├── oauth/           ← MCP OAuth 2.1 authorization endpoints
-├── auth/            ← Supabase auth callback, Gmail OAuth callback
+├── auth/            ← Supabase auth callback
 ├── verify-2fa/      ← TOTP two-factor authentication gate
 ├── api/
 │   ├── cron/        ← Vercel/pg_cron scheduled jobs
-│   │   ├── gmail-sync/        ← Daily Gmail financial extraction
+│   │   ├── commitment-automation/
+│   │   ├── credit-card-statements/
+│   │   ├── daily-summary/     ← Hourly daily-summary delivery (GET+POST)
+│   │   ├── merchant-resolve-recovery/
 │   │   ├── notifications/     ← Hourly notification checks
-│   │   └── daily-summary/     ← Hourly daily-summary delivery (GET+POST)
-│   ├── spensa/chat/ ← AI chat streaming endpoint
+│   │   └── smart-save-recovery/
+│   ├── spensa/      ← AI chat streaming, attachments, receipt extraction
 │   ├── mcp/         ← Remote MCP endpoint (OAuth 2.1 PKCE)
 │   ├── notifications/         ← Notification CRUD, preferences, channel routes
-│   └── telegram/webhook/      ← Telegram bot webhook receiver
+│   ├── merchants/   ← Merchant identity routes
+│   ├── privacy-mode/← Privacy Mode routes
+│   ├── slack/       ← Slack event routes
+│   ├── mobile/      ← Mobile client auth helpers
+│   ├── admin/       ← Administrative routes
+│   ├── webhooks/    ← Provider webhooks (e.g. Resend)
+│   └── telegram/webhook/      ← Telegram bot webhook receiver (deferred)
 └── .well-known/     ← MCP OAuth discovery endpoints
 ```
 
@@ -138,7 +166,7 @@ Pure value objects and types. No Supabase, no Next.js, no side effects.
 
 ### `packages/domain/application`
 Use-case orchestration. Imports from core and infra. No framework code.
-- `commands/` — write operations (createTransaction, confirmCommand, gmailSync…)
+- `commands/` — write operations (createTransaction, confirmCommand…)
 - `queries/` — read operations
 - `notifications/messageComposer.ts` — Spensa notification message templates
 - All financial calculations happen here. AI never recalculates.
@@ -146,7 +174,7 @@ Use-case orchestration. Imports from core and infra. No framework code.
 ### `packages/domain/infra`
 Supabase repository implementations. Each repo wraps one DB table or RPC.
 - Generated types: `generated/database.types.ts` — regenerate with Supabase MCP
-- Repositories: accounts, transactions, goals, bills, budgets, notifications, gmail, MCP sessions, AI provider credentials
+- Repositories: accounts, transactions, goals, bills, budgets, notifications, MCP sessions, AI provider credentials
 
 ### Package boundary rules (enforced by dependency-cruiser)
 - `core` → nothing (pure)
@@ -173,7 +201,8 @@ Supabase repository implementations. Each repo wraps one DB table or RPC.
 Core tables: `profiles`, `accounts`, `transactions`, `categories`, `budgets`, `goals`,
 `goal_contributions`, `bills`, `bill_payments`
 
-Gmail tables: `gmail_connections`, `gmail_financial_candidates`
+Gmail tables (Gmail integration is implemented and feature-gated off in production):
+`gmail_connections`, `gmail_financial_candidates`
 
 AI tables: `ai_provider_credentials`
 
@@ -188,7 +217,7 @@ Security tables: `security_settings`, `pending_confirmations`, `rate_limit_reque
 Every user-owned table has RLS enabled. Policies use `auth.uid()` to scope all reads and
 writes to the authenticated user. The service-role client bypasses RLS and is used ONLY for
 server-side operations that legitimately need cross-user access (admin operations, cron jobs,
-Gmail sync, notification delivery).
+notification delivery).
 
 **Service-role must never reach the browser.** `SUPABASE_SERVICE_ROLE_KEY` has no
 `NEXT_PUBLIC_` prefix and Next.js never bundles it client-side.
@@ -205,11 +234,10 @@ Naming: `YYYYMMDDNNNNNN_description.sql`.
 ## 8. Authentication
 
 - Email/password via Supabase Auth
-- Google OAuth (social login, separate from Gmail ingestion)
+- Google OAuth (social login)
 - TOTP 2FA (via `security_settings` table, encrypted with `TOTP_ENCRYPTION_KEY`)
 - Session managed by Supabase SSR (`@supabase/ssr`) via middleware cookie refresh
 - MCP sessions use their own Bearer token flow (stored in `mcp_sessions`)
-- Gmail OAuth uses a separate Google Cloud client (different redirect URI from social login)
 
 ---
 
@@ -310,7 +338,8 @@ Two separate MCP deployments:
 - Authenticated via per-user Bearer token (from Settings → MCP)
 - OAuth 2.1 PKCE flow for external clients (Claude Desktop, etc.)
 - Token stored in `mcp_sessions` table
-- Exposes all Spencare tools to Claude Desktop / Claude Code
+- Proposal scope is minimal: MCP exposes `proposeTransfer` only (the one proposal type with an authenticated web confirmation lifecycle), plus the non-executing `cancelPendingAction`, which can only cancel MCP-created proposals. MCP clients can never confirm or execute a proposal.
+- Exposes the MCP read tools plus `proposeTransfer` and `cancelPendingAction`
 
 ### 2. stdio MCP server (`apps/mcp-server/`)
 - Standalone Node.js process for local Claude Desktop integration
@@ -323,16 +352,46 @@ Does not contain secrets — only the Supabase project URL with features query p
 
 ---
 
-## 12. Gmail Ingestion
+## 12. Gmail integration (implemented, gated off in production)
 
-- Users connect Gmail via OAuth (gmail.readonly scope only)
-- Tokens are encrypted at rest with `GMAIL_TOKEN_ENCRYPTION_KEY`
-- Daily cron (`/api/cron/gmail-sync`, 06:00 UTC) scans recent emails
-- AI (user's configured provider) extracts financial transactions from emails
-- Extracted candidates shown to user in Settings → Gmail for accept/reject
-- Accepted candidates become real transactions
-- Connection stored in `gmail_connections` table
-- Candidates stored in `gmail_financial_candidates` table
+The Gmail integration is implemented on the `spenmate-gmail-integration` branch and is
+feature-gated; it is **not enabled in production**. Historical context: earlier notes
+described Gmail as retired and its surfaces removed — that reflected the previous
+main-branch state and is superseded here.
+
+What exists on this branch (all gated):
+- OAuth 2.0 connect/callback (`apps/web/app/settings/actions.ts` `beginGmailConnectAction`,
+  `apps/web/app/auth/gmail/callback/route.ts`) with `gmail.readonly`, `openid` and `email`
+  scopes, a CSRF state cookie, and an AES-256-GCM encrypted refresh token.
+- Settings → Integrations Gmail manager and pre-connect disclosure
+  (`apps/web/app/settings/integrations/`).
+- Gmail sync engine (`packages/domain/application/src/commands/gmailSync.ts`) with a
+  per-user lease, bounded scans, metadata-first processing, body fetch only for matched
+  financial alerts, and no attachment fetch. Sync is reachable only through the test-only
+  `testSyncGmailAction` and is gated by `GMAIL_SYNC_TEST_ENABLED=true` outside production.
+- Gmail review queue (`apps/web/app/cash-flow/review/`) and atomic acceptance
+  (`public.accept_gmail_candidate_atomic`).
+- Spensa AI consent gate for Gmail-derived aggregate figures
+  (`profiles.spensa_ai_consent_at` / `_version`, `SPENSA_AI_CONSENT_VERSION_CURRENT`,
+  `packages/ai/src/orchestrator.ts`). Individual Gmail-derived transaction records are
+  always excluded from AI tools.
+
+Production gates (do not enable until satisfied):
+- `GMAIL_CONNECT_ENABLED` and `GMAIL_SYNC_TEST_ENABLED` are server-only flags that default
+  off; `beginGmailConnectAction` and the callback also refuse production deployments.
+- Production sync/cron is not enabled and no Gmail cron route exists.
+- Google OAuth verification (restricted `gmail.readonly` scope), CASA Tier 2 (if required)
+  and the related privacy/consent documentation alignment remain owner/external actions.
+- Privacy rules: Gmail message content is never sent to an AI provider. Aggregate figures
+  that may reflect Gmail-imported transactions reach Spensa only after separate, explicit
+  consent in Settings → AI (recorded with `spensa_ai_consent_version`); individual
+  Gmail-derived records stay excluded from AI transaction tools. Consent can be revoked in
+  Settings → AI; revocation pauses Spensa while Gmail-derived transactions remain (until
+  consent is granted again or those transactions are removed) and does not delete existing
+  Spensa conversation history.
+
+Gmail tables: `gmail_connections`, `gmail_financial_candidates` (with the RLS policies and
+privileges from migrations 20260904000001, 20261220*, 20261221*, 20261222*).
 
 ---
 
@@ -340,7 +399,7 @@ Does not contain secrets — only the Supabase project URL with features query p
 
 ### Delivery channels
 - **In-app** — always delivered (stored in `notifications` table, shown in bell icon)
-- **Telegram** — opt-in (requires Telegram account connection)
+- **Telegram** — opt-in (requires Telegram account connection); integration is deferred
 - **Email** — integrated (Resend), currently disabled via `EMAIL_CHANNEL_ENABLED` env flag
 - **Slack** — channel type defined in schema, not yet implemented
 
@@ -366,9 +425,9 @@ Budget thresholds (50/80/90/100/over), balance warnings (low/zero/negative),
 credit utilization (50/80/90/100), goal milestones (25/50/75/90/completed),
 bill reminders (7d/3d/1d/due/overdue/changed), large/unusual transactions,
 security events (password changed, new login, 2FA changed),
-connection events (Gmail, MCP), daily/weekly/monthly summaries.
+connection events (MCP, Gmail connect/error), daily/weekly/monthly summaries.
 
-### Telegram bot
+### Telegram bot (deferred)
 - Bot: `@Spencare_bot`
 - Webhook registered at startup (instrumentation.ts) — idempotent
 - Users connect via Settings → Notifications → Telegram deep link
@@ -389,7 +448,7 @@ A per-user toggle (stored in `profiles.privacy_mode`). When active:
 
 ## 15. Sera UI / Design System
 
-Spencare uses a custom design system called Sera built on:
+Spenmate uses a custom design system called Sera built on:
 - Tailwind CSS 4 (CSS variables, no config file)
 - shadcn/ui primitives (Button, Card, Sheet, Dialog, Form, etc.)
 - Custom `components/spencare/` layer (NavigationRail, SettingsNav, DashboardSection, etc.)
@@ -408,10 +467,10 @@ CSS variables. Dark mode is fully supported via `dark:` variants.
 
 ## 16. Microsoft Clarity
 
-Client-side analytics via `@microsoft/clarity`. Loaded by `<ClarityProvider>` in the root
-layout. No financial data is sent to Clarity — Privacy Mode users are not tracked.
-The Clarity project ID is configured via `NEXT_PUBLIC_CLARITY_PROJECT_ID` (safe to expose,
-it is a public analytics identifier).
+Client-side analytics via `@microsoft/clarity`. The analytics rollout is deferred, but
+`<ClarityLoader>` remains in the root layout and activates only when
+`NEXT_PUBLIC_CLARITY_PROJECT_ID` is set. No financial data is sent to Clarity — Privacy Mode
+users are not tracked. The project ID is a public analytics identifier, safe to expose.
 
 ---
 
@@ -420,15 +479,14 @@ it is a public analytics identifier).
 ### Public (safe to expose in browser)
 - `NEXT_PUBLIC_SUPABASE_URL` — Supabase project URL
 - `NEXT_PUBLIC_SUPABASE_ANON_KEY` — Supabase publishable key (RLS protects all data)
-- `NEXT_PUBLIC_CLARITY_PROJECT_ID` — Microsoft Clarity analytics ID
+- `NEXT_PUBLIC_CLARITY_PROJECT_ID` — Microsoft Clarity analytics ID (analytics deferred;
+  unset disables the loader)
 
 ### Server-only (NEVER expose client-side, NEVER `NEXT_PUBLIC_` prefix)
 - `SUPABASE_SERVICE_ROLE_KEY` — bypasses RLS; full database compromise if leaked
 - `TOTP_ENCRYPTION_KEY` — AES-256-GCM key for TOTP secrets
 - `AI_PROVIDER_ENCRYPTION_KEY` — AES-256-GCM key for user AI provider keys
-- `GMAIL_TOKEN_ENCRYPTION_KEY` — AES-256-GCM key for Gmail OAuth tokens
 - `CHANNEL_ENCRYPTION_KEY` — AES-256-GCM key for Telegram/Slack channel credentials
-- `GMAIL_OAUTH_CLIENT_ID` / `GMAIL_OAUTH_CLIENT_SECRET` — Google Cloud OAuth
 - `SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID` / `_SECRET` — Google Sign-In (read by Supabase CLI)
 - `CRON_SECRET` — Bearer token for Vercel cron authentication
 - `SUPABASE_CRON_SECRET` — Bearer token for pg_cron → Vercel authentication
@@ -453,7 +511,10 @@ it is a public analytics identifier).
 
 ## 18. Vercel Deployment
 
-- Production: `https://spencare.vercel.app`
+- Production deployment: `https://spencare.vercel.app` (legacy host, kept during the domain migration)
+- Public site: `https://spenmate.com` (the apex and `www` must be attached to this project by the owner)
+- App host: `https://app.spenmate.com` (must also be attached to this project; its root `/` redirects
+  to `/login` or `/home` and is never the marketing page, see section 1)
 - Project: `spencare` (org: `team_jtUoAnluAWbgpixV99c18iwc`, ID: `prj_FT209JrlvoguUsfRLR4k655pWFiQ`)
 - Root directory: `apps/web`
 - Framework: Next.js (auto-detected)
@@ -480,6 +541,7 @@ this directory to the correct Vercel project without re-running `vercel link`.
 - **Accessibility:** jest-axe (every UI component must pass `axe()`)
 - **Location:** co-located with source (`component.test.tsx` next to `component.tsx`)
 - **Run:** `pnpm test` from repo root (runs all packages via Turborepo)
+- **Brand guard:** `pnpm brand:check` scans tracked text for the capitalized "Spencare" display name. Every remaining reference must match `tools/brand-reference-allowlist.json`, which documents retained technical identifiers.
 - **Target:** all tests must pass before any GitHub push
 - **Coverage:** not enforced by CI currently, but meaningful tests are expected for all new features
 - **DB tests:** pgTAP tests in `supabase/tests/`
@@ -583,60 +645,24 @@ configured in the development environment.
 - **occurred_at vs created_at.** `occurred_at` is the financial event date (user-supplied);
   `created_at` is when the database row was inserted. Never confuse them.
 - **No hardcoded secrets.** All secrets from environment; all pg_cron secrets from Supabase Vault.
-- **spencare.vercel.app** is hardcoded in 8 places (instrumentation, Telegram routes, message
-  composer, daily summary migration). If the domain changes, update all 8 references.
+- **Spenmate is the product name; Spensa is the assistant.** Technical identifiers
+  (`@spencare/*`, `SPENCARE_*` env names, cookies, token prefixes, MCP server name `spencare`,
+  `spencare.vercel.app`, `@Spencare_bot`, Supabase/Vercel/GitHub project names) intentionally
+  remain "spencare" during the rebrand. Rename them only through an explicit migration.
+- **spencare.vercel.app** is hardcoded in many places (about 105 occurrences across `apps/web`,
+  the notification message composer in `packages/domain/application`, Supabase migrations,
+  tests, and environment examples). It remains the deployment URL during the domain migration.
+  `NEXT_PUBLIC_APP_URL` is the runtime override for much of the web app, but Telegram message
+  templates and pg_cron migrations still embed the literal URL. If the host changes, search the
+  whole repository (`rg "spencare\.vercel\.app"`) instead of updating a fixed list.
 
 ---
 
-## 24. Mobile Design System (`apps/mobile`)
+## 24. Mobile Design System (archived)
 
-All work on `apps/mobile` **must** follow the design system documented in `docs/mobile-design-system/`.
+The `apps/mobile` application is not part of the current repository, so no mobile build or
+test workflow applies here. The reference material remains in `docs/mobile-design-system/`
+for historical context and for any future mobile work; treat it as archived guidance, not as
+instructions for the web application.
 
-### Mandatory pre-task workflow
-
-Before writing or modifying any mobile screen or component:
-
-1. **UNDERSTAND** — Read the relevant design system docs for the area being changed
-2. **REFERENCE** — Check `docs/mobile-design-system/component-guidelines.md` for existing patterns
-3. **AUDIT** — Search the codebase for existing implementations before creating new ones
-4. **PLAN** — Write down what will change and what it will touch (screens, tests, tokens)
-5. **IMPLEMENT** — Follow the patterns; do not introduce new abstractions without updating the docs
-6. **TEST** — Run `cd apps/mobile/android && ./gradlew :app:testDebugUnitTest`
-7. **DESIGN AUDIT** — Run the `docs/mobile-design-system/design-qa-checklist.md` on every changed screen
-8. **REPORT** — State what was verified, what was not, and any deviations from the design system
-
-### Design system docs index
-
-| Document | Topic |
-|----------|-------|
-| `docs/mobile-design-system/README.md` | Index, tech stack, workflow |
-| `docs/mobile-design-system/design-principles.md` | 8 core principles |
-| `docs/mobile-design-system/layout-and-spacing.md` | Spacing scale, screen structure, safe areas |
-| `docs/mobile-design-system/typography-guidelines.md` | Type scale, roles, font weights |
-| `docs/mobile-design-system/color-and-theming.md` | Token tables, dark mode, contrast rules |
-| `docs/mobile-design-system/iconography-guidelines.md` | Icon approach, color rules, accessibility |
-| `docs/mobile-design-system/navigation-guidelines.md` | Expo Router, tab bar spec, back behavior |
-| `docs/mobile-design-system/menu-guidelines.md` | Bottom sheets, context menus, destructive actions |
-| `docs/mobile-design-system/component-guidelines.md` | Card, Button, Input, List Item, Modal patterns |
-| `docs/mobile-design-system/form-guidelines.md` | Form structure, validation, keyboard types |
-| `docs/mobile-design-system/interaction-guidelines.md` | Touch targets, Pressable, ripple, scroll |
-| `docs/mobile-design-system/screen-state-guidelines.md` | Loading, empty, error, offline, privacy mode |
-| `docs/mobile-design-system/responsive-guidelines.md` | Safe areas, flexible layouts, keyboard avoidance |
-| `docs/mobile-design-system/accessibility-guidelines.md` | WCAG AA, contrast, screen reader, touch target |
-| `docs/mobile-design-system/motion-guidelines.md` | Animation timing, screen transitions, reduce motion |
-| `docs/mobile-design-system/development-guidelines.md` | Screen template, state management, navigation rules |
-| `docs/mobile-design-system/design-qa-checklist.md` | Per-screen sign-off checklist |
-| `docs/mobile-design-system/official-references.md` | HIG, Material Design 3, React Native, Expo links |
-
-### Key invariants (mobile)
-
-- **StyleSheet factory pattern**: `function makeXxxStyles(t: Theme)` + `useMemo(() => makeXxx(t), [t])`
-- **Theme via `useTheme()`**: called once per component; `t` passed to style factories
-- **`SafeAreaView` from `react-native-safe-area-context`**: never the React Native built-in
-- **`Pressable` over `TouchableOpacity`**: supports `android_ripple` and `{ pressed }` state
-- **48pt minimum touch targets**: all interactive elements
-- **`useFocusEffect`** for tab-screen data fetches (not `useEffect`)
-- **`onRequestClose` mandatory** on every `Modal`
-- **Privacy mode**: mask all amounts with `"••••"` when `privacyMode === true`
-- **Minor units**: API returns `amount_minor`; display divides by 100; input multiplies by 100
-- **No new libraries before release**: no additional dependencies in `apps/mobile/package.json` without explicit approval
+Current implementation work is scoped to the web application and responsive web layouts.

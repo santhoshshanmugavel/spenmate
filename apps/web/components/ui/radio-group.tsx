@@ -7,7 +7,7 @@ import { CircleIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 /**
- * Phase 26 -- Spencare's design system had no radio control before this
+ * Phase 26 -- Spenmate's design system had no radio control before this
  * (every prior single-choice field used <Select>). Built from the same
  * already-installed `radix-ui` meta-package every other primitive here
  * uses (select.tsx, label.tsx, dialog.tsx) -- no new dependency -- and

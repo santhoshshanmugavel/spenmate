@@ -18,6 +18,8 @@ export interface ProfileRow {
   avatar_url: string | null;
   onboarding_completed_at: string | null;
   privacy_mode_enabled: boolean;
+  spensa_ai_consent_at: string | null;
+  spensa_ai_consent_version: string | null;
   income_amount_minor: number | null;
   income_frequency: string | null;
   interested_categories: string[];
@@ -25,7 +27,7 @@ export interface ProfileRow {
 }
 
 const PROFILE_COLUMNS =
-  "user_id, display_name, preferred_currency, timezone, avatar_url, onboarding_completed_at, privacy_mode_enabled, income_amount_minor, income_frequency, interested_categories, interested_goal_types";
+  "user_id, display_name, preferred_currency, timezone, avatar_url, onboarding_completed_at, privacy_mode_enabled, spensa_ai_consent_at, spensa_ai_consent_version, income_amount_minor, income_frequency, interested_categories, interested_goal_types";
 
 export async function getProfile(
   client: TypedSupabaseClient,
@@ -187,6 +189,41 @@ export async function completeOnboardingWrite(
     })
     .eq("user_id", userId)
     .is("onboarding_completed_at", null)
+    .select(PROFILE_COLUMNS)
+    .single();
+  if (error) throw error;
+  return data as ProfileRow;
+}
+export const SPENSA_AI_CONSENT_VERSION_CURRENT = "v1";
+
+export async function grantSpensaAiConsent(
+  client: TypedSupabaseClient,
+  userId: string,
+): Promise<ProfileRow> {
+  const { data, error } = await client
+    .from("profiles")
+    .update({
+      spensa_ai_consent_at: new Date().toISOString(),
+      spensa_ai_consent_version: SPENSA_AI_CONSENT_VERSION_CURRENT,
+    })
+    .eq("user_id", userId)
+    .select(PROFILE_COLUMNS)
+    .single();
+  if (error) throw error;
+  return data as ProfileRow;
+}
+
+export async function revokeSpensaAiConsent(
+  client: TypedSupabaseClient,
+  userId: string,
+): Promise<ProfileRow> {
+  const { data, error } = await client
+    .from("profiles")
+    .update({
+      spensa_ai_consent_at: null,
+      spensa_ai_consent_version: null,
+    })
+    .eq("user_id", userId)
     .select(PROFILE_COLUMNS)
     .single();
   if (error) throw error;

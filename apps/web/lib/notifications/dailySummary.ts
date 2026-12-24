@@ -116,7 +116,7 @@ export function formatLocalDate(localDate: string): string {
  *
  * Financial rules applied:
  * - Only `expense` and `income` types count; transfers, goal contributions and
- *   withdrawals are excluded per Spencare accounting rules.
+ *   withdrawals are excluded per Spenmate accounting rules.
  * - Soft-deleted rows (deleted_at IS NOT NULL) are excluded.
  * - Transfer legs (transfer_pair_id IS NOT NULL) are excluded even when the
  *   `type` is `expense`/`income` due to data inconsistencies.

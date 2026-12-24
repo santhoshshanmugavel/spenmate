@@ -13,6 +13,8 @@ import { SPENSA_SYSTEM_PROMPT } from "./systemPrompt.js";
 describe("SPENSA_SYSTEM_PROMPT — required content", () => {
   it("establishes Spensa's identity as a financial context engine, not a generic chatbot", () => {
     expect(SPENSA_SYSTEM_PROMPT).toMatch(/Spensa/);
+    expect(SPENSA_SYSTEM_PROMPT).toMatch(/Spenmate/);
+    expect(SPENSA_SYSTEM_PROMPT).not.toMatch(/Spencare/);
     expect(SPENSA_SYSTEM_PROMPT).toMatch(/not a generic chatbot/i);
   });
 

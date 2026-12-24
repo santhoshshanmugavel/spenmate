@@ -1,7 +1,9 @@
 export type { AuthContext, Command, Result, DomainError } from "./types.js";
 export { ok, err } from "./types.js";
+export { appBaseUrl } from "./appUrl.js";
 
 export { updateProfile, updatePrivacyMode } from "./commands/updateProfile.js";
+export { grantSpensaAiConsent, revokeSpensaAiConsent } from "./commands/spensaAiConsent.js";
 export { updateAvatar, removeAvatar, type UpdateAvatarInput, type UpdateAvatarOutput } from "./commands/updateAvatar.js";
 export {
   startTotpEnrollment,
@@ -227,6 +229,8 @@ export {
   type SearchTransactionsForPlanOptions,
   type SearchTransactionsForPlanResult,
 } from "./queries/transactions.js";
+export { listGmailDerivedTransactionIds } from "./queries/gmailDerivedTransactions.js";
+export { getGmailCandidateById, listGmailCandidatesByStatus } from "./queries/gmailCandidates.js";
 export {
   listBudgets,
   getBudget,
@@ -345,6 +349,7 @@ export {
   proposeRecommendedBudgetCommand,
   confirmCommand,
   cancelPendingCommand,
+  cancelMcpPendingCommand,
   getProposal,
   describeAmountForProvider,
   type ProposalResult,
@@ -723,3 +728,53 @@ export { getVehiclePhotoSignedUrl } from "@spencare/domain-infra";
 export { classifyProviderValue, serializeForProvider, PROVIDER_MASK, ALL_ROLES, PROVIDER_FIELD_POLICY, PROVIDER_SENSITIVE_GROUPS } from "@spencare/domain-core";
 export { containsSecret, scanSecretText, formatSecretFinding, SECRET_RULES } from "@spencare/domain-core";
 export type { FinancialRole, FieldPolicy } from "@spencare/domain-core";
+
+export {
+  connectGmail,
+  disconnectGmail,
+  GMAIL_READONLY_SCOPE,
+  hasGmailReadonlyScope,
+  parseGrantedGmailScopes,
+  type ConnectGmailInput,
+  type ConnectGmailOutput,
+  type DisconnectGmailOutput,
+} from "./commands/gmailConnection.js";
+
+export {
+  syncGmailMessages,
+  getGmailConnectionForSync,
+  type SyncGmailResult,
+  type SyncGmailStatus,
+  type GmailConnectionWithHistoryId,
+} from "./commands/gmailSync.js";
+
+export {
+  persistGmailCandidate,
+  processGmailMessageForCandidates,
+  rejectGmailCandidate,
+  acceptGmailCandidate,
+  mapEventToCandidateType,
+  mapEventToDirection,
+  isAllowedGmailCandidateTransition,
+  type PersistGmailCandidateInput,
+  type PersistGmailCandidateResult,
+  classifyReferenceMatch,
+  type AcceptGmailCandidateInput,
+  type AcceptGmailCandidateResult,
+  type ReferenceMatchResult,
+  type ReferenceMatchStrength,
+  recordIdentifierSeparation,
+  type RecordIdentifierSeparationInput,
+  type RecordIdentifierSeparationResult,
+} from "./commands/gmailCandidates.js";
+
+export {
+  getGmailConnection,
+  type GmailConnectionStatus,
+  type GmailCandidateRow,
+  type GmailCandidateIdentifier,
+  type GmailCandidateReviewStatus,
+  type GmailCandidateDirection,
+  type GmailCandidateType,
+  type MatchingCandidateSummary,
+} from "@spencare/domain-infra";

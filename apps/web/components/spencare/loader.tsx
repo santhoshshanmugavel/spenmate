@@ -4,11 +4,11 @@ import { Blocks } from "loading-dev";
 import { cn } from "@/lib/utils";
 
 /**
- * <Loader> -- the canonical Spencare loading indicator. Thin wrapper
+ * <Loader> -- the canonical Spenmate loading indicator. Thin wrapper
  * over loading-dev's `Blocks` spinner that locks the color to
  * `currentColor` so a Tailwind text class on this component (or any
  * ancestor) drives the loader color, matching whatever surface it
- * renders on. The default `text-primary` picks up the Spencare brand
+ * renders on. The default `text-primary` picks up the Spenmate brand
  * accent in both light and dark modes via the theme's CSS tokens;
  * callers can override with `text-muted-foreground` for secondary
  * contexts, `text-success` for confirmation states, etc.
@@ -54,7 +54,7 @@ export function LoaderBlock({
   size?: number;
   message?: string;
   className?: string;
-  /** `primary` keeps the full Spencare accent; `muted` dims to muted-foreground for secondary surfaces where a bright accent would be too loud. */
+  /** `primary` keeps the full Spenmate accent; `muted` dims to muted-foreground for secondary surfaces where a bright accent would be too loud. */
   tone?: "primary" | "muted";
 }) {
   const toneClass = tone === "muted" ? "text-muted-foreground" : "text-primary";

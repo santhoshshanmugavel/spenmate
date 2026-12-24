@@ -3,7 +3,13 @@
 Personal finance management application. Track spending, manage accounts, plan budgets,
 progress toward savings goals, manage recurring bills, and get AI-powered insights via Spensa.
 
-Production: **https://spencare.vercel.app**
+Public site: **https://spenmate.com** (marketing page, `/privacy`, `/terms`; `www` redirects to it)
+App host: **https://app.spenmate.com** (sign-in and the application; its root `/` goes to `/login`
+or `/home`, never the marketing page)
+Legacy host: **https://spencare.vercel.app** (kept during the domain migration; unchanged)
+
+All hosts are served by one Vercel project through host-aware routing
+(`lib/hosts.ts`, `proxy.ts`). Attaching domains and DNS are owner-controlled.
 
 ---
 
@@ -14,7 +20,7 @@ Production: **https://spencare.vercel.app**
 - **Database:** Supabase (PostgreSQL 17, RLS, pg_cron, pg_net)
 - **Auth:** Supabase Auth (email/password, Google OAuth, TOTP 2FA)
 - **AI:** User-supplied API keys (Gemini, OpenAI, Anthropic) — no platform-wide AI key
-- **Notifications:** In-app + Telegram (email integrated, currently disabled)
+- **Notifications:** In-app + Telegram (deferred); email integrated, currently disabled
 - **Build system:** Turborepo 2 + pnpm 10 workspaces
 - **Hosting:** Vercel
 

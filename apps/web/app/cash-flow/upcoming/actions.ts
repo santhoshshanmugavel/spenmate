@@ -361,7 +361,7 @@ export async function markOccurrencePaidNoTransactionAction(occurrenceId: string
 /**
  * Marks the current outstanding credit card bill as paid without creating a
  * transfer transaction. Use when the user has already paid via their bank
- * (UPI/NEFT) and the payment is not recorded in Spencare as a transfer.
+ * (UPI/NEFT) and the payment is not recorded in Spenmate as a transfer.
  *
  * Finds the active obligation via getCreditCardBillingStatus (which also
  * attempts auto-match first), then force-marks it paid if still unpaid.

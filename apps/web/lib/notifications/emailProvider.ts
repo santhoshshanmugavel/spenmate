@@ -1,3 +1,4 @@
+import { appBaseUrl } from "@/lib/app-url";
 import { Resend } from "resend";
 
 let _resend: Resend | null = null;
@@ -58,10 +59,7 @@ export async function sendRawEmail(opts: SendEmailOptions): Promise<EmailDeliver
   const fromName = process.env.NOTIFICATION_FROM_NAME ?? "Spenmate";
   const fromEmail =
     process.env.NOTIFICATION_FROM_EMAIL ?? "notifications@spencare.santhoshdesign.com";
-  const appUrl = (process.env.NEXT_PUBLIC_APP_URL ?? "https://spencare.vercel.app").replace(
-    /\/$/,
-    "",
-  );
+  const appUrl = appBaseUrl();
 
   try {
     const resend = getResend();
@@ -171,7 +169,7 @@ function buildEmailHtml(
   eventType?: string,
 ): string {
   const cat = getCategory(eventType);
-  const logoUrl = `${appUrl}/spencare-logo.svg`;
+  const logoUrl = `${appUrl}/images/brand/spenmate-logo-dark.png`;
   const manageUrl = `${appUrl}/settings/notifications`;
   const label = escapeHtml(actionLabel ?? "View in Spenmate");
 
@@ -283,7 +281,7 @@ function buildDailySummaryEmailHtml(
   actionUrl: string | undefined,
   ctx: Record<string, unknown>,
 ): string {
-  const logoUrl = `${appUrl}/spencare-logo.svg`;
+  const logoUrl = `${appUrl}/images/brand/spenmate-logo-dark.png`;
   const manageUrl = `${appUrl}/settings/notifications`;
   const ctaUrl = escapeAttr(actionUrl ?? `${appUrl}/cash-flow`);
 

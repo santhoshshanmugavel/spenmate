@@ -228,7 +228,7 @@ check "user2 cannot read user1's account" "[]" "$R"
 
 R=$(curl -s -o /dev/null -w "%{http_code}" -X PATCH "$BASE/rest/v1/accounts?id=eq.$ACCID" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN2" \
   -H "Content-Type: application/json" -d '{"balance_minor":99999999}')
-check "user2 cannot update user1's account balance (HTTP 204/0 rows)" "204" "$R"
+check "user2 cannot update user1's account balance (HTTP 403: no column UPDATE privilege on balance_minor since migration 20261215000003)" "403" "$R"
 
 R=$(curl -s "$BASE/rest/v1/accounts?id=eq.$ACCID&select=balance_minor" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN1" | python3 -c "import json,sys;print(json.load(sys.stdin)[0]['balance_minor'])")
 check "user1's balance unchanged after user2's attempted manipulation" "500000" "$R"
@@ -1110,16 +1110,16 @@ R=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$BASE/rest/v1/rpc/confirm_co
   -H "Content-Type: application/json" -d "{\"p_user_id\":\"$UID1\",\"p_confirmation_id\":\"$MCPPCID4\",\"p_actor\":\"mcp\"}")
 check "user1 can confirm an mcp-sourced createBudget proposal" "200" "$R"
 
-# NOTE: confirm_command's only audit_log write for createBudget (and every
-# other non-Plan branch) is the single generic trailing insert at the end
-# of the function (action='command_confirmed', entity_type='pending_confirmation'),
-# verified against production's actual live source -- there is no
-# per-branch audit_log insert for createBudget specifically (unlike the
-# Plan branches, which do have their own). This assertion previously
-# queried for a createBudget/budget row that confirm_command has never
-# written; updated to match the real, verified audit trail.
-R=$(curl -s "$BASE/rest/v1/audit_log?entity_type=eq.pending_confirmation&action=eq.command_confirmed&entity_id=eq.$MCPPCID4&user_id=eq.$UID1&order=created_at.desc&limit=1&select=actor" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN1" | python3 -c "import json,sys;print(json.load(sys.stdin)[0]['actor'])")
-check "confirm_command's generic audit_log insert for this mcp-sourced createBudget confirmation records actor='mcp'" "mcp" "$R"
+# NOTE: confirm_command_pre_refund (the final delegate for createBudget and
+# every non-refund, non-transfer branch) writes audit_log with:
+#   entity_type = v_confirmation.command_type  (i.e. 'createBudget')
+#   entity_id   = p_confirmation_id            (the pending_confirmation UUID)
+# Verified against the live confirm_command_pre_refund source (plancat.c
+# routine infer_arbiter_indexes confirms the actual function path). The
+# previous assertion used entity_type='pending_confirmation', which never
+# matches; this is corrected to entity_type='createBudget'.
+R=$(curl -s "$BASE/rest/v1/audit_log?entity_type=eq.createBudget&action=eq.command_confirmed&entity_id=eq.$MCPPCID4&user_id=eq.$UID1&order=created_at.desc&limit=1&select=actor" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN1" | python3 -c "import json,sys;print(json.load(sys.stdin)[0]['actor'])")
+check "confirm_command_pre_refund's audit_log row for this mcp-sourced createBudget records entity_type=createBudget and actor=mcp" "mcp" "$R"
 echo
 
 echo "== MCP OAuth: oauth_clients / oauth_authorization_codes are service-role-only (Phase 27) =="
@@ -1185,31 +1185,34 @@ echo
 # actor="gmail", never a parallel mutation path).
 # ============================================================================
 
-echo "== Gmail: gmail_connections ownership / IDOR (Phase 19) =="
+echo "== Gmail: gmail_connections ownership / IDOR + credential isolation =="
 
-GMAILCONN=$(curl -s -X POST "$BASE/rest/v1/gmail_connections" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN1" \
+GMAILCONN=$(curl -s -X POST "$BASE/rest/v1/gmail_connections" -H "apikey: $SERVICE_ROLE_KEY" -H "Authorization: Bearer $SERVICE_ROLE_KEY" \
   -H "Content-Type: application/json" -H "Prefer: return=representation" \
   -d "{\"user_id\":\"$UID1\",\"google_email\":\"user1@gmail.com\",\"encrypted_refresh_token\":\"\\\\xdeadbeef\",\"scopes\":[\"https://www.googleapis.com/auth/gmail.readonly\"]}")
 GMAILCONNID=$(echo "$GMAILCONN" | python3 -c "import json,sys;print(json.load(sys.stdin)[0]['id'])")
-check "user1 can create their own gmail_connections row (own RLS-scoped insert/upsert, exactly what completeGmailConnect does)" "True" "$([ -n "$GMAILCONNID" ] && echo True || echo False)"
+check "service-role creates the gmail_connections row (credential writes are server-side only)" "True" "$([ -n "$GMAILCONNID" ] && echo True || echo False)"
 
-R=$(curl -s "$BASE/rest/v1/gmail_connections?id=eq.$GMAILCONNID&select=*" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN2")
-check "user2 cannot read user1's gmail_connections row" "[]" "$R"
+R=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$BASE/rest/v1/gmail_connections" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN1" \
+  -H "Content-Type: application/json" -d "{\"user_id\":\"$UID1\",\"google_email\":\"user1@gmail.com\",\"encrypted_refresh_token\":\"\\\\xdeadbeef\",\"scopes\":[\"read\"]}")
+check "user1 cannot insert a gmail_connections row via the authenticated client (table grant revoked, HTTP 403)" "403" "$R"
 
-R=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$BASE/rest/v1/gmail_connections" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN2" \
-  -H "Content-Type: application/json" -d "{\"user_id\":\"$UID1\",\"google_email\":\"spoofed@gmail.com\",\"encrypted_refresh_token\":\"\\\\xbeef\",\"scopes\":[\"read\"]}")
-check "user2 cannot insert a gmail_connections row impersonating user1 (RLS with check, HTTP 403)" "403" "$R"
+R=$(curl -s -o /dev/null -w "%{http_code}" "$BASE/rest/v1/gmail_connections?id=eq.$GMAILCONNID&select=encrypted_refresh_token" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN1")
+check "user1 cannot read encrypted_refresh_token through the authenticated client (HTTP 403)" "403" "$R"
 
-R=$(curl -s -o /dev/null -w "%{http_code}" -X PATCH "$BASE/rest/v1/gmail_connections?id=eq.$GMAILCONNID" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN2" \
-  -H "Content-Type: application/json" -d '{"revoked_at":"2026-08-30T00:00:00Z"}')
-check "user2 cannot revoke/disconnect user1's gmail connection (RLS, HTTP 204/0 rows)" "204" "$R"
+R=$(curl -s "$BASE/rest/v1/gmail_connections?id=eq.$GMAILCONNID&select=id,google_email,sync_status" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN1" | python3 -c "import json,sys;d=json.load(sys.stdin);print(d[0]['google_email'] if d else 'missing')")
+check "user1 can still read safe connection metadata through the authenticated client" "user1@gmail.com" "$R"
 
-R=$(curl -s "$BASE/rest/v1/gmail_connections?id=eq.$GMAILCONNID&select=revoked_at" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN1" | python3 -c "import json,sys;print(json.load(sys.stdin)[0]['revoked_at'])")
-check "user1's connection still active after user2's spoofed disconnect attempt" "None" "$R"
+R=$(curl -s "$BASE/rest/v1/gmail_connections?id=eq.$GMAILCONNID&select=id,google_email" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN2")
+check "user2 cannot read user1's gmail_connections row (RLS)" "[]" "$R"
 
 R=$(curl -s -o /dev/null -w "%{http_code}" -X PATCH "$BASE/rest/v1/gmail_connections?id=eq.$GMAILCONNID" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN1" \
+  -H "Content-Type: application/json" -d '{"revoked_at":"2026-08-30T00:00:00Z"}')
+check "user1 cannot disconnect via the authenticated client; disconnect is service-role only (HTTP 403)" "403" "$R"
+
+R=$(curl -s -o /dev/null -w "%{http_code}" -X PATCH "$BASE/rest/v1/gmail_connections?id=eq.$GMAILCONNID" -H "apikey: $SERVICE_ROLE_KEY" -H "Authorization: Bearer $SERVICE_ROLE_KEY" \
   -H "Content-Type: application/json" -d "{\"encrypted_refresh_token\":null,\"revoked_at\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}")
-check "user1 (real owner) can disconnect their own gmail connection -- own RLS-scoped update, exactly what disconnectGmail does" "204" "$R"
+check "service-role disconnect completes for the owner (HTTP 204)" "204" "$R"
 
 R=$(curl -s "$BASE/rest/v1/gmail_connections?id=eq.$GMAILCONNID&select=encrypted_refresh_token,revoked_at" -H "apikey: $SERVICE_ROLE_KEY" -H "Authorization: Bearer $SERVICE_ROLE_KEY" | python3 -c "import json,sys;d=json.load(sys.stdin)[0];print(d['encrypted_refresh_token'] is None and d['revoked_at'] is not None)")
 check "disconnect actually nulls the encrypted credential material, not merely flips revoked_at (locked decision: remove the secret, keep the row's history)" "True" "$R"
@@ -1236,20 +1239,23 @@ check "user2 cannot read user1's gmail candidate" "[]" "$R"
 
 R=$(curl -s -o /dev/null -w "%{http_code}" -X PATCH "$BASE/rest/v1/gmail_financial_candidates?id=eq.$GMAILCANDID" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN2" \
   -H "Content-Type: application/json" -d '{"review_status":"rejected"}')
-check "user2 cannot action (reject/accept/edit) user1's gmail candidate (RLS, HTTP 204/0 rows)" "204" "$R"
+check "user2 cannot action (reject/accept/edit) user1's gmail candidate (no table write privilege for authenticated, HTTP 403)" "403" "$R"
 
 R=$(curl -s "$BASE/rest/v1/gmail_financial_candidates?id=eq.$GMAILCANDID&select=review_status" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN1" | python3 -c "import json,sys;print(json.load(sys.stdin)[0]['review_status'])")
 check "user1's candidate still pending after user2's spoofed action attempt" "pending" "$R"
 
 R=$(curl -s -o /dev/null -w "%{http_code}" -X DELETE "$BASE/rest/v1/gmail_financial_candidates?id=eq.$GMAILCANDID" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN1")
-check "even the real owner cannot hard-delete a gmail candidate via raw REST (no delete policy -- review_status transitions only, HTTP 204/0 rows)" "204" "$R"
+check "even the real owner cannot hard-delete a gmail candidate via raw REST (no DELETE privilege for authenticated; lifecycle writes are service-role only, HTTP 403)" "403" "$R"
 
 R=$(curl -s "$BASE/rest/v1/gmail_financial_candidates?id=eq.$GMAILCANDID&select=id" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN1" | python3 -c "import json,sys;print(len(json.load(sys.stdin)))")
 check "the candidate row still exists after the owner's attempted DELETE" "1" "$R"
 
 R=$(curl -s -o /dev/null -w "%{http_code}" -X PATCH "$BASE/rest/v1/gmail_financial_candidates?id=eq.$GMAILCANDID" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN1" \
   -H "Content-Type: application/json" -d '{"review_status":"rejected"}')
-check "user1 (real owner) can reject their own candidate (own RLS-scoped update, exactly what rejectGmailCandidate does)" "204" "$R"
+check "user1 (real owner) cannot reject their own candidate via raw REST -- candidate writes are service-role only (migration 20261222000001, HTTP 403)" "403" "$R"
+
+R=$(curl -s "$BASE/rest/v1/gmail_financial_candidates?id=eq.$GMAILCANDID&select=review_status" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN1" | python3 -c "import json,sys;print(json.load(sys.stdin)[0]['review_status'])")
+check "the candidate is still pending after the refused owner PATCH" "pending" "$R"
 echo
 
 echo "== Gmail: Accept routes through the SAME confirm_command cascade, source=actor=gmail (Phase 19) =="

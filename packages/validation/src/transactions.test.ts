@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  acceptGmailCandidateSchema,
   createExpenseSchema,
   createItemizedExpenseSchema,
   createIncomeSchema,
@@ -277,5 +278,88 @@ describe("updateTransactionSchema", () => {
       updateTransactionSchema.safeParse({ accountId, categoryId, amountMinor: 0, occurredAt: "2026-08-25" })
         .success,
     ).toBe(false);
+  });
+});
+
+describe("acceptGmailCandidateSchema", () => {
+  const candidateId = "d0000000-0000-4000-8000-000000000001";
+  const valid = { candidateId, accountId, categoryId, amountMinor: 12345, occurredAt: "2026-12-11" };
+
+  it("normalizes a date-only occurredAt exactly like createTransaction (IST midnight)", () => {
+    const parsed = acceptGmailCandidateSchema.parse(valid);
+    expect(parsed.occurredAt).toBe("2026-12-11T00:00:00+05:30");
+    const viaCreate = createExpenseSchema.parse({ kind: "expense", ...valid, candidateId: undefined });
+    expect(parsed.occurredAt).toBe(viaCreate.occurredAt);
+  });
+
+  it("keeps a full timestamp with its offset untouched", () => {
+    const parsed = acceptGmailCandidateSchema.parse({ ...valid, occurredAt: "2026-12-11T23:45:10-05:00" });
+    expect(parsed.occurredAt).toBe("2026-12-11T23:45:10-05:00");
+  });
+
+  it("requires integer, positive, bounded minor units", () => {
+    for (const amountMinor of [0, -5, 12.5, 1_000_000_000_001, Number.NaN]) {
+      expect(acceptGmailCandidateSchema.safeParse({ ...valid, amountMinor }).success).toBe(false);
+    }
+    expect(acceptGmailCandidateSchema.safeParse({ ...valid, amountMinor: 1_000_000_000_000 }).success).toBe(true);
+  });
+
+  it("requires UUID candidate, account and category ids", () => {
+    for (const field of ["candidateId", "accountId", "categoryId"] as const) {
+      expect(acceptGmailCandidateSchema.safeParse({ ...valid, [field]: "not-a-uuid" }).success).toBe(false);
+    }
+  });
+
+  it("accepts null merchant and description: the shape the review form sends for empty fields", () => {
+    // gmail-candidate-detail-sheet.tsx sends `values.merchant || null` and
+    // `values.description || null`, and description defaults to "", so null is the
+    // COMMON case, not an edge case.
+    const parsed = acceptGmailCandidateSchema.parse({ ...valid, merchant: null, description: null });
+    expect(parsed.merchant).toBeNull();
+    expect(parsed.description).toBeNull();
+    expect(acceptGmailCandidateSchema.safeParse({ ...valid }).success).toBe(true); // keys omitted entirely
+    expect(acceptGmailCandidateSchema.safeParse({ ...valid, merchant: undefined }).success).toBe(true);
+  });
+
+  it("still rejects a non-string merchant or description", () => {
+    for (const bad of [123, true, {}, []]) {
+      expect(acceptGmailCandidateSchema.safeParse({ ...valid, merchant: bad }).success).toBe(false);
+      expect(acceptGmailCandidateSchema.safeParse({ ...valid, description: bad }).success).toBe(false);
+    }
+  });
+
+  it("bounds and trims merchant and description, and rejects an invalid date", () => {
+    expect(acceptGmailCandidateSchema.safeParse({ ...valid, merchant: "m".repeat(121) }).success).toBe(false);
+    expect(acceptGmailCandidateSchema.safeParse({ ...valid, description: "d".repeat(501) }).success).toBe(false);
+    expect(acceptGmailCandidateSchema.parse({ ...valid, merchant: "  Asrin Store  " }).merchant).toBe("Asrin Store");
+    expect(acceptGmailCandidateSchema.safeParse({ ...valid, occurredAt: "not a date" }).success).toBe(false);
+  });
+
+  it("does not accept a client-chosen transaction kind or item name", () => {
+    const parsed = acceptGmailCandidateSchema.parse({ ...valid, kind: "income", itemName: "x" } as never);
+    expect(parsed).not.toHaveProperty("kind");
+    expect(parsed).not.toHaveProperty("itemName");
+  });
+
+  it("stays equivalent to the income validators (drift guard for the derivation)", () => {
+    const samples: Array<Record<string, unknown>> = [
+      valid,
+      { ...valid, amountMinor: 0 },
+      { ...valid, amountMinor: 12.5 },
+      { ...valid, occurredAt: "nope" },
+      { ...valid, merchant: "m".repeat(121) },
+      { ...valid, description: "d".repeat(501) },
+      { ...valid, accountId: "x" },
+      { ...valid, categoryId: "x" },
+    ];
+    for (const sample of samples) {
+      const fields = { ...sample };
+      delete fields.candidateId;
+      const viaAccept = acceptGmailCandidateSchema.safeParse(sample).success;
+      const viaExpense = createExpenseSchema.safeParse({ kind: "expense", ...fields }).success;
+      const viaIncome = createIncomeSchema.safeParse({ kind: "income", ...fields }).success;
+      expect(viaExpense).toBe(viaIncome);
+      expect(viaAccept).toBe(viaExpense);
+    }
   });
 });

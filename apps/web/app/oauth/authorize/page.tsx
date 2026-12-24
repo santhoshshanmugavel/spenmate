@@ -8,7 +8,7 @@ import { allowAuthorizationAction, denyAuthorizationAction } from "./actions";
 
 /**
  * The MCP OAuth consent screen (Phase 27 §30) -- the one page a real
- * customer sees when connecting Spencare to Claude/ChatGPT/any other MCP
+ * customer sees when connecting Spenmate to Claude/ChatGPT/any other MCP
  * client. Reached only through the normal session gate (middleware.ts
  * deliberately does NOT list `/oauth/authorize` as self-authenticating),
  * so an unauthenticated visitor is already sent to

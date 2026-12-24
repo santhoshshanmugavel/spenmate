@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { BrandWordmark } from "@/components/brand/brand-wordmark";
 
 /**
  * Same centered, chrome-free treatment as `(auth)/layout.tsx` (login/
@@ -10,9 +11,7 @@ export default function OAuthAuthorizeLayout({ children }: { children: ReactNode
     <div className="flex min-h-dvh w-full items-center justify-center bg-background px-4 py-12 sm:px-6">
       <div className="w-full max-w-md space-y-8">
         <div className="text-center">
-          <span className="text-2xl font-bold text-primary">
-            Spenmate
-          </span>
+          <BrandWordmark className="h-7" />
         </div>
         {children}
       </div>

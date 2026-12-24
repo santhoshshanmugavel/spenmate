@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 
 /**
  * ConsequentialActionPreview — the single, canonical UI for every
- * consequential financial mutation in Spencare
+ * consequential financial mutation in Spenmate
  * (/docs/design/confirmation-ui-specification.md). No feature may create
  * its own confirmation UI (Phase 4A instruction §4).
  *
@@ -48,7 +48,7 @@ export interface ActionPreviewEffect {
 
 /**
  * The structured contract shared across Web, Spensa, and MCP
- * (confirmation-ui-specification.md §6) -- Spencare's server is the single
+ * (confirmation-ui-specification.md §6) -- Spenmate's server is the single
  * source of this content; every surface renders its own UI shell around
  * identical data.
  */

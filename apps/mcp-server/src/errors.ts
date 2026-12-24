@@ -30,37 +30,6 @@ export class McpToolError extends Error {
   }
 }
 
-const CONFIRM_ERROR_CODE_MAP: Record<string, McpErrorCode> = {
-  // confirmation lifecycle
-  confirmation_not_found: "NOT_FOUND",
-  confirmation_not_pending: "CONFIRMATION_REPLAYED",
-  confirmation_expired: "CONFIRMATION_EXPIRED",
-  not_authorized: "INSUFFICIENT_SCOPE",
-  // domain / data errors — surface as DOMAIN_ERROR so the AI can re-propose
-  account_not_eligible: "DOMAIN_ERROR",
-  category_not_found: "DOMAIN_ERROR",
-  category_required: "DOMAIN_ERROR",
-  unsupported_transaction_type: "DOMAIN_ERROR",
-  invalid_amount: "DOMAIN_ERROR",
-  record_not_found: "NOT_FOUND",
-  unsupported_command_type: "DOMAIN_ERROR",
-  already_actioned: "CONFIRMATION_REPLAYED",
-  plan_not_found: "NOT_FOUND",
-  plan_not_empty: "DOMAIN_ERROR",
-  plan_item_not_found: "NOT_FOUND",
-  invalid_transition: "DOMAIN_ERROR",
-  goal_association_failed: "DOMAIN_ERROR",
-  commitment_association_failed: "DOMAIN_ERROR",
-  account_association_failed: "DOMAIN_ERROR",
-  transaction_association_failed: "DOMAIN_ERROR",
-  validation_error: "DOMAIN_ERROR",
-};
-
-/** Maps the structured {code, message} shape confirmCommand already returns into the MCP error contract. */
-export function mcpErrorFromConfirmResult(code: string, message: string): McpToolError {
-  return new McpToolError(CONFIRM_ERROR_CODE_MAP[code] ?? "DOMAIN_ERROR", message);
-}
-
 /**
  * The one place every tool handler's catch block routes through. Never
  * passes an arbitrary caught error's `.message` straight through -- only
@@ -72,7 +41,7 @@ export function mcpErrorFromConfirmResult(code: string, message: string): McpToo
 export function toSafeToolError(err: unknown): McpToolError {
   if (err instanceof McpToolError) return err;
   if (err instanceof Error && err.name === "CreditCardBillingRefreshRequiredError") {
-    return new McpToolError("BILLING_REFRESH_REQUIRED", "Open Spencare to refresh this card's billing before asking MCP again.");
+    return new McpToolError("BILLING_REFRESH_REQUIRED", "Open Spenmate to refresh this card's billing before asking MCP again.");
   }
   if (err instanceof McpAuthenticationError) {
     const code: McpErrorCode = err.reason === "session_expired" ? "SESSION_EXPIRED" : err.reason === "session_revoked" ? "SESSION_REVOKED" : "AUTHENTICATION_FAILED";

@@ -13,7 +13,7 @@ describe("generateTotpEnrollment", () => {
     const enrollment = generateTotpEnrollment("user@example.com");
     expect(enrollment.secretBase32.length).toBeGreaterThan(0);
     expect(enrollment.otpAuthUri).toMatch(/^otpauth:\/\/totp\//);
-    expect(enrollment.otpAuthUri).toContain("Spencare");
+    expect(enrollment.otpAuthUri).toContain("Spenmate");
   });
 
   it("generates a different secret on every call (uses a CSPRNG, not a fixed value)", () => {

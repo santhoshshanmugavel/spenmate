@@ -16,6 +16,7 @@ vi.mock("@spencare/domain-application", async (importOriginal) => {
     getDashboardSummary: vi.fn(),
     listAccounts: vi.fn(),
     listTransactions: vi.fn(),
+    listGmailDerivedTransactionIds: vi.fn().mockResolvedValue([]),
     listTransactionItemSummaries: vi.fn().mockResolvedValue([]),
     listBudgetsWithUsage: vi.fn(),
     listCategories: vi.fn(),

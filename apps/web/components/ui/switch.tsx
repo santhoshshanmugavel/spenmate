@@ -6,7 +6,7 @@ import { Switch as SwitchPrimitive } from "radix-ui"
 import { cn } from "@/lib/utils"
 
 /**
- * Phase 32 -- Spencare's design system had no on/off switch before this
+ * Phase 32 -- Spenmate's design system had no on/off switch before this
  * (every prior boolean-ish control used a plain checkbox or a segmented
  * `RadioGroup`). Built from the same already-installed `radix-ui`
  * meta-package every other primitive here uses (select.tsx, dialog.tsx,

@@ -22,17 +22,24 @@ import {
   deleteCategory,
   exportUserData,
   deleteAccount,
+  disconnectGmail,
+  getGmailConnection,
+  grantSpensaAiConsent,
+  revokeSpensaAiConsent,
   type AuthContext,
   type McpScope,
   type DeleteAccountInput,
   type UpdateCategoryInput,
   type DeleteCategoryInput,
+  type GmailConnectionStatus,
 } from "@spencare/domain-application";
 import type { ProfileUpdateInput, UpdatePrivacyModeInput } from "@spencare/validation";
 import { connectProvider, switchProvider, updateProviderKey, disconnectProvider, getProviderStatus } from "@spencare/ai";
 import type { ConnectProviderInput, SwitchProviderInput, UpdateProviderKeyInput } from "@spencare/validation";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
+import { headers, cookies } from "next/headers";
+import { APP_HOST, LEGACY_HOST } from "@/lib/hosts";
 
 /** Every settings action resolves AuthContext from the verified session -- never a client-supplied user id (system model §22). */
 async function requireAuthContext(): Promise<AuthContext> {
@@ -258,4 +265,173 @@ export async function deleteCategoryAction(input: DeleteCategoryInput) {
   const result = await deleteCategory.execute(ctx, input);
   if (result.ok) revalidatePath("/settings/categories");
   return result;
+}
+
+// ============================================================
+// Gmail connection actions
+// ============================================================
+
+const GMAIL_STATE_COOKIE = "spenmate_gmail_oauth_state";
+const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
+const GMAIL_SCOPES = [
+  "https://www.googleapis.com/auth/gmail.readonly",
+  "openid",
+  "email",
+].join(" ");
+
+/** Maps the current request's host to the registered OAuth redirect URI. */
+function selectGmailRedirectUri(host: string | null): string {
+  const h = (host ?? "").split(":")[0]?.toLowerCase() ?? "";
+  if (h === APP_HOST) return `https://${APP_HOST}/auth/gmail/callback`;
+  if (h === LEGACY_HOST) return `https://${LEGACY_HOST}/auth/gmail/callback`;
+  if (h === "localhost" || h === "127.0.0.1") return `http://localhost:3000/auth/gmail/callback`;
+  // Preview deployments fall back to the registered legacy URI.
+  return `https://${LEGACY_HOST}/auth/gmail/callback`;
+}
+
+/**
+ * Initiates the Gmail OAuth flow:
+ * 1. Verifies the authenticated user.
+ * 2. Generates a cryptographically random CSRF state token.
+ * 3. Writes an HttpOnly state cookie containing the state + redirectUri.
+ * 4. Returns the Google authorization URL.
+ *
+ * Gated by GMAIL_CONNECT_ENABLED=true (server-only env var) AND the same
+ * production environment check used by testSyncGmailAction. Both gates must
+ * pass to prevent production users from initiating OAuth while Google
+ * restricted-scope (gmail.readonly) verification is pending.
+ */
+export async function beginGmailConnectAction(): Promise<{ authUrl: string }> {
+  if (isProductionEnvironment()) {
+    throw new Error("Gmail connection is not available in production.");
+  }
+  if (process.env.GMAIL_CONNECT_ENABLED !== "true") {
+    throw new Error("Gmail connection is not enabled in this environment.");
+  }
+  // Verify user is authenticated before generating any OAuth state.
+  await requireAuthContext();
+
+  const { randomBytes } = await import("node:crypto");
+  const state = randomBytes(32).toString("hex");
+
+  const headersList = await headers();
+  const host = headersList.get("host");
+  const redirectUri = selectGmailRedirectUri(host);
+
+  const clientId = process.env.GMAIL_OAUTH_CLIENT_ID;
+  if (!clientId) throw new Error("GMAIL_OAUTH_CLIENT_ID is not configured.");
+
+  const params = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    response_type: "code",
+    scope: GMAIL_SCOPES,
+    access_type: "offline",
+    prompt: "consent",
+    state,
+  });
+  const authUrl = `${GOOGLE_AUTH_URL}?${params.toString()}`;
+
+  const jar = await cookies();
+  jar.set(GMAIL_STATE_COOKIE, JSON.stringify({ state, redirectUri }), {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    maxAge: 600,
+    path: "/auth/gmail",
+  });
+
+  return { authUrl };
+}
+
+export async function getGmailConnectionStatusAction(): Promise<GmailConnectionStatus | null> {
+  const ctx = await requireAuthContext();
+  return getGmailConnection(ctx.supabase, ctx.userId);
+}
+
+export async function disconnectGmailAction(): Promise<{ googleRevocationSucceeded: boolean; candidatesPurged: number }> {
+  const ctx = await requireAuthContext();
+  const result = await disconnectGmail(ctx);
+  revalidatePath("/settings/integrations");
+  return result;
+}
+
+export interface TestSyncGmailResult {
+  status: string;
+  messagesScanned: number;
+  candidatesFound: number;
+  newHistoryId: string | null;
+  error?: string;
+}
+
+/**
+ * Returns true when the runtime environment is a production deployment.
+ *
+ * Uses VERCEL_ENV as the primary discriminator (set by Vercel on every
+ * deployment). Falls back to NODE_ENV=production when VERCEL_ENV is absent
+ * (non-Vercel production hosting).
+ *
+ * Vercel preview deployments (VERCEL_ENV=preview) are intentionally NOT
+ * treated as production so staging tests remain possible.
+ */
+function isProductionEnvironment(): boolean {
+  const vercelEnv = process.env.VERCEL_ENV;
+  if (vercelEnv !== undefined) return vercelEnv === "production";
+  return process.env.NODE_ENV === "production";
+}
+
+/**
+ * Manual test-only Gmail sync trigger.
+ *
+ * Explicitly denied in production (VERCEL_ENV=production or non-Vercel
+ * NODE_ENV=production) even when GMAIL_SYNC_TEST_ENABLED=true is set,
+ * to prevent accidental activation before restricted-scope verification.
+ *
+ * Also gated behind GMAIL_SYNC_TEST_ENABLED=true (server-only env var).
+ * Returns safe status info only — no tokens, no message content.
+ */
+export async function testSyncGmailAction(): Promise<TestSyncGmailResult> {
+  // Production-deny: explicit first gate regardless of feature flag.
+  if (isProductionEnvironment()) {
+    return {
+      status: "disabled",
+      messagesScanned: 0,
+      candidatesFound: 0,
+      newHistoryId: null,
+      error: "Gmail test sync is not available in production.",
+    };
+  }
+
+  if (process.env.GMAIL_SYNC_TEST_ENABLED !== "true") {
+    return {
+      status: "disabled",
+      messagesScanned: 0,
+      candidatesFound: 0,
+      newHistoryId: null,
+      error: "Gmail test sync is not enabled.",
+    };
+  }
+
+  const { syncGmailMessages } = await import("@spencare/domain-application");
+  const ctx = await requireAuthContext();
+  const result = await syncGmailMessages(ctx);
+
+  return {
+    status: result.status,
+    messagesScanned: result.messagesScanned,
+    candidatesFound: result.candidatesFound,
+    newHistoryId: result.newHistoryId,
+    ...(result.error ? { error: result.error } : {}),
+  };
+}
+export async function grantSpensaAiConsentAction() {
+  const ctx = await requireAuthContext();
+  await grantSpensaAiConsent(ctx);
+  revalidatePath("/settings/ai");
+}
+
+export async function revokeSpensaAiConsentAction() {
+  const ctx = await requireAuthContext();
+  await revokeSpensaAiConsent(ctx);
+  revalidatePath("/settings/ai");
 }

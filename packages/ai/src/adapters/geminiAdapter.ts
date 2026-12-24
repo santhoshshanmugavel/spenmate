@@ -111,7 +111,7 @@ export class GeminiAdapter implements AiProviderAdapter {
           // id-only correlation Anthropic's tool_result and OpenAI's
           // function_call_output use -- Gemini's FunctionResponse
           // supports this directly (its own `name` field stays optional;
-          // Spencare's ChatMessage never carries the original tool name).
+          // Spenmate's ChatMessage never carries the original tool name).
           return {
             role: "user",
             parts: [{ functionResponse: { id: m.toolCallId, name: m.toolName ?? m.toolCallId ?? "tool", response: { output: m.content } } }],
