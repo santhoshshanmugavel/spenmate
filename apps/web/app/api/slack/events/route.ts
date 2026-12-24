@@ -17,7 +17,6 @@
 
 import { appBaseUrl } from "@/lib/app-url";
 import { NextResponse, type NextRequest } from "next/server";
-import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 import { sendSlackChannel, buildAlertBlocks, SLACK_CHANNELS } from "@/lib/notifications/slackProvider";
 import { timingSafeEqual, createHmac } from "node:crypto";
 
@@ -167,7 +166,6 @@ async function handleMention(event: NonNullable<SlackEventWrapper["event"]>): Pr
     replyText = await getHealthStatus();
   }
 
-  const _serviceRoleSupabase = createServiceRoleSupabaseClient();
   await sendSlackChannel(channel, {
     text: replyText,
     blocks: [{ type: "section", text: { type: "mrkdwn", text: replyText } }],
