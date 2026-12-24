@@ -47,8 +47,19 @@ describe("emailSchema", () => {
 
 describe("signUpSchema / signInSchema", () => {
   it("signUpSchema enforces the full password policy", () => {
-    expect(signUpSchema.safeParse({ email: "a@b.com", password: "weak" }).success).toBe(false);
-    expect(signUpSchema.safeParse({ email: "a@b.com", password: "Strong123" }).success).toBe(true);
+    expect(signUpSchema.safeParse({ email: "a@b.com", password: "weak", ageConfirmed: true }).success).toBe(false);
+    expect(signUpSchema.safeParse({ email: "a@b.com", password: "Strong123", ageConfirmed: true }).success).toBe(true);
+  });
+
+  it("signUpSchema rejects when ageConfirmed is missing or false", () => {
+    const base = { email: "a@b.com", password: "Strong123" };
+    expect(signUpSchema.safeParse(base).success).toBe(false);
+    expect(signUpSchema.safeParse({ ...base, ageConfirmed: false }).success).toBe(false);
+    const failResult = signUpSchema.safeParse({ ...base, ageConfirmed: false });
+    expect(failResult.success).toBe(false);
+    if (!failResult.success) {
+      expect(failResult.error.issues[0]?.message).toMatch(/18 or older/);
+    }
   });
 
   it("signInSchema only requires presence, not complexity (existing accounts may predate the policy)", () => {

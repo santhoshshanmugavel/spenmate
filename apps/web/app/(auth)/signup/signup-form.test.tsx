@@ -31,16 +31,29 @@ describe("<SignUpForm>", () => {
     expect(screen.getByLabelText("Password")).toHaveAttribute("aria-describedby", "password-hint");
   });
 
-  it("calls signUpAction with a compliant email/password", async () => {
+  it("blocks submission when age confirmation is not checked", async () => {
+    const { signUpAction } = await import("../actions");
+    const user = userEvent.setup();
+    render(<SignUpForm redirectTarget={null} />);
+    await user.type(screen.getByLabelText("Email"), "a@b.com");
+    await user.type(screen.getByLabelText("Password"), "StrongPass1");
+    await user.click(screen.getByRole("button", { name: "Create account" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/18 or older/i);
+    expect(signUpAction).not.toHaveBeenCalled();
+  });
+
+  it("calls signUpAction with a compliant email/password and age confirmation", async () => {
     const { signUpAction } = await import("../actions");
     const user = userEvent.setup();
     render(<SignUpForm redirectTarget="/settings/profile" />);
     await user.type(screen.getByLabelText("Email"), "new-user@example.com");
     await user.type(screen.getByLabelText("Password"), "StrongPass1");
+    await user.click(screen.getByRole("checkbox", { name: /18 years of age/i }));
     await user.click(screen.getByRole("button", { name: "Create account" }));
 
     expect(signUpAction).toHaveBeenCalledWith(
-      { email: "new-user@example.com", password: "StrongPass1" },
+      { email: "new-user@example.com", password: "StrongPass1", ageConfirmed: true },
       "/settings/profile",
     );
   });

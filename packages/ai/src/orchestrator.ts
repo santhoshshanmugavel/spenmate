@@ -25,6 +25,8 @@ import {
   ProviderPermissionError,
   ProviderModelNotFoundError,
   ProviderInvalidRequestError,
+  DailyQuotaExhaustedError,
+  type DailyQuotaPayload,
 } from "./provider.js";
 import { SPENSA_SYSTEM_PROMPT } from "./systemPrompt.js";
 
@@ -90,7 +92,8 @@ export type OrchestratorEvent =
   | { type: "tool_call_result"; toolName: string; isWrite: boolean; isError: boolean }
   | { type: "proposal"; confirmationId: string; summary: string; fields: { label: string; value: string }[]; expiresAt: string }
   | { type: "message_complete"; messageId: string }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string }
+  | { type: "quota_exhausted"; quota: DailyQuotaPayload; message: string };
 
 export interface SendMessageOptions {
   uiContext?: { currentScreen?: string; selectedAccountFilter?: string };
@@ -195,6 +198,12 @@ export async function* sendMessage(ctx: AuthContext, rawInput: SendMessageInput,
   try {
     adapter = options.adapterOverride ?? (await resolveProviderAdapter(ctx));
   } catch (err) {
+    if (err instanceof DailyQuotaExhaustedError) {
+      const message = err.message;
+      await insertMessage(ctx.supabase, conversationId, "assistant", { kind: "error", message });
+      yield { type: "quota_exhausted", quota: err.quota, message };
+      return;
+    }
     const message = err instanceof NoProviderConfiguredError ? err.message : "Spensa is unavailable right now.";
     await insertMessage(ctx.supabase, conversationId, "assistant", { kind: "error", message });
     yield { type: "error", message };

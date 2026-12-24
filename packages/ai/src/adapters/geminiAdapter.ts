@@ -73,9 +73,13 @@ function classifyApiError(err: ApiError): Error {
 export class GeminiAdapter implements AiProviderAdapter {
   provider = "google" as const;
   private client: GoogleGenAI;
+  // Explicit model passed at construction time (managed-default path only).
+  // When absent, resolveModel() reads GEMINI_MODEL env var -- the BYOK path.
+  private readonly instanceModel?: string;
 
-  constructor(apiKey: string) {
+  constructor(apiKey: string, model?: string) {
     this.client = new GoogleGenAI({ apiKey });
+    this.instanceModel = model;
   }
 
   async validateKey(key: string): Promise<{ valid: boolean; error?: string }> {
@@ -130,7 +134,7 @@ export class GeminiAdapter implements AiProviderAdapter {
           : [];
 
       const stream = await this.client.models.generateContentStream({
-        model: resolveModel(),
+        model: this.instanceModel ?? resolveModel(),
         contents,
         config: {
           systemInstruction: system,

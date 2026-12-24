@@ -1,4 +1,7 @@
 export type { AiProviderAdapter, AiProviderName, AiEvent, ChatMessage, ToolDefinition } from "./provider.js";
+export { DailyQuotaExhaustedError, type DailyQuotaPayload } from "./provider.js";
+export { computeQuotaPeriod, formatResetTime, type QuotaPeriod } from "./quotaPeriod.js";
+export { DEFAULT_AI_DAILY_LIMIT } from "./resolver.js";
 export {
   ProviderOutageError,
   ProviderRateLimitError,

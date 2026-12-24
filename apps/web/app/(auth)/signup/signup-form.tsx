@@ -9,18 +9,33 @@ import { Input } from "@/components/ui/input";
 import { FormField, errorId } from "@/components/spencare/form-field";
 import { signUpAction } from "../actions";
 
+type CredentialsInput = Pick<SignUpInput, "email" | "password">;
+
 export function SignUpForm({ redirectTarget }: { redirectTarget: string | null }) {
   const [serverError, setServerError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
+  const [ageConfirmed, setAgeConfirmed] = useState(false);
+  const [ageError, setAgeError] = useState<string | null>(null);
+
   const {
     register,
     handleSubmit,
     formState: { errors, isSubmitting },
-  } = useForm<SignUpInput>({ resolver: zodResolver(signUpSchema) });
+  } = useForm<CredentialsInput>({
+    resolver: zodResolver(
+      signUpSchema.pick({ email: true, password: true }),
+    ),
+  });
 
-  async function onSubmit(data: SignUpInput) {
+  async function onSubmit(data: CredentialsInput) {
+    if (!ageConfirmed) {
+      setAgeError("You must be 18 or older to use Spenmate.");
+      return;
+    }
+    setAgeError(null);
     setServerError(null);
-    const result = await signUpAction(data, redirectTarget);
+    const payload: SignUpInput = { ...data, ageConfirmed: true };
+    const result = await signUpAction(payload, redirectTarget);
     if (!result.ok) setServerError(result.error ?? "Something went wrong.");
   }
 
@@ -65,6 +80,32 @@ export function SignUpForm({ redirectTarget }: { redirectTarget: string | null }
           </Button>
         </div>
       </FormField>
+
+      <div className="space-y-1">
+        <label
+          htmlFor="ageConfirmed"
+          className="flex cursor-pointer items-start gap-2.5 text-sm text-foreground"
+        >
+          <input
+            id="ageConfirmed"
+            type="checkbox"
+            className="mt-0.5 shrink-0 accent-primary"
+            checked={ageConfirmed}
+            onChange={(e) => {
+              setAgeConfirmed(e.target.checked);
+              if (e.target.checked) setAgeError(null);
+            }}
+            aria-invalid={!!ageError}
+            aria-describedby={ageError ? errorId("ageConfirmed") : undefined}
+          />
+          <span>I confirm I am 18 years of age or older.</span>
+        </label>
+        {ageError ? (
+          <p id={errorId("ageConfirmed")} role="alert" className="text-sm text-destructive">
+            {ageError}
+          </p>
+        ) : null}
+      </div>
 
       {serverError ? (
         <p role="alert" className="text-sm text-destructive">

@@ -1,11 +1,11 @@
-import { checkAndIncrementRateLimit, decryptSecret, getActiveEncryptedCredential, type AiProvider } from "@spencare/domain-infra";
+import { reserveManagedAiQuota, decryptSecret, getActiveEncryptedCredential, getProfile, type AiProvider } from "@spencare/domain-infra";
 import type { AuthContext } from "@spencare/domain-application";
 import { AnthropicAdapter } from "./adapters/anthropicAdapter.js";
 import { OpenAiAdapter } from "./adapters/openaiAdapter.js";
 import { GeminiAdapter } from "./adapters/geminiAdapter.js";
-import { OpenCodeAdapter } from "./adapters/opencodeAdapter.js";
-import { NoProviderConfiguredError, ProviderNotImplementedError, ProviderRateLimitError } from "./provider.js";
+import { NoProviderConfiguredError, ProviderNotImplementedError, DailyQuotaExhaustedError } from "./provider.js";
 import type { AiProviderAdapter } from "./provider.js";
+import { computeQuotaPeriod } from "./quotaPeriod.js";
 
 /**
  * Providers with a real, working adapter today (Phase 17 locked decision
@@ -84,22 +84,65 @@ export async function resolveProviderAdapter(ctx: AuthContext): Promise<AiProvid
   }
 }
 
-/** Default AI messages per user per UTC day; override with DEFAULT_AI_DAILY_LIMIT. */
-const DEFAULT_AI_DAILY_LIMIT = 40;
+/** Default AI messages per user per calendar day; override with DEFAULT_AI_DAILY_LIMIT env var. */
+export const DEFAULT_AI_DAILY_LIMIT = 40;
 
 /**
- * No BYOK key: fall back to the platform default (OpenCode Go) when
- * `OPENCODE_API_KEY` is set, capped per user so one account can't drain
- * the shared allowance. BYOK users never reach this and are never capped.
+ * Managed-default Gemini model; override with GEMINI_MANAGED_MODEL.
+ * Independent of any BYOK model selection (BYOK Gemini uses GEMINI_MODEL).
+ */
+const DEFAULT_MANAGED_GEMINI_MODEL = "gemini-3.5-flash-lite";
+
+/**
+ * No BYOK key: fall back to the platform-managed Gemini provider when
+ * `GEMINI_API_KEY` is set, capped per user per calendar day in their saved
+ * account timezone (UTC fallback when no valid timezone is saved).
+ *
+ * Throws `DailyQuotaExhaustedError` (not `ProviderRateLimitError`) so the
+ * orchestrator and route can surface the structured quota payload (exact
+ * reset time + timezone) rather than a generic rate-limit message.
+ *
+ * BYOK users never reach this path and are never subject to this cap.
+ * The managed model is configured independently via `GEMINI_MANAGED_MODEL`
+ * (never reads `GEMINI_MODEL`, which is reserved for BYOK Gemini only).
  */
 async function resolveDefaultAdapter(ctx: AuthContext): Promise<AiProviderAdapter> {
-  const key = process.env.OPENCODE_API_KEY?.trim();
+  const key = process.env.GEMINI_API_KEY?.trim();
   if (!key) throw new NoProviderConfiguredError();
 
-  const limit = Number(process.env.DEFAULT_AI_DAILY_LIMIT) || DEFAULT_AI_DAILY_LIMIT;
-  const allowed = await checkAndIncrementRateLimit(ctx.serviceRoleSupabase, `default_ai:${ctx.userId}`, limit, 86400);
-  if (!allowed) {
-    throw new ProviderRateLimitError("You've used today's free Spensa messages. Add your own AI key in Settings → AI for unlimited use, or try again tomorrow.");
+  // Read the user's saved timezone for calendar-day period calculation.
+  // The profile read uses the authenticated session client (RLS: own row only).
+  // Falls back to UTC silently if the profile read fails or timezone is missing/invalid.
+  let timezone: string | null = null;
+  try {
+    const profile = await getProfile(ctx.supabase, ctx.userId);
+    timezone = profile?.timezone ?? null;
+  } catch {
+    // Non-fatal: falls back to UTC (communicated to user via isUtcFallback flag in exhausted state)
+    timezone = null;
   }
-  return new OpenCodeAdapter(key);
+
+  const period = computeQuotaPeriod(timezone);
+  const limit = Number(process.env.DEFAULT_AI_DAILY_LIMIT) || DEFAULT_AI_DAILY_LIMIT;
+
+  const quota = await reserveManagedAiQuota(
+    ctx.serviceRoleSupabase,
+    ctx.userId,
+    period.periodDate,
+    limit,
+  );
+
+  if (!quota.allowed) {
+    throw new DailyQuotaExhaustedError({
+      limit,
+      usedCount: quota.usedCount,
+      resetAt: period.resetAt.toISOString(),
+      timezone: period.timezone,
+      timezoneAbbr: period.timezoneAbbr,
+      isUtcFallback: period.isUtcFallback,
+    });
+  }
+
+  const managedModel = process.env.GEMINI_MANAGED_MODEL?.trim() || DEFAULT_MANAGED_GEMINI_MODEL;
+  return new GeminiAdapter(key, managedModel);
 }

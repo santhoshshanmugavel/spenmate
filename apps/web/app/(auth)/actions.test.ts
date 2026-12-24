@@ -71,7 +71,7 @@ describe("signUpAction — rate limiting", () => {
     const domainApp = await import("@spencare/domain-application");
     const { signUpAction } = await import("./actions.js");
 
-    await signUpAction({ email: "new@example.com", password: "CorrectHorse123" }, null).catch(() => undefined);
+    await signUpAction({ email: "new@example.com", password: "CorrectHorse123", ageConfirmed: true }, null).catch(() => undefined);
 
     expect(vi.mocked(domainApp.checkRateLimit)).toHaveBeenCalledWith(expect.anything(), "signup:203.0.113.5", domainApp.RATE_LIMITS.SIGNUP);
   });
@@ -81,7 +81,7 @@ describe("signUpAction — rate limiting", () => {
     vi.mocked(domainApp.checkRateLimit).mockResolvedValue(false);
     const { signUpAction } = await import("./actions.js");
 
-    const result = await signUpAction({ email: "new@example.com", password: "CorrectHorse123" }, null);
+    const result = await signUpAction({ email: "new@example.com", password: "CorrectHorse123", ageConfirmed: true }, null);
     expect(result.ok).toBe(false);
   });
 });
