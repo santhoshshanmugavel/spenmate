@@ -1,4 +1,4 @@
-import { getProfile, listAccounts, listCategories, searchTransactions, listTransactionItemSummaries, type AuthContext, getProfileForDisplay,
+import { getProfile, listAccounts, listCategories, searchTransactions, listTransactionItemSummaries, getTransaction, type AuthContext, getProfileForDisplay,
 } from "@spencare/domain-application";
 import { hasCapability } from "@spencare/domain-core";
 import { listSmartSaveAllocationsByTransactionIds } from "@spencare/domain-infra";
@@ -23,7 +23,11 @@ import { TransactionList } from "./transaction-list";
  * destinations (component-inventory.md §18) -- wiring it here is
  * completing an already-specified nav item, not inventing one.
  */
-export default async function TransactionsPage() {
+export default async function TransactionsPage(props: PageProps<"/cash-flow/transactions">) {
+  const params = await props.searchParams;
+  const highlightId = typeof params.highlight === "string" ? params.highlight : undefined;
+  const fromReview = params.from === "review";
+
   const supabase = await createServerSupabaseClient();
   const {
     data: { user },
@@ -42,12 +46,13 @@ export default async function TransactionsPage() {
   // search function is the same one the toolbar hits later for text
   // queries and filters, so the first page and every subsequent page
   // come from one consistent server-side implementation.
-  const [initialPage, accounts, categories, profile, displayProfile] = await Promise.all([
+  const [initialPage, accounts, categories, profile, displayProfile, highlightTransaction] = await Promise.all([
     searchTransactions(ctx, {}),
     listAccounts(ctx),
     listCategories(ctx),
     getProfile(ctx),
     getProfileForDisplay(ctx).catch(() => null),
+    highlightId ? getTransaction(ctx, highlightId).catch(() => null) : Promise.resolve(null),
   ]);
   const [ssAllocations, initialMerchantById] = await Promise.all([
     listSmartSaveAllocationsByTransactionIds(
@@ -106,6 +111,9 @@ export default async function TransactionsPage() {
             s.transaction_id,
             { itemCount: s.item_count, categoryIds: s.category_ids },
           ]))}
+          initialHighlightId={highlightId}
+          initialHighlightTransaction={highlightTransaction}
+          fromReview={fromReview || undefined}
         />
       </div>
     </AppShell>

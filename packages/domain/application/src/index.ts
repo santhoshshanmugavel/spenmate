@@ -763,6 +763,9 @@ export {
   type AcceptGmailCandidateResult,
   type ReferenceMatchResult,
   type ReferenceMatchStrength,
+  recordIdentifierSeparation,
+  type RecordIdentifierSeparationInput,
+  type RecordIdentifierSeparationResult,
 } from "./commands/gmailCandidates.js";
 
 export {

@@ -190,6 +190,17 @@ Supabase repository implementations. Each repo wraps one DB table or RPC.
 - Region: ap-southeast-2 (Sydney)
 - PostgreSQL 17.6
 
+### Local storage schema note
+Storage API v1.11+ requires a unique partial index with `COLLATE "C"` on `storage.objects` for its
+`ON CONFLICT (bucket_id, name COLLATE "C") WHERE archived_at IS NULL` upsert. If you run
+`supabase db reset` and storage uploads fail with HTTP 500 / PostgreSQL 42P10, apply this once:
+```sql
+-- run as supabase_admin (docker exec supabase_db_spencare psql -U supabase_admin -d postgres)
+CREATE UNIQUE INDEX IF NOT EXISTS idx_objects_current_version_c
+  ON storage.objects (bucket_id, name COLLATE "C") WHERE archived_at IS NULL;
+```
+This is a local dev-only fix; production Supabase Cloud manages storage schema automatically.
+
 ### Key extensions
 - `pg_cron` — hourly scheduler (primary daily-summary trigger)
 - `pg_net` — HTTP calls from within PostgreSQL (pg_cron → Vercel)

@@ -27,6 +27,7 @@ import {
 import { acceptGmailCandidateSchema } from "@spencare/validation";
 import {
   callAcceptGmailCandidateAtomic,
+  callRecordIdentifierSeparation,
   findCandidatesWithMatchingIdentifiers,
   getGmailCandidateById,
   getGmailCandidateByMessageKey,
@@ -398,6 +399,12 @@ export interface AcceptGmailCandidateInput {
    * Never set by the UI automatically — requires a deliberate user action.
    */
   acknowledgedPossibleDuplicate?: boolean;
+  /**
+   * When true, the caller has already seen the lookup-unavailable warning
+   * (STATE D) and is explicitly proceeding. The pre-acceptance match check
+   * is skipped entirely. Never set by the UI automatically.
+   */
+  acknowledgedLookupUnavailable?: boolean;
 }
 
 /** Classification of a cross-candidate reference match. Advisory only — never blocks. */
@@ -422,6 +429,33 @@ export type AcceptGmailCandidateResult =
        */
       status: "possible_duplicate";
       match: ReferenceMatchResult;
+    }
+  | {
+      /**
+       * Canonical identifier enforcement (DE08-B-2) blocked the acceptance
+       * because an authoritative identifier (upi_ref, utr, or bank_ref) is
+       * already claimed by a live, same-direction transaction from another
+       * candidate, and no pairwise separation has been recorded.
+       *
+       * The candidate has NOT been accepted. The user must review the
+       * conflicting transaction and either reject this candidate or record a
+       * separation before proceeding.
+       */
+      status: "duplicate_blocked";
+      conflictingCandidateId: string;
+      conflictingTransactionId: string | null;
+      identifierType: string;
+      keyId: string;
+    }
+  | {
+      /**
+       * Pre-acceptance match check could not complete because the duplicate
+       * lookup infrastructure was temporarily unavailable (STATE D). The
+       * candidate has NOT been accepted. The caller should surface the
+       * lookup-unavailable warning and resubmit with
+       * acknowledgedLookupUnavailable=true if the user proceeds.
+       */
+      status: "lookup_unavailable";
     };
 
 /** Identifier types that are authoritative enough to trigger a strong-match advisory. */
@@ -499,16 +533,17 @@ export async function acceptGmailCandidate(
   }
   const fields = parsed.data;
 
-  // Pre-acceptance match check (DE08-A: advisory, non-blocking).
-  // Skipped when the user has already acknowledged the warning.
-  if (!input.acknowledgedPossibleDuplicate) {
+  // Pre-acceptance match check (DE08-A: advisory; DE08-B-6: surfaces lookup failures).
+  // Skipped when the user has already acknowledged either the possible-duplicate
+  // warning or the lookup-unavailable warning (STATE D).
+  if (!input.acknowledgedPossibleDuplicate && !input.acknowledgedLookupUnavailable) {
     const candidateRow = await getGmailCandidateById(
       ctx.serviceRoleSupabase,
       ctx.userId,
       fields.candidateId,
     );
     if (candidateRow && Array.isArray(candidateRow.reference_ids) && candidateRow.reference_ids.length > 0) {
-      let matches: MatchingCandidateSummary[] = [];
+      let matches: MatchingCandidateSummary[];
       try {
         matches = await findCandidatesWithMatchingIdentifiers(
           ctx.serviceRoleSupabase,
@@ -517,7 +552,9 @@ export async function acceptGmailCandidate(
           candidateRow.reference_ids,
         );
       } catch {
-        // Matching is best-effort: a lookup failure must never block acceptance.
+        // Lookup infrastructure was temporarily unavailable — surface STATE D so
+        // the user can decide whether to proceed without a duplicate check.
+        return { status: "lookup_unavailable" };
       }
       const matchResult = classifyReferenceMatch(matches);
       if (matchResult.strength !== "none") {
@@ -578,6 +615,28 @@ function mapAcceptError(e: unknown): AcceptGmailCandidateResult {
         "Please check your transactions and reject this candidate if needed.",
     };
   }
+  if (msg === "duplicate_blocked") {
+    // DETAIL is a JSON string from the database:
+    // { conflicting_candidate_id, conflicting_transaction_id, identifier_type, key_id }
+    let detail: {
+      conflicting_candidate_id?: string;
+      conflicting_transaction_id?: string | null;
+      identifier_type?: string;
+      key_id?: string;
+    } = {};
+    try {
+      detail = JSON.parse(pgErr?.details ?? "{}");
+    } catch {
+      // Malformed DETAIL: return a safe fallback that still distinguishes duplicate_blocked from other errors.
+    }
+    return {
+      status: "duplicate_blocked",
+      conflictingCandidateId: detail.conflicting_candidate_id ?? "",
+      conflictingTransactionId: detail.conflicting_transaction_id ?? null,
+      identifierType: detail.identifier_type ?? "",
+      keyId: detail.key_id ?? "",
+    };
+  }
   const friendly = mapTransactionErrorMessage(msg, "");
   if (friendly) return { status: "create_failed", message: friendly };
   // Unrecognised: keep the raw database text out of the UI but leave a trace for operators.
@@ -599,6 +658,43 @@ function mapAcceptError(e: unknown): AcceptGmailCandidateResult {
  * contribution recomputed from the transaction. A replayed acceptance therefore
  * recaptures a reversed allocation.
  */
+export type RecordIdentifierSeparationInput = {
+  keyId: string;
+  candidateA: string;
+  candidateB: string;
+};
+
+export type RecordIdentifierSeparationResult =
+  | { status: "recorded" }
+  | { status: "not_found" }
+  | { status: "invalid_pair" }
+  | { status: "not_associated" }
+  | { status: "failed"; message: string };
+
+export async function recordIdentifierSeparation(
+  ctx: AuthContext,
+  input: RecordIdentifierSeparationInput,
+): Promise<RecordIdentifierSeparationResult> {
+  try {
+    await callRecordIdentifierSeparation(ctx.serviceRoleSupabase, ctx.userId, {
+      keyId: input.keyId,
+      candidateA: input.candidateA,
+      candidateB: input.candidateB,
+    });
+    return { status: "recorded" };
+  } catch (e) {
+    const msg = (e as { message?: string } | null)?.message ?? "";
+    if (msg === "key_not_found" || msg === "candidate_not_found") return { status: "not_found" };
+    if (msg === "invalid_pair") return { status: "invalid_pair" };
+    if (msg === "not_authorized") return { status: "not_found" };
+    if (msg === "identifier_not_associated") return { status: "not_associated" };
+    console.error("[gmailCandidates] record_identifier_separation failed", {
+      code: (e as { code?: string } | null)?.code ?? null,
+    });
+    return { status: "failed", message: "Couldn't record separation. Please try again." };
+  }
+}
+
 async function captureSmartSaveBestEffort(ctx: AuthContext, row: TransactionRow): Promise<void> {
   try {
     await captureExpenseSmartSave(ctx, row.id, row.account_id, row.amount_minor, row.currency);

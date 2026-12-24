@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
 import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { AlertTriangle, Info } from "lucide-react";
+import { AlertTriangle, Info, ShieldAlert } from "lucide-react";
 import { ACCOUNT_TYPE_LABELS, filterByCapability, Money as DomainMoney } from "@spencare/domain-core";
 import {
   Sheet,
@@ -22,7 +23,7 @@ import { Money } from "@/components/spencare/money";
 import { toastConfirmed } from "@/lib/toast";
 import { currencySymbol } from "@/lib/currency-format";
 import { parseMoneyInput, minorUnitsToDisplay } from "@/lib/money-input";
-import { acceptGmailCandidateAction, rejectGmailCandidateAction, type AcceptGmailCandidateActionResult } from "./actions";
+import { acceptGmailCandidateAction, rejectGmailCandidateAction, recordIdentifierSeparationAction, type AcceptGmailCandidateActionResult } from "./actions";
 import { ReviewActionError } from "./review-action-error";
 import {
   formatGmailReviewDate,
@@ -202,21 +203,50 @@ export function GmailCandidateDetailSheet({
     Extract<AcceptGmailCandidateActionResult, { possibleDuplicate: true }>["match"] | null
   >(null);
   const [acknowledgedDuplicate, setAcknowledgedDuplicate] = useState(false);
+  const [blockedInfo, setBlockedInfo] = useState<{
+    keyId: string;
+    conflictingCandidateId: string;
+    conflictingTransactionId: string | null;
+    recordingSeparation: boolean;
+    navigatingToEntry: boolean;
+  } | null>(null);
+  const [lookupUnavailableWarning, setLookupUnavailableWarning] = useState(false);
+  const [acknowledgedLookupUnavailable, setAcknowledgedLookupUnavailable] = useState(false);
 
   // Reset duplicate warning state when candidate changes or sheet closes.
+  // Multiple synchronous setState calls in one effect are intentional: all
+  // duplicate-check state is reset atomically when the viewed candidate changes.
+  /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
     setPossibleDuplicateMatch(null);
     setAcknowledgedDuplicate(false);
+    setBlockedInfo(null);
+    setLookupUnavailableWarning(false);
+    setAcknowledgedLookupUnavailable(false);
   }, [candidate.id, open]);
+  /* eslint-enable react-hooks/set-state-in-effect */
+  const router = useRouter();
   const inFlightRef = useRef(false);
   const contentRef = useRef<HTMLDivElement>(null);
   const duplicateWarningRef = useRef<HTMLElement>(null);
+  const blockedInfoRef = useRef<HTMLElement>(null);
+  const lookupUnavailableRef = useRef<HTMLElement>(null);
   const preventFocusRestoreRef = useRef(false);
 
   // Move focus to the warning section when it appears (WCAG 2.4.3 Focus Order).
   useEffect(() => {
     if (possibleDuplicateMatch) duplicateWarningRef.current?.focus();
   }, [possibleDuplicateMatch]);
+
+  // Move focus to the blocked section when duplicate_blocked first appears.
+  useEffect(() => {
+    if (blockedInfo) blockedInfoRef.current?.focus();
+  }, [blockedInfo]);
+
+  // Move focus to the lookup-unavailable section when STATE D first appears.
+  useEffect(() => {
+    if (lookupUnavailableWarning) lookupUnavailableRef.current?.focus();
+  }, [lookupUnavailableWarning]);
 
   async function runSubmit() {
     if (inFlightRef.current) return;
@@ -266,6 +296,7 @@ export function GmailCandidateDetailSheet({
       const result = await acceptGmailCandidateAction({
         ...actionInput,
         acknowledgedPossibleDuplicate: acknowledgedDuplicate || undefined,
+        acknowledgedLookupUnavailable: acknowledgedLookupUnavailable || undefined,
       });
       if (result.ok) {
         preventFocusRestoreRef.current = true;
@@ -274,6 +305,27 @@ export function GmailCandidateDetailSheet({
       } else if (result.possibleDuplicate === true) {
         setPossibleDuplicateMatch(result.match);
         return; // finally handles setSubmitting(false) and inFlightRef.current = false
+      } else if (result.duplicateBlocked === true) {
+        // Identifier enforcement blocked this acceptance. Store context for
+        // "Show existing entry" and "It is a different payment". Do not dismiss
+        // the sheet — the candidate stays pending in Review.
+        setBlockedInfo({
+          keyId: result.keyId,
+          conflictingCandidateId: result.conflictingCandidateId,
+          conflictingTransactionId: result.conflictingTransactionId,
+          recordingSeparation: false,
+          navigatingToEntry: false,
+        });
+        // Clear any previous error so only the dedicated blocked section shows.
+        setActionError(null);
+        setFailedAction(null);
+      } else if (result.lookupUnavailable === true) {
+        // Duplicate lookup was temporarily unavailable (STATE D). Surface the
+        // warning; the user can proceed with "Add anyway" after reviewing manually.
+        setLookupUnavailableWarning(true);
+        setActionError(null);
+        setFailedAction(null);
+        return;
       } else {
         const terminal =
           result.result?.status === "not_found" || result.result?.status === "not_acceptable";
@@ -318,6 +370,42 @@ export function GmailCandidateDetailSheet({
       setRejecting(false);
       inFlightRef.current = false;
     }
+  }
+
+  async function handleRecordSeparation() {
+    if (!blockedInfo || inFlightRef.current) return;
+    inFlightRef.current = true;
+    setBlockedInfo((prev) => prev ? { ...prev, recordingSeparation: true } : null);
+    setActionError(null);
+    try {
+      const result = await recordIdentifierSeparationAction({
+        keyId: blockedInfo.keyId,
+        candidateA: candidate.id,
+        candidateB: blockedInfo.conflictingCandidateId,
+      });
+      if (result.ok) {
+        setBlockedInfo(null);
+        // Separation recorded — the user must now explicitly re-submit acceptance.
+        setActionError(null);
+        setFailedAction("accept");
+      } else {
+        setBlockedInfo((prev) => prev ? { ...prev, recordingSeparation: false } : null);
+        setActionError(result.message);
+      }
+    } catch {
+      setBlockedInfo((prev) => prev ? { ...prev, recordingSeparation: false } : null);
+      setActionError("Couldn't record this. Please try again.");
+    } finally {
+      inFlightRef.current = false;
+    }
+  }
+
+  function handleShowExistingEntry() {
+    if (!blockedInfo?.conflictingTransactionId) return;
+    setBlockedInfo((prev) => prev ? { ...prev, navigatingToEntry: true } : null);
+    router.push(
+      `/cash-flow/transactions?highlight=${encodeURIComponent(blockedInfo.conflictingTransactionId)}&from=review`,
+    );
   }
 
   function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
@@ -452,6 +540,67 @@ export function GmailCandidateDetailSheet({
             </div>
           </section>
 
+          {/* STATE E: Duplicate blocked (DE08-B-2) — non-dismissible authoritative conflict */}
+          {blockedInfo ? (
+            <section
+              ref={blockedInfoRef}
+              tabIndex={-1}
+              aria-label="Payment already recorded"
+              aria-live="assertive"
+            >
+              <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3 space-y-2">
+                <div className="flex items-center gap-2">
+                  <ShieldAlert className="h-4 w-4 text-destructive shrink-0" aria-hidden />
+                  <span className="text-sm font-semibold text-foreground">
+                    This payment reference is already recorded
+                  </span>
+                </div>
+                <p id="duplicate-blocked-desc" className="text-xs text-muted-foreground">
+                  {blockedInfo.conflictingTransactionId
+                    ? "A transaction using this payment reference was already saved. If this is the same payment, no further action is needed."
+                    : "This payment reference is already in use. If this is a genuinely separate payment, you can record it separately."}
+                </p>
+              </div>
+            </section>
+          ) : null}
+
+          {/* STATE D: Lookup unavailable (DE08-B-6) */}
+          {lookupUnavailableWarning && !acknowledgedLookupUnavailable ? (
+            <section
+              ref={lookupUnavailableRef}
+              tabIndex={-1}
+              aria-label="Duplicate check unavailable"
+              role="alert"
+            >
+              <div className="rounded-md border border-warning/30 bg-warning/5 p-3">
+                <div className="flex items-center gap-2 mb-2">
+                  <AlertTriangle className="h-4 w-4 text-warning-text shrink-0" aria-hidden />
+                  <span className="text-xs font-semibold text-warning-text">
+                    Could not check for existing entries
+                  </span>
+                </div>
+                <p id="lookup-unavailable-desc" className="text-xs text-warning-text mb-3">
+                  {"We couldn't check whether this payment has already been recorded. You can still add it, but check your recent transactions first."}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="text-xs"
+                    aria-describedby="lookup-unavailable-desc"
+                    onClick={() => {
+                      setAcknowledgedLookupUnavailable(true);
+                      setLookupUnavailableWarning(false);
+                    }}
+                  >
+                    Add anyway
+                  </Button>
+                </div>
+              </div>
+            </section>
+          ) : null}
+
           {/* Possible-duplicate advisory (DE08-A) */}
           {possibleDuplicateMatch && !acknowledgedDuplicate ? (
             <section
@@ -474,7 +623,29 @@ export function GmailCandidateDetailSheet({
                     ? "Check the existing entry before adding another."
                     : "Review the details to make sure it isn't already recorded."}
                 </p>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
+                  {possibleDuplicateMatch.strength === "strong" &&
+                    possibleDuplicateMatch.matchingCandidates.some((c) => c.created_transaction_id) ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="text-xs"
+                      aria-describedby="duplicate-warning-desc"
+                      onClick={() => {
+                        const txId = possibleDuplicateMatch.matchingCandidates.find(
+                          (c) => c.created_transaction_id,
+                        )?.created_transaction_id;
+                        if (txId) {
+                          router.push(
+                            `/cash-flow/transactions?highlight=${encodeURIComponent(txId)}&from=review`,
+                          );
+                        }
+                      }}
+                    >
+                      Check existing entry
+                    </Button>
+                  ) : null}
                   <Button
                     type="button"
                     variant="outline"
@@ -712,6 +883,42 @@ export function GmailCandidateDetailSheet({
         </div>
 
         <SheetFooter className="flex-col gap-2 sm:flex-row">
+          {blockedInfo ? (
+            <>
+              {blockedInfo.conflictingTransactionId ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={handleShowExistingEntry}
+                  disabled={
+                    blockedInfo.navigatingToEntry ||
+                    blockedInfo.recordingSeparation ||
+                    submitting ||
+                    rejecting
+                  }
+                  aria-describedby="duplicate-blocked-desc"
+                  className="w-full sm:w-auto"
+                >
+                  {blockedInfo.navigatingToEntry ? "Opening…" : "Show existing entry"}
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => void handleRecordSeparation()}
+                disabled={
+                  blockedInfo.recordingSeparation ||
+                  blockedInfo.navigatingToEntry ||
+                  submitting ||
+                  rejecting
+                }
+                aria-describedby="duplicate-blocked-desc"
+                className="w-full sm:w-auto"
+              >
+                {blockedInfo.recordingSeparation ? "Recording…" : "It is a different payment"}
+              </Button>
+            </>
+          ) : null}
           {isAcceptable ? (
             <Button
               type="submit"
@@ -719,6 +926,8 @@ export function GmailCandidateDetailSheet({
               disabled={
                 submitting ||
                 rejecting ||
+                !!blockedInfo ||
+                (lookupUnavailableWarning && !acknowledgedLookupUnavailable) ||
                 (!!actionError && !failedAction) ||
                 (masked && !candidate.has_amount)
               }

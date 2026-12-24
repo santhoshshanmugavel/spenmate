@@ -233,4 +233,29 @@ describe("acceptGmailCandidateAction — Privacy Mode resolution", () => {
       expect.objectContaining({ acknowledgedPossibleDuplicate: true }),
     );
   });
+
+  it("surfaces lookup_unavailable from the domain layer as lookupUnavailable: true (DE08-B-6)", async () => {
+    mocks.getProfile.mockResolvedValue({ privacy_mode_enabled: false });
+    mocks.accept.mockResolvedValue({ status: "lookup_unavailable" });
+
+    const result = await acceptGmailCandidateAction({ ...baseInput, amountMinor: 2000 });
+
+    expect(result).toEqual({ ok: false, lookupUnavailable: true });
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("forwards acknowledgedLookupUnavailable to the domain layer (DE08-B-6)", async () => {
+    mocks.getProfile.mockResolvedValue({ privacy_mode_enabled: false });
+
+    await acceptGmailCandidateAction({
+      ...baseInput,
+      amountMinor: 2000,
+      acknowledgedLookupUnavailable: true,
+    });
+
+    expect(mocks.accept).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ acknowledgedLookupUnavailable: true }),
+    );
+  });
 });

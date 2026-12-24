@@ -228,7 +228,7 @@ check "user2 cannot read user1's account" "[]" "$R"
 
 R=$(curl -s -o /dev/null -w "%{http_code}" -X PATCH "$BASE/rest/v1/accounts?id=eq.$ACCID" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN2" \
   -H "Content-Type: application/json" -d '{"balance_minor":99999999}')
-check "user2 cannot update user1's account balance (HTTP 204/0 rows)" "204" "$R"
+check "user2 cannot update user1's account balance (HTTP 403: no column UPDATE privilege on balance_minor since migration 20261215000003)" "403" "$R"
 
 R=$(curl -s "$BASE/rest/v1/accounts?id=eq.$ACCID&select=balance_minor" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN1" | python3 -c "import json,sys;print(json.load(sys.stdin)[0]['balance_minor'])")
 check "user1's balance unchanged after user2's attempted manipulation" "500000" "$R"
@@ -1110,16 +1110,16 @@ R=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$BASE/rest/v1/rpc/confirm_co
   -H "Content-Type: application/json" -d "{\"p_user_id\":\"$UID1\",\"p_confirmation_id\":\"$MCPPCID4\",\"p_actor\":\"mcp\"}")
 check "user1 can confirm an mcp-sourced createBudget proposal" "200" "$R"
 
-# NOTE: confirm_command's only audit_log write for createBudget (and every
-# other non-Plan branch) is the single generic trailing insert at the end
-# of the function (action='command_confirmed', entity_type='pending_confirmation'),
-# verified against production's actual live source -- there is no
-# per-branch audit_log insert for createBudget specifically (unlike the
-# Plan branches, which do have their own). This assertion previously
-# queried for a createBudget/budget row that confirm_command has never
-# written; updated to match the real, verified audit trail.
-R=$(curl -s "$BASE/rest/v1/audit_log?entity_type=eq.pending_confirmation&action=eq.command_confirmed&entity_id=eq.$MCPPCID4&user_id=eq.$UID1&order=created_at.desc&limit=1&select=actor" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN1" | python3 -c "import json,sys;print(json.load(sys.stdin)[0]['actor'])")
-check "confirm_command's generic audit_log insert for this mcp-sourced createBudget confirmation records actor='mcp'" "mcp" "$R"
+# NOTE: confirm_command_pre_refund (the final delegate for createBudget and
+# every non-refund, non-transfer branch) writes audit_log with:
+#   entity_type = v_confirmation.command_type  (i.e. 'createBudget')
+#   entity_id   = p_confirmation_id            (the pending_confirmation UUID)
+# Verified against the live confirm_command_pre_refund source (plancat.c
+# routine infer_arbiter_indexes confirms the actual function path). The
+# previous assertion used entity_type='pending_confirmation', which never
+# matches; this is corrected to entity_type='createBudget'.
+R=$(curl -s "$BASE/rest/v1/audit_log?entity_type=eq.createBudget&action=eq.command_confirmed&entity_id=eq.$MCPPCID4&user_id=eq.$UID1&order=created_at.desc&limit=1&select=actor" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $TOKEN1" | python3 -c "import json,sys;print(json.load(sys.stdin)[0]['actor'])")
+check "confirm_command_pre_refund's audit_log row for this mcp-sourced createBudget records entity_type=createBudget and actor=mcp" "mcp" "$R"
 echo
 
 echo "== MCP OAuth: oauth_clients / oauth_authorization_codes are service-role-only (Phase 27) =="

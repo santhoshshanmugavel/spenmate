@@ -960,13 +960,27 @@ describe("acceptGmailCandidate — DE08-A pre-acceptance match check", () => {
     expect(findCandidatesWithMatchingIdentifiers).not.toHaveBeenCalled();
   });
 
-  it("proceeds normally when match lookup throws (best-effort, must not block)", async () => {
+  it("returns lookup_unavailable when match lookup throws (STATE D, DE08-B-6)", async () => {
     vi.mocked(getGmailCandidateById).mockResolvedValue(
       candidateRow({ id: CAND_ID, reference_ids: [{ type: "upi_ref", value: UPI_REF }] }),
     );
     vi.mocked(findCandidatesWithMatchingIdentifiers).mockRejectedValue(new Error("DB timeout"));
     const result = await acceptGmailCandidate(acceptCtx(), baseInput);
+    expect(result.status).toBe("lookup_unavailable");
+    expect(callAcceptGmailCandidateAtomic).not.toHaveBeenCalled();
+  });
+
+  it("bypasses match check and proceeds when acknowledgedLookupUnavailable is true (STATE D, DE08-B-6)", async () => {
+    vi.mocked(getGmailCandidateById).mockResolvedValue(
+      candidateRow({ id: CAND_ID, reference_ids: [{ type: "upi_ref", value: UPI_REF }] }),
+    );
+    vi.mocked(findCandidatesWithMatchingIdentifiers).mockRejectedValue(new Error("DB timeout"));
+    const result = await acceptGmailCandidate(acceptCtx(), {
+      ...baseInput,
+      acknowledgedLookupUnavailable: true,
+    });
     expect(result.status).toBe("created");
+    expect(findCandidatesWithMatchingIdentifiers).not.toHaveBeenCalled();
   });
 
   it("does not trigger match check for opaque-only identifiers", async () => {

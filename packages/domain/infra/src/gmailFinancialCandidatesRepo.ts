@@ -449,3 +449,25 @@ export async function callAcceptGmailCandidateAtomic(
   if (error) throw error;
   return data as unknown as { transaction: Record<string, unknown>; candidate: GmailCandidateRow };
 }
+
+/**
+ * Calls record_identifier_separation to record an explicit pairwise separation
+ * between two Gmail candidates sharing a canonical identifier.
+ *
+ * Authorization: service_role or authenticated (must match p_user_id).
+ * Error strings: not_authorized, invalid_pair, key_not_found, candidate_not_found,
+ *   identifier_not_associated (B-4: neither candidate's reference_ids matches p_key_id).
+ */
+export async function callRecordIdentifierSeparation(
+  serviceClient: TypedSupabaseClient,
+  userId: string,
+  input: { keyId: string; candidateA: string; candidateB: string },
+): Promise<void> {
+  const { error } = await serviceClient.rpc("record_identifier_separation" as never, {
+    p_user_id: userId,
+    p_key_id: input.keyId,
+    p_candidate_a: input.candidateA,
+    p_candidate_b: input.candidateB,
+  } as never);
+  if (error) throw error;
+}

@@ -18,23 +18,27 @@ import {
 import fs from "node:fs";
 import path from "node:path";
 
-const { refreshMock } = vi.hoisted(() => ({ refreshMock: vi.fn() }));
+const { refreshMock, pushMock } = vi.hoisted(() => ({ refreshMock: vi.fn(), pushMock: vi.fn() }));
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ refresh: refreshMock }),
+  useRouter: () => ({ refresh: refreshMock, push: pushMock }),
 }));
 
 vi.mock("./actions", () => ({
   rejectGmailCandidateAction: vi.fn(async () => ({ ok: true })),
   acceptGmailCandidateAction: vi.fn(async () => ({ ok: true })),
+  recordIdentifierSeparationAction: vi.fn(async () => ({ ok: true })),
 }));
-import { acceptGmailCandidateAction, rejectGmailCandidateAction } from "./actions";
+import { acceptGmailCandidateAction, rejectGmailCandidateAction, recordIdentifierSeparationAction } from "./actions";
 
 beforeEach(() => {
   vi.mocked(rejectGmailCandidateAction).mockReset();
   vi.mocked(rejectGmailCandidateAction).mockResolvedValue({ ok: true });
   vi.mocked(acceptGmailCandidateAction).mockReset();
   vi.mocked(acceptGmailCandidateAction).mockResolvedValue({ ok: true });
+  vi.mocked(recordIdentifierSeparationAction).mockReset();
+  vi.mocked(recordIdentifierSeparationAction).mockResolvedValue({ ok: true });
   refreshMock.mockClear();
+  pushMock.mockClear();
 });
 
 const account: AccountRow = {
@@ -1255,6 +1259,47 @@ describe("GmailCandidateDetailSheet", () => {
     expect(await axe(document.body)).toHaveNoViolations();
   });
 
+  it("passes accessibility audit when the possible-duplicate warning is shown (DE08-A)", async () => {
+    // Trigger the possibleDuplicate: true branch by mocking acceptGmailCandidateAction.
+    // The warning section uses role="alert" (assertive live region) + tabIndex={-1} focus.
+    const user = userEvent.setup();
+    vi.mocked(acceptGmailCandidateAction).mockResolvedValueOnce({
+      ok: false,
+      possibleDuplicate: true,
+      match: {
+        strength: "strong",
+        matchingCandidates: [
+          {
+            id: "cand-dup",
+            review_status: "accepted",
+            created_transaction_id: "txn-99",
+            normalized_amount_minor: 2000,
+            normalized_date: "2026-12-11",
+            normalized_merchant: "asrin store",
+            matched_identifiers: [{ type: "upi_ref", value: "REF123" }],
+          },
+        ],
+      },
+    });
+    render(<GmailCandidateDetailSheet {...defaultProps} />);
+    await selectCategory(user);
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+
+    // The warning section must render with role="alert".
+    const warning = await screen.findByRole("alert", { name: /possible duplicate warning/i });
+    expect(warning).toBeInTheDocument();
+
+    // Both action buttons must be present and have accessible descriptions.
+    const addAnyway = screen.getByRole("button", { name: /add anyway/i });
+    const reviewFirst = screen.getByRole("button", { name: /review first/i });
+    expect(addAnyway).toHaveAttribute("aria-describedby");
+    expect(reviewFirst).toHaveAttribute("aria-describedby");
+    expect(document.getElementById(addAnyway.getAttribute("aria-describedby")!)).toBeInTheDocument();
+
+    // Sheet is portaled to document.body — scan the full document.
+    expect(await axe(document.body)).toHaveNoViolations();
+  });
+
   it("passes accessibility audit while a save is in flight and after a failed save shows the inline alert", async () => {
     const user = userEvent.setup();
     let resolveSave: (value: AcceptGmailCandidateActionResult) => void = () => undefined;
@@ -1284,6 +1329,562 @@ describe("GmailCandidateDetailSheet", () => {
     expect(alert).toHaveClass("text-foreground");
     expect(alert).not.toHaveClass("text-destructive");
     expect(alert.querySelector("svg")).toHaveClass("text-destructive");
+  });
+
+  // --- DE08-B-5: Duplicate-Blocked Customer Resolution Experience ---
+
+  function triggerDuplicateBlocked(opts: {
+    conflictingTransactionId?: string | null;
+  } = {}) {
+    vi.mocked(acceptGmailCandidateAction).mockResolvedValueOnce({
+      ok: false,
+      duplicateBlocked: true,
+      conflictingCandidateId: "cand-conflict",
+      conflictingTransactionId: "conflictingTransactionId" in opts
+        ? (opts.conflictingTransactionId ?? null)
+        : "txn-conflict-1",
+      identifierType: "upi_ref",
+      keyId: "key-001",
+    });
+  }
+
+  it("shows duplicate-blocked heading and body when identifier enforcement blocks acceptance (DE08-B-5)", async () => {
+    const user = userEvent.setup();
+    triggerDuplicateBlocked();
+    render(<GmailCandidateDetailSheet {...defaultProps} />);
+    await selectCategory(user);
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+
+    expect(await screen.findByText(/this payment reference is already recorded/i)).toBeInTheDocument();
+    expect(screen.getByText(/already saved/i)).toBeInTheDocument();
+  });
+
+  it("renders the duplicate-blocked section as an assertive live region (DE08-B-5)", async () => {
+    const user = userEvent.setup();
+    triggerDuplicateBlocked();
+    render(<GmailCandidateDetailSheet {...defaultProps} />);
+    await selectCategory(user);
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+
+    const section = await screen.findByRole("region", { name: /payment already recorded/i });
+    expect(section).toHaveAttribute("aria-live", "assertive");
+  });
+
+  it("disables the Accept button while duplicate_blocked is active (DE08-B-5)", async () => {
+    const user = userEvent.setup();
+    triggerDuplicateBlocked();
+    render(<GmailCandidateDetailSheet {...defaultProps} />);
+    await selectCategory(user);
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+
+    await screen.findByText(/this payment reference is already recorded/i);
+    const saveBtn = screen.getByRole("button", { name: /^save as transaction$/i });
+    expect(saveBtn).toBeDisabled();
+  });
+
+  it("shows Show existing entry button when conflictingTransactionId is present (DE08-B-5)", async () => {
+    const user = userEvent.setup();
+    triggerDuplicateBlocked({ conflictingTransactionId: "txn-abc" });
+    render(<GmailCandidateDetailSheet {...defaultProps} />);
+    await selectCategory(user);
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+
+    expect(await screen.findByRole("button", { name: /show existing entry/i })).toBeInTheDocument();
+  });
+
+  it("hides Show existing entry button when conflictingTransactionId is null (DE08-B-5)", async () => {
+    const user = userEvent.setup();
+    triggerDuplicateBlocked({ conflictingTransactionId: null });
+    render(<GmailCandidateDetailSheet {...defaultProps} />);
+    await selectCategory(user);
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+
+    await screen.findByText(/this payment reference is already recorded/i);
+    expect(screen.queryByRole("button", { name: /show existing entry/i })).not.toBeInTheDocument();
+  });
+
+  it("Show existing entry navigates to transactions page with correct highlight param (DE08-B-5)", async () => {
+    const user = userEvent.setup();
+    triggerDuplicateBlocked({ conflictingTransactionId: "txn-nav-123" });
+    render(<GmailCandidateDetailSheet {...defaultProps} />);
+    await selectCategory(user);
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+
+    const showBtn = await screen.findByRole("button", { name: /show existing entry/i });
+    await user.click(showBtn);
+
+    expect(pushMock).toHaveBeenCalledWith(
+      expect.stringContaining("/cash-flow/transactions?highlight=txn-nav-123"),
+    );
+    expect(pushMock).toHaveBeenCalledWith(expect.stringContaining("from=review"));
+  });
+
+  it("Show existing entry does not invoke acceptGmailCandidateAction (financial safety, DE08-B-5)", async () => {
+    const user = userEvent.setup();
+    triggerDuplicateBlocked({ conflictingTransactionId: "txn-safety" });
+    render(<GmailCandidateDetailSheet {...defaultProps} />);
+    await selectCategory(user);
+    // acceptGmailCandidateAction called once for the blocked attempt
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+    const showBtn = await screen.findByRole("button", { name: /show existing entry/i });
+    vi.mocked(acceptGmailCandidateAction).mockClear();
+
+    await user.click(showBtn);
+    expect(acceptGmailCandidateAction).not.toHaveBeenCalled();
+  });
+
+  it("Show existing entry disabled after first click so double-click navigates exactly once (M2, DE08-B-5)", async () => {
+    const user = userEvent.setup();
+    triggerDuplicateBlocked({ conflictingTransactionId: "txn-double" });
+    render(<GmailCandidateDetailSheet {...defaultProps} />);
+    await selectCategory(user);
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+
+    const showBtn = await screen.findByRole("button", { name: /show existing entry/i });
+    await user.click(showBtn);
+    // Button becomes disabled after first click (navigatingToEntry: true)
+    expect(showBtn).toBeDisabled();
+    // Second click on disabled button is a no-op
+    await user.click(showBtn);
+    expect(pushMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("Show existing entry button has accessible description pointing to blocked message (DE08-B-5)", async () => {
+    const user = userEvent.setup();
+    triggerDuplicateBlocked({ conflictingTransactionId: "txn-a11y" });
+    render(<GmailCandidateDetailSheet {...defaultProps} />);
+    await selectCategory(user);
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+
+    const showBtn = await screen.findByRole("button", { name: /show existing entry/i });
+    expect(showBtn).toHaveAttribute("aria-describedby", "duplicate-blocked-desc");
+    expect(document.getElementById("duplicate-blocked-desc")).toBeInTheDocument();
+  });
+
+  it("It is a different payment button is accessible with aria-describedby on blocked state (DE08-B-5)", async () => {
+    const user = userEvent.setup();
+    triggerDuplicateBlocked();
+    render(<GmailCandidateDetailSheet {...defaultProps} />);
+    await selectCategory(user);
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+
+    const separateBtn = await screen.findByRole("button", { name: /it is a different payment/i });
+    expect(separateBtn).toHaveAttribute("aria-describedby", "duplicate-blocked-desc");
+  });
+
+  it("It is a different payment calls recordIdentifierSeparationAction with correct IDs (DE08-B-5)", async () => {
+    const user = userEvent.setup();
+    triggerDuplicateBlocked({ conflictingTransactionId: "txn-sep" });
+    render(<GmailCandidateDetailSheet {...defaultProps} />);
+    await selectCategory(user);
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+
+    const separateBtn = await screen.findByRole("button", { name: /it is a different payment/i });
+    await user.click(separateBtn);
+
+    await waitFor(() => {
+      expect(recordIdentifierSeparationAction).toHaveBeenCalledWith({
+        keyId: "key-001",
+        candidateA: rawCandidate().id,
+        candidateB: "cand-conflict",
+      });
+    });
+  });
+
+  it("clears blocked state and re-enables Accept after successful separation (DE08-B-5)", async () => {
+    const user = userEvent.setup();
+    triggerDuplicateBlocked();
+    render(<GmailCandidateDetailSheet {...defaultProps} />);
+    await selectCategory(user);
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+
+    await screen.findByRole("button", { name: /it is a different payment/i });
+    await user.click(screen.getByRole("button", { name: /it is a different payment/i }));
+
+    // After success, blocked section gone and Accept re-enabled
+    await waitFor(() => {
+      expect(screen.queryByText(/this payment reference is already recorded/i)).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole("button", { name: /^save as transaction$/i })).not.toBeDisabled();
+  });
+
+  it("shows server error when separation fails (DE08-B-5)", async () => {
+    const user = userEvent.setup();
+    triggerDuplicateBlocked();
+    vi.mocked(recordIdentifierSeparationAction).mockResolvedValueOnce({
+      ok: false,
+      message: "This payment reference doesn't match either entry. Please try again.",
+    });
+    render(<GmailCandidateDetailSheet {...defaultProps} />);
+    await selectCategory(user);
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+
+    await screen.findByRole("button", { name: /it is a different payment/i });
+    await user.click(screen.getByRole("button", { name: /it is a different payment/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/doesn't match either entry/i);
+    // blocked section still visible
+    expect(screen.getByText(/this payment reference is already recorded/i)).toBeInTheDocument();
+  });
+
+  it("prevents duplicate separation submissions while one is in-flight (DE08-B-5)", async () => {
+    const user = userEvent.setup();
+    triggerDuplicateBlocked();
+    let resolveSep: (v: { ok: boolean }) => void = () => undefined;
+    vi.mocked(recordIdentifierSeparationAction).mockImplementation(
+      () => new Promise<{ ok: true }>((resolve) => { resolveSep = resolve as never; }),
+    );
+    render(<GmailCandidateDetailSheet {...defaultProps} />);
+    await selectCategory(user);
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+
+    const separateBtn = await screen.findByRole("button", { name: /it is a different payment/i });
+    await user.click(separateBtn);
+    // button shows in-progress state and is disabled
+    expect(await screen.findByRole("button", { name: /recording/i })).toBeDisabled();
+
+    resolveSep({ ok: true });
+    // only called once despite multiple clicks
+    expect(recordIdentifierSeparationAction).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes accessibility audit in duplicate-blocked state (DE08-B-5)", async () => {
+    const user = userEvent.setup();
+    triggerDuplicateBlocked({ conflictingTransactionId: "txn-axe" });
+    render(<GmailCandidateDetailSheet {...defaultProps} />);
+    await selectCategory(user);
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+
+    await screen.findByText(/this payment reference is already recorded/i);
+    expect(await axe(document.body)).toHaveNoViolations();
+  });
+
+  it("shows Check existing entry for strong advisory match with a confirmed transaction (DE08-B-5)", async () => {
+    const user = userEvent.setup();
+    vi.mocked(acceptGmailCandidateAction).mockResolvedValueOnce({
+      ok: false,
+      possibleDuplicate: true,
+      match: {
+        strength: "strong",
+        matchingCandidates: [
+          {
+            id: "cand-dup",
+            review_status: "accepted",
+            created_transaction_id: "txn-existing-99",
+            normalized_amount_minor: 2000,
+            normalized_date: "2026-12-11",
+            normalized_merchant: "asrin store",
+            matched_identifiers: [{ type: "upi_ref", value: "REF123" }],
+          },
+        ],
+      },
+    });
+    render(<GmailCandidateDetailSheet {...defaultProps} />);
+    await selectCategory(user);
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+
+    expect(await screen.findByRole("button", { name: /check existing entry/i })).toBeInTheDocument();
+  });
+
+  it("Check existing entry navigates to transactions highlight for strong advisory match (DE08-B-5)", async () => {
+    const user = userEvent.setup();
+    vi.mocked(acceptGmailCandidateAction).mockResolvedValueOnce({
+      ok: false,
+      possibleDuplicate: true,
+      match: {
+        strength: "strong",
+        matchingCandidates: [
+          {
+            id: "cand-dup",
+            review_status: "accepted",
+            created_transaction_id: "txn-nav-strong",
+            normalized_amount_minor: 2000,
+            normalized_date: "2026-12-11",
+            normalized_merchant: "asrin store",
+            matched_identifiers: [{ type: "upi_ref", value: "REF123" }],
+          },
+        ],
+      },
+    });
+    render(<GmailCandidateDetailSheet {...defaultProps} />);
+    await selectCategory(user);
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+
+    const checkBtn = await screen.findByRole("button", { name: /check existing entry/i });
+    await user.click(checkBtn);
+
+    expect(pushMock).toHaveBeenCalledWith(
+      expect.stringContaining("/cash-flow/transactions?highlight=txn-nav-strong"),
+    );
+  });
+
+  it("hides Check existing entry for supporting advisory match (DE08-B-5)", async () => {
+    const user = userEvent.setup();
+    vi.mocked(acceptGmailCandidateAction).mockResolvedValueOnce({
+      ok: false,
+      possibleDuplicate: true,
+      match: {
+        strength: "supporting",
+        matchingCandidates: [
+          {
+            id: "cand-dup-pending",
+            review_status: "pending",
+            created_transaction_id: null,
+            normalized_amount_minor: 2000,
+            normalized_date: "2026-12-11",
+            normalized_merchant: "asrin store",
+            matched_identifiers: [{ type: "upi_ref", value: "REF123" }],
+          },
+        ],
+      },
+    });
+    render(<GmailCandidateDetailSheet {...defaultProps} />);
+    await selectCategory(user);
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+
+    await screen.findByText(/this payment looks similar/i);
+    expect(screen.queryByRole("button", { name: /check existing entry/i })).not.toBeInTheDocument();
+  });
+
+  it("strong advisory Add anyway does not invoke navigation (financial safety, DE08-B-5)", async () => {
+    const user = userEvent.setup();
+    vi.mocked(acceptGmailCandidateAction).mockResolvedValueOnce({
+      ok: false,
+      possibleDuplicate: true,
+      match: {
+        strength: "strong",
+        matchingCandidates: [
+          {
+            id: "cand-dup",
+            review_status: "accepted",
+            created_transaction_id: "txn-safe-check",
+            normalized_amount_minor: 2000,
+            normalized_date: "2026-12-11",
+            normalized_merchant: "asrin store",
+            matched_identifiers: [{ type: "upi_ref", value: "REF123" }],
+          },
+        ],
+      },
+    });
+    render(<GmailCandidateDetailSheet {...defaultProps} />);
+    await selectCategory(user);
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+
+    const addAnyway = await screen.findByRole("button", { name: /add anyway/i });
+    await user.click(addAnyway);
+
+    expect(pushMock).not.toHaveBeenCalled();
+  });
+
+  it("duplicate-blocked state resets when candidate changes (DE08-B-5)", async () => {
+    const user = userEvent.setup();
+    triggerDuplicateBlocked();
+    const { rerender } = render(<GmailCandidateDetailSheet {...defaultProps} />);
+    await selectCategory(user);
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+    await screen.findByText(/this payment reference is already recorded/i);
+
+    // Swap to a different candidate — blocked state should clear
+    rerender(
+      <GmailCandidateDetailSheet
+        {...defaultProps}
+        candidate={candidate({ id: "cand-different" })}
+      />,
+    );
+
+    expect(screen.queryByText(/this payment reference is already recorded/i)).not.toBeInTheDocument();
+  });
+
+  it("M1: navigatingToEntry resets when sheet closes — prevents stuck Opening… button (DE08-B-5)", async () => {
+    const user = userEvent.setup();
+    triggerDuplicateBlocked({ conflictingTransactionId: "txn-m1" });
+    const { rerender } = render(<GmailCandidateDetailSheet {...defaultProps} />);
+    await selectCategory(user);
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+
+    const showBtn = await screen.findByRole("button", { name: /show existing entry/i });
+    await user.click(showBtn);
+    // navigatingToEntry: true → button disabled / shows "Opening…"
+    expect(showBtn).toBeDisabled();
+    expect(screen.getByRole("button", { name: /opening/i })).toBeInTheDocument();
+
+    // Simulate sheet close (open → false): useEffect([candidate.id, open]) fires setBlockedInfo(null)
+    rerender(<GmailCandidateDetailSheet {...defaultProps} open={false} />);
+    // Reopen the sheet — blocked section must be gone, button must be usable
+    rerender(<GmailCandidateDetailSheet {...defaultProps} open={true} />);
+
+    // The candidate hasn't changed, so there's no blocked section until the user triggers it again.
+    expect(screen.queryByText(/this payment reference is already recorded/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /opening/i })).not.toBeInTheDocument();
+  });
+
+  // --- DE08-B-6: Lookup Unavailable Customer Experience (STATE D) ---
+
+  function triggerLookupUnavailable() {
+    vi.mocked(acceptGmailCandidateAction).mockResolvedValueOnce({
+      ok: false,
+      lookupUnavailable: true,
+    });
+  }
+
+  it("shows STATE D heading and body when duplicate lookup is unavailable (DE08-B-6)", async () => {
+    const user = userEvent.setup();
+    triggerLookupUnavailable();
+    render(<GmailCandidateDetailSheet {...defaultProps} />);
+    await selectCategory(user);
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+
+    expect(await screen.findByText(/could not check for existing entries/i)).toBeInTheDocument();
+    expect(screen.getByText(/check your recent transactions first/i)).toBeInTheDocument();
+  });
+
+  it("renders STATE D as a live-region alert with correct aria-label (DE08-B-6)", async () => {
+    const user = userEvent.setup();
+    triggerLookupUnavailable();
+    render(<GmailCandidateDetailSheet {...defaultProps} />);
+    await selectCategory(user);
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+
+    const section = await screen.findByRole("alert", { name: /duplicate check unavailable/i });
+    expect(section).toBeInTheDocument();
+  });
+
+  it("Save as transaction button is disabled while STATE D warning is active (DE08-B-6)", async () => {
+    const user = userEvent.setup();
+    triggerLookupUnavailable();
+    render(<GmailCandidateDetailSheet {...defaultProps} />);
+    await selectCategory(user);
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+    await screen.findByText(/could not check for existing entries/i);
+
+    // Button disabled until "Add anyway" is clicked
+    expect(screen.getByRole("button", { name: /^save as transaction$/i })).toBeDisabled();
+  });
+
+  it("STATE D does not appear for a successful no-match lookup (DE08-B-6)", async () => {
+    vi.mocked(acceptGmailCandidateAction).mockResolvedValueOnce({ ok: true });
+    const user = userEvent.setup();
+    render(<GmailCandidateDetailSheet {...defaultProps} />);
+    await selectCategory(user);
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+
+    // Success path — no STATE D warning
+    expect(screen.queryByText(/could not check for existing entries/i)).not.toBeInTheDocument();
+  });
+
+  it("STATE D 'Add anyway' button dismisses warning and sets acknowledged flag for next submission (DE08-B-6)", async () => {
+    const user = userEvent.setup();
+    triggerLookupUnavailable();
+    // Second call succeeds
+    vi.mocked(acceptGmailCandidateAction).mockResolvedValueOnce({ ok: true });
+    render(<GmailCandidateDetailSheet {...defaultProps} />);
+    await selectCategory(user);
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+    await screen.findByText(/could not check for existing entries/i);
+
+    await user.click(screen.getByRole("button", { name: /add anyway/i }));
+
+    // Warning dismissed
+    expect(screen.queryByText(/could not check for existing entries/i)).not.toBeInTheDocument();
+    // Second submission uses acknowledgedLookupUnavailable: true
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+    expect(vi.mocked(acceptGmailCandidateAction)).toHaveBeenLastCalledWith(
+      expect.objectContaining({ acknowledgedLookupUnavailable: true }),
+    );
+  });
+
+  it("STATE E (duplicate_blocked) takes precedence when acceptance is blocked after STATE D acknowledgment (DE08-B-6)", async () => {
+    const user = userEvent.setup();
+    triggerLookupUnavailable();
+    // Second call returns duplicate_blocked
+    vi.mocked(acceptGmailCandidateAction).mockResolvedValueOnce({
+      ok: false,
+      duplicateBlocked: true,
+      conflictingCandidateId: "cand-conflict",
+      conflictingTransactionId: "txn-conflict",
+      identifierType: "upi_ref",
+      keyId: "key-001",
+    });
+    render(<GmailCandidateDetailSheet {...defaultProps} />);
+    await selectCategory(user);
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+    await screen.findByText(/could not check for existing entries/i);
+
+    await user.click(screen.getByRole("button", { name: /add anyway/i }));
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+
+    // STATE E should now be shown
+    await screen.findByText(/this payment reference is already recorded/i);
+    // STATE D should be gone
+    expect(screen.queryByText(/could not check for existing entries/i)).not.toBeInTheDocument();
+  });
+
+  it("STATE D does not expose technical error details or raw identifiers (DE08-B-6)", async () => {
+    const user = userEvent.setup();
+    triggerLookupUnavailable();
+    render(<GmailCandidateDetailSheet {...defaultProps} />);
+    await selectCategory(user);
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+    await screen.findByText(/could not check for existing entries/i);
+
+    // No SQL, error codes, or raw reference IDs
+    const body = document.body.innerHTML;
+    expect(body).not.toMatch(/postgrest|supabase|sql|error code|reference_ids|lookup_unavailable/i);
+  });
+
+  it("STATE D 'Add anyway' button has accessible description pointing to warning message (DE08-B-6)", async () => {
+    const user = userEvent.setup();
+    triggerLookupUnavailable();
+    render(<GmailCandidateDetailSheet {...defaultProps} />);
+    await selectCategory(user);
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+
+    const btn = await screen.findByRole("button", { name: /add anyway/i });
+    expect(btn).toHaveAttribute("aria-describedby", "lookup-unavailable-desc");
+    expect(document.getElementById("lookup-unavailable-desc")).toBeInTheDocument();
+  });
+
+  it("STATE D resets on candidate change (DE08-B-6)", async () => {
+    const user = userEvent.setup();
+    triggerLookupUnavailable();
+    const { rerender } = render(<GmailCandidateDetailSheet {...defaultProps} />);
+    await selectCategory(user);
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+    await screen.findByText(/could not check for existing entries/i);
+
+    rerender(
+      <GmailCandidateDetailSheet
+        {...defaultProps}
+        candidate={candidate({ id: "cand-different" })}
+      />,
+    );
+
+    expect(screen.queryByText(/could not check for existing entries/i)).not.toBeInTheDocument();
+  });
+
+  it("STATE D resets when sheet closes (DE08-B-6)", async () => {
+    const user = userEvent.setup();
+    triggerLookupUnavailable();
+    const { rerender } = render(<GmailCandidateDetailSheet {...defaultProps} />);
+    await selectCategory(user);
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+    await screen.findByText(/could not check for existing entries/i);
+
+    rerender(<GmailCandidateDetailSheet {...defaultProps} open={false} />);
+    rerender(<GmailCandidateDetailSheet {...defaultProps} open={true} />);
+
+    expect(screen.queryByText(/could not check for existing entries/i)).not.toBeInTheDocument();
+  });
+
+  it("passes accessibility audit in STATE D (DE08-B-6)", async () => {
+    const user = userEvent.setup();
+    triggerLookupUnavailable();
+    render(<GmailCandidateDetailSheet {...defaultProps} />);
+    await selectCategory(user);
+    await user.click(screen.getByRole("button", { name: /^save as transaction$/i }));
+    await screen.findByText(/could not check for existing entries/i);
+
+    expect(await axe(document.body)).toHaveNoViolations();
   });
 });
 

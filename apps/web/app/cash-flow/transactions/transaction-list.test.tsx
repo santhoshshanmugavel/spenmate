@@ -1,13 +1,14 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AccountRow, CategoryRow, TransactionRow } from "@spencare/domain-application";
 import { TransactionList } from "./transaction-list";
 
 const refresh = vi.fn();
+const back = vi.fn();
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ refresh }),
+  useRouter: () => ({ refresh, back }),
 }));
 
 vi.mock("./actions", () => ({
@@ -363,5 +364,63 @@ describe("<TransactionList> — server-side search + filters", () => {
     await user.click(screen.getByLabelText("Filter by category"));
     await user.click(await screen.findByRole("option", { name: "Dining" }));
     expect(screen.getByRole("button", { name: /filters \(1 active\)/i })).toBeInTheDocument();
+  });
+});
+
+// --- DE08-B-7: from=review navigation ---
+
+describe("TransactionList — fromReview navigation", () => {
+  beforeEach(() => {
+    back.mockClear();
+  });
+
+  const baseProps = {
+    initialTransactions: [],
+    initialNextCursor: null,
+    accounts: [account],
+    allAccounts: [account],
+    categories: [category],
+    masked: false,
+  };
+
+  it("shows 'Back to Gmail review' button when fromReview is true (DE08-B-7)", () => {
+    render(<TransactionList {...baseProps} fromReview />);
+    expect(screen.getByRole("button", { name: /back to gmail review/i })).toBeInTheDocument();
+  });
+
+  it("does not show 'Back to Gmail review' button when fromReview is absent (DE08-B-7)", () => {
+    render(<TransactionList {...baseProps} />);
+    expect(screen.queryByRole("button", { name: /back to gmail review/i })).not.toBeInTheDocument();
+  });
+
+  it("'Back to Gmail review' calls router.back() — no open redirect (DE08-B-7)", async () => {
+    const user = userEvent.setup();
+    render(<TransactionList {...baseProps} fromReview />);
+    await user.click(screen.getByRole("button", { name: /back to gmail review/i }));
+    expect(back).toHaveBeenCalledTimes(1);
+  });
+
+  it("'Back to Gmail review' button has accessible name and no aria-hidden (DE08-B-7)", () => {
+    render(<TransactionList {...baseProps} fromReview />);
+    const btn = screen.getByRole("button", { name: /back to gmail review/i });
+    expect(btn).not.toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("fromReview and highlightNotFound can coexist — both render (DE08-B-7)", () => {
+    render(
+      <TransactionList
+        {...baseProps}
+        fromReview
+        initialHighlightId="txn-missing"
+        initialHighlightTransaction={null}
+      />,
+    );
+    expect(screen.getByRole("button", { name: /back to gmail review/i })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(/referenced entry could not be found/i);
+  });
+
+  it("passes accessibility audit with fromReview (DE08-B-7)", async () => {
+    const { container } = render(<TransactionList {...baseProps} fromReview />);
+    expect(await axe(container)).toHaveNoViolations();
   });
 });
