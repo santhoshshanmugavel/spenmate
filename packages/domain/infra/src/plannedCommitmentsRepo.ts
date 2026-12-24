@@ -1,5 +1,6 @@
 import type { TypedSupabaseClient } from "./supabaseClients.js";
 import type { RecurrenceInterval } from "./billsRepo.js";
+import { callReserveCommitmentOccurrence } from "./smartSaveRepo.js";
 
 export type { RecurrenceInterval };
 export type CommitmentStatus = "active" | "paused" | "completed" | "cancelled";
@@ -148,6 +149,23 @@ const OCCURRENCE_COLUMNS =
 const OCCURRENCE_WITH_COMMITMENT_COLUMNS =
   `${OCCURRENCE_COLUMNS}, planned_commitments(name, merchant_identity_id, category_id, payment_frequency, payment_account_id, reserve_account_id, funding_account_id, deleted_at)`;
 
+/** Best-effort removal of a commitment (and its first occurrence) whose creation could not be completed. */
+async function discardNewCommitment(
+  client: TypedSupabaseClient,
+  userId: string,
+  commitmentId: string,
+  occurrenceId: string | null,
+): Promise<void> {
+  // supabase-js reports failures in `error` rather than throwing; log them, the caller rethrows the original error.
+  if (occurrenceId) {
+    const { error } = await client.from("planned_commitment_occurrences").delete().eq("id", occurrenceId).eq("user_id", userId);
+    if (error) console.error("discardNewCommitment: occurrence cleanup failed", error.message);
+  }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { error } = await (client.from("planned_commitments") as any).delete().eq("id", commitmentId).eq("user_id", userId);
+  if (error) console.error("discardNewCommitment: commitment cleanup failed", error.message);
+}
+
 export async function createPlannedCommitment(
   client: TypedSupabaseClient,
   userId: string,
@@ -202,14 +220,34 @@ export async function createPlannedCommitment(
       }
     }
 
-    const { error: occError } = await client.from("planned_commitment_occurrences").insert({
+    // The occurrence is created with reserved_minor = 0 and the reservation is placed through the
+    // guarded reserve RPC (balance / ownership / concurrency checks; direct reserved_minor writes
+    // are not allowed).
+    //   - Not affordable (P0007): the commitment is still created, with nothing reserved; the user can
+    //     protect it later once the balance allows. A reservation is an earmark, never a precondition.
+    //   - Any other refusal (account unavailable / currency mismatch / unexpected): undo the create so a
+    //     rejected create leaves nothing behind, then surface the original error.
+    const { data: occ, error: occError } = await client.from("planned_commitment_occurrences").insert({
       commitment_id: commitment.id,
       user_id: userId,
       due_date: patch.initialOccurrenceDate,
       amount_minor: patch.amountMinor,
-      reserved_minor: reservedMinor,
-    });
-    if (occError) throw occError;
+      reserved_minor: 0,
+    }).select("id").single();
+    if (occError) {
+      await discardNewCommitment(client, userId, commitment.id, null);
+      throw occError;
+    }
+    if (reservedMinor > 0) {
+      try {
+        await callReserveCommitmentOccurrence(client, userId, (occ as { id: string }).id, reservedMinor);
+      } catch (reserveError) {
+        if ((reserveError as { code?: string } | null)?.code !== "P0007") {
+          await discardNewCommitment(client, userId, commitment.id, (occ as { id: string }).id);
+          throw reserveError;
+        }
+      }
+    }
   }
 
   return commitment as unknown as PlannedCommitmentRow;
@@ -406,35 +444,6 @@ export async function skipOccurrence(
     .eq("id", occurrenceId)
     .eq("user_id", userId)
     .eq("status", "upcoming")
-    .select(OCCURRENCE_COLUMNS)
-    .single();
-  if (error) throw error;
-  return data as PlannedCommitmentOccurrenceRow;
-}
-
-export async function updateOccurrenceReserve(
-  client: TypedSupabaseClient,
-  userId: string,
-  occurrenceId: string,
-  additionalMinor: number,
-): Promise<PlannedCommitmentOccurrenceRow> {
-  const { data: current, error: fetchErr } = await client
-    .from("planned_commitment_occurrences")
-    .select(OCCURRENCE_COLUMNS)
-    .eq("id", occurrenceId)
-    .eq("user_id", userId)
-    .eq("status", "upcoming")
-    .single();
-  if (fetchErr) throw fetchErr;
-
-  const occ = current as PlannedCommitmentOccurrenceRow;
-  const newReserved = Math.min(occ.amount_minor, occ.reserved_minor + additionalMinor);
-
-  const { data, error } = await client
-    .from("planned_commitment_occurrences")
-    .update({ reserved_minor: newReserved })
-    .eq("id", occurrenceId)
-    .eq("user_id", userId)
     .select(OCCURRENCE_COLUMNS)
     .single();
   if (error) throw error;

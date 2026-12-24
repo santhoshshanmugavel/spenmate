@@ -45,7 +45,7 @@ export default async function AiProviderSettingsPage() {
     <AppShell
       rail={
         <NavigationRail
-          brand={<img src="/spencare-icon.svg" alt="Spencare" width={24} height={24} className="shrink-0" />}
+          brand={<img src="/spencare-icon.svg" alt="Spenmate" width={24} height={24} className="shrink-0" />}
           items={PRIMARY_NAV_ITEMS}
           extraFooterSlot={<><PrivacyModeToggle initialEnabled={profile?.privacy_mode_enabled ?? false} /><NotificationBell /></>}
           userProfile={{ name: profile?.display_name ?? null, email: user.email ?? "", avatarUrl: navAvatarUrl }}
@@ -57,7 +57,7 @@ export default async function AiProviderSettingsPage() {
         <p className="text-sm text-muted-foreground">
           {status
             ? "Spensa is using your own API key. It is encrypted and only ever used server-side to talk to your chosen provider."
-            : "Spensa works out of the box with Spencare's default AI, with a daily message limit. Connect your own API key for unlimited use; it is encrypted and only used server-side."}
+            : "Spensa works out of the box with Spenmate's default AI, with a daily message limit. Connect your own API key for unlimited use; it is encrypted and only used server-side."}
         </p>
 
         <Card>

@@ -13,6 +13,7 @@ import {
   insertPlannedCommitmentOccurrence,
   callPayCommitmentOccurrenceAtomic,
   callReserveCommitmentOccurrence,
+  callUnprotectCommitmentOccurrence,
   type PlannedCommitmentRow,
   type PlannedCommitmentOccurrenceRow,
   type PlannedCommitmentOccurrenceWithCommitment,
@@ -106,6 +107,21 @@ export async function reserveForOccurrence(
     ctx.supabase, ctx.userId, occurrenceId, additionalMinor,
   );
   // Fetch the full row so callers receive the same shape as before.
+  const updated = await getOccurrence(ctx.supabase, ctx.userId, occurrenceId);
+  if (!updated) throw new Error("occurrence_not_found");
+  return updated;
+}
+
+/**
+ * Lowers an upcoming occurrence's reservation through unprotect_commitment_occurrence (row-locked,
+ * audited, owner-authorized). Returns the full occurrence row, like reserveForOccurrence.
+ */
+export async function unprotectForOccurrence(
+  ctx: AuthContext,
+  occurrenceId: string,
+  amountMinor: number,
+): Promise<PlannedCommitmentOccurrenceRow> {
+  await callUnprotectCommitmentOccurrence(ctx.supabase, ctx.userId, occurrenceId, amountMinor);
   const updated = await getOccurrence(ctx.supabase, ctx.userId, occurrenceId);
   if (!updated) throw new Error("occurrence_not_found");
   return updated;

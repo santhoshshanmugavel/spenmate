@@ -81,6 +81,25 @@ export async function callReserveCommitmentOccurrence(
   return data as { occurrence_id: string; reserved_minor: number; prev_minor: number; clamped: boolean };
 }
 
+/**
+ * Lowers an upcoming occurrence's reservation under the occurrence row lock (no read-modify-write in the
+ * client) and writes the audit row. Owner-authorized (auth.uid() must equal userId).
+ */
+export async function callUnprotectCommitmentOccurrence(
+  client: TypedSupabaseClient,
+  userId: string,
+  occurrenceId: string,
+  amountMinor: number,
+): Promise<{ occurrence_id: string; reserved_minor: number; prev_minor: number; removed_minor: number }> {
+  const { data, error } = await raw(client).rpc("unprotect_commitment_occurrence", {
+    p_user_id: userId,
+    p_occurrence_id: occurrenceId,
+    p_amount_minor: amountMinor,
+  });
+  if (error) throw error;
+  return data as { occurrence_id: string; reserved_minor: number; prev_minor: number; removed_minor: number };
+}
+
 // ---------------------------------------------------------------------------
 // Smart Save config + pool reads (Phase 3C: vertical slice + Safe-to-Spend)
 // ---------------------------------------------------------------------------

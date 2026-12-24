@@ -1,15 +1,9 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
-const mockResolveMerchant = vi.fn();
-const mockLinkTransactionMerchant = vi.fn();
+const mockRpc = vi.fn();
 
 vi.mock("@spencare/domain-infra", () => ({
-  createServiceRoleClient: vi.fn(() => ({})),
-  linkTransactionMerchant: mockLinkTransactionMerchant,
-}));
-
-vi.mock("@spencare/domain-application", () => ({
-  resolveMerchant: mockResolveMerchant,
+  createServiceRoleClient: vi.fn(() => ({ rpc: mockRpc })),
 }));
 
 const CRON_SECRET = "test-cron-secret";
@@ -19,27 +13,6 @@ function makeRequest(method: "GET" | "POST" = "GET"): Request {
     method,
     headers: { authorization: `Bearer ${CRON_SECRET}` },
   });
-}
-
-// Build a Supabase chain mock returning the given rows
-function mockTxnQuery(rows: unknown[]) {
-  return {
-    from: vi.fn().mockReturnValue({
-      select: vi.fn().mockReturnValue({
-        is: vi.fn().mockReturnValue({
-          is: vi.fn().mockReturnValue({
-            in: vi.fn().mockReturnValue({
-              not: vi.fn().mockReturnValue({
-                order: vi.fn().mockReturnValue({
-                  limit: vi.fn().mockResolvedValue({ data: rows, error: null }),
-                }),
-              }),
-            }),
-          }),
-        }),
-      }),
-    }),
-  };
 }
 
 async function importRoute() {
@@ -52,7 +25,8 @@ beforeEach(() => {
   vi.stubEnv("CRON_SECRET", CRON_SECRET);
   vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://test.supabase.co");
   vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "service-role-key");
-  vi.resetAllMocks();
+  vi.clearAllMocks();
+  mockRpc.mockReset();
 });
 
 describe("merchant-resolve-recovery — authentication", () => {
@@ -75,61 +49,31 @@ describe("merchant-resolve-recovery — authentication", () => {
 });
 
 describe("merchant-resolve-recovery — recovery logic", () => {
-  it("links high-confidence matches and skips low-confidence", async () => {
+  it("advances batches and stops at the end of a cycle", async () => {
     const { GET } = await importRoute();
-    const { createServiceRoleClient } = await import("@spencare/domain-infra");
-
-    const rows = [
-      { id: "txn-1", user_id: "u-1", merchant: "Amazon" },
-      { id: "txn-2", user_id: "u-1", merchant: "UnknownStore" },
-    ];
-    (createServiceRoleClient as ReturnType<typeof vi.fn>).mockReturnValue(mockTxnQuery(rows));
-
-    mockResolveMerchant
-      .mockResolvedValueOnce({ confidence: "high", merchant: { id: "m-1", canonical_name: "Amazon" } })
-      .mockResolvedValueOnce(null);
-    mockLinkTransactionMerchant.mockResolvedValue(undefined);
+    mockRpc
+      .mockResolvedValueOnce({ data: { scanned: 200, linked: 5, unresolved: 194, errors: 1, cycle_finished: false }, error: null })
+      .mockResolvedValueOnce({ data: { scanned: 2, linked: 1, unresolved: 1, errors: 0, cycle_finished: true }, error: null });
 
     const res = await GET(makeRequest());
-    const json = await res.json() as { claimed: number; linked: number; skipped: number; errors: number };
-    expect(json.claimed).toBe(2);
-    expect(json.linked).toBe(1);
-    expect(json.skipped).toBe(1);
-    expect(json.errors).toBe(0);
-    expect(mockLinkTransactionMerchant).toHaveBeenCalledOnce();
+    expect(await res.json()).toEqual({ claimed: 202, linked: 6, skipped: 195, errors: 1, cycleFinished: true });
+    expect(mockRpc).toHaveBeenCalledTimes(2);
+    expect(mockRpc).toHaveBeenCalledWith("run_merchant_backfill_batch", { p_limit: 200 });
   });
 
-  it("counts errors and continues on resolver failure", async () => {
+  it("limits work per invocation, leaving the checkpoint for the next run", async () => {
     const { POST } = await importRoute();
-    const { createServiceRoleClient } = await import("@spencare/domain-infra");
-
-    const rows = [
-      { id: "txn-fail", user_id: "u-1", merchant: "Broken" },
-      { id: "txn-ok", user_id: "u-1", merchant: "Amazon" },
-    ];
-    (createServiceRoleClient as ReturnType<typeof vi.fn>).mockReturnValue(mockTxnQuery(rows));
-
-    mockResolveMerchant
-      .mockRejectedValueOnce(new Error("resolver error"))
-      .mockResolvedValueOnce({ confidence: "high", merchant: { id: "m-1", canonical_name: "Amazon" } });
-    mockLinkTransactionMerchant.mockResolvedValue(undefined);
-
+    mockRpc.mockResolvedValue({ data: { scanned: 200, linked: 0, unresolved: 200, errors: 0, cycle_finished: false }, error: null });
     const res = await POST(makeRequest("POST"));
-    const json = await res.json() as { errors: number; linked: number };
-    expect(json.errors).toBe(1);
-    expect(json.linked).toBe(1);
+    expect(await res.json()).toEqual({ claimed: 1000, linked: 0, skipped: 1000, errors: 0, cycleFinished: false });
+    expect(mockRpc).toHaveBeenCalledTimes(5);
   });
 
-  it("returns claimed=0 when no unresolved transactions exist", async () => {
+  it("returns a generic failure when a batch fails", async () => {
     const { GET } = await importRoute();
-    const { createServiceRoleClient } = await import("@spencare/domain-infra");
-
-    (createServiceRoleClient as ReturnType<typeof vi.fn>).mockReturnValue(mockTxnQuery([]));
-
+    mockRpc.mockResolvedValue({ data: null, error: { message: "private database error" } });
     const res = await GET(makeRequest());
-    const json = await res.json() as { claimed: number; linked: number };
-    expect(json.claimed).toBe(0);
-    expect(json.linked).toBe(0);
-    expect(mockLinkTransactionMerchant).not.toHaveBeenCalled();
+    expect(res.status).toBe(500);
+    expect(JSON.stringify(await res.json())).not.toContain("private database error");
   });
 });

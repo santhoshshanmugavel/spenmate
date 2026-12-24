@@ -53,6 +53,23 @@ async function drainChat(generateContentStreamImpl: () => unknown) {
 }
 
 describe("GeminiAdapter.chat — error classification", () => {
+  it("maps Gemini's HTTP 400 invalid-key response to the reconnect message, not a generic invalid request, without forwarding the body", async () => {
+    const err = await drainChat(async () => {
+      throw apiError(400, '{"error":{"message":"API key not valid. Please pass a valid API key.","details":[{"reason":"API_KEY_INVALID"}]}}');
+    }).catch((e: Error) => e);
+    expect(err).toBeInstanceOf(ProviderAuthenticationError);
+    expect((err as Error).message).not.toMatch(/API_KEY_INVALID|pass a valid/);
+  });
+
+  it("never forwards the raw provider body in the thrown message, for any status", async () => {
+    for (const status of [400, 401, 403, 404, 418]) {
+      const err = await drainChat(async () => {
+        throw apiError(status, "RAW-PROVIDER-BODY request_id=req_123");
+      }).catch((e: Error) => e);
+      expect((err as Error).message).not.toMatch(/RAW-PROVIDER-BODY|req_123/);
+    }
+  });
+
   it("maps a 401 to ProviderAuthenticationError", async () => {
     await expect(
       drainChat(async () => {
@@ -361,7 +378,7 @@ describe("GeminiAdapter.chat — streaming and message construction", () => {
     ]);
   });
 
-  it("maps tool-result messages to role:user with functionResponse parts", async () => {
+  it("replays a tool result as a user text turn, never an orphan functionResponse (the orchestrator sends the call as text)", async () => {
     let capturedContents: unknown[] | undefined;
     modelsImpl = {
       generateContentStream: async (opts: { contents?: unknown[] }) => {
@@ -372,12 +389,17 @@ describe("GeminiAdapter.chat — streaming and message construction", () => {
     const { GeminiAdapter } = await import("./geminiAdapter.js");
     const adapter = new GeminiAdapter("test-key");
     for await (const _ of adapter.chat(
-      [{ role: "tool", content: '{"ok":true}', toolCallId: "call-42" }],
+      [
+        { role: "assistant", content: "[called tool getSafeToSpend]" },
+        { role: "tool", content: '{"ok":true}', toolCallId: "call-42", toolName: "getSafeToSpend" },
+      ],
       [],
     )) { /* drain */ }
-    expect(capturedContents).toMatchObject([
-      { role: "user", parts: [{ functionResponse: { id: "call-42" } }] },
+    expect(capturedContents).toEqual([
+      { role: "model", parts: [{ text: "[called tool getSafeToSpend]" }] },
+      { role: "user", parts: [{ text: 'Result of tool getSafeToSpend:\n{"ok":true}' }] },
     ]);
+    expect(JSON.stringify(capturedContents)).not.toContain("functionResponse");
   });
 
   it("passes the system instruction in config when provided", async () => {

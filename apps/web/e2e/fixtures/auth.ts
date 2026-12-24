@@ -17,26 +17,111 @@ export type AuthFixtures = {
   qaEmail: string;
 };
 
-/** Create QA user directly via Supabase admin API, bypassing email confirmation. */
-export async function createQAUser(email: string, password: string): Promise<string> {
-  const admin = createClient(LOCAL_SUPABASE_URL, LOCAL_SERVICE_KEY, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
+/** Create a local QA user; confirmed by default to avoid a mail delivery dependency. */
+export async function createQAUser(
+  email: string,
+  password: string,
+  emailConfirmed = true,
+): Promise<string> {
+  const admin = createLocalAdminClient();
   const { data, error } = await admin.auth.admin.createUser({
     email,
     password,
-    email_confirm: true,
+    email_confirm: emailConfirmed,
   });
   if (error) throw new Error(`createQAUser failed: ${error.message}`);
   return data.user.id;
 }
 
-/** Delete QA user and all their data after a test run. */
-export async function deleteQAUser(userId: string): Promise<void> {
-  const admin = createClient(LOCAL_SUPABASE_URL, LOCAL_SERVICE_KEY, {
+function createLocalAdminClient() {
+  return createClient(LOCAL_SUPABASE_URL, LOCAL_SERVICE_KEY, {
     auth: { autoRefreshToken: false, persistSession: false },
   });
-  await admin.auth.admin.deleteUser(userId);
+}
+
+/** Delete QA user and all their data after a test run. */
+export async function deleteQAUser(userId: string): Promise<void> {
+  const { error } = await createLocalAdminClient().auth.admin.deleteUser(userId);
+  if (error) throw new Error(`deleteQAUser failed: ${error.message}`);
+}
+
+/**
+ * Find and delete a signup-created QA user, checking every SDK pagination page.
+ * List/delete failures and a missing unique test user are explicit test failures.
+ */
+export async function deleteQAUserByEmail(email: string): Promise<void> {
+  const admin = createLocalAdminClient();
+  const perPage = 1000;
+  const normalizedEmail = email.toLowerCase();
+
+  for (let page = 1; ; page += 1) {
+    const { data, error } = await admin.auth.admin.listUsers({ page, perPage });
+    if (error) throw new Error(`Could not list local QA users for cleanup: ${error.message}`);
+
+    const user = data.users.find((candidate) => candidate.email?.toLowerCase() === normalizedEmail);
+    if (user) {
+      await deleteQAUser(user.id);
+      return;
+    }
+
+    if (data.users.length < perPage) break;
+  }
+
+  throw new Error(`Could not find local signup QA user to delete: ${normalizedEmail}`);
+}
+
+/** Read only the public auth capabilities exposed by the local Supabase API. */
+export async function getLocalAuthCapabilities(): Promise<{
+  emailConfirmationRequired: boolean;
+  googleSignInEnabled: boolean;
+}> {
+  const response = await fetch(`${LOCAL_SUPABASE_URL}/auth/v1/settings`, {
+    headers: { apikey: LOCAL_ANON_KEY },
+  });
+  if (!response.ok) {
+    throw new Error(`Could not read local Supabase Auth settings (HTTP ${response.status}).`);
+  }
+
+  const settings: {
+    mailer_autoconfirm?: unknown;
+    external?: { google?: unknown };
+  } = await response.json();
+
+  return {
+    emailConfirmationRequired: settings.mailer_autoconfirm === false,
+    googleSignInEnabled: settings.external?.google === true,
+  };
+}
+
+/**
+ * Seed only the local login bucket so the next browser submission exercises
+ * the web action's server-side limit without making repeated auth requests.
+ */
+export async function exhaustLocalLoginRateLimit(email: string): Promise<void> {
+  const admin = createLocalAdminClient();
+  const bucketKey = `login:${email.toLowerCase()}`;
+  const maxAttempts = 10;
+  const windowSeconds = 600;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const { data, error } = await admin.rpc("check_and_increment_rate_limit", {
+      p_bucket_key: bucketKey,
+      p_max_attempts: maxAttempts,
+      p_window_seconds: windowSeconds,
+    });
+    if (error) throw new Error(`Could not seed local login rate limit: ${error.message}`);
+    if (data !== true) throw new Error("Local login rate limit was exhausted before all test attempts were seeded.");
+  }
+}
+
+/** Remove the single synthetic login bucket created by exhaustLocalLoginRateLimit. */
+export async function clearLocalLoginRateLimit(email: string): Promise<void> {
+  const admin = createLocalAdminClient();
+  const { error } = await admin
+    .from("rate_limit_buckets")
+    .delete()
+    .eq("bucket_key", `login:${email.toLowerCase()}`);
+  if (error) throw new Error(`Could not clear local login rate-limit test data: ${error.message}`);
 }
 
 /** Sign in via the UI and return a page already on /home. */
@@ -57,9 +142,16 @@ export const test = base.extend<AuthFixtures>({
   },
   loggedInPage: async ({ page }, use) => {
     const userId = await createQAUser(QA_EMAIL, QA_PASSWORD);
-    await signInViaUI(page, QA_EMAIL, QA_PASSWORD);
-    await use(page);
-    await deleteQAUser(userId);
+    try {
+      await signInViaUI(page, QA_EMAIL, QA_PASSWORD);
+      await use(page);
+    } finally {
+      try {
+        await clearLocalLoginRateLimit(QA_EMAIL);
+      } finally {
+        await deleteQAUser(userId);
+      }
+    }
   },
 });
 

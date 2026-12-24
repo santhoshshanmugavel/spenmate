@@ -9,6 +9,7 @@ import {
   resumeCommitment,
   skipCommitmentOccurrence,
   reserveForOccurrence,
+  unprotectForOccurrence,
   markOccurrencePaidManually,
   payCommitmentOccurrenceAtomic,
   createTransaction,
@@ -479,26 +480,9 @@ export async function unprotectOccurrenceAction(input: {
       return { ok: false as const, error: { message: "Nothing is protected for this period." } };
     }
 
-    const removeAmount = Math.min(input.amountMinor, currentReserved);
-    const newReserved = currentReserved - removeAmount;
-
-    const { error: updateErr } = await ctx.supabase
-      .from("planned_commitment_occurrences")
-      .update({ reserved_minor: newReserved })
-      .eq("id", input.occurrenceId)
-      .eq("user_id", ctx.userId);
-    if (updateErr) throw updateErr;
-
-    await ctx.serviceRoleSupabase.from("audit_log").insert({
-      user_id: ctx.userId,
-      actor: "web",
-      action: "unprotect_occurrence",
-      entity_type: "commitment_occurrence",
-      entity_id: input.occurrenceId,
-      before: { reserved_minor: currentReserved },
-      after: { reserved_minor: newReserved },
-
-    });
+    // Row-locked, audited, owner-authorized RPC: no client read-modify-write, no direct
+    // reserved_minor write, no separate service-role audit insert. It clamps to what is reserved.
+    await unprotectForOccurrence(ctx, input.occurrenceId, input.amountMinor);
 
     revalidateAll();
     return { ok: true as const };

@@ -103,13 +103,10 @@ async function validateAndReplace(ctx: AuthContext, provider: AiProvider, apiKey
   const adapter = buildAdapterForProvider(provider, apiKey);
   const validation = await adapter.validateKey(apiKey);
   if (!validation.valid) {
-    // Server-side only -- never sent to the client (the message returned
-    // below is always the pre-sanitized, safe category). Without this,
-    // a genuine provider/model-availability failure was previously
-    // undiagnosable from outside a debugger: the raw reason reached
-    // neither the user (correctly redacted) nor any log (a real gap).
-    console.error(`[providerManagement] ${provider} key validation failed:`, validation.error);
-    return { ok: false, error: { code: "invalid_key", message: toSafeValidationMessage(validation.error) } };
+    // Log the fixed safe category only: raw provider text can carry key fragments and request ids.
+    const message = toSafeValidationMessage(validation.error);
+    console.error(`[providerManagement] ${provider} key validation failed:`, message);
+    return { ok: false, error: { code: "invalid_key", message } };
   }
 
   const encrypted = encryptSecret(apiKey, process.env.AI_PROVIDER_ENCRYPTION_KEY);

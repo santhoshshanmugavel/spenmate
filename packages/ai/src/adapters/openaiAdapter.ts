@@ -7,6 +7,7 @@ import {
   ProviderOutageError,
   ProviderPermissionError,
   ProviderRateLimitError,
+  toolResultAsUserText,
 } from "../provider.js";
 import type { AiEvent, AiProviderAdapter, ChatMessage, ToolDefinition } from "../provider.js";
 
@@ -64,18 +65,13 @@ export class OpenAiAdapter implements AiProviderAdapter {
 
   async *chat(messages: ChatMessage[], tools: ToolDefinition[], system?: string): AsyncIterable<AiEvent> {
     try {
-      const input: OpenAI.Responses.ResponseInputItem[] = messages.map((m) => {
-        if (m.role === "tool") {
-          // Responses API's tool-result item shape -- correlated back to
-          // the model's own call via `call_id`, never a plain chat turn.
-          return {
-            type: "function_call_output",
-            call_id: m.toolCallId ?? "",
-            output: m.content,
-          };
-        }
-        return { role: m.role, content: m.content };
-      });
+      // Tool results are replayed as user turns: the orchestrator sends the
+      // assistant's call as plain text, so a native `function_call_output`
+      // would have no matching `function_call` and the Responses API rejects it.
+      const input: OpenAI.Responses.ResponseInputItem[] = messages.map((m) => ({
+        role: m.role === "tool" ? "user" : m.role,
+        content: m.role === "tool" ? toolResultAsUserText(m) : m.content,
+      }));
 
       const responseTools: OpenAI.Responses.Tool[] = tools.map((t) => ({
         type: "function",
@@ -120,22 +116,22 @@ export class OpenAiAdapter implements AiProviderAdapter {
         throw new ProviderRateLimitError();
       }
       if (err instanceof OpenAI.AuthenticationError) {
-        throw new ProviderAuthenticationError(err.message);
+        throw new ProviderAuthenticationError();
       }
       if (err instanceof OpenAI.PermissionDeniedError) {
-        throw new ProviderPermissionError(err.message);
+        throw new ProviderPermissionError();
       }
       if (err instanceof OpenAI.NotFoundError) {
-        throw new ProviderModelNotFoundError(err.message);
+        throw new ProviderModelNotFoundError();
       }
       if (err instanceof OpenAI.BadRequestError || err instanceof OpenAI.UnprocessableEntityError) {
-        throw new ProviderInvalidRequestError(err.message);
+        throw new ProviderInvalidRequestError();
       }
       if (err instanceof OpenAI.APIConnectionError || err instanceof OpenAI.InternalServerError) {
         throw new ProviderOutageError();
       }
       if (err instanceof OpenAI.APIError) {
-        throw new MalformedProviderResponseError(err.message);
+        throw new MalformedProviderResponseError();
       }
       throw err;
     }

@@ -18,9 +18,9 @@ export interface ChatMessage {
   role: "user" | "assistant" | "tool";
   /** Plain text for user/assistant turns; a tool-result payload for role "tool". */
   content: string;
-  /** Present only on a "tool" role message -- which tool call this result answers. */
+  /** Present only on a "tool" role message -- which tool call this result answers. Kept for persistence/correlation; no adapter sends it to a provider (see toolResultAsUserText). */
   toolCallId?: string;
-  /** Present only on a "tool" role message -- the name of the tool that was called. Required by Gemini's functionResponse.name. */
+  /** Present only on a "tool" role message -- the name of the tool that was called; used as the label in toolResultAsUserText. */
   toolName?: string;
 }
 
@@ -127,4 +127,31 @@ export class ProviderNotImplementedError extends Error {
     super(`${provider} isn't available to connect yet. Coming soon.`);
     this.name = "ProviderNotImplementedError";
   }
+}
+
+/**
+ * The orchestrator replays a tool call to the provider only as the plain
+ * assistant text `[called tool X]` (the structured call is never sent -- not
+ * in-turn, and persisted `tool_call` rows are dropped from history). A
+ * provider-native tool-result item (OpenAI `function_call_output`, Gemini
+ * `functionResponse`) therefore has no matching native call and is rejected.
+ * Every adapter renders the result as a user turn instead, with this one
+ * shared wording.
+ *
+ * DECISION (owner, Prompt 10; conditional on the live smoke test in
+ * docs/default-ai-live-smoke-test.md): text replay is accepted for this release
+ * candidate instead of provider-native tool-call replay. Known limitations:
+ *  - the model is not shown tool-call ids or arguments (same-named calls are
+ *    distinguishable only by order);
+ *  - results arrive in the `user` role: they are Privacy-Mode masked, secret-
+ *    scanned and JSON-escaped, and the system prompt marks "Result of tool"
+ *    turns as untrusted DATA, but they are still model-visible text; writes
+ *    stay propose-only and need UI confirmation;
+ *  - the model may imitate the literal `[called tool X]` text instead of
+ *    emitting a structured call (unverified live);
+ *  - answer quality versus native replay is unmeasured.
+ * Revisit with native replay if the live test shows rejection or imitation.
+ */
+export function toolResultAsUserText(m: ChatMessage): string {
+  return `Result of tool ${m.toolName ?? "call"}:\n${m.content}`;
 }

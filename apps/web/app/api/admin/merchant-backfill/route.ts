@@ -281,17 +281,7 @@ export async function POST(request: Request) {
       if (!rawName) continue;
       let entry: AuditEntry = { target: "transaction", id: row.id, userId: row.user_id, rawName, resolution: "none", outcome: "skipped_no_match" };
       try {
-        let resolution = await resolveMerchant(serviceClient, row.user_id, { rawName });
-
-        // For multi-word item names (e.g. "Youtube Premium Membership"), try the first
-        // word as a brand-prefix lookup. Only accepts high-confidence matches to stay safe.
-        if (!resolution) {
-          const firstWord = rawName.split(/\s+/)[0] ?? "";
-          if (firstWord.length >= 3 && firstWord !== rawName) {
-            const prefixRes = await resolveMerchant(serviceClient, row.user_id, { rawName: firstWord });
-            if (prefixRes?.confidence === "high") resolution = prefixRes;
-          }
-        }
+        const resolution = await resolveMerchant(serviceClient, row.user_id, { rawName });
 
         if (resolution) {
           entry.resolution = resolution.merchant.canonical_name;

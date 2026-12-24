@@ -7,9 +7,11 @@
 #   Set F (F1–F6): sequential financial-operation scenarios
 #   Set X (X1–X3): cross-service advisory lock serialization
 #
-# auth.uid() is NULL when called directly from psql, so p_user_id <> auth.uid()
-# checks are bypassed (NULL <> UUID evaluates to NULL, not true). Cross-user
-# isolation is verified by code inspection (Phase 3B report §4).
+# auth.uid() is NULL when called directly from psql. reserve_commitment_occurrence
+# (migration 20261222000011) rejects a NULL identity, so every RPC call here that
+# checks identity goes through sql_as_user, which injects an authenticated JWT claim.
+# Cross-user isolation for reserve_commitment_occurrence is covered by
+# supabase/tests/reserve_commitment_occurrence_authz.sql.
 #
 # Usage (host psql):
 #   bash supabase/tests/smart_save_integration.sh
@@ -63,6 +65,12 @@ sql_as_user() {
 sql_as_user_err() {
   local claims="{\"sub\":\"$U\",\"role\":\"authenticated\"}"
   $PSQL "$DB_URL" -qtAX -c "SELECT set_config('request.jwt.claims', '$claims', false); $1" 2>&1 || true
+}
+
+expect_error_authed() {
+  local label="$1" query="$2" pattern="$3" out
+  out=$(sql_as_user_err "$query")
+  if echo "$out" | grep -qiE "$pattern"; then pass "$label"; else fail "$label (expected /$pattern/, got: $out)"; fi
 }
 
 expect_eq_authed() {
@@ -204,7 +212,7 @@ expect_eq "F3: add_goal_contribution — goal saved_amount increased to ₹200" 
 #     Balance is now 480000 (after F3). Smart Save confirmed = 2000.
 #     Total reservable = 480000 - 2000 = 478000. Adding 50000 ≤ 478000: OK.
 # ---------------------------------------------------------------------------
-sql "SELECT reserve_commitment_occurrence('$U'::uuid, '$OC'::uuid, 50000::bigint);" >/dev/null
+sql_as_user "SELECT reserve_commitment_occurrence('$U'::uuid, '$OC'::uuid, 50000::bigint);" >/dev/null
 expect_eq "F4: reserve_commitment_occurrence — reserved_minor = 50000" \
   "SELECT reserved_minor FROM planned_commitment_occurrences WHERE id = '$OC';" \
   "50000"
@@ -214,7 +222,7 @@ expect_eq "F4: reserve_commitment_occurrence — reserved_minor = 50000" \
 #     (100000) clamps to that ceiling, not to available balance.
 #     Current reserved=50000, requesting 428001 additional → clamped to 100000.
 # ---------------------------------------------------------------------------
-sql "SELECT reserve_commitment_occurrence('$U'::uuid, '$OC'::uuid, 428001::bigint);" >/dev/null
+sql_as_user "SELECT reserve_commitment_occurrence('$U'::uuid, '$OC'::uuid, 428001::bigint);" >/dev/null
 expect_eq "F5: over-reservation clamped to commitment amount (100000)" \
   "SELECT reserved_minor FROM planned_commitment_occurrences WHERE id = '$OC';" \
   "100000"
@@ -234,8 +242,9 @@ INSERT INTO planned_commitment_occurrences (id, commitment_id, user_id, due_date
   ON CONFLICT (id) DO NOTHING;
 COMMIT;" >/dev/null
 
-expect_error "F6: currency mismatch (USD commitment vs INR account) rejected with P0003" \
-  "SELECT reserve_commitment_occurrence('$U'::uuid, 'aaaa0001-0000-0000-0000-000000000002'::uuid, 5000::bigint);"
+expect_error_authed "F6: currency mismatch (USD commitment vs INR account) rejected with P0003" \
+  "SELECT reserve_commitment_occurrence('$U'::uuid, 'aaaa0001-0000-0000-0000-000000000002'::uuid, 5000::bigint);" \
+  "does not match reserve account currency"
 
 echo ""
 echo "--- Set X: advisory lock serialization (sequential simulation) ---"
@@ -257,7 +266,7 @@ expect_eq "X1: capture T2 — pool total_captured now 4000 (2000+2000)" \
 
 # verify commitment clamping still works after second capture
 # occurrence already at 100000 (commitment ceiling); requesting more stays at 100000
-sql "SELECT reserve_commitment_occurrence('$U'::uuid, '$OC'::uuid, 50000::bigint);" >/dev/null
+sql_as_user "SELECT reserve_commitment_occurrence('$U'::uuid, '$OC'::uuid, 50000::bigint);" >/dev/null
 expect_eq "X1: reservation at ceiling stays clamped after second capture" \
   "SELECT reserved_minor FROM planned_commitment_occurrences WHERE id = '$OC';" \
   "100000"

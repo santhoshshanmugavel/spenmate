@@ -5,6 +5,7 @@ import {
   ProviderModelNotFoundError,
   ProviderOutageError,
   ProviderRateLimitError,
+  toolResultAsUserText,
 } from "../provider.js";
 import type { AiEvent, AiProviderAdapter, ChatMessage, ToolDefinition } from "../provider.js";
 
@@ -17,6 +18,8 @@ import type { AiEvent, AiProviderAdapter, ChatMessage, ToolDefinition } from "..
 export const OPENCODE_BASE_URL = "https://opencode.ai/inference/go/openai/v1";
 const DEFAULT_OPENCODE_MODEL = "deepseek-v4.1-flash";
 
+const OPENCODE_TIMEOUT_MS = 45_000;
+
 function resolveModel(): string {
   return process.env.OPENCODE_MODEL?.trim() || DEFAULT_OPENCODE_MODEL;
 }
@@ -25,8 +28,10 @@ export class OpenCodeAdapter implements AiProviderAdapter {
   provider = "openai" as const; // wire-compatible; never persisted as a user credential
   private client: OpenAI;
 
-  constructor(apiKey: string) {
-    this.client = new OpenAI({ apiKey, baseURL: OPENCODE_BASE_URL, defaultHeaders: { "User-Agent": "spencare-spensa/1.0" } });
+  /** `sessionId`: the conversation UUID. OpenCode rejects requests without a stable `x-opencode-session` (400 MissingSessionID). */
+  constructor(apiKey: string, sessionId: string) {
+    // Bounds connect/first-byte wait (SDK default is 10 min x 2 retries). The timer is cleared once headers arrive, so a mid-stream stall is NOT bounded -- the route needs maxDuration (follow-up).
+    this.client = new OpenAI({ apiKey, baseURL: OPENCODE_BASE_URL, timeout: OPENCODE_TIMEOUT_MS, maxRetries: 1, defaultHeaders: { "User-Agent": "spencare-spensa/1.0", "x-opencode-session": sessionId } });
   }
 
   async validateKey(): Promise<{ valid: boolean; error?: string }> {
@@ -41,7 +46,7 @@ export class OpenCodeAdapter implements AiProviderAdapter {
       // have no matching `tool_calls` and Chat Completions would reject it.
       const input: OpenAI.Chat.ChatCompletionMessageParam[] = messages.map((m) =>
         m.role === "tool"
-          ? { role: "user", content: `Result of tool ${m.toolName ?? "call"}:\n${m.content}` }
+          ? { role: "user", content: toolResultAsUserText(m) }
           : { role: m.role, content: m.content },
       );
       if (system) input.unshift({ role: "system", content: system });
@@ -81,12 +86,12 @@ export class OpenCodeAdapter implements AiProviderAdapter {
       if (err instanceof OpenAI.RateLimitError) throw new ProviderRateLimitError();
       // 401/402/403 here mean OUR platform key/allowance, not the user's: show an outage, not "reconnect your key".
       if (err instanceof OpenAI.AuthenticationError || err instanceof OpenAI.PermissionDeniedError) throw new ProviderOutageError();
-      if (err instanceof OpenAI.NotFoundError) throw new ProviderModelNotFoundError(err.message);
-      if (err instanceof OpenAI.BadRequestError || err instanceof OpenAI.UnprocessableEntityError) throw new ProviderInvalidRequestError(err.message);
+      if (err instanceof OpenAI.NotFoundError) throw new ProviderModelNotFoundError(); // fixed text: never forward the platform provider's body or model name
+      if (err instanceof OpenAI.BadRequestError || err instanceof OpenAI.UnprocessableEntityError) throw new ProviderInvalidRequestError();
       if (err instanceof OpenAI.APIConnectionError || err instanceof OpenAI.InternalServerError) throw new ProviderOutageError();
       if (err instanceof OpenAI.APIError) {
         if (err.status === 402) throw new ProviderOutageError();
-        throw new MalformedProviderResponseError(err.message);
+        throw new MalformedProviderResponseError();
       }
       throw err;
     }
