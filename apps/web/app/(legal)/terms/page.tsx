@@ -9,7 +9,7 @@ export default function TermsPage() {
   return (
     <>
       <h1>Terms of Service</h1>
-      <p className="text-muted-foreground">Last updated: December 2026</p>
+      <p className="text-muted-foreground">Last updated: 20 December 2026</p>
 
       <p>
         By creating an account or using Spenmate, you agree to these Terms of Service

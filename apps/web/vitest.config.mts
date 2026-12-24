@@ -17,14 +17,12 @@ export default defineConfig({
     // "threads" pool they share a V8 isolate and corrupt each other's React tree
     // state when the full suite runs.
     pool: "forks",
-    poolOptions: {
-      // Cap parallelism to half the logical CPU count so large integration
-      // tests (landing-page, import-wizard, gmail-review) have enough CPU
-      // budget to complete their async React re-renders deterministically.
-      // Without this limit the 10-core machine spawns 10 concurrent forks
-      // and the CPU-starved tests fail on timing-sensitive assertions.
-      forks: { maxForks: 4 },
-    },
+    // Cap parallelism so large integration tests (landing-page, import-wizard,
+    // gmail-review) have enough CPU budget to complete their async React
+    // re-renders deterministically. Without this, the 10-core machine spawns
+    // 10 concurrent forks and CPU-starved tests fail on timing-sensitive
+    // assertions. maxWorkers is the type-safe InlineConfig property for this.
+    maxWorkers: 4,
     environment: "jsdom",
     setupFiles: ["./vitest.setup.ts"],
     include: ["**/*.test.{ts,tsx}"],
