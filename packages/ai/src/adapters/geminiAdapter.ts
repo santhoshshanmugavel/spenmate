@@ -8,7 +8,6 @@ import {
   ProviderOutageError,
   ProviderPermissionError,
   ProviderRateLimitError,
-  toolResultAsUserText,
 } from "../provider.js";
 import type { AiEvent, AiProviderAdapter, ChatMessage, ToolDefinition } from "../provider.js";
 
@@ -62,15 +61,13 @@ function resolveModel(): string {
 /** Gemini's API-level error only carries an HTTP status, not a typed subclass hierarchy the way Anthropic/OpenAI's SDKs do -- classified by status code onto the same provider-agnostic taxonomy every adapter maps onto. */
 function classifyApiError(err: ApiError): Error {
   const status = err.status;
-  if (status === 401) return new ProviderAuthenticationError();
-  if (status === 403) return new ProviderPermissionError();
-  if (status === 404) return new ProviderModelNotFoundError();
+  if (status === 401) return new ProviderAuthenticationError(err.message);
+  if (status === 403) return new ProviderPermissionError(err.message);
+  if (status === 404) return new ProviderModelNotFoundError(err.message);
   if (status === 429) return new ProviderRateLimitError();
-  // Gemini answers an invalid key with HTTP 400; keep the actionable "reconnect" text without forwarding the body.
-  if (status === 400 && /API_KEY_INVALID|API key not valid/i.test(err.message)) return new ProviderAuthenticationError();
-  if (status === 400 || status === 422) return new ProviderInvalidRequestError();
+  if (status === 400 || status === 422) return new ProviderInvalidRequestError(err.message);
   if (status !== undefined && status >= 500) return new ProviderOutageError();
-  return new MalformedProviderResponseError();
+  return new MalformedProviderResponseError(err.message);
 }
 
 export class GeminiAdapter implements AiProviderAdapter {
@@ -104,13 +101,20 @@ export class GeminiAdapter implements AiProviderAdapter {
 
   async *chat(messages: ChatMessage[], tools: ToolDefinition[], system?: string): AsyncIterable<AiEvent> {
     try {
-      // Tool results are replayed as user turns: the orchestrator sends the
-      // assistant's call as plain text, so a native `functionResponse` would not
-      // follow a `functionCall` turn and Gemini rejects it.
-      const contents: Content[] = messages.map((m) => ({
-        role: m.role === "assistant" ? "model" : "user",
-        parts: [{ text: m.role === "tool" ? toolResultAsUserText(m) : m.content }],
-      }));
+      const contents: Content[] = messages.map((m) => {
+        if (m.role === "tool") {
+          // Correlated back to the model's own call by id, the same
+          // id-only correlation Anthropic's tool_result and OpenAI's
+          // function_call_output use -- Gemini's FunctionResponse
+          // supports this directly (its own `name` field stays optional;
+          // Spencare's ChatMessage never carries the original tool name).
+          return {
+            role: "user",
+            parts: [{ functionResponse: { id: m.toolCallId, name: m.toolName ?? m.toolCallId ?? "tool", response: { output: m.content } } }],
+          };
+        }
+        return { role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] };
+      });
 
       const geminiTools: GeminiTool[] =
         tools.length > 0

@@ -103,7 +103,7 @@ describe("AnthropicAdapter.chat -- error classification (Phase 27 §7)", () => {
 
   it("preserves Anthropic's own error message on the categorized error, never a generic placeholder", async () => {
     const err = new Anthropic.AuthenticationError(401, { type: "authentication_error", message: "invalid x-api-key provided" }, undefined, FAKE_HEADERS);
-    await expect(drainChat(mockStreamThrows(err))).rejects.toThrow("Your AI provider credential is invalid or has been revoked. Reconnect it in Settings.");
+    await expect(drainChat(mockStreamThrows(err))).rejects.toThrow("invalid x-api-key provided");
   });
 });
 
@@ -157,35 +157,5 @@ describe("AnthropicAdapter.validateKey -- does not conflate a provider/model pro
     expect(result.valid).toBe(false);
     expect(result.error).toMatch(/provider_error \(not a key problem\)/);
     createSpy.mockRestore();
-  });
-});
-
-describe("AnthropicAdapter.chat — tool results", () => {
-  it("replays a tool result as a labelled user text turn, the same wording as the other adapters", async () => {
-    let captured: unknown;
-    const client = {
-      messages: {
-        stream: vi.fn((params: { messages: unknown }) => {
-          captured = params.messages;
-          return Object.assign((async function* () { /* no events */ })(), { finalMessage: async () => ({ content: [] }) });
-        }),
-      },
-    };
-    const { AnthropicAdapter } = await import("./anthropicAdapter.js");
-    const adapter = new AnthropicAdapter("test-key");
-    (adapter as unknown as { client: unknown }).client = client;
-    for await (const _ of adapter.chat(
-      [
-        { role: "user", content: "q" },
-        { role: "assistant", content: "[called tool getSafeToSpend]" },
-        { role: "tool", content: '{"ok":true}', toolCallId: "c1", toolName: "getSafeToSpend" },
-      ],
-      [],
-    )) { /* drain */ }
-    expect(captured).toEqual([
-      { role: "user", content: "q" },
-      { role: "assistant", content: "[called tool getSafeToSpend]" },
-      { role: "user", content: 'Result of tool getSafeToSpend:\n{"ok":true}' },
-    ]);
   });
 });

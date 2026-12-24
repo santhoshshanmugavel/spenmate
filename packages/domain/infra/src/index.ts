@@ -91,7 +91,6 @@ export {
   findReversedSmartSaveAllocationId,
   callReverseSmartSave,
   callReserveCommitmentOccurrence,
-  callUnprotectCommitmentOccurrence,
   getSmartSaveConfig,
   checkSmartSaveExclusion,
   getSmartSaveConfirmedMinor,

@@ -57,10 +57,10 @@ export function buildAdapterForProvider(provider: AiProvider, apiKey: string): A
  * encrypted credential, decrypts it server-side ONLY (never returned,
  * never logged), and picks the matching adapter.
  */
-export async function resolveProviderAdapter(ctx: AuthContext, conversationId: string): Promise<AiProviderAdapter> {
+export async function resolveProviderAdapter(ctx: AuthContext): Promise<AiProviderAdapter> {
   const credential = await getActiveEncryptedCredential(ctx.serviceRoleSupabase, ctx.userId);
   if (!credential) {
-    return resolveDefaultAdapter(ctx, conversationId);
+    return resolveDefaultAdapter(ctx);
   }
 
   // Named per-secret-type env var, matching the established
@@ -92,7 +92,7 @@ const DEFAULT_AI_DAILY_LIMIT = 40;
  * `OPENCODE_API_KEY` is set, capped per user so one account can't drain
  * the shared allowance. BYOK users never reach this and are never capped.
  */
-async function resolveDefaultAdapter(ctx: AuthContext, conversationId: string): Promise<AiProviderAdapter> {
+async function resolveDefaultAdapter(ctx: AuthContext): Promise<AiProviderAdapter> {
   const key = process.env.OPENCODE_API_KEY?.trim();
   if (!key) throw new NoProviderConfiguredError();
 
@@ -101,5 +101,5 @@ async function resolveDefaultAdapter(ctx: AuthContext, conversationId: string): 
   if (!allowed) {
     throw new ProviderRateLimitError("You've used today's free Spensa messages. Add your own AI key in Settings → AI for unlimited use, or try again tomorrow.");
   }
-  return new OpenCodeAdapter(key, conversationId);
+  return new OpenCodeAdapter(key);
 }

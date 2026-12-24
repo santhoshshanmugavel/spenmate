@@ -45,8 +45,6 @@ const _csp = [
 ].join("; ");
 
 const nextConfig: NextConfig = {
-  // `next dev` otherwise prints every Server Action's arguments, including passwords and AI provider keys.
-  logging: { serverFunctions: false },
   async headers() {
     return [
       {

@@ -45,21 +45,6 @@ async function drainChat(adapterClient: unknown) {
 }
 
 describe("OpenAiAdapter.chat — error classification", () => {
-  it("never forwards the raw provider body in the thrown message, for any status", async () => {
-    const body = { type: "x", message: "RAW-PROVIDER-BODY request_id=req_123" };
-    const errs = [
-      new OpenAI.AuthenticationError(401, body, undefined, FAKE_HEADERS),
-      new OpenAI.PermissionDeniedError(403, body, undefined, FAKE_HEADERS),
-      new OpenAI.NotFoundError(404, body, undefined, FAKE_HEADERS),
-      new OpenAI.BadRequestError(400, body, undefined, FAKE_HEADERS),
-      new OpenAI.APIError(418, body, undefined, FAKE_HEADERS),
-    ];
-    for (const e of errs) {
-      const thrown = await drainChat(mockResponsesThrows(e)).catch((x: Error) => x);
-      expect((thrown as Error).message).not.toMatch(/RAW-PROVIDER-BODY|req_123/);
-    }
-  });
-
   it("maps a 401 to ProviderAuthenticationError", async () => {
     const err = new OpenAI.AuthenticationError(401, { type: "authentication_error", message: "invalid api key" }, undefined, FAKE_HEADERS);
     await expect(drainChat(mockResponsesThrows(err))).rejects.toThrow(ProviderAuthenticationError);
@@ -140,34 +125,5 @@ describe("OpenAiAdapter.validateKey — does not conflate a provider/model probl
     expect(createSpy).not.toHaveBeenCalled();
     listSpy.mockRestore();
     createSpy.mockRestore();
-  });
-});
-
-describe("OpenAiAdapter.chat — tool results", () => {
-  it("replays a tool result as a user text turn, never an orphan function_call_output (the orchestrator sends the call as text)", async () => {
-    let captured: unknown;
-    const client = {
-      responses: {
-        stream: vi.fn((params: { input: unknown }) => {
-          captured = params.input;
-          return (async function* () { /* no events */ })();
-        }),
-      },
-    };
-    const { OpenAiAdapter } = await import("./openaiAdapter.js");
-    const adapter = new OpenAiAdapter("test-key");
-    (adapter as unknown as { client: unknown }).client = client;
-    for await (const _ of adapter.chat(
-      [
-        { role: "assistant", content: "[called tool getSafeToSpend]" },
-        { role: "tool", content: '{"ok":true}', toolCallId: "call-42", toolName: "getSafeToSpend" },
-      ],
-      [],
-    )) { /* drain */ }
-    expect(captured).toEqual([
-      { role: "assistant", content: "[called tool getSafeToSpend]" },
-      { role: "user", content: 'Result of tool getSafeToSpend:\n{"ok":true}' },
-    ]);
-    expect(JSON.stringify(captured)).not.toContain("function_call_output");
   });
 });

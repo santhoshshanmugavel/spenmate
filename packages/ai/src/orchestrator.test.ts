@@ -52,7 +52,6 @@ vi.mock("@spencare/domain-infra", () => ({
   cancelConfirmation: vi.fn(),
   getPendingConfirmation: vi.fn(),
   getActiveEncryptedCredential: vi.fn(),
-  checkAndIncrementRateLimit: vi.fn(),
   decryptSecret: vi.fn(),
   getCategorySpending: vi.fn(),
 }));
@@ -342,73 +341,6 @@ describe("sendMessage — no provider configured", () => {
   });
 });
 
-describe("sendMessage — platform-default AI daily cap (real resolver + real orchestrator catch path)", () => {
-  const CONV = "289f5e56-21a8-4ee0-865f-c02c11f4d874";
-  async function run(opts: { credential: unknown; platformKey?: string; limitAllows?: boolean | Error }) {
-    const { infra } = await setupBaseMocks();
-    vi.stubEnv("OPENCODE_API_KEY", opts.platformKey ?? "");
-    vi.mocked(infra.getActiveEncryptedCredential).mockImplementation(async () => {
-      if (opts.credential instanceof Error) throw opts.credential;
-      return opts.credential as never;
-    });
-    vi.mocked(infra.decryptSecret).mockReturnValue("byok-key" as never);
-    vi.mocked(infra.checkAndIncrementRateLimit).mockImplementation(async () => {
-      if (opts.limitAllows instanceof Error) throw opts.limitAllows;
-      return (opts.limitAllows ?? true) as never;
-    });
-    const { sendMessage } = await import("./orchestrator.js");
-    const events: Array<{ type: string; message?: string }> = [];
-    for await (const e of sendMessage(ctx, { conversationId: CONV, content: "hi" })) events.push(e);
-    return { infra, error: events.find((e) => e.type === "error")?.message };
-  }
-  afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
-
-  it("user at the daily cap sees the actionable cap message, not the generic unavailable one", async () => {
-    const { error, infra } = await run({ credential: null, platformKey: "platform-key", limitAllows: false });
-    expect(error).toMatch(/today's free Spensa messages/i);
-    expect(error).toMatch(/Settings → AI/);
-    expect(error).not.toMatch(/unavailable/i);
-    // the same safe text is what gets persisted to the conversation
-    expect(vi.mocked(infra.insertMessage)).toHaveBeenCalledWith(
-      expect.anything(), "289f5e56-21a8-4ee0-865f-c02c11f4d874", "assistant",
-      expect.objectContaining({ kind: "error", message: error }),
-    );
-    // the cap is keyed to the server-derived user id only
-    expect(vi.mocked(infra.checkAndIncrementRateLimit)).toHaveBeenCalledWith(expect.anything(), "default_ai:u1", expect.any(Number), 86400);
-  });
-
-  it("a failure of the quota check itself fails closed with the generic safe message", async () => {
-    const { error } = await run({ credential: null, platformKey: "platform-key", limitAllows: new Error("rpc exploded: secret-detail") });
-    expect(error).toBe("Spensa is unavailable right now.");
-    expect(error).not.toMatch(/secret-detail|rpc/i);
-  });
-
-  it("no BYOK key and no platform key keeps the connect-a-provider message", async () => {
-    const { error, infra } = await run({ credential: null, platformKey: "" });
-    expect(error).toMatch(/connect an ai provider/i);
-    expect(vi.mocked(infra.checkAndIncrementRateLimit)).not.toHaveBeenCalled();
-  });
-
-  it("an unexpected internal exception stays generic and leaks nothing", async () => {
-    const { error } = await run({ credential: new Error("connection string postgres://user:pw@host"), platformKey: "platform-key" });
-    expect(error).toBe("Spensa is unavailable right now.");
-    expect(error).not.toMatch(/postgres|pw@/);
-  });
-
-  it("a BYOK user is never quota-checked and never shown the platform cap message", async () => {
-    // fetch rejects so the real BYOK adapter fails fast as an outage (no network).
-    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("network down")));
-    const { error, infra } = await run({
-      credential: { provider: "anthropic", encryptedApiKey: Buffer.from("x") },
-      platformKey: "platform-key",
-      limitAllows: false, // would block a default-AI user
-    });
-    expect(vi.mocked(infra.checkAndIncrementRateLimit)).not.toHaveBeenCalled();
-    expect(error).toBeDefined();
-    expect(error).not.toMatch(/today's free Spensa messages/i);
-  }, 20000);
-});
-
 describe("sendMessage — tool-call depth limit (MAX_TOOL_CALL_DEPTH, never silent unbounded recursion)", () => {
   it("stops after MAX_TOOL_CALL_DEPTH tool calls even if the model keeps calling tools forever", async () => {
     await setupBaseMocks();
@@ -487,12 +419,7 @@ describe("sendMessage — context size bound (MAX_CONTEXT_MESSAGE_COUNT, never a
     // +1 for the appended system-context data message -- history itself is
     // capped at MAX_CONTEXT_MESSAGE_COUNT regardless of how long the real
     // conversation has grown.
-    // The slice here starts on an assistant turn, which is dropped so the first
-    // turn the provider sees is the user's (Anthropic/Gemini reject otherwise).
-    const sent = fake.receivedCalls[0]!.messages;
-    expect(sent.length).toBeLessThanOrEqual(MAX_CONTEXT_MESSAGE_COUNT + 1);
-    expect(sent.length).toBeGreaterThanOrEqual(MAX_CONTEXT_MESSAGE_COUNT);
-    expect(sent[0]!.role).toBe("user");
+    expect(fake.receivedCalls[0]!.messages.length).toBe(MAX_CONTEXT_MESSAGE_COUNT + 1);
     // The oldest messages are the ones dropped -- the most recent one made it in.
     expect(JSON.stringify(fake.receivedCalls[0]!.messages)).toContain(`message ${MAX_CONTEXT_MESSAGE_COUNT + 24}`);
     expect(JSON.stringify(fake.receivedCalls[0]!.messages)).not.toContain('"message 0"');
@@ -1406,31 +1333,6 @@ describe("SEC-14 R1 residual -- AiContext and Spensa's own output text use the s
 describe("D4 mandatory-security secret scan at the provider boundary", () => {
   const fill = (prefix: string) => prefix + "A1b2C3d4E5".repeat(4);
   const SECRET = fill("sk-ant-");
-
-  it("never surfaces or stores an in-stream error event that carries credential material", async () => {
-    const { infra } = await setupBaseMocks();
-    const fake = new FakeAiProviderAdapter([{ kind: "error", message: `provider said ${SECRET}` }]);
-    const { sendMessage } = await import("./orchestrator.js");
-    const events = [];
-    for await (const e of sendMessage(ctx, { conversationId: "289f5e56-21a8-4ee0-865f-c02c11f4d874", content: "hi" }, { adapterOverride: fake })) events.push(e);
-    expect(events.find((e) => e.type === "error")).toMatchObject({ message: "Spensa is unavailable right now." });
-    expect(JSON.stringify([events, vi.mocked(infra.insertMessage).mock.calls])).not.toContain(SECRET);
-  });
-
-  it("never surfaces or stores a provider error message that carries credential material", async () => {
-    const { infra } = await setupBaseMocks();
-    const leaky: AiProviderAdapter = {
-      provider: "openai",
-      validateKey: async () => ({ valid: true }),
-      // eslint-disable-next-line require-yield
-      async *chat() { throw new MalformedProviderResponseError(`upstream said: key ${SECRET} rejected`); },
-    };
-    const { sendMessage } = await import("./orchestrator.js");
-    const events = [];
-    for await (const e of sendMessage(ctx, { conversationId: "289f5e56-21a8-4ee0-865f-c02c11f4d874", content: "hi" }, { adapterOverride: leaky })) events.push(e);
-    expect(events.find((e) => e.type === "error")).toMatchObject({ message: "Spensa is unavailable right now." });
-    expect(JSON.stringify([events, vi.mocked(infra.insertMessage).mock.calls])).not.toContain(SECRET);
-  });
 
   it.each([true, false])("blocks the provider call when history carries a credential (privacy=%s)", async (privacy) => {
     const { app, infra } = await setupBaseMocks();

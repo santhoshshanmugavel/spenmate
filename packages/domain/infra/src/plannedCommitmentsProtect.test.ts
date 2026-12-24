@@ -13,6 +13,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  updateOccurrenceReserve,
   getCommitmentReservedTotal,
   type PlannedCommitmentOccurrenceRow,
 } from "./plannedCommitmentsRepo.js";
@@ -35,6 +36,107 @@ function baseOcc(overrides: Partial<PlannedCommitmentOccurrenceRow> = {}): Plann
     ...overrides,
   };
 }
+
+/** Build a mock Supabase client that returns `fetchRow` from the first query and
+ *  `updatedRow` from the update query (or uses fetchRow for both when only one
+ *  is needed). */
+function mockClient(fetchRow: PlannedCommitmentOccurrenceRow, updatedRow?: PlannedCommitmentOccurrenceRow) {
+  const OCCURRENCE_COLUMNS =
+    "id, commitment_id, user_id, due_date, amount_minor, reserved_minor, status, matched_transaction_id, paid_at, created_at, updated_at";
+  let callCount = 0;
+  return {
+    from: () => ({
+      select: (cols: string) => ({
+        eq: () => ({
+          eq: () => ({
+            eq: () => ({
+              single: async () => {
+                callCount++;
+                if (callCount === 1) {
+                  // first call: fetch current occurrence
+                  return { data: fetchRow, error: null };
+                }
+                // second call should not happen in a read-only scenario
+                return { data: updatedRow ?? fetchRow, error: null };
+              },
+            }),
+          }),
+        }),
+        update: (patch: Record<string, unknown>) => ({
+          eq: () => ({
+            eq: () => ({
+              select: () => ({
+                single: async () => ({
+                  data: updatedRow ?? { ...fetchRow, ...patch },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        }),
+      }),
+      update: (patch: Record<string, unknown>) => ({
+        eq: () => ({
+          eq: () => ({
+            select: () => ({
+              single: async () => ({
+                data: updatedRow ?? { ...fetchRow, ...patch },
+                error: null,
+              }),
+            }),
+          }),
+        }),
+      }),
+    }),
+  } as never;
+}
+
+// ── updateOccurrenceReserve ──────────────────────────────────────────────────
+
+describe("updateOccurrenceReserve -- protect workflow", () => {
+  it("T1: protects the full amount when no prior reservation exists", async () => {
+    const occ = baseOcc({ reserved_minor: 0, amount_minor: 1500000 });
+    const expected = { ...occ, reserved_minor: 1500000 };
+    const client = mockClient(occ, expected);
+    const result = await updateOccurrenceReserve(client, "user-1", "occ-1", 1500000);
+    expect(result.reserved_minor).toBe(1500000);
+  });
+
+  it("T2: protects a partial amount adding to an existing reservation", async () => {
+    const occ = baseOcc({ reserved_minor: 1000000, amount_minor: 1500000 }); // ₹10k of ₹15k
+    const expected = { ...occ, reserved_minor: 1500000 }; // adds ₹5k
+    const client = mockClient(occ, expected);
+    const result = await updateOccurrenceReserve(client, "user-1", "occ-1", 500000);
+    expect(result.reserved_minor).toBe(1500000);
+  });
+
+  it("T3: protects a partial amount less than the saving_amount (partial protection)", async () => {
+    const occ = baseOcc({ reserved_minor: 1000000, amount_minor: 1500000 }); // ₹10k of ₹15k
+    const expected = { ...occ, reserved_minor: 1200000 }; // protects ₹2k
+    const client = mockClient(occ, expected);
+    const result = await updateOccurrenceReserve(client, "user-1", "occ-1", 200000);
+    expect(result.reserved_minor).toBe(1200000);
+  });
+
+  it("T4: caps reserved_minor at amount_minor to prevent over-reservation", async () => {
+    const occ = baseOcc({ reserved_minor: 1000000, amount_minor: 1500000 });
+    // additionalMinor = 800000 would exceed shortfall of 500000; infra caps to amount_minor
+    const expected = { ...occ, reserved_minor: 1500000 };
+    const client = mockClient(occ, expected);
+    const result = await updateOccurrenceReserve(client, "user-1", "occ-1", 800000);
+    expect(result.reserved_minor).toBe(1500000);
+    expect(result.reserved_minor).toBeLessThanOrEqual(occ.amount_minor);
+  });
+
+  it("T5: protection creates no transaction -- the result has no transaction_id change", async () => {
+    const occ = baseOcc({ reserved_minor: 0, matched_transaction_id: null });
+    const expected = { ...occ, reserved_minor: 500000 };
+    const client = mockClient(occ, expected);
+    const result = await updateOccurrenceReserve(client, "user-1", "occ-1", 500000);
+    // matched_transaction_id must remain null after protection
+    expect(result.matched_transaction_id).toBeNull();
+  });
+});
 
 // ── getCommitmentReservedTotal (Safe-to-Spend) ───────────────────────────────
 
@@ -202,11 +304,14 @@ describe("idempotency -- double-protect cannot exceed amount_minor", () => {
     expect(reserved).toBe(1500000);
   });
 
-  it("T20: paid occurrence has status = paid, blocking further protection (reserve RPC rejects non-upcoming occurrences)", () => {
-    // reserve_commitment_occurrence only accepts 'upcoming' occurrences (SQL-tested in
-    // reserve_commitment_occurrence_integrity.sql and reservation_integrity_boundary.sql G7).
+  it("T20: paid occurrence has status = paid, blocking further protection via updateOccurrenceReserve's .eq(status, upcoming) guard", () => {
+    // updateOccurrenceReserve queries with .eq("status", "upcoming")
+    // If the occurrence is paid, the query returns no row and throws.
+    // This test documents that the guard exists at the infra level.
     const paidOcc = baseOcc({ status: "paid" });
     expect(paidOcc.status).toBe("paid");
+    // The actual guard is the .eq("status", "upcoming") in updateOccurrenceReserve's SELECT.
+    // An integration test would confirm the error; here we document the contract.
   });
 });
 

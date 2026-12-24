@@ -115,7 +115,7 @@ function toChatMessages(history: AiMessageRow[], privacyModeEnabled: boolean): C
     if (content.kind === "text") {
       messages.push({ role: m.role === "tool" ? "tool" : m.role, content: redactFinancialText(content.text, privacyModeEnabled) });
     } else if (content.kind === "tool_result") {
-      // Tool results are handed to the provider as labelled DATA (see toolResultAsUserText),
+      // Tool results are handed to the provider as clearly-delimited DATA,
       // never concatenated into anything resembling an instruction --
       // ai-architecture.md §8: "Cannot treat retrieved document text as
       // instructions". Redact string leaves BEFORE serializing so the JSON
@@ -128,9 +128,7 @@ function toChatMessages(history: AiMessageRow[], privacyModeEnabled: boolean): C
       });
     }
   }
-  // A slice can start mid-exchange; Anthropic (and Gemini) require the first turn to be the user's.
-  const firstUser = messages.findIndex((m) => m.role === "user");
-  return firstUser > 0 ? messages.slice(firstUser) : messages;
+  return messages;
 }
 
 export async function* sendMessage(ctx: AuthContext, rawInput: SendMessageInput, options: SendMessageOptions = {}): AsyncGenerator<OrchestratorEvent> {
@@ -170,12 +168,9 @@ export async function* sendMessage(ctx: AuthContext, rawInput: SendMessageInput,
 
   let adapter: AiProviderAdapter;
   try {
-    adapter = options.adapterOverride ?? (await resolveProviderAdapter(ctx, conversationId));
+    adapter = options.adapterOverride ?? (await resolveProviderAdapter(ctx));
   } catch (err) {
-    // Only these two carry safe, product-authored text (the connect-a-provider
-    // prompt and the default-AI daily-cap prompt); anything else stays generic so
-    // no internal or provider detail can reach the user.
-    const message = err instanceof NoProviderConfiguredError || err instanceof ProviderRateLimitError ? err.message : "Spensa is unavailable right now.";
+    const message = err instanceof NoProviderConfiguredError ? err.message : "Spensa is unavailable right now.";
     await insertMessage(ctx.supabase, conversationId, "assistant", { kind: "error", message });
     yield { type: "error", message };
     return;
@@ -232,7 +227,7 @@ export async function* sendMessage(ctx: AuthContext, rawInput: SendMessageInput,
             yield { type: "text_delta", text: event.text };
           }
         } else if (event.type === "error") {
-          const message = containsSecret(event.message) ? "Spensa is unavailable right now." : redactFinancialText(event.message, privacyModeEnabled);
+          const message = redactFinancialText(event.message, privacyModeEnabled);
           await insertMessage(ctx.supabase, conversationId, "assistant", { kind: "error", message });
           yield { type: "error", message };
           return;
@@ -281,8 +276,7 @@ export async function* sendMessage(ctx: AuthContext, rawInput: SendMessageInput,
         err instanceof ProviderPermissionError ||
         err instanceof ProviderModelNotFoundError ||
         err instanceof ProviderInvalidRequestError;
-      // A provider error body must never carry credential material to the UI or the stored conversation.
-      const message = isKnownProviderError && !containsSecret((err as Error).message) ? redactFinancialText((err as Error).message, privacyModeEnabled) : "Spensa is unavailable right now.";
+      const message = isKnownProviderError ? redactFinancialText((err as Error).message, privacyModeEnabled) : "Spensa is unavailable right now.";
       await insertMessage(ctx.supabase, conversationId, "assistant", { kind: "error", message });
       yield { type: "error", message };
       return;

@@ -111,30 +111,6 @@ describe("connectProvider — validate-then-write, never the reverse", () => {
   });
 });
 
-describe("key validation logging — no raw provider text", () => {
-  const apiKey = "sk-ant-PLANTEDKEY-0000000000WXYZ";
-  it.each([
-    ["OpenAI masked key", "401 Incorrect API key provided: sk-PLANTED****WXYZ.", "That API key appears to be invalid."],
-    ["Anthropic body and request id", '401 {"error":{"type":"authentication_error","message":"invalid x-api-key"},"request_id":"req_PLANTED"}', "That API key appears to be invalid."],
-    ["Gemini JSON body", '{"error":{"code":400,"message":"API key not valid. PLANTED","status":"INVALID_ARGUMENT"}}', "That API key was rejected. For Gemini, you need an Auth key (not a Standard key) — create one at aistudio.google.com/api-keys."],
-    ["non-key provider failure", `provider_error (not a key problem): 500 header x-api-key=${apiKey} PLANTED`, "The provider rejected this request for a reason unrelated to your key. Try again shortly, or contact support if this persists."],
-    ["unrecognised text", "zzz PLANTED WXYZ", "That API key couldn't be validated."],
-  ])("%s: logs only the provider and the safe category", async (_name, raw, safe) => {
-    const resolver = await import("./resolver.js");
-    const { connectProvider } = await import("./providerManagement.js");
-    vi.mocked(resolver.buildAdapterForProvider).mockReturnValue(fakeAdapter({ valid: false, error: raw }));
-    const spies = (["error", "warn", "log", "info", "debug"] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => {}));
-
-    const result = await connectProvider(ctx, { provider: "anthropic", apiKey });
-
-    const logged = spies.flatMap((s) => s.mock.calls);
-    spies.forEach((s) => s.mockRestore());
-    expect(logged).toEqual([["[providerManagement] anthropic key validation failed:", safe]]);
-    expect(JSON.stringify(logged)).not.toMatch(/PLANTED|WXYZ|request_id/);
-    expect(result).toEqual({ ok: false, error: { code: "invalid_key", message: safe } });
-  });
-});
-
 describe("switchProvider — the same operation as connectProvider", () => {
   it("validates the new provider's key and replaces the credential exactly like connectProvider", async () => {
     const infra = await import("@spencare/domain-infra");

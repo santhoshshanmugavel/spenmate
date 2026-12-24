@@ -1,21 +1,22 @@
 /**
  * GET|POST /api/cron/merchant-resolve-recovery
  *
- * Advances the service-role-only, checkpointed exact-match backfill. Unresolved
- * rows do not prevent later transactions from being examined.
+ * Processes unresolved transactions (merchant IS NOT NULL but merchant_identity_id IS NULL)
+ * in batches of up to 50, oldest-first. Calls resolveMerchant and links high-confidence
+ * matches. Low-confidence and no-match records are left for future runs or manual backfill.
  *
  * Secured with CRON_SECRET or SUPABASE_CRON_SECRET. Safe to run repeatedly — only links
  * records that are still unresolved (idempotent). Never overwrites a confirmed identity.
  */
 
 import { NextResponse } from "next/server";
-import { createServiceRoleClient } from "@spencare/domain-infra";
+import { createServiceRoleClient, linkTransactionMerchant } from "@spencare/domain-infra";
+import { resolveMerchant } from "@spencare/domain-application";
 import type { TypedSupabaseClient } from "@spencare/domain-infra";
 
 export const dynamic = "force-dynamic";
 
-const BATCH_SIZE = 200;
-const MAX_BATCHES = 5;
+const BATCH_SIZE = 50;
 
 function verifyCronAuth(request: Request): boolean {
   const auth = request.headers.get("authorization");
@@ -34,28 +35,42 @@ async function runRecovery() {
     process.env.SUPABASE_SERVICE_ROLE_KEY!,
   ) as TypedSupabaseClient;
 
-  const rpcClient = serviceClient as unknown as {
-    rpc: (name: string, args: { p_limit: number }) => Promise<{
-      data: { scanned: number; linked: number; unresolved: number; errors: number; cycle_finished: boolean } | null;
-      error: unknown;
-    }>;
-  };
-  let claimed = 0;
+  // Oldest-first so each run makes forward progress and can be safely re-run
+  const { data: rows, error } = await serviceClient
+    .from("transactions")
+    .select("id, user_id, merchant")
+    .is("merchant_identity_id", null)
+    .is("deleted_at", null)
+    .in("type", ["income", "expense"])
+    .not("merchant", "is", null)
+    .order("created_at", { ascending: true })
+    .limit(BATCH_SIZE);
+
+  if (error) throw new Error(`DB query failed: ${String(error)}`);
+
   let linked = 0;
   let skipped = 0;
   let errors = 0;
-  let cycleFinished = false;
-  for (let i = 0; i < MAX_BATCHES; i++) {
-    const { data, error } = await rpcClient.rpc("run_merchant_backfill_batch", { p_limit: BATCH_SIZE });
-    if (error || !data) throw new Error("Merchant backfill batch failed");
-    claimed += data.scanned;
-    linked += data.linked;
-    skipped += data.unresolved;
-    errors += data.errors;
-    cycleFinished = data.cycle_finished;
-    if (cycleFinished) break;
+
+  for (const row of rows ?? []) {
+    try {
+      const resolution = await resolveMerchant(serviceClient, row.user_id, { rawName: row.merchant as string });
+      if (resolution?.confidence === "high") {
+        await linkTransactionMerchant(serviceClient, row.user_id, row.id, resolution.merchant.id);
+        linked++;
+      } else {
+        skipped++;
+      }
+    } catch (e) {
+      errors++;
+      console.error("[merchant-resolve-recovery] failed", {
+        transactionId: row.id,
+        error: e instanceof Error ? e.message : String(e),
+      });
+    }
   }
-  return { claimed, linked, skipped, errors, cycleFinished };
+
+  return { claimed: rows?.length ?? 0, linked, skipped, errors };
 }
 
 export async function GET(request: Request) {

@@ -116,7 +116,7 @@ export default async function AnalyticsPage({
     <AppShell
       rail={
         <NavigationRail
-          brand={<img src="/spencare-icon.svg" alt="Spenmate" width={24} height={24} className="shrink-0" />}
+          brand={<img src="/spencare-icon.svg" alt="Spencare" width={24} height={24} className="shrink-0" />}
           items={PRIMARY_NAV_ITEMS}
           extraFooterSlot={
             <>

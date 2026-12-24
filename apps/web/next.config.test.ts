@@ -22,9 +22,3 @@ describe("next.config.ts — Server Actions body size limit", () => {
     expect(bytes).toBeGreaterThan(5 * 1024 * 1024);
   });
 });
-
-describe("next.config.ts — development logging", () => {
-  it("never prints Server Action arguments (passwords, AI provider keys)", () => {
-    expect(nextConfig.logging && nextConfig.logging.serverFunctions).toBe(false);
-  });
-});

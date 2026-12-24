@@ -6,13 +6,9 @@ import type { TypedSupabaseClient } from "./supabaseClients.js";
  * see that migration for why a Postgres counter table, not an in-memory
  * limiter or a new third-party dependency, is the correct
  * "infrastructure-native" choice for a serverless-style deployment
- * target.
- *
- * SECURITY: the RPC accepts a caller-chosen bucket name, so it is granted to
- * `service_role` ONLY (migration 20261222000010). Always pass a service-role
- * client and build the bucket from a server-verified identity (session user id,
- * IP, normalized email) -- never from client input. An anon/authenticated client
- * is denied by the database.
+ * target. Works with a plain anon-key client (no authenticated session
+ * required) -- this is deliberately callable BEFORE login/signup
+ * succeed, which is exactly when it's needed.
  */
 export async function checkAndIncrementRateLimit(
   client: TypedSupabaseClient,

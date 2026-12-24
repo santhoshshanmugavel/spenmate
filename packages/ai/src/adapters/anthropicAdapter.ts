@@ -7,7 +7,6 @@ import {
   ProviderOutageError,
   ProviderPermissionError,
   ProviderRateLimitError,
-  toolResultAsUserText,
 } from "../provider.js";
 import type { AiEvent, AiProviderAdapter, ChatMessage, ToolDefinition } from "../provider.js";
 
@@ -63,7 +62,7 @@ export class AnthropicAdapter implements AiProviderAdapter {
     try {
       const anthropicMessages = messages.map((m) => ({
         role: m.role === "tool" ? ("user" as const) : m.role,
-        content: m.role === "tool" ? toolResultAsUserText(m) : m.content,
+        content: m.content,
       }));
 
       const anthropicTools = tools.map((t) => ({
@@ -108,27 +107,26 @@ export class AnthropicAdapter implements AiProviderAdapter {
       // status-code taxonomy as distinct classes; this just maps them
       // onto Spensa's provider-agnostic equivalents (provider.ts) rather
       // than inventing a new one.
-      // Fixed product text only: SDK error messages carry the raw provider body (request ids, key fragments).
       if (err instanceof Anthropic.RateLimitError) {
         throw new ProviderRateLimitError();
       }
       if (err instanceof Anthropic.AuthenticationError) {
-        throw new ProviderAuthenticationError();
+        throw new ProviderAuthenticationError(err.message);
       }
       if (err instanceof Anthropic.PermissionDeniedError) {
-        throw new ProviderPermissionError();
+        throw new ProviderPermissionError(err.message);
       }
       if (err instanceof Anthropic.NotFoundError) {
-        throw new ProviderModelNotFoundError();
+        throw new ProviderModelNotFoundError(err.message);
       }
       if (err instanceof Anthropic.BadRequestError || err instanceof Anthropic.UnprocessableEntityError) {
-        throw new ProviderInvalidRequestError();
+        throw new ProviderInvalidRequestError(err.message);
       }
       if (err instanceof Anthropic.APIConnectionError || err instanceof Anthropic.InternalServerError) {
         throw new ProviderOutageError();
       }
       if (err instanceof Anthropic.APIError) {
-        throw new MalformedProviderResponseError();
+        throw new MalformedProviderResponseError(err.message);
       }
       throw err;
     }
