@@ -23,6 +23,7 @@ export * from "./mcpSessionsRepo.js";
 export * from "./oauthRepo.js";
 export * from "./accountDeletionRepo.js";
 export * from "./rateLimitRepo.js";
+export * from "./managedAiQuotaRepo.js";
 export * from "./notificationsRepo.js";
 export * from "./channelConnectionsRepo.js";
 export * from "./notificationPreferencesRepo.js";

@@ -5,9 +5,47 @@ const { mockExtract, mockCreateServiceClient } = vi.hoisted(() => ({
   mockCreateServiceClient: vi.fn(),
 }));
 
-vi.mock("@spencare/ai", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@spencare/ai")>();
-  return { ...actual, extractReceiptFromImage: mockExtract };
+// Synchronous inline factory avoids loading the full @spencare/ai graph
+// (including @google/genai and @anthropic-ai/sdk) via importOriginal(), which
+// takes ~2 s and intermittently exceeds Vitest's 5 s default timeout under
+// parallel-suite load. The route and test share the same mock registry, so
+// instanceof checks for the inlined error classes work correctly.
+vi.mock("@spencare/ai", () => {
+  class ReceiptExtractionBlockedError extends Error {
+    constructor() {
+      super(
+        "This document can’t be sent for extraction because it contains something that looks like a credential or secret. Remove it and try again.",
+      );
+      this.name = "ReceiptExtractionBlockedError";
+    }
+  }
+  class ReceiptExtractionCapabilityError extends Error {
+    constructor(provider: string) {
+      super(`Receipt extraction is not yet supported for provider '${provider}'.`);
+      this.name = "ReceiptExtractionCapabilityError";
+    }
+  }
+  class NoProviderConfiguredError extends Error {
+    constructor(message = "Connect an AI provider in Settings to start using Spensa.") {
+      super(message);
+      this.name = "NoProviderConfiguredError";
+    }
+  }
+  class DailyQuotaExhaustedError extends Error {
+    readonly quota: unknown;
+    constructor(quota: unknown) {
+      super("Daily limit reached.");
+      this.name = "DailyQuotaExhaustedError";
+      this.quota = quota;
+    }
+  }
+  return {
+    extractReceiptFromImage: mockExtract,
+    ReceiptExtractionBlockedError,
+    ReceiptExtractionCapabilityError,
+    NoProviderConfiguredError,
+    DailyQuotaExhaustedError,
+  };
 });
 
 vi.mock("@/lib/supabase/server", () => ({

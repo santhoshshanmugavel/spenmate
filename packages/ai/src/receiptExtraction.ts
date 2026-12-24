@@ -5,15 +5,28 @@
  * The caller must pipe the structured result through the existing proposal /
  * confirmation flow before any transaction is created.
  *
- * Currently Anthropic-only for vision; other providers get a clear capability
- * error instead of a fabricated result.
+ * Supported providers: Anthropic (BYOK), Google Gemini (BYOK + managed default).
+ * Other providers get a clear capability error instead of a fabricated result.
  */
 
 import Anthropic from "@anthropic-ai/sdk";
+import { GoogleGenAI, ApiError } from "@google/genai";
 import { containsSecret } from "@spencare/domain-core";
-import { decryptSecret, getActiveEncryptedCredential } from "@spencare/domain-infra";
+import { decryptSecret, getActiveEncryptedCredential, getProfile, reserveManagedAiQuota } from "@spencare/domain-infra";
 import type { AuthContext } from "@spencare/domain-application";
-import { NoProviderConfiguredError } from "./provider.js";
+import {
+  NoProviderConfiguredError,
+  MalformedProviderResponseError,
+  ProviderAuthenticationError,
+  ProviderInvalidRequestError,
+  ProviderModelNotFoundError,
+  ProviderOutageError,
+  ProviderPermissionError,
+  ProviderRateLimitError,
+  DailyQuotaExhaustedError,
+} from "./provider.js";
+import { computeQuotaPeriod } from "./quotaPeriod.js";
+import { DEFAULT_AI_DAILY_LIMIT } from "./resolver.js";
 
 export interface ReceiptExtraction {
   documentKind?: "receipt" | "statement" | "unknown";
@@ -38,7 +51,7 @@ export interface ReceiptItemExtraction {
 
 export class ReceiptExtractionCapabilityError extends Error {
   constructor(provider: string) {
-    super(`Receipt extraction is not yet supported for provider '${provider}'. Connect an Anthropic provider to use this feature.`);
+    super(`Receipt extraction is not yet supported for provider '${provider}'. Connect an Anthropic or Gemini provider to use this feature.`);
     this.name = "ReceiptExtractionCapabilityError";
   }
 }
@@ -83,20 +96,65 @@ export class ReceiptExtractionBlockedError extends Error {
   }
 }
 
+type SupportedMimeType = "image/png" | "image/jpeg" | "image/webp" | "image/gif" | "application/pdf";
+
 export async function extractReceiptFromImage(
   ctx: AuthContext,
   imageBase64: string,
-  mimeType: "image/png" | "image/jpeg" | "image/webp" | "image/gif" | "application/pdf",
+  mimeType: SupportedMimeType,
 ): Promise<ReceiptExtraction> {
   const credential = await getActiveEncryptedCredential(ctx.serviceRoleSupabase, ctx.userId);
-  if (!credential) throw new NoProviderConfiguredError();
 
-  if (credential.provider !== "anthropic") {
+  // Determine provider, API key, and (for Gemini) the model to use.
+  // Resolution order mirrors resolveProviderAdapter in resolver.ts:
+  //   no credential → managed Gemini (GEMINI_API_KEY)
+  //   anthropic     → Anthropic BYOK
+  //   google        → Gemini BYOK (GEMINI_MODEL)
+  //   anything else → capability error
+  let providerName: "anthropic" | "google";
+  let apiKey: string;
+  // geminiModel is set only when providerName === "google"
+  let geminiModel: string | undefined;
+
+  if (!credential) {
+    const managedKey = process.env.GEMINI_API_KEY?.trim();
+    if (!managedKey) throw new NoProviderConfiguredError();
+    providerName = "google";
+    apiKey = managedKey;
+    geminiModel = process.env.GEMINI_MANAGED_MODEL?.trim() || "gemini-3.5-flash-lite";
+
+    // Charge one managed allowance unit for a user-initiated extraction.
+    // Uses the same timezone-aware calendar-day logic as the chat resolver.
+    let timezone: string | null = null;
+    try {
+      const profile = await getProfile(ctx.supabase, ctx.userId);
+      timezone = profile?.timezone ?? null;
+    } catch { timezone = null; }
+
+    const period = computeQuotaPeriod(timezone);
+    const limit = Number(process.env.DEFAULT_AI_DAILY_LIMIT) || DEFAULT_AI_DAILY_LIMIT;
+    const quota = await reserveManagedAiQuota(ctx.serviceRoleSupabase, ctx.userId, period.periodDate, limit);
+    if (!quota.allowed) {
+      throw new DailyQuotaExhaustedError({
+        limit,
+        usedCount: quota.usedCount,
+        resetAt: period.resetAt.toISOString(),
+        timezone: period.timezone,
+        timezoneAbbr: period.timezoneAbbr,
+        isUtcFallback: period.isUtcFallback,
+      });
+    }
+  } else if (credential.provider === "anthropic") {
+    providerName = "anthropic";
+    apiKey = decryptSecret(credential.encryptedApiKey, process.env.AI_PROVIDER_ENCRYPTION_KEY);
+  } else if (credential.provider === "google") {
+    providerName = "google";
+    apiKey = decryptSecret(credential.encryptedApiKey, process.env.AI_PROVIDER_ENCRYPTION_KEY);
+    // Same default as DEFAULT_GEMINI_MODEL in geminiAdapter.ts
+    geminiModel = process.env.GEMINI_MODEL?.trim() || "gemini-3.8-flash";
+  } else {
     throw new ReceiptExtractionCapabilityError(credential.provider);
   }
-
-  const apiKey = decryptSecret(credential.encryptedApiKey, process.env.AI_PROVIDER_ENCRYPTION_KEY);
-  const client = new Anthropic({ apiKey });
 
   // D4 mandatory-security scan: always on, independent of Privacy Mode. The
   // provider receives the prompt plus the document bytes, so both are
@@ -126,6 +184,21 @@ export async function extractReceiptFromImage(
     throw new ReceiptExtractionBlockedError();
   }
 
+  // Provider call -- both paths return the raw text the model produced.
+  const responseText =
+    providerName === "anthropic"
+      ? await callAnthropic(apiKey, imageBase64, mimeType)
+      : await callGemini(apiKey, geminiModel!, imageBase64, mimeType);
+
+  return parseExtractionResponse(responseText, mimeType);
+}
+
+async function callAnthropic(
+  apiKey: string,
+  imageBase64: string,
+  mimeType: SupportedMimeType,
+): Promise<string | null> {
+  const client = new Anthropic({ apiKey });
   const response = await client.messages.create({
     model: "claude-haiku-4-5-20251001",
     max_tokens: 2500,
@@ -136,17 +209,53 @@ export async function extractReceiptFromImage(
           mimeType === "application/pdf"
             ? { type: "document", source: { type: "base64", media_type: mimeType, data: imageBase64 } }
             : { type: "image", source: { type: "base64", media_type: mimeType, data: imageBase64 } },
-          {
-            type: "text",
-            text: EXTRACTION_PROMPT,
-          },
+          { type: "text", text: EXTRACTION_PROMPT },
         ],
       },
     ],
   });
-
   const textBlock = response.content.find((b) => b.type === "text");
-  if (!textBlock || textBlock.type !== "text") {
+  return textBlock?.type === "text" ? textBlock.text : null;
+}
+
+async function callGemini(
+  apiKey: string,
+  model: string,
+  imageBase64: string,
+  mimeType: SupportedMimeType,
+): Promise<string | null> {
+  try {
+    const ai = new GoogleGenAI({ apiKey });
+    const response = await ai.models.generateContent({
+      model,
+      contents: [
+        {
+          role: "user",
+          parts: [
+            { inlineData: { mimeType, data: imageBase64 } },
+            { text: EXTRACTION_PROMPT },
+          ],
+        },
+      ],
+    });
+    return response.text ?? null;
+  } catch (err) {
+    if (err instanceof ApiError) {
+      const status = err.status;
+      if (status === 401) throw new ProviderAuthenticationError(err.message);
+      if (status === 403) throw new ProviderPermissionError(err.message);
+      if (status === 404) throw new ProviderModelNotFoundError(err.message);
+      if (status === 429) throw new ProviderRateLimitError();
+      if (status === 400 || status === 422) throw new ProviderInvalidRequestError(err.message);
+      if (status !== undefined && status >= 500) throw new ProviderOutageError();
+      throw new MalformedProviderResponseError(err.message);
+    }
+    throw err;
+  }
+}
+
+function parseExtractionResponse(responseText: string | null, mimeType: SupportedMimeType): ReceiptExtraction {
+  if (responseText === null) {
     return {
       documentKind: "unknown",
       merchantName: null, itemName: null, amountMinor: null, currency: null,
@@ -155,7 +264,7 @@ export async function extractReceiptFromImage(
   }
 
   try {
-    const raw = textBlock.text.trim().replace(/^```json\n?/, "").replace(/\n?```$/, "");
+    const raw = responseText.trim().replace(/^```json\n?/, "").replace(/\n?```$/, "");
     const parsed = JSON.parse(raw) as Partial<ReceiptExtraction>;
     const documentKind = parsed.documentKind === "receipt" || parsed.documentKind === "statement"
       ? parsed.documentKind : "unknown";
@@ -178,7 +287,7 @@ export async function extractReceiptFromImage(
     return {
       merchantName: null, itemName: null, amountMinor: null, currency: null,
       occurredAt: null, categorySuggestion: null, confidence: "low",
-      rawText: textBlock.text.slice(0, 500), items: [],
+      rawText: responseText.slice(0, 500), items: [],
     };
   }
 }

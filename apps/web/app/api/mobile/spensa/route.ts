@@ -88,6 +88,8 @@ export async function POST(request: Request): Promise<Response> {
           if (request.signal.aborted) break;
         }
       } catch (err) {
+        // quota_exhausted events are yielded by the orchestrator and flow through
+        // the for-await loop normally. This catch is only for unexpected throws.
         const message = err instanceof Error && (err.message === "Not authenticated." || err.message === "AI provider not configured." || err.message === "Privacy mode active.")
           ? err.message
           : "Something went wrong. Please try again.";

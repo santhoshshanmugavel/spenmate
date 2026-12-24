@@ -378,3 +378,25 @@ describe("<SpensaChat> — accessibility", () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 });
+
+describe("<SpensaChat> — quota exhausted state accessibility", () => {
+  it("has no axe violations when the daily quota banner is shown", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(global, "fetch").mockResolvedValue(
+      sseResponse([
+        {
+          type: "quota_exhausted",
+          message: "Daily message limit reached.",
+          quota: { used: 10, limit: 10, remaining: 0, timezoneAbbr: "IST" },
+        },
+      ]),
+    );
+
+    const { container } = render(<SpensaChat {...baseProps} />);
+    await user.type(screen.getByLabelText("Message Spensa"), "test");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+
+    await waitFor(() => screen.getByRole("alert"));
+    expect(await axe(container)).toHaveNoViolations();
+  });
+});

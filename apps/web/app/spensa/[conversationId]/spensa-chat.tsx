@@ -5,10 +5,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { AlertTriangle, Sparkles, MessageSquarePlus, Send, Bot, Mic, MicOff, Copy, Check, RefreshCw, Headphones, HeadphoneOff, Paperclip, X, FileText, Image as ImageIcon } from "lucide-react";
+import { AlertTriangle, Sparkles, MessageSquarePlus, Send, Bot, Mic, MicOff, Copy, Check, RefreshCw, Headphones, HeadphoneOff, Paperclip, X, FileText, Image as ImageIcon, Zap } from "lucide-react";
 import { Loader } from "@/components/spencare/loader";
 import type { AccountRow, CategoryRow, GoalRow } from "@spencare/domain-application";
-import type { AiConversationRow, AiMessageRow, ReceiptExtraction } from "@spencare/ai";
+import type { AiConversationRow, AiMessageRow, ReceiptExtraction, DailyQuotaPayload } from "@spencare/ai";
 import { Button } from "@/components/ui/button";
 import { ConsequentialActionPreview, type ActionPreview, type ConsequentialActionState } from "@/components/spencare/consequential-action-preview";
 import { confirmCommandAction, cancelCommandAction } from "../actions";
@@ -88,6 +88,7 @@ export function SpensaChat({
     extraction?: ReceiptExtraction;
   } | null>(null);
   const [receiptReviewOpen, setReceiptReviewOpen] = useState(false);
+  const [quotaExhausted, setQuotaExhausted] = useState<DailyQuotaPayload | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const recognitionRef = useRef<any>(null);
@@ -172,6 +173,9 @@ export function SpensaChat({
         } else if (event.type === "proposal") {
           setMessages((m) => [...m, { id: `proposal-${event.confirmationId}`, role: "assistant", kind: "proposal", proposal: event as DisplayMessage["proposal"] }]);
           setConfirmStates((s) => ({ ...s, [event.confirmationId as string]: { state: "proposed" } }));
+        } else if (event.type === "quota_exhausted") {
+          setQuotaExhausted(event.quota as DailyQuotaPayload);
+          setMessages((m) => [...m, { id: `err-${Date.now()}`, role: "assistant", kind: "error", text: event.message as string }]);
         } else if (event.type === "error") {
           setMessages((m) => [...m, { id: `err-${Date.now()}`, role: "assistant", kind: "error", text: event.message as string }]);
         } else if (event.type === "message_complete") {
@@ -480,6 +484,18 @@ export function SpensaChat({
           onDragOver={(e) => e.preventDefault()}
           onDrop={handleDrop}
         >
+          {quotaExhausted ? (
+            <div role="alert" className="mx-auto mb-2 flex max-w-2xl items-start gap-2 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2">
+              <Zap className="mt-0.5 size-3.5 shrink-0 text-destructive" aria-hidden="true" />
+              <p className="text-xs text-destructive">
+                Daily limit reached. Resets at 12:00 AM {quotaExhausted.timezoneAbbr}.{" "}
+                <Link href="/settings/ai" className="underline underline-offset-2 hover:no-underline">
+                  Connect your own AI key
+                </Link>{" "}
+                for unlimited access.
+              </p>
+            </div>
+          ) : null}
           <input
             ref={fileInputRef}
             type="file"
@@ -564,7 +580,7 @@ export function SpensaChat({
                   "disabled:opacity-50",
                   "min-h-[48px] max-h-40",
                 )}
-                disabled={isStreaming}
+                disabled={isStreaming || !!quotaExhausted}
               />
             </div>
             {mounted && getSpeechRecognitionClass() && hasTTS() ? (
@@ -597,7 +613,7 @@ export function SpensaChat({
             <Button
               type="submit"
               size="icon"
-              disabled={isStreaming || isPending || !input.trim()}
+              disabled={isStreaming || isPending || !input.trim() || !!quotaExhausted}
               className="size-12 shrink-0 rounded-xl"
               aria-label="Send"
             >

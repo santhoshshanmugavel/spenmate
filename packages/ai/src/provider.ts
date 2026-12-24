@@ -128,3 +128,37 @@ export class ProviderNotImplementedError extends Error {
     this.name = "ProviderNotImplementedError";
   }
 }
+
+/** Structured payload included in a DailyQuotaExhaustedError. */
+export interface DailyQuotaPayload {
+  limit: number;
+  usedCount: number;
+  resetAt: string;       // ISO timestamp (UTC)
+  timezone: string;      // IANA timezone
+  timezoneAbbr: string;  // e.g. "IST"
+  isUtcFallback: boolean;
+}
+
+/**
+ * Thrown by `resolveDefaultAdapter` when the per-user calendar-day managed
+ * AI allowance is exhausted. Carries structured quota info so the UI can
+ * display the exact reset time and remaining count without a separate API
+ * call. Never thrown for BYOK paths; BYOK has no managed allowance.
+ */
+export class DailyQuotaExhaustedError extends Error {
+  readonly quota: DailyQuotaPayload;
+  constructor(quota: DailyQuotaPayload) {
+    const resetParts = new Intl.DateTimeFormat("en-US", {
+      timeZone: quota.timezone,
+      month: "short",
+      day: "numeric",
+    }).formatToParts(new Date(quota.resetAt));
+    const dateStr = resetParts.map((p) => p.value).join("");
+    super(
+      `You've used all ${quota.limit} of today's Spensa AI messages. ` +
+        `Your next ${quota.limit} messages are available at 12:00 AM ${quota.timezoneAbbr} on ${dateStr}.`,
+    );
+    this.name = "DailyQuotaExhaustedError";
+    this.quota = quota;
+  }
+}
