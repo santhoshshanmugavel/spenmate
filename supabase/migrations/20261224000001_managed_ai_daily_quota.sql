@@ -100,11 +100,14 @@ begin
 end;
 $$;
 
-revoke execute on function reserve_managed_ai_quota(uuid, date, integer) from public;
+revoke execute on function reserve_managed_ai_quota(uuid, date, integer) from public, anon, authenticated;
 -- Only service-role (server-side) calls this function.
--- Do NOT grant to anon or authenticated: the caller supplies p_user_id from
--- application code that already validated the authenticated JWT. Granting to
--- authenticated would allow a user to pass any other user's UUID.
+-- Supabase ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public issues
+-- direct individual grants to anon, authenticated, and service_role for every
+-- new function. REVOKE FROM public alone is a no-op against those grants.
+-- Explicit REVOKE FROM anon and authenticated removes the individual entries
+-- from pg_proc.proacl, closing the PostgREST exposure that would allow any
+-- caller to supply an arbitrary p_user_id and exhaust another user's quota.
 
 -- ---------------------------------------------------------------------------
 -- get_managed_ai_quota_status
@@ -132,7 +135,7 @@ begin
 end;
 $$;
 
-revoke execute on function get_managed_ai_quota_status(uuid, date) from public;
+revoke execute on function get_managed_ai_quota_status(uuid, date) from public, anon;
 grant execute on function get_managed_ai_quota_status(uuid, date) to authenticated;
 
 -- Cleanup: old quota rows from previous days are small (one row/user/day) but

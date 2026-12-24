@@ -20,9 +20,11 @@ import type { AiEvent, AiProviderAdapter, ChatMessage, ToolDefinition } from "..
 export class AnthropicAdapter implements AiProviderAdapter {
   provider = "anthropic" as const;
   private client: Anthropic;
+  private model: string;
 
-  constructor(apiKey: string) {
+  constructor(apiKey: string, model?: string) {
     this.client = new Anthropic({ apiKey });
+    this.model = model ?? "claude-sonnet-5";
   }
 
   /**
@@ -72,7 +74,7 @@ export class AnthropicAdapter implements AiProviderAdapter {
       }));
 
       const stream = this.client.messages.stream({
-        model: "claude-sonnet-5",
+        model: this.model,
         max_tokens: 1024,
         system,
         messages: anthropicMessages,

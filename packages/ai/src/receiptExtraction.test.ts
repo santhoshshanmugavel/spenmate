@@ -259,12 +259,15 @@ describe("receipt extraction — Gemini BYOK", () => {
 describe("receipt extraction — managed Gemini (no BYOK credential)", () => {
   beforeEach(() => {
     domainInfraMock.getActiveEncryptedCredential.mockResolvedValue(null);
+    domainInfraMock.reserveManagedAiQuota.mockClear();
     vi.stubEnv("GEMINI_API_KEY", "managed-gemini-key");
   });
 
   it("uses managed Gemini when no BYOK credential and GEMINI_API_KEY is set", async () => {
     generateContent.mockResolvedValue({
-      text: JSON.stringify({ documentKind: "receipt", merchantName: "Swiggy", amountMinor: 38000, currency: "INR", confidence: "high", items: [] }),
+      text: JSON.stringify({
+        documentKind: "receipt", merchantName: "Swiggy", amountMinor: 38000, currency: "INR", confidence: "high", items: [],
+      }),
     });
     const result = await extractReceiptFromImage(ctx, "aW1n", "image/jpeg");
     expect(generateContent).toHaveBeenCalledWith(expect.objectContaining({
@@ -276,27 +279,71 @@ describe("receipt extraction — managed Gemini (no BYOK credential)", () => {
     }));
     expect(result.merchantName).toBe("Swiggy");
     expect(result.amountMinor).toBe(38000);
+    expect(createMessage).not.toHaveBeenCalled();
   });
 
-  it("uses GEMINI_MANAGED_MODEL when set, not GEMINI_MODEL", async () => {
-    vi.stubEnv("GEMINI_MANAGED_MODEL", "gemini-3.5-flash-lite");
-    vi.stubEnv("GEMINI_MODEL", "gemini-3.6-flash"); // must NOT be used for managed path
-    generateContent.mockResolvedValue({ text: JSON.stringify({ documentKind: "receipt", confidence: "low", items: [] }) });
+  it("uses Gemini (not Anthropic) even when ANTHROPIC_API_KEY is set — managed path is Gemini only", async () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "anthropic-key-must-not-be-used");
+    generateContent.mockResolvedValue({
+      text: JSON.stringify({ documentKind: "receipt", confidence: "low", items: [] }),
+    });
     await extractReceiptFromImage(ctx, "aW1n", "image/png");
-    expect(generateContent).toHaveBeenCalledWith(expect.objectContaining({ model: "gemini-3.5-flash-lite" }));
-  });
-
-  it("defaults to gemini-3.5-flash-lite when GEMINI_MANAGED_MODEL is unset", async () => {
-    vi.stubEnv("GEMINI_MANAGED_MODEL", "");
-    generateContent.mockResolvedValue({ text: JSON.stringify({ documentKind: "receipt", confidence: "low", items: [] }) });
-    await extractReceiptFromImage(ctx, "aW1n", "image/png");
-    expect(generateContent).toHaveBeenCalledWith(expect.objectContaining({ model: "gemini-3.5-flash-lite" }));
+    expect(generateContent).toHaveBeenCalledTimes(1);
+    expect(createMessage).not.toHaveBeenCalled();
   });
 
   it("throws NoProviderConfiguredError when GEMINI_API_KEY is also unset", async () => {
     vi.stubEnv("GEMINI_API_KEY", "");
     await expect(extractReceiptFromImage(ctx, "aW1n", "image/png")).rejects.toBeInstanceOf(NoProviderConfiguredError);
+    expect(createMessage).not.toHaveBeenCalled();
     expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it("uses GEMINI_MANAGED_MODEL when set for extraction — mirrors resolver managed model logic", async () => {
+    vi.stubEnv("GEMINI_MANAGED_MODEL", "gemini-3.5-flash-lite");
+    generateContent.mockResolvedValue({
+      text: JSON.stringify({ documentKind: "receipt", confidence: "low", items: [] }),
+    });
+    await extractReceiptFromImage(ctx, "aW1n", "image/png");
+    expect(generateContent).toHaveBeenCalledWith(expect.objectContaining({ model: "gemini-3.5-flash-lite" }));
+  });
+
+  it("defaults to gemini-3.5-flash-lite when GEMINI_MANAGED_MODEL is unset — matches resolver default", async () => {
+    vi.stubEnv("GEMINI_MANAGED_MODEL", "");
+    generateContent.mockResolvedValue({
+      text: JSON.stringify({ documentKind: "receipt", confidence: "low", items: [] }),
+    });
+    await extractReceiptFromImage(ctx, "aW1n", "image/png");
+    expect(generateContent).toHaveBeenCalledWith(expect.objectContaining({ model: "gemini-3.5-flash-lite" }));
+  });
+
+  it("GEMINI_MANAGED_MODEL does not affect BYOK Gemini model — BYOK uses GEMINI_MODEL env var", async () => {
+    vi.stubEnv("GEMINI_MANAGED_MODEL", "gemini-3.5-flash-lite");
+    vi.stubEnv("GEMINI_MODEL", "gemini-3.8-flash");
+    domainInfraMock.getActiveEncryptedCredential.mockResolvedValueOnce({ provider: "google", encryptedApiKey: "enc" });
+    generateContent.mockResolvedValue({
+      text: JSON.stringify({ documentKind: "receipt", confidence: "low", items: [] }),
+    });
+    await extractReceiptFromImage(ctx, "aW1n", "image/png");
+    // BYOK Gemini uses GEMINI_MODEL, not GEMINI_MANAGED_MODEL
+    expect(generateContent).toHaveBeenCalledWith(expect.objectContaining({ model: "gemini-3.8-flash" }));
+    // Quota must NOT be charged for BYOK users
+    expect(domainInfraMock.reserveManagedAiQuota).not.toHaveBeenCalled();
+  });
+
+  it("charges managed quota for the extraction — BYOK users are unaffected", async () => {
+    generateContent.mockResolvedValue({
+      text: JSON.stringify({ documentKind: "receipt", confidence: "high", items: [] }),
+    });
+    await extractReceiptFromImage(ctx, "aW1n", "image/png");
+    expect(domainInfraMock.reserveManagedAiQuota).toHaveBeenCalledOnce();
+  });
+
+  it("throws DailyQuotaExhaustedError when managed quota is exhausted", async () => {
+    domainInfraMock.reserveManagedAiQuota.mockResolvedValueOnce({ allowed: false, usedCount: 40 });
+    await expect(extractReceiptFromImage(ctx, "aW1n", "image/png")).rejects.toBeInstanceOf(DailyQuotaExhaustedError);
+    expect(generateContent).not.toHaveBeenCalled();
+    expect(createMessage).not.toHaveBeenCalled();
   });
 });
 
@@ -347,6 +394,7 @@ describe("D4 mandatory-security scan -- binary encodings", () => {
     vi.stubEnv("GEMINI_API_KEY", "managed-key");
     const data = Buffer.from(`key ${SECRET}`, "utf16le").toString("base64");
     await expect(extractReceiptFromImage(ctx, data, "application/pdf")).rejects.toThrow();
+    expect(createMessage).not.toHaveBeenCalled();
     expect(generateContent).not.toHaveBeenCalled();
   });
 });

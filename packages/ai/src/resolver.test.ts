@@ -175,10 +175,9 @@ describe("resolveProviderAdapter -- managed Gemini default fallback", () => {
     expect((adapter as GeminiAdapter).provider).toBe("google");
   });
 
-  it("managed Gemini uses GEMINI_MANAGED_MODEL when set, without touching GEMINI_MODEL", async () => {
+  it("managed Gemini uses GEMINI_MANAGED_MODEL when set, without affecting BYOK model defaults", async () => {
     vi.stubEnv("GEMINI_API_KEY", "test-managed-key");
-    vi.stubEnv("GEMINI_MANAGED_MODEL", "gemini-3.8-flash");
-    vi.stubEnv("GEMINI_MODEL", "gemini-3.1-flash-lite"); // BYOK override must stay untouched
+    vi.stubEnv("GEMINI_MANAGED_MODEL", "gemini-3.5-flash-lite");
     const mocks = await infraMocks();
     mocks.getActiveEncryptedCredential.mockResolvedValue(null);
     mocks.reserveManagedAiQuota.mockResolvedValue({ allowed: true, usedCount: 1 });
@@ -186,12 +185,11 @@ describe("resolveProviderAdapter -- managed Gemini default fallback", () => {
     expect(adapter).toBeInstanceOf(GeminiAdapter);
   });
 
-  it("OpenCode is never selected as the managed default regardless of OPENCODE_API_KEY", async () => {
-    vi.stubEnv("OPENCODE_API_KEY", "opencode-key");
+  it("ANTHROPIC_API_KEY alone does not activate the managed path — managed provider is Gemini only", async () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "anthropic-key");
     vi.stubEnv("GEMINI_API_KEY", "");
     const mocks = await infraMocks();
     mocks.getActiveEncryptedCredential.mockResolvedValue(null);
-    // Without GEMINI_API_KEY the managed path throws, not returns OpenCode.
     await expect(resolveProviderAdapter(makeCtx())).rejects.toBeInstanceOf(NoProviderConfiguredError);
   });
 
@@ -210,7 +208,7 @@ describe("resolveProviderAdapter -- managed Gemini default fallback", () => {
 
 describe("resolveProviderAdapter -- BYOK credential takes precedence", () => {
   it("BYOK users bypass the managed quota check entirely", async () => {
-    vi.stubEnv("GEMINI_API_KEY", "test-managed-key");
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-managed-key");
     vi.stubEnv("AI_PROVIDER_ENCRYPTION_KEY", "0".repeat(64));
     const mocks = await infraMocks();
     mocks.getActiveEncryptedCredential.mockResolvedValue({ provider: "anthropic", encryptedApiKey: "encrypted" });

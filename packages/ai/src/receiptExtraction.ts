@@ -5,7 +5,7 @@
  * The caller must pipe the structured result through the existing proposal /
  * confirmation flow before any transaction is created.
  *
- * Supported providers: Anthropic (BYOK), Google Gemini (BYOK + managed default).
+ * Supported providers: Anthropic (BYOK only), Google Gemini (BYOK + managed default).
  * Other providers get a clear capability error instead of a fabricated result.
  */
 
@@ -105,15 +105,15 @@ export async function extractReceiptFromImage(
 ): Promise<ReceiptExtraction> {
   const credential = await getActiveEncryptedCredential(ctx.serviceRoleSupabase, ctx.userId);
 
-  // Determine provider, API key, and (for Gemini) the model to use.
+  // Determine provider and API key.
   // Resolution order mirrors resolveProviderAdapter in resolver.ts:
-  //   no credential → managed Gemini (GEMINI_API_KEY)
-  //   anthropic     → Anthropic BYOK
+  //   no credential → managed Gemini (GEMINI_API_KEY, GEMINI_MANAGED_MODEL)
   //   google        → Gemini BYOK (GEMINI_MODEL)
+  //   anthropic     → Anthropic BYOK
   //   anything else → capability error
   let providerName: "anthropic" | "google";
   let apiKey: string;
-  // geminiModel is set only when providerName === "google"
+  // geminiModel is set for both the managed Gemini path and BYOK Gemini.
   let geminiModel: string | undefined;
 
   if (!credential) {
@@ -121,7 +121,6 @@ export async function extractReceiptFromImage(
     if (!managedKey) throw new NoProviderConfiguredError();
     providerName = "google";
     apiKey = managedKey;
-    geminiModel = process.env.GEMINI_MANAGED_MODEL?.trim() || "gemini-3.5-flash-lite";
 
     // Charge one managed allowance unit for a user-initiated extraction.
     // Uses the same timezone-aware calendar-day logic as the chat resolver.
@@ -144,14 +143,17 @@ export async function extractReceiptFromImage(
         isUtcFallback: period.isUtcFallback,
       });
     }
-  } else if (credential.provider === "anthropic") {
-    providerName = "anthropic";
-    apiKey = decryptSecret(credential.encryptedApiKey, process.env.AI_PROVIDER_ENCRYPTION_KEY);
+    // Mirror the same model-resolution logic as resolveDefaultAdapter in resolver.ts.
+    // GEMINI_MANAGED_MODEL is independent of GEMINI_MODEL (the BYOK model override).
+    geminiModel = process.env.GEMINI_MANAGED_MODEL?.trim() || "gemini-3.5-flash-lite";
   } else if (credential.provider === "google") {
     providerName = "google";
     apiKey = decryptSecret(credential.encryptedApiKey, process.env.AI_PROVIDER_ENCRYPTION_KEY);
     // Same default as DEFAULT_GEMINI_MODEL in geminiAdapter.ts
     geminiModel = process.env.GEMINI_MODEL?.trim() || "gemini-3.8-flash";
+  } else if (credential.provider === "anthropic") {
+    providerName = "anthropic";
+    apiKey = decryptSecret(credential.encryptedApiKey, process.env.AI_PROVIDER_ENCRYPTION_KEY);
   } else {
     throw new ReceiptExtractionCapabilityError(credential.provider);
   }
@@ -186,9 +188,9 @@ export async function extractReceiptFromImage(
 
   // Provider call -- both paths return the raw text the model produced.
   const responseText =
-    providerName === "anthropic"
-      ? await callAnthropic(apiKey, imageBase64, mimeType)
-      : await callGemini(apiKey, geminiModel!, imageBase64, mimeType);
+    providerName === "google"
+      ? await callGemini(apiKey, geminiModel!, imageBase64, mimeType)
+      : await callAnthropic(apiKey, imageBase64, mimeType);
 
   return parseExtractionResponse(responseText, mimeType);
 }
@@ -197,10 +199,11 @@ async function callAnthropic(
   apiKey: string,
   imageBase64: string,
   mimeType: SupportedMimeType,
+  model = "claude-haiku-4-5-20251001",
 ): Promise<string | null> {
   const client = new Anthropic({ apiKey });
   const response = await client.messages.create({
-    model: "claude-haiku-4-5-20251001",
+    model,
     max_tokens: 2500,
     messages: [
       {

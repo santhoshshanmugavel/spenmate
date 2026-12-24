@@ -87,7 +87,10 @@ export async function resolveProviderAdapter(ctx: AuthContext): Promise<AiProvid
 /** Default AI messages per user per calendar day; override with DEFAULT_AI_DAILY_LIMIT env var. */
 export const DEFAULT_AI_DAILY_LIMIT = 40;
 
-/** Managed-default Gemini model; override with GEMINI_MANAGED_MODEL. Independent of GEMINI_MODEL (which controls the BYOK Gemini path). */
+/**
+ * Managed-default Gemini model; override with GEMINI_MANAGED_MODEL.
+ * Independent of any BYOK model selection (BYOK Gemini uses GEMINI_MODEL).
+ */
 const DEFAULT_MANAGED_GEMINI_MODEL = "gemini-3.5-flash-lite";
 
 /**
@@ -100,7 +103,8 @@ const DEFAULT_MANAGED_GEMINI_MODEL = "gemini-3.5-flash-lite";
  * reset time + timezone) rather than a generic rate-limit message.
  *
  * BYOK users never reach this path and are never subject to this cap.
- * The managed model is configured independently via `GEMINI_MANAGED_MODEL`.
+ * The managed model is configured independently via `GEMINI_MANAGED_MODEL`
+ * (never reads `GEMINI_MODEL`, which is reserved for BYOK Gemini only).
  */
 async function resolveDefaultAdapter(ctx: AuthContext): Promise<AiProviderAdapter> {
   const key = process.env.GEMINI_API_KEY?.trim();

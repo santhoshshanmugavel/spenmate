@@ -89,6 +89,7 @@ export function SpensaChat({
   } | null>(null);
   const [receiptReviewOpen, setReceiptReviewOpen] = useState(false);
   const [quotaExhausted, setQuotaExhausted] = useState<DailyQuotaPayload | null>(null);
+  const [quotaStatus, setQuotaStatus] = useState<{ used: number; limit: number; isNearLimit: boolean; resetDescription: string | null } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const recognitionRef = useRef<any>(null);
@@ -103,6 +104,18 @@ export function SpensaChat({
   }, [messages, streamingText, pendingToolName]);
 
   useEffect(() => { setMounted(true); }, []);
+
+  // Fetch quota status once on mount for managed-path users.
+  useEffect(() => {
+    void fetch("/api/spensa/quota")
+      .then((r) => r.ok ? r.json() : null)
+      .then((data: { isManagedPath?: boolean; used?: number | null; limit?: number | null; isNearLimit?: boolean; resetDescription?: string | null } | null) => {
+        if (data?.isManagedPath && data.used != null && data.limit != null) {
+          setQuotaStatus({ used: data.used, limit: data.limit, isNearLimit: data.isNearLimit ?? false, resetDescription: data.resetDescription ?? null });
+        }
+      })
+      .catch(() => null);
+  }, []);
 
   // Auto-send the starter message once on mount (used when navigating from
   // Goals → Create with Spensa AI so the conversation opens with context).
@@ -132,6 +145,8 @@ export function SpensaChat({
     setIsStreaming(true);
     setStreamingText("");
     setPendingToolName(null);
+    // Optimistically increment the usage counter for managed-path users.
+    setQuotaStatus((q) => q ? { ...q, used: q.used + 1, isNearLimit: (q.used + 1) / q.limit >= 0.8 } : q);
 
     const response = await fetch("/api/spensa/chat", {
       method: "POST",
@@ -494,6 +509,25 @@ export function SpensaChat({
                 </Link>{" "}
                 for unlimited access.
               </p>
+            </div>
+          ) : quotaStatus && !quotaExhausted ? (
+            <div
+              className={cn(
+                "mx-auto mb-2 max-w-2xl",
+                quotaStatus.isNearLimit ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground/50",
+              )}
+              aria-label={`${quotaStatus.used} of ${quotaStatus.limit} daily AI messages used`}
+            >
+              <div className="flex items-center justify-between text-[11px] mb-0.5">
+                <span>{quotaStatus.used} / {quotaStatus.limit} messages</span>
+                {quotaStatus.resetDescription ? <span>Resets {quotaStatus.resetDescription}</span> : null}
+              </div>
+              <div className="h-0.5 w-full overflow-hidden rounded-full bg-current/20" role="progressbar" aria-valuenow={quotaStatus.used} aria-valuemin={0} aria-valuemax={quotaStatus.limit}>
+                <div
+                  className="h-full rounded-full bg-current transition-all"
+                  style={{ width: `${Math.min(100, (quotaStatus.used / quotaStatus.limit) * 100)}%` }}
+                />
+              </div>
             </div>
           ) : null}
           <input
