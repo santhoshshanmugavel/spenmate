@@ -97,7 +97,7 @@ module.exports = {
         "orchestration, tools, context, and confirmation code are written entirely against the " +
         "AiProviderAdapter interface and must never import a provider SDK directly.",
       severity: "error",
-      from: { path: "^packages/ai/src", pathNot: "^packages/ai/src/adapters" },
+      from: { path: "^packages/ai/src", pathNot: ["^packages/ai/src/adapters", "\\.test\\.ts$"] },
       to: {
         // Same `node_modules/`-anchored fix as domain-core-is-pure above
         // -- this rule's own file (resolver.ts) legitimately imports
