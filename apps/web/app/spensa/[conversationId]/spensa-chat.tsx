@@ -190,7 +190,10 @@ export function SpensaChat({
           try { event = JSON.parse(line.slice(6)); } catch { continue; }
           if (event.type === "conversation_created") {
             setActiveConversationId(event.conversationId as string);
-            router.replace(`/spensa/${event.conversationId}`);
+            // Use history API instead of router.replace to avoid unmounting this
+            // component (dynamic segment change would remount, triggering the
+            // AbortController cleanup and killing the in-flight stream).
+            window.history.replaceState(null, "", `/spensa/${event.conversationId}`);
           } else if (event.type === "text_delta") {
             finalText += event.text as string;
             setStreamingText(finalText);

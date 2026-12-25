@@ -225,6 +225,7 @@ describe("<SpensaChat> — composer and streaming", () => {
 
   it("updates the URL from the server-issued conversation id -- never invents a client-side id", async () => {
     const user = userEvent.setup();
+    const replaceState = vi.spyOn(window.history, "replaceState");
     mockSpensaFetch(
       sseResponse([{ type: "conversation_created", conversationId: "server-issued-id" }, { type: "text_delta", text: "Hi." }, { type: "message_complete", messageId: "m1" }]),
     );
@@ -233,7 +234,11 @@ describe("<SpensaChat> — composer and streaming", () => {
     await user.type(screen.getByLabelText("Message Spensa"), "hi");
     await user.click(screen.getByRole("button", { name: "Send" }));
 
-    await waitFor(() => expect(replace).toHaveBeenCalledWith("/spensa/server-issued-id"));
+    // Uses window.history.replaceState (not router.replace) so the component is
+    // not remounted mid-stream — the URL updates while the stream continues.
+    await waitFor(() => expect(replaceState).toHaveBeenCalledWith(null, "", "/spensa/server-issued-id"));
+    // The stream must continue after the URL update — response text must arrive.
+    await waitFor(() => expect(screen.getByText("Hi.")).toBeInTheDocument());
   });
 });
 
