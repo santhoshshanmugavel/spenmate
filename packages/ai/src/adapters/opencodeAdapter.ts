@@ -139,6 +139,13 @@ export class OpenCodeAdapter implements AiProviderAdapter {
         model: this.model,
         messages: openaiMessages,
         tools: openaiTools.length > 0 ? openaiTools : undefined,
+        // Prevents the model from returning multiple tool calls in a single
+        // response. The orchestrator writes each tool call as a separate
+        // assistant→tool pair in the in-memory and DB message history; a
+        // parallel batch from one response would require grouping them into
+        // one assistant message on replay, which the current design cannot
+        // do. Sequential calls (one per response) avoid this entirely.
+        parallel_tool_calls: openaiTools.length > 0 ? false : undefined,
         stream: true,
       });
 

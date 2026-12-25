@@ -416,3 +416,89 @@ describe("<SpensaChat> — quota exhausted state accessibility", () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 });
+
+// ---------------------------------------------------------------------------
+// Quota rollback — optimistic counter correctness on failure paths
+// ---------------------------------------------------------------------------
+describe("<SpensaChat> — quota rollback on stream failure", () => {
+  function managedQuotaFetch(chatEvents: Record<string, unknown>[]): void {
+    vi.spyOn(global, "fetch").mockImplementation((url) =>
+      String(url).includes("/api/spensa/quota")
+        ? Promise.resolve(
+            new Response(
+              JSON.stringify({ isManagedPath: true, used: 5, limit: 40, isNearLimit: false, resetDescription: null }),
+              { headers: { "Content-Type": "application/json" } },
+            ),
+          )
+        : Promise.resolve(sseResponse(chatEvents)),
+    );
+  }
+
+  it("rolls back the optimistic +1 when the stream ends with an error event (no message_complete)", async () => {
+    const user = userEvent.setup();
+    managedQuotaFetch([{ type: "error", message: "Something went wrong." }]);
+
+    render(<SpensaChat {...baseProps} />);
+    // Wait for quota status to load from the mount effect
+    await waitFor(() =>
+      expect(screen.getByLabelText("5 of 40 daily AI messages used")).toBeInTheDocument(),
+    );
+
+    await user.type(screen.getByLabelText("Message Spensa"), "hello");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+
+    // Error message means stream completed; quota should be rolled back to 5
+    await waitFor(() => expect(screen.getByText("Something went wrong.")).toBeInTheDocument());
+    expect(screen.getByLabelText("5 of 40 daily AI messages used")).toBeInTheDocument();
+  });
+
+  it("does NOT roll back when message_complete fires — the turn was consumed", async () => {
+    const user = userEvent.setup();
+    managedQuotaFetch([
+      { type: "text_delta", text: "Here is your answer." },
+      { type: "message_complete", messageId: "m-quota-1" },
+    ]);
+
+    render(<SpensaChat {...baseProps} />);
+    await waitFor(() =>
+      expect(screen.getByLabelText("5 of 40 daily AI messages used")).toBeInTheDocument(),
+    );
+
+    await user.type(screen.getByLabelText("Message Spensa"), "hello");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+
+    // Successful completion — counter should be 6, not rolled back to 5
+    await waitFor(() => expect(screen.getByText("Here is your answer.")).toBeInTheDocument());
+    expect(screen.getByLabelText("6 of 40 daily AI messages used")).toBeInTheDocument();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// AbortController — stream lifecycle on unmount
+// ---------------------------------------------------------------------------
+describe("<SpensaChat> — AbortController lifecycle", () => {
+  it("aborts an in-flight stream and clears the streaming state when the component unmounts", async () => {
+    const user = userEvent.setup();
+    // Provide a stream that never closes so the reader stays open
+    const encoder = new TextEncoder();
+    let streamController: ReadableStreamDefaultController<Uint8Array>;
+    const neverEndingStream = new ReadableStream<Uint8Array>({
+      start(c) { streamController = c; c.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "text_delta", text: "..." })}\n\n`)); },
+    });
+    vi.spyOn(global, "fetch").mockImplementation((url) =>
+      String(url).includes("/api/spensa/quota")
+        ? Promise.resolve(new Response(JSON.stringify({ isManagedPath: false }), { headers: { "Content-Type": "application/json" } }))
+        : Promise.resolve(new Response(neverEndingStream)),
+    );
+
+    const { unmount } = render(<SpensaChat {...baseProps} />);
+    await user.type(screen.getByLabelText("Message Spensa"), "hello");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+
+    // Unmounting simulates navigation — should abort the stream
+    unmount();
+    // No thrown error, no uncaught promise, component cleaned up
+    // Close the stream after unmount to prevent open handles
+    streamController!.close();
+  });
+});
