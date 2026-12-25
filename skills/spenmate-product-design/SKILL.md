@@ -1,5 +1,5 @@
 ---
-name: spencare-product-design
+name: spenmate-product-design
 description: Design and review Spenmate web experiences for clarity, trust, usability, accessibility, responsive behavior, and consistency with the existing design system.
 ---
 

@@ -1,5 +1,5 @@
 ---
-name: spencare-product-context
+name: spenmate-product-context
 description: Understand Spenmate's product purpose, terminology, user workflows, and source-of-truth documents before planning or implementing product changes.
 ---
 
