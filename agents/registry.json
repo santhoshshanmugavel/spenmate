@@ -4,11 +4,11 @@
   "scope": "web-and-responsive-web",
   "sourceOfTruth": "agents/",
   "sharedSkills": [
-    "spencare-product-context",
-    "spencare-architecture",
-    "spencare-financial-integrity",
-    "spencare-spensa-ai",
-    "spencare-product-design"
+    "spenmate-product-context",
+    "spenmate-architecture",
+    "spenmate-financial-integrity",
+    "spenmate-spensa-ai",
+    "spenmate-product-design"
   ],
   "agents": [
     {
