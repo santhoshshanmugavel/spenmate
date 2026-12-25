@@ -142,12 +142,21 @@ describe("getGmailEncryptedToken", () => {
 describe("disconnectGmailConnection", () => {
   it("updates encrypted_refresh_token to null and sets revoked_at", async () => {
     const c = makeChain({ data: null, error: null });
-    // The .update().eq() chain returns {error: null}
-    (c.eq as ReturnType<typeof vi.fn>).mockResolvedValue({ error: null });
+    // The .update().eq().is() chain returns {error: null}
+    (c.is as ReturnType<typeof vi.fn>).mockResolvedValue({ error: null });
     await disconnectGmailConnection(c as never, "u1");
     const updateArg = (c.update as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as Record<string, unknown>;
     expect(updateArg.encrypted_refresh_token).toBeNull();
     expect(typeof updateArg.revoked_at).toBe("string");
+  });
+
+  it("does not overwrite revoked_at on a row that is already disconnected (double-disconnect guard)", async () => {
+    const c = makeChain({ data: null, error: null });
+    (c.is as ReturnType<typeof vi.fn>).mockResolvedValue({ error: null });
+    await disconnectGmailConnection(c as never, "u1");
+    // The IS NULL guard must be on the query so a re-call is a no-op in production.
+    // Verify by checking the .is() call received ("revoked_at", null).
+    expect((c.is as ReturnType<typeof vi.fn>).mock.calls[0]).toEqual(["revoked_at", null]);
   });
 });
 

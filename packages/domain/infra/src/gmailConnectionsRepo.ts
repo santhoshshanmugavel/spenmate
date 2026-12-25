@@ -138,7 +138,8 @@ export async function disconnectGmailConnection(
       sync_lock_owner: null,
       sync_lock_expires_at: null,
     })
-    .eq("user_id", userId);
+    .eq("user_id", userId)
+    .is("revoked_at", null);
   if (error) throw error;
 }
 

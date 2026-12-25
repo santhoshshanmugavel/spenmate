@@ -422,8 +422,9 @@ async function runExtractionPass(
       if (result.status === "inserted") {
         candidatesFound += 1;
       }
-    } catch {
+    } catch (err) {
       // Individual message failures must not abort the entire pass.
+      console.warn("[gmailSync] extraction error for message", messageId, err instanceof Error ? err.message : String(err));
     }
   }
 

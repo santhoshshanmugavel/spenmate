@@ -48,7 +48,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const isProduction =
     vercelEnv !== undefined ? vercelEnv === "production" : process.env.NODE_ENV === "production";
   if (isProduction) {
-    return NextResponse.redirect(new URL("/settings/integrations", request.nextUrl.origin));
+    return errorRedirect(request, "feature_unavailable");
   }
 
   const jar = await cookies();
@@ -96,7 +96,9 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) {
-    return NextResponse.redirect(new URL("/login", request.nextUrl.origin));
+    return NextResponse.redirect(
+      new URL("/login?gmailError=session_expired", request.nextUrl.origin),
+    );
   }
 
   // 4. Exchange authorization code for tokens using the redirect URI from the cookie.
