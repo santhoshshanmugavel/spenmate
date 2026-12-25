@@ -1566,3 +1566,112 @@ describe("D4 mandatory-security secret scan at the provider boundary", () => {
     expect(fake.receivedCalls.length).toBe(1);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Multi-turn tool call history replay — tool_call_id_mismatch regression
+// ---------------------------------------------------------------------------
+// Root cause: toChatMessages skipped kind:"tool_call" DB rows, leaving the
+// subsequent kind:"tool_result" row as an orphaned "tool" message with no
+// preceding assistant tool_calls entry. Providers reject this as
+// tool_call_id_mismatch. The fix includes tool_call rows as assistant
+// placeholder messages so toOpenAIMessages can synthesise the tool_calls
+// field via peek-ahead.
+describe("sendMessage — multi-turn tool call history replay (tool_call_id_mismatch regression)", () => {
+  it("tool_call DB row appears as assistant placeholder before the tool_result row on the next user turn", async () => {
+    const { infra } = await setupBaseMocks();
+
+    vi.mocked(infra.listMessages).mockResolvedValue([
+      { id: "m1", conversation_id: "c1", role: "user",      content: { kind: "text",        text: "What's this month's summary?" }, created_at: "" },
+      { id: "m2", conversation_id: "c1", role: "assistant", content: { kind: "tool_call",   toolName: "getDashboardSummary", arguments: {}, toolCallId: "call-prev-1" }, created_at: "" },
+      { id: "m3", conversation_id: "c1", role: "tool",      content: { kind: "tool_result", toolCallId: "call-prev-1", toolName: "getDashboardSummary", result: { summary: "income 50000" }, isError: false }, created_at: "" },
+      { id: "m4", conversation_id: "c1", role: "assistant", content: { kind: "text",        text: "Here's your summary." }, created_at: "" },
+    ] as never);
+
+    const fake = new FakeAiProviderAdapter([{ kind: "text", text: "Sure, here's more." }]);
+    const { sendMessage } = await import("./orchestrator.js");
+    for await (const _ of sendMessage(ctx, { conversationId: "289f5e56-21a8-4ee0-865f-c02c11f4d874", content: "Tell me more." }, { adapterOverride: fake })) { /* drain */ }
+
+    const messages = fake.receivedCalls[0]!.messages;
+    const placeholderIdx = messages.findIndex(
+      (m) => m.role === "assistant" && m.content.includes("[called tool getDashboardSummary]"),
+    );
+    const toolResultIdx = messages.findIndex(
+      (m) => m.role === "tool" && m.toolCallId === "call-prev-1",
+    );
+
+    expect(placeholderIdx).toBeGreaterThanOrEqual(0);
+    expect(toolResultIdx).toBeGreaterThanOrEqual(0);
+    // Placeholder must immediately precede the result so toOpenAIMessages
+    // can synthesise the tool_calls structure via one-ahead peek.
+    expect(toolResultIdx).toBe(placeholderIdx + 1);
+  });
+
+  it("every tool message in the replayed history is immediately preceded by an assistant message", async () => {
+    const { infra } = await setupBaseMocks();
+
+    vi.mocked(infra.listMessages).mockResolvedValue([
+      { id: "m1", conversation_id: "c1", role: "user",      content: { kind: "text",        text: "Show balance." }, created_at: "" },
+      { id: "m2", conversation_id: "c1", role: "assistant", content: { kind: "tool_call",   toolName: "getSafeToSpend", arguments: {}, toolCallId: "call-sts-1" }, created_at: "" },
+      { id: "m3", conversation_id: "c1", role: "tool",      content: { kind: "tool_result", toolCallId: "call-sts-1", toolName: "getSafeToSpend", result: { amount: 50000 }, isError: false }, created_at: "" },
+      { id: "m4", conversation_id: "c1", role: "assistant", content: { kind: "text",        text: "You can spend Rs 500." }, created_at: "" },
+    ] as never);
+
+    const fake = new FakeAiProviderAdapter([{ kind: "text", text: "ok" }]);
+    const { sendMessage } = await import("./orchestrator.js");
+    for await (const _ of sendMessage(ctx, { conversationId: "289f5e56-21a8-4ee0-865f-c02c11f4d874", content: "Net worth?" }, { adapterOverride: fake })) { /* drain */ }
+
+    const messages = fake.receivedCalls[0]!.messages;
+    for (let i = 0; i < messages.length; i++) {
+      if (messages[i]!.role === "tool") {
+        expect(messages[i - 1]?.role, `tool message at index ${i} has no preceding assistant message`).toBe("assistant");
+      }
+    }
+  });
+
+  it("two tool calls in separate turns each replay correctly with their own assistant placeholder", async () => {
+    const { infra } = await setupBaseMocks();
+
+    vi.mocked(infra.listMessages).mockResolvedValue([
+      { id: "m1", conversation_id: "c1", role: "user",      content: { kind: "text",        text: "Balance?" }, created_at: "" },
+      { id: "m2", conversation_id: "c1", role: "assistant", content: { kind: "tool_call",   toolName: "getSafeToSpend", arguments: {}, toolCallId: "call-A" }, created_at: "" },
+      { id: "m3", conversation_id: "c1", role: "tool",      content: { kind: "tool_result", toolCallId: "call-A", toolName: "getSafeToSpend", result: { amount: 10000 }, isError: false }, created_at: "" },
+      { id: "m4", conversation_id: "c1", role: "assistant", content: { kind: "text",        text: "Rs 100." }, created_at: "" },
+      { id: "m5", conversation_id: "c1", role: "user",      content: { kind: "text",        text: "Net worth?" }, created_at: "" },
+      { id: "m6", conversation_id: "c1", role: "assistant", content: { kind: "tool_call",   toolName: "getNetWorth", arguments: {}, toolCallId: "call-B" }, created_at: "" },
+      { id: "m7", conversation_id: "c1", role: "tool",      content: { kind: "tool_result", toolCallId: "call-B", toolName: "getNetWorth", result: { netWorth: 20000 }, isError: false }, created_at: "" },
+      { id: "m8", conversation_id: "c1", role: "assistant", content: { kind: "text",        text: "Rs 200." }, created_at: "" },
+    ] as never);
+
+    const fake = new FakeAiProviderAdapter([{ kind: "text", text: "ok" }]);
+    const { sendMessage } = await import("./orchestrator.js");
+    for await (const _ of sendMessage(ctx, { conversationId: "289f5e56-21a8-4ee0-865f-c02c11f4d874", content: "Anything else?" }, { adapterOverride: fake })) { /* drain */ }
+
+    const messages = fake.receivedCalls[0]!.messages;
+
+    const idxA = messages.findIndex((m) => m.role === "tool" && m.toolCallId === "call-A");
+    const idxB = messages.findIndex((m) => m.role === "tool" && m.toolCallId === "call-B");
+    expect(idxA).toBeGreaterThanOrEqual(0);
+    expect(idxB).toBeGreaterThanOrEqual(0);
+    expect(messages[idxA - 1]?.role).toBe("assistant");
+    expect(messages[idxB - 1]?.role).toBe("assistant");
+  });
+
+  it("kind:tool_call rows with unknown/other kinds are not passed to the provider", async () => {
+    const { infra } = await setupBaseMocks();
+
+    vi.mocked(infra.listMessages).mockResolvedValue([
+      { id: "m1", conversation_id: "c1", role: "assistant", content: { kind: "confirmation_reference", confirmationId: "x", commandType: "createTransaction", preview: {} }, created_at: "" },
+      { id: "m2", conversation_id: "c1", role: "assistant", content: { kind: "error", message: "something failed" }, created_at: "" },
+      { id: "m3", conversation_id: "c1", role: "user",      content: { kind: "text", text: "ok retry" }, created_at: "" },
+    ] as never);
+
+    const fake = new FakeAiProviderAdapter([{ kind: "text", text: "ok" }]);
+    const { sendMessage } = await import("./orchestrator.js");
+    for await (const _ of sendMessage(ctx, { conversationId: "289f5e56-21a8-4ee0-865f-c02c11f4d874", content: "try again" }, { adapterOverride: fake })) { /* drain */ }
+
+    const messages = fake.receivedCalls[0]!.messages;
+    // confirmation_reference and error rows must not reach the provider
+    expect(messages.some((m) => m.content.includes("confirmation_reference"))).toBe(false);
+    expect(messages.some((m) => m.content.includes("something failed"))).toBe(false);
+  });
+});

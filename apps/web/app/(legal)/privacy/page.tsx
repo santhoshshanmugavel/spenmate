@@ -49,10 +49,11 @@ export default function PrivacyPolicyPage() {
           (Gmail Integration).
         </li>
         <li>
-          <strong>AI provider keys (optional):</strong> if you configure an AI provider (Google
-          Gemini, OpenAI, or Anthropic Claude), we store your API key encrypted at rest using
-          AES-256-GCM. Your key is used only on your behalf to power Spensa, the in-app AI
-          assistant. We have no platform-wide AI key &mdash; your key is yours.
+          <strong>AI provider (optional):</strong> Spensa works out of the box using a
+          platform-managed Google Gemini key with a daily message limit. If you configure your
+          own AI provider key (Google Gemini, OpenAI, or Anthropic Claude) in Settings &rarr;
+          AI, we store your key encrypted at rest using AES-256-GCM and use it instead of the
+          platform key. Your key is used only on your behalf and is never shared.
         </li>
         <li>
           <strong>Telegram chat ID (optional):</strong> if you connect Telegram for
@@ -266,12 +267,15 @@ export default function PrivacyPolicyPage() {
           this in Settings &rarr; Notifications).
         </li>
         <li>
-          To power Spensa, the AI assistant, using the AI provider key you supply. Spensa
-          reads your financial data to answer questions and suggest actions. Gmail message
-          content is never provided to Spensa or any AI provider; aggregate figures that may
-          reflect Gmail-imported transactions are included only after separate, explicit
-          consent in Settings &rarr; AI. When Privacy Mode is active, all financial figures
-          are masked before Spensa or any AI provider sees them.
+          To power Spensa, the AI assistant. Spensa reads your financial data to answer
+          questions and suggest actions. When you have configured your own AI provider key,
+          Spensa uses it; when you have not, Spensa uses a platform-managed Google Gemini key
+          (see &ldquo;Third-Party Services&rdquo; below). In both cases, your query and
+          relevant financial context are sent to the AI provider. Gmail message content is
+          never provided to Spensa or any AI provider; aggregate figures that may reflect
+          Gmail-imported transactions are included only after separate, explicit consent in
+          Settings &rarr; AI. When Privacy Mode is active, all financial figures are masked
+          before Spensa or any AI provider sees them.
         </li>
         <li>To authenticate you and protect your account (passwords, 2FA, session tokens).</li>
         <li>To improve the product via aggregated, anonymised usage analytics.</li>
@@ -314,14 +318,17 @@ export default function PrivacyPolicyPage() {
           (currently integrated but not active).
         </li>
         <li>
-          <strong>AI providers you configure:</strong> Google Gemini, OpenAI, or Anthropic
-          Claude. When you use Spensa, your query and relevant (possibly masked) financial
-          context are sent to the provider whose key you configured. No Gmail message content
-          or individually extracted Gmail candidate record is sent to these providers; with
-          your separate, explicit consent, aggregate financial figures that may reflect
+          <strong>AI providers:</strong> When you use Spensa, your query and relevant
+          (possibly masked) financial context are sent to an AI provider. By default this is
+          Google Gemini using a platform key held by Spenmate; if you configure your own key
+          in Settings &rarr; AI, your key is used instead. No Gmail message content or
+          individually extracted Gmail candidate record is sent to these providers; with your
+          separate, explicit consent, aggregate financial figures that may reflect
           Gmail-imported transactions can be. See Section 3 for the commitment covering
-          Gmail-derived data. Each provider has its own data-processing terms. We do not use
-          your AI provider key for any purpose other than powering Spensa on your behalf.
+          Gmail-derived data. Each provider has its own data-processing terms. When using the
+          platform-managed Gemini key, queries are processed under Google&apos;s standard
+          Gemini API terms. We do not use your AI provider key for any purpose other than
+          powering Spensa on your behalf.
         </li>
         <li>
           <strong>Vercel</strong> (Vercel Inc., USA) &mdash; hosting and serverless functions.
@@ -438,8 +445,9 @@ export default function PrivacyPolicyPage() {
 
       <h2>10. Children</h2>
       <p>
-        Spenmate is not directed at children under 13. We do not knowingly collect data from
-        children. If you believe a child has provided us with personal data, please contact us.
+        Spenmate is not directed at individuals under 18. We do not knowingly collect data from
+        anyone under 18. If you believe an underage person has provided us with personal data,
+        please contact us.
       </p>
 
       <h2>11. Changes to This Policy</h2>

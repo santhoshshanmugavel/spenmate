@@ -5,15 +5,22 @@
  * The caller must pipe the structured result through the existing proposal /
  * confirmation flow before any transaction is created.
  *
- * Currently Anthropic-only for vision; other providers get a clear capability
- * error instead of a fabricated result.
+ * Supported providers: Anthropic (BYOK), Google Gemini (BYOK), and the
+ * platform-managed OpenCode Console path (images only; no PDF).
+ * Other providers get a clear capability error instead of a fabricated result.
  */
 
-import Anthropic from "@anthropic-ai/sdk";
 import { containsSecret } from "@spencare/domain-core";
-import { decryptSecret, getActiveEncryptedCredential } from "@spencare/domain-infra";
+import { decryptSecret, getActiveEncryptedCredential, getProfile, reserveManagedAiQuota, releaseManagedAiQuota } from "@spencare/domain-infra";
 import type { AuthContext } from "@spencare/domain-application";
-import { NoProviderConfiguredError } from "./provider.js";
+import {
+  NoProviderConfiguredError,
+  DailyQuotaExhaustedError,
+} from "./provider.js";
+import { computeQuotaPeriod } from "./quotaPeriod.js";
+import { DEFAULT_AI_DAILY_LIMIT } from "./resolver.js";
+import { DEFAULT_OPENCODE_MANAGED_MODEL } from "./adapters/opencodeAdapter.js";
+import { callAnthropicForReceipt, callGeminiForReceipt, callOpenCodeForReceipt } from "./adapters/receiptHelpers.js";
 
 export interface ReceiptExtraction {
   documentKind?: "receipt" | "statement" | "unknown";
@@ -38,10 +45,24 @@ export interface ReceiptItemExtraction {
 
 export class ReceiptExtractionCapabilityError extends Error {
   constructor(provider: string) {
-    super(`Receipt extraction is not yet supported for provider '${provider}'. Connect an Anthropic provider to use this feature.`);
+    super(`Receipt extraction is not yet supported for provider '${provider}'. Connect an Anthropic or Google Gemini provider to use this feature.`);
     this.name = "ReceiptExtractionCapabilityError";
   }
 }
+
+/**
+ * Thrown when the mandatory-security scan finds credential material in a
+ * receipt payload. The message never contains the matched value.
+ */
+export class ReceiptExtractionBlockedError extends Error {
+  constructor() {
+    super("This document can't be sent for extraction because it contains something that looks like a credential or secret. Remove it and try again.");
+    this.name = "ReceiptExtractionBlockedError";
+  }
+}
+
+type SupportedMimeType = "image/png" | "image/jpeg" | "image/webp" | "image/gif" | "application/pdf";
+type ImageMimeType = Exclude<SupportedMimeType, "application/pdf">;
 
 const EXTRACTION_PROMPT = `You are a receipt parser. Extract structured information from the provided receipt, invoice, or financial document.
 
@@ -72,31 +93,66 @@ Rules:
 - confidence: "high" if you can read most fields clearly, "medium" if some are ambiguous, "low" if the image is unclear.
 - Return ONLY the JSON object, no explanation.`;
 
-/**
- * Thrown when the mandatory-security scan finds credential material in a
- * receipt payload. The message never contains the matched value.
- */
-export class ReceiptExtractionBlockedError extends Error {
-  constructor() {
-    super("This document can't be sent for extraction because it contains something that looks like a credential or secret. Remove it and try again.");
-    this.name = "ReceiptExtractionBlockedError";
-  }
-}
+type ExtractionPath =
+  | { kind: "opencode"; apiKey: string; model: string }
+  | { kind: "anthropic"; apiKey: string; model?: string }
+  | { kind: "google"; apiKey: string; model: string };
 
 export async function extractReceiptFromImage(
   ctx: AuthContext,
   imageBase64: string,
-  mimeType: "image/png" | "image/jpeg" | "image/webp" | "image/gif" | "application/pdf",
+  mimeType: SupportedMimeType,
 ): Promise<ReceiptExtraction> {
   const credential = await getActiveEncryptedCredential(ctx.serviceRoleSupabase, ctx.userId);
-  if (!credential) throw new NoProviderConfiguredError();
 
-  if (credential.provider !== "anthropic") {
+  let path: ExtractionPath;
+  // Non-fatal callback to undo a managed quota reservation on any failure
+  // after reservation. Set only on the managed path; always undefined for BYOK.
+  let releaseExtractQuota: (() => Promise<void>) | undefined;
+
+  if (!credential) {
+    const managedKey = process.env.OPENCODE_API_KEY?.trim();
+    if (!managedKey) throw new NoProviderConfiguredError();
+
+    // Charge one managed allowance unit for a user-initiated extraction.
+    // Uses the same timezone-aware calendar-day logic as the chat resolver.
+    let timezone: string | null = null;
+    try {
+      const profile = await getProfile(ctx.supabase, ctx.userId);
+      timezone = profile?.timezone ?? null;
+    } catch { timezone = null; }
+
+    const period = computeQuotaPeriod(timezone);
+    const limit = Number(process.env.DEFAULT_AI_DAILY_LIMIT) || DEFAULT_AI_DAILY_LIMIT;
+    const quota = await reserveManagedAiQuota(ctx.serviceRoleSupabase, ctx.userId, period.periodDate, limit);
+    if (!quota.allowed) {
+      throw new DailyQuotaExhaustedError({
+        limit,
+        usedCount: quota.usedCount,
+        resetAt: period.resetAt.toISOString(),
+        timezone: period.timezone,
+        timezoneAbbr: period.timezoneAbbr,
+        isUtcFallback: period.isUtcFallback,
+      });
+    }
+
+    releaseExtractQuota = async () => {
+      try { await releaseManagedAiQuota(ctx.serviceRoleSupabase, ctx.userId, period.periodDate); } catch {}
+    };
+
+    const model = process.env.OPENCODE_MANAGED_MODEL?.trim() || DEFAULT_OPENCODE_MANAGED_MODEL;
+    path = { kind: "opencode", apiKey: managedKey, model };
+  } else if (credential.provider === "anthropic") {
+    const apiKey = decryptSecret(credential.encryptedApiKey, process.env.AI_PROVIDER_ENCRYPTION_KEY);
+    path = { kind: "anthropic", apiKey };
+  } else if (credential.provider === "google") {
+    const apiKey = decryptSecret(credential.encryptedApiKey, process.env.AI_PROVIDER_ENCRYPTION_KEY);
+    // Same default as DEFAULT_GEMINI_MODEL in geminiAdapter.ts
+    const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.8-flash";
+    path = { kind: "google", apiKey, model };
+  } else {
     throw new ReceiptExtractionCapabilityError(credential.provider);
   }
-
-  const apiKey = decryptSecret(credential.encryptedApiKey, process.env.AI_PROVIDER_ENCRYPTION_KEY);
-  const client = new Anthropic({ apiKey });
 
   // D4 mandatory-security scan: always on, independent of Privacy Mode. The
   // provider receives the prompt plus the document bytes, so both are
@@ -126,27 +182,32 @@ export async function extractReceiptFromImage(
     throw new ReceiptExtractionBlockedError();
   }
 
-  const response = await client.messages.create({
-    model: "claude-haiku-4-5-20251001",
-    max_tokens: 2500,
-    messages: [
-      {
-        role: "user",
-        content: [
-          mimeType === "application/pdf"
-            ? { type: "document", source: { type: "base64", media_type: mimeType, data: imageBase64 } }
-            : { type: "image", source: { type: "base64", media_type: mimeType, data: imageBase64 } },
-          {
-            type: "text",
-            text: EXTRACTION_PROMPT,
-          },
-        ],
-      },
-    ],
-  });
+  // MiniMax M3.1 Flash (managed path) supports images only; not PDF documents.
+  if (path.kind === "opencode" && mimeType === "application/pdf") {
+    await releaseExtractQuota?.();
+    throw new ReceiptExtractionCapabilityError("opencode-managed");
+  }
 
-  const textBlock = response.content.find((b) => b.type === "text");
-  if (!textBlock || textBlock.type !== "text") {
+  // Provider call -- all paths return the raw text the model produced.
+  let responseText: string | null;
+  if (path.kind === "opencode") {
+    try {
+      responseText = await callOpenCodeForReceipt(path.apiKey, path.model, imageBase64, mimeType as ImageMimeType, EXTRACTION_PROMPT);
+    } catch (err) {
+      await releaseExtractQuota?.();
+      throw err;
+    }
+  } else if (path.kind === "anthropic") {
+    responseText = await callAnthropicForReceipt(path.apiKey, imageBase64, mimeType, EXTRACTION_PROMPT, path.model);
+  } else {
+    responseText = await callGeminiForReceipt(path.apiKey, path.model, imageBase64, mimeType, EXTRACTION_PROMPT);
+  }
+
+  return parseExtractionResponse(responseText, mimeType);
+}
+
+function parseExtractionResponse(responseText: string | null, mimeType: SupportedMimeType): ReceiptExtraction {
+  if (responseText === null) {
     return {
       documentKind: "unknown",
       merchantName: null, itemName: null, amountMinor: null, currency: null,
@@ -155,7 +216,7 @@ export async function extractReceiptFromImage(
   }
 
   try {
-    const raw = textBlock.text.trim().replace(/^```json\n?/, "").replace(/\n?```$/, "");
+    const raw = responseText.trim().replace(/^```json\n?/, "").replace(/\n?```$/, "");
     const parsed = JSON.parse(raw) as Partial<ReceiptExtraction>;
     const documentKind = parsed.documentKind === "receipt" || parsed.documentKind === "statement"
       ? parsed.documentKind : "unknown";
@@ -178,7 +239,7 @@ export async function extractReceiptFromImage(
     return {
       merchantName: null, itemName: null, amountMinor: null, currency: null,
       occurredAt: null, categorySuggestion: null, confidence: "low",
-      rawText: textBlock.text.slice(0, 500), items: [],
+      rawText: responseText.slice(0, 500), items: [],
     };
   }
 }

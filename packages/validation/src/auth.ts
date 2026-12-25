@@ -29,6 +29,9 @@ export const signUpSchema = z.object({
   email: emailSchema,
   password: passwordSchema,
   captchaToken: z.string().optional(),
+  ageConfirmed: z.literal(true, {
+    error: "You must be 18 or older to use Spenmate.",
+  }),
 });
 export type SignUpInput = z.infer<typeof signUpSchema>;
 

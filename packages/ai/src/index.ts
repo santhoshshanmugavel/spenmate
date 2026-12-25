@@ -1,4 +1,7 @@
 export type { AiProviderAdapter, AiProviderName, AiEvent, ChatMessage, ToolDefinition } from "./provider.js";
+export { DailyQuotaExhaustedError, type DailyQuotaPayload } from "./provider.js";
+export { computeQuotaPeriod, formatResetTime, type QuotaPeriod } from "./quotaPeriod.js";
+export { DEFAULT_AI_DAILY_LIMIT } from "./resolver.js";
 export {
   ProviderOutageError,
   ProviderRateLimitError,
@@ -14,7 +17,7 @@ export {
 export { AnthropicAdapter } from "./adapters/anthropicAdapter.js";
 export { FakeAiProviderAdapter, type FakeScenario } from "./adapters/fakeAdapter.js";
 
-export { resolveProviderAdapter, buildAdapterForProvider, isProviderImplemented, IMPLEMENTED_PROVIDERS } from "./resolver.js";
+export { resolveProviderAdapter, buildAdapterForProvider, isProviderImplemented, IMPLEMENTED_PROVIDERS, type ProviderResolution } from "./resolver.js";
 export { buildAiContext, type AiContext, type AiCreditCardSummary } from "./context.js";
 
 export {

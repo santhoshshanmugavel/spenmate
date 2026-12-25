@@ -4,7 +4,7 @@ import type { CreditCardObligation, ObligationStatus } from "./creditCardPayment
 /** Safe to surface as a fixed message; never includes account data or SQL. */
 export class CreditCardBillingRefreshRequiredError extends Error {
   constructor() {
-    super("Open Spenmate to refresh this card's billing before asking MCP again.");
+    super("Open Spencare to refresh this card's billing before asking MCP again.");
     this.name = "CreditCardBillingRefreshRequiredError";
   }
 }

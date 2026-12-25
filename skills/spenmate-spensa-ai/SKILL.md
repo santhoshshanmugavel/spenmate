@@ -1,5 +1,5 @@
 ---
-name: spencare-spensa-ai
+name: spenmate-spensa-ai
 description: Work on Spensa AI orchestration, financial context, provider adapters, tools, prompt behavior, and AI safety within Spenmate's existing architecture.
 ---
 

@@ -5,10 +5,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { AlertTriangle, Sparkles, MessageSquarePlus, Send, Bot, Mic, MicOff, Copy, Check, RefreshCw, Headphones, HeadphoneOff, Paperclip, X, FileText, Image as ImageIcon } from "lucide-react";
+import { AlertTriangle, Sparkles, MessageSquarePlus, Send, Bot, Mic, MicOff, Copy, Check, RefreshCw, Headphones, HeadphoneOff, Paperclip, X, FileText, Image as ImageIcon, Zap } from "lucide-react";
 import { Loader } from "@/components/spencare/loader";
 import type { AccountRow, CategoryRow, GoalRow } from "@spencare/domain-application";
-import type { AiConversationRow, AiMessageRow, ReceiptExtraction } from "@spencare/ai";
+import type { AiConversationRow, AiMessageRow, ReceiptExtraction, DailyQuotaPayload } from "@spencare/ai";
 import { Button } from "@/components/ui/button";
 import { ConsequentialActionPreview, type ActionPreview, type ConsequentialActionState } from "@/components/spencare/consequential-action-preview";
 import { confirmCommandAction, cancelCommandAction } from "../actions";
@@ -88,6 +88,8 @@ export function SpensaChat({
     extraction?: ReceiptExtraction;
   } | null>(null);
   const [receiptReviewOpen, setReceiptReviewOpen] = useState(false);
+  const [quotaExhausted, setQuotaExhausted] = useState<DailyQuotaPayload | null>(null);
+  const [quotaStatus, setQuotaStatus] = useState<{ used: number; limit: number; isNearLimit: boolean; resetDescription: string | null } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const recognitionRef = useRef<any>(null);
@@ -95,6 +97,7 @@ export function SpensaChat({
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const starterSentRef = useRef(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   // Auto-scroll to bottom whenever messages or streaming text change
   useEffect(() => {
@@ -102,6 +105,18 @@ export function SpensaChat({
   }, [messages, streamingText, pendingToolName]);
 
   useEffect(() => { setMounted(true); }, []);
+
+  // Fetch quota status once on mount for managed-path users.
+  useEffect(() => {
+    void fetch("/api/spensa/quota")
+      .then((r) => r.ok ? r.json() : null)
+      .then((data: { isManagedPath?: boolean; used?: number | null; limit?: number | null; isNearLimit?: boolean; resetDescription?: string | null } | null) => {
+        if (data?.isManagedPath && data.used != null && data.limit != null) {
+          setQuotaStatus({ used: data.used, limit: data.limit, isNearLimit: data.isNearLimit ?? false, resetDescription: data.resetDescription ?? null });
+        }
+      })
+      .catch(() => null);
+  }, []);
 
   // Auto-send the starter message once on mount (used when navigating from
   // Goals → Create with Spensa AI so the conversation opens with context).
@@ -111,6 +126,11 @@ export function SpensaChat({
       void handleSend(starterMessage);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Abort any in-flight stream when the component unmounts (navigation away).
+  useEffect(() => {
+    return () => { abortControllerRef.current?.abort(); };
   }, []);
 
   // Auto-resize textarea
@@ -131,66 +151,88 @@ export function SpensaChat({
     setIsStreaming(true);
     setStreamingText("");
     setPendingToolName(null);
+    // Optimistically increment the usage counter for managed-path users.
+    setQuotaStatus((q) => q ? { ...q, used: q.used + 1, isNearLimit: (q.used + 1) / q.limit >= 0.8 } : q);
 
-    const response = await fetch("/api/spensa/chat", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ conversationId: activeConversationId, content }),
-    });
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    // quotaConsumed tracks whether the server confirmed a successful turn or quota_exhausted.
+    // If the stream ends without either, the optimistic increment is rolled back.
+    let quotaConsumed = false;
 
-    if (!response.body) {
-      setIsStreaming(false);
-      setMessages((m) => [...m, { id: `err-${Date.now()}`, role: "assistant", kind: "error", text: "Spensa is unavailable right now." }]);
-      return;
-    }
+    try {
+      const response = await fetch("/api/spensa/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ conversationId: activeConversationId, content }),
+        signal: controller.signal,
+      });
 
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    let finalText = "";
+      if (!response.body) {
+        setMessages((m) => [...m, { id: `err-${Date.now()}`, role: "assistant", kind: "error", text: "Spensa is unavailable right now." }]);
+        return;
+      }
 
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n\n");
-      buffer = lines.pop() ?? "";
-      for (const line of lines) {
-        if (!line.startsWith("data: ")) continue;
-        let event: Record<string, unknown>;
-        try { event = JSON.parse(line.slice(6)); } catch { continue; }
-        if (event.type === "conversation_created") {
-          setActiveConversationId(event.conversationId as string);
-          router.replace(`/spensa/${event.conversationId}`);
-        } else if (event.type === "text_delta") {
-          finalText += event.text as string;
-          setStreamingText(finalText);
-        } else if (event.type === "tool_call_started") {
-          setPendingToolName(event.toolName as string);
-        } else if (event.type === "tool_call_result") {
-          setPendingToolName(null);
-        } else if (event.type === "proposal") {
-          setMessages((m) => [...m, { id: `proposal-${event.confirmationId}`, role: "assistant", kind: "proposal", proposal: event as DisplayMessage["proposal"] }]);
-          setConfirmStates((s) => ({ ...s, [event.confirmationId as string]: { state: "proposed" } }));
-        } else if (event.type === "error") {
-          setMessages((m) => [...m, { id: `err-${Date.now()}`, role: "assistant", kind: "error", text: event.message as string }]);
-        } else if (event.type === "message_complete") {
-          const completedText = finalText;
-          if (completedText.trim()) {
-            setMessages((m) => [...m, { id: event.messageId as string, role: "assistant", kind: "text", text: completedText }]);
-            setQuickReplies(generateQuickReplies(completedText));
-            if (voiceAgentRef.current) {
-              speakText(completedText, () => startVoiceAgentListen());
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let finalText = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n\n");
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+          if (!line.startsWith("data: ")) continue;
+          let event: Record<string, unknown>;
+          try { event = JSON.parse(line.slice(6)); } catch { continue; }
+          if (event.type === "conversation_created") {
+            setActiveConversationId(event.conversationId as string);
+            router.replace(`/spensa/${event.conversationId}`);
+          } else if (event.type === "text_delta") {
+            finalText += event.text as string;
+            setStreamingText(finalText);
+          } else if (event.type === "tool_call_started") {
+            setPendingToolName(event.toolName as string);
+          } else if (event.type === "tool_call_result") {
+            setPendingToolName(null);
+          } else if (event.type === "proposal") {
+            setMessages((m) => [...m, { id: `proposal-${event.confirmationId}`, role: "assistant", kind: "proposal", proposal: event as DisplayMessage["proposal"] }]);
+            setConfirmStates((s) => ({ ...s, [event.confirmationId as string]: { state: "proposed" } }));
+          } else if (event.type === "quota_exhausted") {
+            quotaConsumed = true;
+            setQuotaExhausted(event.quota as DailyQuotaPayload);
+            setMessages((m) => [...m, { id: `err-${Date.now()}`, role: "assistant", kind: "error", text: event.message as string }]);
+          } else if (event.type === "error") {
+            setMessages((m) => [...m, { id: `err-${Date.now()}`, role: "assistant", kind: "error", text: event.message as string }]);
+          } else if (event.type === "message_complete") {
+            quotaConsumed = true;
+            const completedText = finalText;
+            if (completedText.trim()) {
+              setMessages((m) => [...m, { id: event.messageId as string, role: "assistant", kind: "text", text: completedText }]);
+              setQuickReplies(generateQuickReplies(completedText));
+              if (voiceAgentRef.current) {
+                speakText(completedText, () => startVoiceAgentListen());
+              }
             }
+            finalText = "";
+            setStreamingText("");
           }
-          finalText = "";
-          setStreamingText("");
         }
       }
+    } catch (err) {
+      // AbortError means the component unmounted or navigation occurred — silently clean up.
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      setMessages((m) => [...m, { id: `err-${Date.now()}`, role: "assistant", kind: "error", text: "Spensa is unavailable right now." }]);
+    } finally {
+      setIsStreaming(false);
+      setPendingToolName(null);
+      if (!quotaConsumed) {
+        setQuotaStatus((q) => q ? { ...q, used: Math.max(0, q.used - 1), isNearLimit: Math.max(0, q.used - 1) / q.limit >= 0.8 } : q);
+      }
     }
-
-    setIsStreaming(false);
-    setPendingToolName(null);
   }
 
   function handleConfirm(confirmationId: string) {
@@ -480,6 +522,37 @@ export function SpensaChat({
           onDragOver={(e) => e.preventDefault()}
           onDrop={handleDrop}
         >
+          {quotaExhausted ? (
+            <div role="alert" className="mx-auto mb-2 flex max-w-2xl items-start gap-2 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2">
+              <Zap className="mt-0.5 size-3.5 shrink-0 text-destructive" aria-hidden="true" />
+              <p className="text-xs text-destructive">
+                Daily limit reached. Resets at 12:00 AM {quotaExhausted.timezoneAbbr}.{" "}
+                <Link href="/settings/ai" className="underline underline-offset-2 hover:no-underline">
+                  Connect your own AI key
+                </Link>{" "}
+                for unlimited access.
+              </p>
+            </div>
+          ) : quotaStatus && !quotaExhausted ? (
+            <div
+              className={cn(
+                "mx-auto mb-2 max-w-2xl",
+                quotaStatus.isNearLimit ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground/50",
+              )}
+              aria-label={`${quotaStatus.used} of ${quotaStatus.limit} daily AI messages used`}
+            >
+              <div className="flex items-center justify-between text-[11px] mb-0.5">
+                <span>{quotaStatus.used} / {quotaStatus.limit} messages</span>
+                {quotaStatus.resetDescription ? <span>Resets {quotaStatus.resetDescription}</span> : null}
+              </div>
+              <div className="h-0.5 w-full overflow-hidden rounded-full bg-current/20" role="progressbar" aria-valuenow={quotaStatus.used} aria-valuemin={0} aria-valuemax={quotaStatus.limit}>
+                <div
+                  className="h-full rounded-full bg-current transition-all"
+                  style={{ width: `${Math.min(100, (quotaStatus.used / quotaStatus.limit) * 100)}%` }}
+                />
+              </div>
+            </div>
+          ) : null}
           <input
             ref={fileInputRef}
             type="file"
@@ -564,7 +637,7 @@ export function SpensaChat({
                   "disabled:opacity-50",
                   "min-h-[48px] max-h-40",
                 )}
-                disabled={isStreaming}
+                disabled={isStreaming || !!quotaExhausted}
               />
             </div>
             {mounted && getSpeechRecognitionClass() && hasTTS() ? (
@@ -597,7 +670,7 @@ export function SpensaChat({
             <Button
               type="submit"
               size="icon"
-              disabled={isStreaming || isPending || !input.trim()}
+              disabled={isStreaming || isPending || !input.trim() || !!quotaExhausted}
               className="size-12 shrink-0 rounded-xl"
               aria-label="Send"
             >
