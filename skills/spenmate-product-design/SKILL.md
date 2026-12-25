@@ -13,7 +13,7 @@ Create interfaces that help people understand their finances and complete tasks 
 2. Read relevant product requirements and `AGENTS.md`.
 3. Identify the user goal, primary task, critical information, decision/action, friction, and success criteria.
 4. Reuse the existing Sera design system, shared UI package, tokens, typography, and interaction patterns where appropriate.
-5. Do not assume access to Figma or a design reference unless the tools or files are actually available.
+5. For user-requested Figma work, follow `agents/FIGMA.md`: use personal Figma MCP to read or extract the requested reference. Use `figma-cli` only when requested and the personal session and target file are verified. Never fall back to the work account.
 
 ## Spenmate-specific UX
 - Explain financial concepts in plain language.

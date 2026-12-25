@@ -116,6 +116,25 @@ const CORE_ALLOW = [
   'openchamber_web',
 ];
 
+const FIGMA_READ_TOOLS = [
+  'whoami',
+  'create_session',
+  'get_design_context',
+  'get_metadata',
+  'get_screenshot',
+  'get_variable_defs',
+  'get_figjam',
+  'get_libraries',
+  'get_library_guidelines',
+  'search_design_system',
+  'get_interaction_context',
+  'get_motion_context',
+  'get_code_connect_map',
+  'get_comments',
+  'download_assets',
+  'send_feedback',
+];
+
 function rulesFor(policy) {
   const rules = [['*', '*', 'deny']];
 
@@ -127,18 +146,23 @@ function rulesFor(policy) {
   if (policy.subagent) rules.push(['subagent', '*', 'allow']);
   if (policy.secret) rules.push(['openchamber_secret', '*', 'allow']);
 
-  // Notion: available to every agent and subagent for product documentation,
-  // specifications and decision records.
-  rules.push(['notion_*', '*', 'allow']);
+  // Notion: available to agents for product context unless a role is explicitly
+  // read-only and does not need connected documentation access.
+  if (policy.notion === 'none') rules.push(['notion_*', '*', 'deny']);
+  else rules.push(['notion_*', '*', 'allow']);
 
   // GitHub: broadly available for repository inspection and PR work, but the
-  // irreversible operations stay human-only.
-  rules.push(['github_*', '*', 'allow']);
+  // irreversible operations stay human-only. Read-only reviewers can opt out.
+  if (policy.github !== 'none') rules.push(['github_*', '*', 'allow']);
+  else rules.push(['github_*', '*', 'deny']);
   for (const action of GITHUB_DENY) rules.push([action, '*', 'deny']);
 
   // Figma: this team uses the personal account only; work and Drive are off.
   if (policy.figma === 'design') rules.push(['figma-personal_*', '*', 'allow']);
-  else rules.push(['figma-personal_*', '*', 'deny']);
+  else {
+    rules.push(['figma-personal_*', '*', 'deny']);
+    for (const tool of FIGMA_READ_TOOLS) rules.push([`figma-personal_${tool}`, '*', 'allow']);
+  }
   rules.push(['figma-work_*', '*', 'deny']);
   rules.push(['google-drive_*', '*', 'deny']);
 
@@ -167,7 +191,7 @@ function rulesFor(policy) {
 
 // Per-role capabilities. Everything not listed falls back to the defaults:
 // no shell, no file writes, no subagent spawning, no secret access, and no
-// Supabase/Vercel/Figma MCP access.
+// Supabase/Vercel MCP access or Figma authoring access.
 const AGENT_POLICY = {
   'spenmate-lead': { shell: true, edit: true, subagent: true, secret: true },
   'spenmate-product-manager': { edit: true },
@@ -204,6 +228,7 @@ const AGENT_POLICY = {
   'spenmate-service-designer': { edit: true, figma: 'design' },
   'spenmate-mcp-ai-platform-engineer': { shell: true, edit: true, secret: true },
   'spenmate-data-engineer': { shell: true, edit: true, supabase: 'mutations-ask' },
+  'spenmate-design-critic': { github: 'none', notion: 'none' },
 };
 
 // Cosmetic agent colors, preserved from the previous configuration.
@@ -243,7 +268,7 @@ function renderFrontmatter(agent, policy) {
   return lines.join('\n');
 }
 
-function renderAgent(agent, definition) {
+function renderAgent(agent, definition, figmaPolicy) {
   const policy = AGENT_POLICY[agent.slug] || {};
   const frontmatter = renderFrontmatter(agent, policy);
 
@@ -251,6 +276,7 @@ function renderAgent(agent, definition) {
   // Replace any hand-written skill section with the registry-derived one so
   // assignments can be verified mechanically.
   body = body.replace(/\n## Skill assignments[\s\S]*$/, '').trimEnd();
+  body += `\n\n${figmaPolicy}`;
 
   const skillLines = agent.skills.map((skill) => `- \`${skill}\``).join('\n');
   body +=
@@ -331,6 +357,27 @@ function checkAgent(agent, content) {
   if (!has('google-drive_*', 'deny')) problems.push('Google Drive is not denied');
 
   const policy = AGENT_POLICY[agent.slug] || {};
+  if (policy.github === 'none' && !has('github_*', 'deny')) {
+    problems.push('GitHub access is not denied for this read-only role');
+  } else if (policy.github !== 'none' && !has('github_*', 'allow')) {
+    problems.push('GitHub access is missing');
+  }
+  if (policy.notion === 'none' && !has('notion_*', 'deny')) {
+    problems.push('Notion access is not denied for this read-only role');
+  } else if (policy.notion !== 'none' && !has('notion_*', 'allow')) {
+    problems.push('Notion access is missing');
+  }
+  if (agent.slug === 'spenmate-design-critic') {
+    for (const action of ['shell', 'write', 'edit', 'patch', 'openchamber_secret']) {
+      if (has(action, 'allow')) problems.push(`${action} is enabled for the read-only Design Critic`);
+    }
+  }
+  const expectedFigmaRules = rulesFor(policy).filter(([action]) => action.startsWith('figma-personal_'));
+  const actualFigmaRules = rules.filter(({ action }) => action.startsWith('figma-personal_'))
+    .map(({ action, resource, effect }) => [action, resource, effect]);
+  if (JSON.stringify(actualFigmaRules) !== JSON.stringify(expectedFigmaRules)) {
+    problems.push('personal Figma permissions do not match the role');
+  }
   if (policy.vercel === 'devops') {
     if (!has('vercel_*', 'allow')) problems.push('DevOps has no Vercel access');
   } else if (!has('vercel_*', 'deny')) {
@@ -361,13 +408,14 @@ function checkAgent(agent, content) {
 // ---------------------------------------------------------------------------
 
 const registry = JSON.parse(readRepoSources('agents/registry.json'));
+const figmaPolicy = readRepoSources('agents/FIGMA.md').replace(/^# /, '## ').trimEnd();
 const expected = new Map();
 const sourceProblems = checkRegistry(registry);
 
 for (const agent of registry.agents) {
   const definition = readRepoSources(agent.definition);
   sourceProblems.push(...checkFrontmatter(agent.definition, definition));
-  expected.set(agent.slug, renderAgent(agent, definition));
+  expected.set(agent.slug, renderAgent(agent, definition, figmaPolicy));
 }
 if (sourceProblems.length) {
   for (const problem of sourceProblems) console.error(`FAIL ${problem}`);

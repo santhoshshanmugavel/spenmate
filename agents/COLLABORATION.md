@@ -14,6 +14,12 @@
 9. Lead summarizes evidence, risks, and PR readiness.
 10. Human approves merge and production release.
 
+## Design-critique routing
+
+- Every agent loads `spenmate-design-critique` when its task includes reviewing or materially changing a user-facing design or journey; do not load it for unrelated backend-only work.
+- Use `spenmate-design-critic` for an independent, read-only review when a major journey, consequential financial action, accessibility risk, trust issue, or cross-platform experience needs a separate critique.
+- The critique informs the responsible designer and lead; it does not replace user research, accessibility testing, financial-integrity review, product approval, or QA.
+
 ## Required handoff format
 - Task and acceptance criteria
 - Findings and verified source paths

@@ -10,6 +10,13 @@ For OpenChamber agent work, use the session's selected model. Keep the agent
 registry, agent definitions, and shared skills free of model, variant, and
 fallback settings. See [the agent registry](agents/README.md).
 
+For requested Figma work, all agents and subagents follow
+[the personal-account Figma policy](agents/FIGMA.md).
+
+For any user-facing design, UX, accessibility, responsive, or visual-quality review,
+all agents should load the shared `spenmate-design-critique` skill. It is conditionally
+used when the task includes design; it does not replace specialist validation.
+
 ---
 
 ## 1. What Spenmate Is

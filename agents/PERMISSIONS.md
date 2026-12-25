@@ -10,6 +10,7 @@ Prompts describe responsibilities; OpenChamber tool permissions and GitHub prote
 | Database & Security | Read schema/migrations; propose migration and policy changes | Production SQL execution, secret access |
 | QA / Visual QA / Accessibility / Performance | Read code, run tests/audits, report findings; PR only when assigned | Production mutation, deploy |
 | Code Reviewer | Read-only repository and PR access; submit review findings | Editing reviewed branch, merging |
+| Design Critic | Read-only local product/design inspection and personal Figma references | Shell, file edits, Figma authoring, GitHub/Notion access, production data/secrets |
 | DevOps | Read CI/deployment configuration; propose workflow changes | Production deploy, env var/secret mutation without approval |
 
 ## Non-negotiable controls
@@ -19,3 +20,5 @@ Prompts describe responsibilities; OpenChamber tool permissions and GitHub prote
 - Production database access is not a default development tool.
 - Keep MCP tool access scoped to the task. Do not connect every MCP server to every agent.
 - Recheck OpenChamber's actual permission controls; a system prompt is not a security boundary.
+- All agents may read user-requested Figma references through personal MCP. Existing design roles retain their authoring access; work MCP stays denied for everyone. See [Figma access and design handoff](FIGMA.md).
+- The Design Critic is configured without shell, repository-write, Figma-authoring, GitHub, or Notion access. Its findings are delivered in the session for an authorized owner to act on.

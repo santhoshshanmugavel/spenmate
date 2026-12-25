@@ -14,6 +14,7 @@ The skills use the session's selected model and declare no model, variant, or fa
 - `spenmate-financial-integrity`: money arithmetic and financial-domain invariants.
 - `spenmate-spensa-ai`: Spensa AI architecture, tool boundaries, and response safety.
 - `spenmate-product-design`: UX, design-system reuse, accessibility, and responsive web quality.
+- `spenmate-design-critique`: evidence-led product-design review; assigned to all agents and activated for design/UX work only.
 
 ## Maintenance rules
 
