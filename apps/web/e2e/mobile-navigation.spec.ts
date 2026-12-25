@@ -453,7 +453,7 @@ test.describe("Spenmate responsive navigation", () => {
         await page.emulateMedia({ forcedColors: "none" });
       }
     } finally {
-      await deleteQAUser(userId);
+      await deleteQAUser(userId, email);
     }
   });
 });

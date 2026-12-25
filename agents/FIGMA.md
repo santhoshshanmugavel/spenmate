@@ -1,0 +1,7 @@
+# Figma access and design handoff
+
+- When the user asks to use Figma or provides a Figma reference, use the **personal Figma account**. Use `figma-personal` MCP as the first choice. Never use `figma-work`, a work browser profile, direct Figma API credentials, or another account as a fallback. If personal access fails, report the blocker without switching accounts.
+- For a file read or extraction, create a personal MCP file session first and reuse its ID. Read the requested node or file with the relevant metadata, screenshot, library, variable, or design-context tools. Load the Figma design-to-code skill before `get_design_context` and the Figma authoring skill before `use_figma`.
+- Use `figma-cli` only if the user requests it, shell access is already available, and you can verify the connected Figma session is signed in to the personal account with the intended file open. Follow the `figma-cli` skill. If you cannot verify both, stop and report what is missing.
+- Reading or extracting a reference does not authorize edits to the Figma file. Extract only the requested design details or tokens. Write or publish changes only when explicitly requested and the agent has the required permissions.
+- Leads pass the personal-account constraint and exact file/node to delegated agents. Design and frontend agents use the extracted reference with the existing Sera components and tokens. In the handoff, cite the Figma node and distinguish extracted values from assumptions.

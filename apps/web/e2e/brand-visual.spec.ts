@@ -201,7 +201,7 @@ test.describe("Spenmate brand visual QA", () => {
         }
       }
     } finally {
-      await deleteQAUser(userId);
+      await deleteQAUser(userId, email);
     }
 
     writeFileSync(path.join(OUT, "summary.json"), JSON.stringify(captures, null, 2));
