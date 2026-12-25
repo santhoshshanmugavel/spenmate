@@ -1,5 +1,5 @@
 ---
-name: spencare-financial-integrity
+name: spenmate-financial-integrity
 description: Preserve Spenmate's financial-domain invariants, precise money arithmetic, transaction semantics, Safe-to-Spend, and Net Worth calculations.
 ---
 

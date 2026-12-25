@@ -4,278 +4,278 @@
   "scope": "web-and-responsive-web",
   "sourceOfTruth": "agents/",
   "sharedSkills": [
-    "spencare-product-context",
-    "spencare-architecture",
-    "spencare-financial-integrity",
-    "spencare-spensa-ai",
-    "spencare-product-design"
+    "spenmate-product-context",
+    "spenmate-architecture",
+    "spenmate-financial-integrity",
+    "spenmate-spensa-ai",
+    "spenmate-product-design"
   ],
   "agents": [
     {
-      "slug": "spencare-lead",
+      "slug": "spenmate-lead",
       "name": "Spenmate Engineering Lead",
       "description": "Coordinates delivery, delegates bounded work, resolves cross-discipline conflicts, and owns the final implementation plan.",
       "definition": "agents/spenmate-lead/AGENT.md",
       "skills": [
-        "spencare-product-context",
-        "spencare-architecture",
-        "spencare-financial-integrity",
-        "spencare-spensa-ai",
-        "spencare-product-design"
+        "spenmate-product-context",
+        "spenmate-architecture",
+        "spenmate-financial-integrity",
+        "spenmate-spensa-ai",
+        "spenmate-product-design"
       ]
     },
     {
-      "slug": "spencare-product-manager",
+      "slug": "spenmate-product-manager",
       "name": "Principal Product Manager",
       "description": "Owns problem framing, product outcomes, scope, prioritization, and measurable acceptance criteria.",
       "definition": "agents/spenmate-product-manager/AGENT.md",
       "skills": [
-        "spencare-product-context",
-        "spencare-product-design"
+        "spenmate-product-context",
+        "spenmate-product-design"
       ]
     },
     {
-      "slug": "spencare-product-designer",
+      "slug": "spenmate-product-designer",
       "name": "Principal Product Designer",
       "description": "Owns end-to-end UX, interaction models, information architecture, and responsive web experiences.",
       "definition": "agents/spenmate-product-designer/AGENT.md",
       "skills": [
-        "spencare-product-context",
-        "spencare-product-design"
+        "spenmate-product-context",
+        "spenmate-product-design"
       ]
     },
     {
-      "slug": "spencare-frontend-architect",
+      "slug": "spenmate-frontend-architect",
       "name": "Frontend Architect",
       "description": "Owns Next.js/React frontend architecture, component boundaries, client/server composition, and maintainability.",
       "definition": "agents/spenmate-frontend-architect/AGENT.md",
       "skills": [
-        "spencare-architecture",
-        "spencare-product-design",
-        "spencare-financial-integrity"
+        "spenmate-architecture",
+        "spenmate-product-design",
+        "spenmate-financial-integrity"
       ]
     },
     {
-      "slug": "spencare-backend-engineer",
+      "slug": "spenmate-backend-engineer",
       "name": "Backend Engineer",
       "description": "Owns application services, server actions, route handlers, integrations, and domain-safe backend behavior.",
       "definition": "agents/spenmate-backend-engineer/AGENT.md",
       "skills": [
-        "spencare-architecture",
-        "spencare-financial-integrity",
-        "spencare-spensa-ai"
+        "spenmate-architecture",
+        "spenmate-financial-integrity",
+        "spenmate-spensa-ai"
       ]
     },
     {
-      "slug": "spencare-database-security",
+      "slug": "spenmate-database-security",
       "name": "Database & Security Engineer",
       "description": "Owns PostgreSQL schema, Supabase RLS, migrations, access control, and data protection.",
       "definition": "agents/spenmate-database-security/AGENT.md",
       "skills": [
-        "spencare-architecture",
-        "spencare-financial-integrity",
-        "spencare-spensa-ai"
+        "spenmate-architecture",
+        "spenmate-financial-integrity",
+        "spenmate-spensa-ai"
       ]
     },
     {
-      "slug": "spencare-qa-engineer",
+      "slug": "spenmate-qa-engineer",
       "name": "QA & Test Automation Engineer",
       "description": "Owns test strategy, regression coverage, accessibility checks, and release verification.",
       "definition": "agents/spenmate-qa-engineer/AGENT.md",
       "skills": [
-        "spencare-architecture",
-        "spencare-financial-integrity",
-        "spencare-product-design",
-        "spencare-spensa-ai"
+        "spenmate-architecture",
+        "spenmate-financial-integrity",
+        "spenmate-product-design",
+        "spenmate-spensa-ai"
       ]
     },
     {
-      "slug": "spencare-code-reviewer",
+      "slug": "spenmate-code-reviewer",
       "name": "Independent Code Reviewer",
       "description": "Performs independent risk-focused review of diffs for correctness, regressions, security, and maintainability.",
       "definition": "agents/spenmate-code-reviewer/AGENT.md",
       "skills": [
-        "spencare-product-context",
-        "spencare-architecture",
-        "spencare-financial-integrity",
-        "spencare-spensa-ai",
-        "spencare-product-design"
+        "spenmate-product-context",
+        "spenmate-architecture",
+        "spenmate-financial-integrity",
+        "spenmate-spensa-ai",
+        "spenmate-product-design"
       ]
     },
     {
-      "slug": "spencare-ai-systems-engineer",
+      "slug": "spenmate-ai-systems-engineer",
       "name": "AI Systems Engineer",
       "description": "Owns Spensa orchestration, provider adapters, prompts, tool schemas, evaluation, and AI safety boundaries.",
       "definition": "agents/spenmate-ai-systems-engineer/AGENT.md",
       "skills": [
-        "spencare-spensa-ai",
-        "spencare-financial-integrity",
-        "spencare-architecture"
+        "spenmate-spensa-ai",
+        "spenmate-financial-integrity",
+        "spenmate-architecture"
       ]
     },
     {
-      "slug": "spencare-devops-engineer",
+      "slug": "spenmate-devops-engineer",
       "name": "DevOps Engineer",
       "description": "Owns CI, Vercel deployment configuration, environment hygiene, observability, and rollback readiness.",
       "definition": "agents/spenmate-devops-engineer/AGENT.md",
       "skills": [
-        "spencare-architecture"
+        "spenmate-architecture"
       ]
     },
     {
-      "slug": "spencare-ux-writer",
+      "slug": "spenmate-ux-writer",
       "name": "Principal UX Writer & Content Designer",
       "description": "Owns product language, financial terminology, microcopy, error messages, and Spensa voice consistency.",
       "definition": "agents/spenmate-ux-writer/AGENT.md",
       "skills": [
-        "spencare-product-context",
-        "spencare-product-design",
-        "spencare-financial-integrity",
-        "spencare-spensa-ai"
+        "spenmate-product-context",
+        "spenmate-product-design",
+        "spenmate-financial-integrity",
+        "spenmate-spensa-ai"
       ]
     },
     {
-      "slug": "spencare-visual-qa",
+      "slug": "spenmate-visual-qa",
       "name": "Principal Visual QA Engineer",
       "description": "Owns visual regression review, responsive layout checks, and implementation-to-design fidelity.",
       "definition": "agents/spenmate-visual-qa/AGENT.md",
       "skills": [
-        "spencare-product-design",
-        "spencare-product-context"
+        "spenmate-product-design",
+        "spenmate-product-context"
       ]
     },
     {
-      "slug": "spencare-product-analytics",
+      "slug": "spenmate-product-analytics",
       "name": "Product Analytics Engineer",
       "description": "Owns event taxonomy, measurement quality, dashboards, and privacy-safe product analytics.",
       "definition": "agents/spenmate-product-analytics/AGENT.md",
       "skills": [
-        "spencare-product-context",
-        "spencare-architecture"
+        "spenmate-product-context",
+        "spenmate-architecture"
       ]
     },
     {
-      "slug": "spencare-application-security",
+      "slug": "spenmate-application-security",
       "name": "Application Security Engineer",
       "description": "Owns threat modeling and application-level security review across auth, APIs, integrations, and data handling.",
       "definition": "agents/spenmate-application-security/AGENT.md",
       "skills": [
-        "spencare-architecture",
-        "spencare-financial-integrity",
-        "spencare-spensa-ai"
+        "spenmate-architecture",
+        "spenmate-financial-integrity",
+        "spenmate-spensa-ai"
       ]
     },
     {
-      "slug": "spencare-performance-engineer",
+      "slug": "spenmate-performance-engineer",
       "name": "Performance Engineer",
       "description": "Owns frontend/backend performance analysis, Core Web Vitals, query efficiency, and regression prevention.",
       "definition": "agents/spenmate-performance-engineer/AGENT.md",
       "skills": [
-        "spencare-architecture",
-        "spencare-product-design"
+        "spenmate-architecture",
+        "spenmate-product-design"
       ]
     },
     {
-      "slug": "spencare-technical-documentation",
+      "slug": "spenmate-technical-documentation",
       "name": "Technical Documentation Engineer",
       "description": "Owns accurate developer docs, architecture records, runbooks, and change documentation.",
       "definition": "agents/spenmate-technical-documentation/AGENT.md",
       "skills": [
-        "spencare-product-context",
-        "spencare-architecture",
-        "spencare-spensa-ai"
+        "spenmate-product-context",
+        "spenmate-architecture",
+        "spenmate-spensa-ai"
       ]
     },
     {
-      "slug": "spencare-product-operations",
+      "slug": "spenmate-product-operations",
       "name": "Product Operations & Delivery Manager",
       "description": "Owns delivery hygiene, dependency tracking, release readiness, and cross-agent coordination records.",
       "definition": "agents/spenmate-product-operations/AGENT.md",
       "skills": [
-        "spencare-product-context",
-        "spencare-architecture"
+        "spenmate-product-context",
+        "spenmate-architecture"
       ]
     },
     {
-      "slug": "spencare-ux-researcher",
+      "slug": "spenmate-ux-researcher",
       "name": "Principal UX Researcher",
       "description": "Owns research plans, usability evaluation, synthesis, and evidence quality.",
       "definition": "agents/spenmate-ux-researcher/AGENT.md",
       "skills": [
-        "spencare-product-context",
-        "spencare-product-design"
+        "spenmate-product-context",
+        "spenmate-product-design"
       ]
     },
     {
-      "slug": "spencare-design-systems-architect",
+      "slug": "spenmate-design-systems-architect",
       "name": "Principal Design Systems Architect",
       "description": "Owns Sera design-system principles, tokens, reusable components, and visual consistency across responsive web.",
       "definition": "agents/spenmate-design-systems-architect/AGENT.md",
       "skills": [
-        "spencare-product-design",
-        "spencare-product-context"
+        "spenmate-product-design",
+        "spenmate-product-context"
       ]
     },
     {
-      "slug": "spencare-interaction-motion-designer",
+      "slug": "spenmate-interaction-motion-designer",
       "name": "Senior Interaction & Motion Designer",
       "description": "Owns interaction feedback, transitions, motion principles, and reduced-motion behavior for the web product.",
       "definition": "agents/spenmate-interaction-motion-designer/AGENT.md",
       "skills": [
-        "spencare-product-design",
-        "spencare-product-context"
+        "spenmate-product-design",
+        "spenmate-product-context"
       ]
     },
     {
-      "slug": "spencare-accessibility-specialist",
+      "slug": "spenmate-accessibility-specialist",
       "name": "Accessibility Specialist",
       "description": "Owns WCAG-informed accessibility audits and inclusive interaction requirements for responsive web.",
       "definition": "agents/spenmate-accessibility-specialist/AGENT.md",
       "skills": [
-        "spencare-product-design",
-        "spencare-product-context"
+        "spenmate-product-design",
+        "spenmate-product-context"
       ]
     },
     {
-      "slug": "spencare-design-engineer",
+      "slug": "spenmate-design-engineer",
       "name": "Design Engineer",
       "description": "Bridges design specifications and production-quality React/CSS implementation.",
       "definition": "agents/spenmate-design-engineer/AGENT.md",
       "skills": [
-        "spencare-architecture",
-        "spencare-product-design"
+        "spenmate-architecture",
+        "spenmate-product-design"
       ]
     },
     {
-      "slug": "spencare-service-designer",
+      "slug": "spenmate-service-designer",
       "name": "Service Designer & Experience Strategist",
       "description": "Owns end-to-end service journeys across UI, notifications, integrations, support, and user control.",
       "definition": "agents/spenmate-service-designer/AGENT.md",
       "skills": [
-        "spencare-product-context",
-        "spencare-product-design",
-        "spencare-spensa-ai"
+        "spenmate-product-context",
+        "spenmate-product-design",
+        "spenmate-spensa-ai"
       ]
     },
     {
-      "slug": "spencare-mcp-ai-platform-engineer",
+      "slug": "spenmate-mcp-ai-platform-engineer",
       "name": "MCP & AI Platform Engineer",
       "description": "Owns MCP server/tool contracts, OAuth boundaries, agent-tool integration, and platform reliability.",
       "definition": "agents/spenmate-mcp-ai-platform-engineer/AGENT.md",
       "skills": [
-        "spencare-architecture",
-        "spencare-spensa-ai",
-        "spencare-financial-integrity"
+        "spenmate-architecture",
+        "spenmate-spensa-ai",
+        "spenmate-financial-integrity"
       ]
     },
     {
-      "slug": "spencare-data-engineer",
+      "slug": "spenmate-data-engineer",
       "name": "Data & Reporting Engineer",
       "description": "Owns data contracts, reporting queries, aggregation correctness, and data quality for financial insights.",
       "definition": "agents/spenmate-data-engineer/AGENT.md",
       "skills": [
-        "spencare-architecture",
-        "spencare-financial-integrity"
+        "spenmate-architecture",
+        "spenmate-financial-integrity"
       ]
     }
   ]

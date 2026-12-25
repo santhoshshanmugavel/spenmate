@@ -122,6 +122,13 @@ function toChatMessages(history: AiMessageRow[], privacyModeEnabled: boolean): C
     const content = m.content;
     if (content.kind === "text") {
       messages.push({ role: m.role === "tool" ? "tool" : m.role, content: redactFinancialText(content.text, privacyModeEnabled) });
+    } else if (content.kind === "tool_call") {
+      // Restore the assistant placeholder that toOpenAIMessages uses to
+      // synthesise a proper tool_calls structure via peek-ahead. Without
+      // this, the subsequent tool_result row would appear as an orphaned
+      // "tool" message with no matching assistant tool_calls entry, and
+      // providers reject the history with tool_call_id_mismatch.
+      messages.push({ role: "assistant", content: `[called tool ${content.toolName}]` });
     } else if (content.kind === "tool_result") {
       // Tool results are handed to the provider as clearly-delimited DATA,
       // never concatenated into anything resembling an instruction --

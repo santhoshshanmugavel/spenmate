@@ -1,5 +1,5 @@
 ---
-name: spencare-architecture
+name: spenmate-architecture
 description: Apply Spenmate's verified monorepo architecture, package boundaries, implementation conventions, and safe engineering workflow.
 ---
 
