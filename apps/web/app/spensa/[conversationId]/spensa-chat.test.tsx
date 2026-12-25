@@ -408,7 +408,7 @@ describe("<SpensaChat> — quota exhausted state accessibility", () => {
         {
           type: "quota_exhausted",
           message: "Daily message limit reached.",
-          quota: { used: 10, limit: 10, remaining: 0, timezoneAbbr: "IST" },
+          quota: { used: 10, limit: 10, remaining: 0, timezoneAbbr: "IST", timezone: "Asia/Kolkata", resetAt: "2026-12-26T00:00:00.000Z", isUtcFallback: false },
         },
       ]),
     );

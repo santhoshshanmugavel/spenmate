@@ -526,15 +526,33 @@ export function SpensaChat({
           onDrop={handleDrop}
         >
           {quotaExhausted ? (
-            <div role="alert" className="mx-auto mb-2 flex max-w-2xl items-start gap-2 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2">
-              <Zap className="mt-0.5 size-3.5 shrink-0 text-destructive" aria-hidden="true" />
-              <p className="text-xs text-destructive">
-                Daily limit reached. Resets at 12:00 AM {quotaExhausted.timezoneAbbr}.{" "}
-                <Link href="/settings/ai" className="underline underline-offset-2 hover:no-underline">
-                  Connect your own AI key
-                </Link>{" "}
-                for unlimited access.
-              </p>
+            <div role="alert" className="mx-auto mb-3 w-full max-w-2xl rounded-xl border border-border bg-card px-5 py-4 shadow-sm">
+              <div className="flex items-start gap-3">
+                <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted">
+                  <Zap className="size-4 text-muted-foreground" aria-hidden="true" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-foreground">Daily usage limit reached</p>
+                  <p className="mt-0.5 text-sm text-muted-foreground">
+                    Your {quotaExhausted.limit} free messages reset at 12:00 AM {quotaExhausted.timezoneAbbr} tomorrow
+                    {(() => {
+                      try {
+                        const d = new Date(quotaExhausted.resetAt);
+                        return " (" + d.toLocaleDateString("en-US", { timeZone: quotaExhausted.timezone, month: "short", day: "numeric" }) + ")";
+                      } catch { return ""; }
+                    })()}.
+                  </p>
+                  <div className="mt-3 flex items-center gap-2">
+                    <Link
+                      href="/settings/ai"
+                      className="inline-flex h-8 items-center rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      Add your own API key
+                    </Link>
+                    <p className="text-xs text-muted-foreground">Use Gemini, OpenAI or Claude — no daily limits.</p>
+                  </div>
+                </div>
+              </div>
             </div>
           ) : quotaStatus && !quotaExhausted ? (
             <div
