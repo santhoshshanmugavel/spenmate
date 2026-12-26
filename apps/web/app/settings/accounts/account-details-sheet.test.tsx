@@ -35,6 +35,8 @@ const creditCard: AccountRow = {
   // to determine isTwoDate, so null here keeps single-date rendering.
   statement_close_day: null,
   payment_due_day: 5,
+  institution: null,
+  last4: null,
 };
 
 function baseProps() {
@@ -217,6 +219,8 @@ describe("<AccountDetailsSheet> — credit card billing (single-date model)", ()
       credit_used_minor: null,
       statement_close_day: null,
       payment_due_day: null,
+      institution: null,
+      last4: null,
     };
     render(
       <AccountDetailsSheet
@@ -258,6 +262,8 @@ describe("<AccountDetailsSheet> — bank reserve breakdown", () => {
     updated_at: "2026-01-01T00:00:00Z",
     statement_close_day: null,
     payment_due_day: null,
+    institution: null,
+    last4: null,
   };
 
   const bankProps = {

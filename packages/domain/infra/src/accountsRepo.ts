@@ -36,10 +36,21 @@ export interface AccountRow {
   cash_advance_pool_minor?: number;
   available_credit_minor?: number;
   utilization_percent?: number;
+  /** Display name of the issuing institution (e.g. "HDFC Bank"). Required for bank/credit_card; null for legacy/other types. */
+  institution: string | null;
+  /**
+   * Type-specific identifier suffix. For type=bank: the bank ACCOUNT NUMBER suffix
+   * ("account ending XXXX" in UPI/NEFT/IMPS notifications). The linked debit card may
+   * have a different suffix — debit-card alerts always route to Review (A1-R6; a verified
+   * debit-card-to-account association is deferred to Phase A5). For type=credit_card: the
+   * CARD NUMBER suffix ("credit card ending XXXX"). Null for legacy records and ineligible
+   * account types.
+   */
+  last4: string | null;
 }
 
 const ACCOUNT_COLUMNS =
-  "id, user_id, type, name, currency, balance_minor, credit_limit_minor, credit_used_minor, market_value_minor, is_archived, created_at, updated_at, statement_close_day, payment_due_day, due_date_relationship";
+  "id, user_id, type, name, currency, balance_minor, credit_limit_minor, credit_used_minor, market_value_minor, is_archived, created_at, updated_at, statement_close_day, payment_due_day, due_date_relationship, institution, last4";
 
 export interface CreateAccountPatch {
   type: "bank" | "cash" | "credit_card" | "investment" | "epfo";
@@ -52,6 +63,10 @@ export interface CreateAccountPatch {
   statementCloseDay?: number | null;
   paymentDueDay?: number | null;
   dueDateRelationship?: "same_month" | "following_month" | null;
+  /** Issuing institution display name. Required for bank/credit_card via application validation. */
+  institution?: string | null;
+  /** Type-specific suffix: account number suffix for type=bank, card number suffix for type=credit_card. Required via application validation. */
+  last4?: string | null;
 }
 
 export async function createAccount(
@@ -73,6 +88,8 @@ export async function createAccount(
       statement_close_day: patch.statementCloseDay ?? null,
       payment_due_day: patch.paymentDueDay ?? null,
       due_date_relationship: patch.dueDateRelationship ?? null,
+      institution: patch.institution ?? null,
+      last4: patch.last4 ?? null,
     })
     .select(ACCOUNT_COLUMNS)
     .single();
@@ -86,6 +103,10 @@ export interface UpdateAccountPatch {
   statementCloseDay?: number | null;
   paymentDueDay?: number | null;
   dueDateRelationship?: "same_month" | "following_month" | null;
+  /** Issuing institution display name. Only valid for bank/credit_card accounts; enforced at command layer. */
+  institution?: string | null;
+  /** Type-specific suffix: account number for type=bank, card number for type=credit_card. Only valid for bank/credit_card; enforced at command layer. */
+  last4?: string | null;
 }
 
 export async function updateAccount(
@@ -101,6 +122,8 @@ export async function updateAccount(
       ...(patch.statementCloseDay !== undefined ? { statement_close_day: patch.statementCloseDay } : {}),
       ...(patch.paymentDueDay !== undefined ? { payment_due_day: patch.paymentDueDay } : {}),
       ...(patch.dueDateRelationship !== undefined ? { due_date_relationship: patch.dueDateRelationship } : {}),
+      ...(patch.institution !== undefined ? { institution: patch.institution } : {}),
+      ...(patch.last4 !== undefined ? { last4: patch.last4 } : {}),
     })
     .eq("id", accountId)
     .eq("user_id", userId)

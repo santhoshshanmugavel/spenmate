@@ -25,7 +25,7 @@ import {
 } from "@/components/ui/sheet";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { FormField, errorId } from "@/components/spencare/form-field";
+import { FormField, errorId, hintId } from "@/components/spencare/form-field";
 import { DayOfMonthSelect, dayOfMonthLabel } from "@/components/spencare/day-of-month-select";
 import { toastConfirmed, toastError } from "@/lib/toast";
 import { parseMoneyInput } from "@/lib/money-input";
@@ -128,7 +128,7 @@ function BankForm({ onDone }: { onDone: () => void }) {
     formState: { errors, isSubmitting },
   } = useForm({
     resolver: zodResolver(createBankAccountSchema),
-    defaultValues: { type: "bank" as const, name: "", currency: "INR", balanceMinor: 0 },
+    defaultValues: { type: "bank" as const, name: "", currency: "INR", balanceMinor: 0, institution: "", last4: "" },
   });
   const currency = watch("currency");
   const money = useMoneyField("", currency);
@@ -147,6 +147,12 @@ function BankForm({ onDone }: { onDone: () => void }) {
     <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4">
       <FormField id="bank-name" label="Bank name" error={errors.name?.message}>
         <Input id="bank-name" placeholder="Eg: HDFC, IDFC Bank" aria-invalid={!!errors.name} aria-describedby={errors.name ? errorId("bank-name") : undefined} {...register("name")} />
+      </FormField>
+      <FormField id="bank-institution" label="Institution" error={errors.institution?.message}>
+        <Input id="bank-institution" placeholder="e.g. HDFC Bank, SBI, Axis Bank" autoComplete="organization" aria-invalid={!!errors.institution} aria-describedby={errors.institution ? errorId("bank-institution") : undefined} {...register("institution")} />
+      </FormField>
+      <FormField id="bank-last4" label="Account number ending" hint="Enter the last 4 digits of your bank account number so Spenmate can identify the correct account when matching bank notifications." error={errors.last4?.message}>
+        <Input id="bank-last4" type="text" inputMode="numeric" maxLength={4} placeholder="1234" autoComplete="off" aria-invalid={!!errors.last4} aria-describedby={[hintId("bank-last4"), errors.last4 ? errorId("bank-last4") : undefined].filter(Boolean).join(" ")} {...register("last4")} />
       </FormField>
       <FormField id="bank-balance" label={`Available balance (${currency} ₹)`} error={errors.balanceMinor?.message}>
         <Controller
@@ -236,6 +242,8 @@ function IndividualCreditCardForm({ onDone }: { onDone: () => void }) {
       statementCloseDay: null,
       paymentDueDay: null,
       dueDateRelationship: "following_month" as const,
+      institution: "",
+      last4: "",
     },
   });
   const [currencyDialogOpen, setCurrencyDialogOpen] = useState(false);
@@ -263,6 +271,12 @@ function IndividualCreditCardForm({ onDone }: { onDone: () => void }) {
       </div>
       <FormField id="cc-name" label="Card provider" error={errors.name?.message}>
         <Input id="cc-name" placeholder="Eg: ICICI, HDFC" aria-invalid={!!errors.name} aria-describedby={errors.name ? errorId("cc-name") : undefined} {...register("name")} />
+      </FormField>
+      <FormField id="cc-institution" label="Institution" error={errors.institution?.message}>
+        <Input id="cc-institution" placeholder="e.g. HDFC, ICICI, SBI Cards" autoComplete="organization" aria-invalid={!!errors.institution} aria-describedby={errors.institution ? errorId("cc-institution") : undefined} {...register("institution")} />
+      </FormField>
+      <FormField id="cc-last4" label="Card number ending" hint="Enter the last 4 digits of your credit card so Spenmate can identify the correct card when matching card notifications." error={errors.last4?.message}>
+        <Input id="cc-last4" type="text" inputMode="numeric" maxLength={4} placeholder="1234" autoComplete="off" aria-invalid={!!errors.last4} aria-describedby={[hintId("cc-last4"), errors.last4 ? errorId("cc-last4") : undefined].filter(Boolean).join(" ")} {...register("last4")} />
       </FormField>
       <FormField id="cc-limit" label={`Total credit limit (${currency} ₹)`} error={errors.creditLimitMinor?.message}>
         <Controller

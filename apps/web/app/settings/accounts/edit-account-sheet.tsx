@@ -23,7 +23,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { FormField, errorId } from "@/components/spencare/form-field";
+import { FormField, errorId, hintId } from "@/components/spencare/form-field";
 import { DayOfMonthSelect, dayOfMonthLabel } from "@/components/spencare/day-of-month-select";
 import { toastConfirmed, toastError } from "@/lib/toast";
 import { parseMoneyInput, minorUnitsToDisplay } from "@/lib/money-input";
@@ -202,6 +202,14 @@ export function EditAccountSheet({
   const [selectedPaymentAccountId, setSelectedPaymentAccountId] = useState<string>(
     currentPaymentAccountId ?? "__none__",
   );
+  const hasIdentityFields = account.type === "bank" || account.type === "credit_card";
+  // Captured at mount so dirty comparison is stable for the form's lifetime.
+  const initialInstitution = account.institution ?? "";
+  const initialLast4 = account.last4 ?? "";
+  const [institution, setInstitution] = useState(initialInstitution);
+  const [institutionError, setInstitutionError] = useState("");
+  const [last4, setLast4] = useState(initialLast4);
+  const [last4Error, setLast4Error] = useState("");
   const {
     register,
     control,
@@ -221,8 +229,39 @@ export function EditAccountSheet({
   });
 
   async function onSubmit(data: UpdateAccountInput) {
-    // 1. Metadata update (name, billing days)
-    const result = await updateAccountAction(account.id, data);
+    // Institution and last4 are managed outside RHF/zodResolver (controlled state).
+    // Dirty tracking: compare current value against value at form mount to distinguish
+    // "user did not touch this field" (omit → DB preserves existing) from
+    // "user cleared an existing value" (send null → DB clears to NULL) and
+    // "user entered a new value" (send the value → DB updates).
+    const cleanInstitution = institution.trim();
+    const cleanLast4 = last4.trim();
+    const institutionDirty = institution !== initialInstitution;
+    const last4Dirty = last4 !== initialLast4;
+
+    // Validate only when dirty and non-empty (empty dirty = intentional clear → valid)
+    if (institutionDirty && cleanInstitution && cleanInstitution.length > 100) {
+      setInstitutionError("Institution name is too long.");
+      return;
+    }
+    if (last4Dirty && cleanLast4 && !/^[0-9]{4}$/.test(cleanLast4)) {
+      setLast4Error("Enter exactly 4 digits (numbers only, no spaces).");
+      return;
+    }
+    setInstitutionError("");
+    setLast4Error("");
+
+    // Build identity patch: only include fields the user actually changed.
+    // Sending undefined omits the field from the SQL UPDATE (DB column untouched).
+    // Sending null explicitly sets the column to NULL (intentional clear).
+    const identityPatch: { institution?: string | null; last4?: string | null } = {};
+    if (hasIdentityFields) {
+      if (institutionDirty) identityPatch.institution = cleanInstitution || null;
+      if (last4Dirty) identityPatch.last4 = cleanLast4 || null;
+    }
+
+    // 1. Metadata update (name, billing days, identity)
+    const result = await updateAccountAction(account.id, { ...data, ...identityPatch });
     if (!result.ok) {
       toastError(result.error.message);
       return;
@@ -285,6 +324,55 @@ export function EditAccountSheet({
               {...register("name")}
             />
           </FormField>
+          {hasIdentityFields ? (
+            <>
+              <FormField
+                id="edit-institution"
+                label="Institution"
+                error={institutionError || undefined}
+                hint="Helps identify the correct account when matching bank notifications."
+              >
+                <Input
+                  id="edit-institution"
+                  placeholder={account.type === "credit_card" ? "e.g. HDFC, ICICI, SBI Cards" : "e.g. HDFC Bank, SBI, Axis Bank"}
+                  autoComplete="organization"
+                  value={institution}
+                  onChange={(e) => { setInstitution(e.target.value); setInstitutionError(""); }}
+                  aria-invalid={!!institutionError}
+                  aria-describedby={[
+                    hintId("edit-institution"),
+                    institutionError ? errorId("edit-institution") : undefined,
+                  ].filter(Boolean).join(" ") || undefined}
+                />
+              </FormField>
+              <FormField
+                id="edit-last4"
+                label={account.type === "credit_card" ? "Card number ending" : "Account number ending"}
+                error={last4Error || undefined}
+                hint={
+                  account.type === "credit_card"
+                    ? "Enter the last 4 digits of your credit card so Spenmate can identify the correct card when matching card notifications."
+                    : "Enter the last 4 digits of your bank account number so Spenmate can identify the correct account when matching bank notifications."
+                }
+              >
+                <Input
+                  id="edit-last4"
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={4}
+                  placeholder="1234"
+                  autoComplete="off"
+                  value={last4}
+                  onChange={(e) => { setLast4(e.target.value); setLast4Error(""); }}
+                  aria-invalid={!!last4Error}
+                  aria-describedby={[
+                    hintId("edit-last4"),
+                    last4Error ? errorId("edit-last4") : undefined,
+                  ].filter(Boolean).join(" ") || undefined}
+                />
+              </FormField>
+            </>
+          ) : null}
           {valueField !== null && (
             <FormField id="edit-value" label={valueField.label}>
               <Input

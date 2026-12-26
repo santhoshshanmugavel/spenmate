@@ -15,6 +15,10 @@ export function errorId(fieldId: string): string {
   return `${fieldId}-error`;
 }
 
+export function hintId(fieldId: string): string {
+  return `${fieldId}-hint`;
+}
+
 export interface FormFieldProps {
   id: string;
   label: string;
@@ -29,7 +33,7 @@ export function FormField({ id, label, error, hint, className, children }: FormF
     <div className={cn("space-y-1.5", className)}>
       <Label htmlFor={id}>{label}</Label>
       {children}
-      {hint && !error ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
+      {hint && !error ? <p id={hintId(id)} className="text-xs text-muted-foreground">{hint}</p> : null}
       {error ? (
         <p id={errorId(id)} className="text-xs text-destructive" role="alert">
           {error}

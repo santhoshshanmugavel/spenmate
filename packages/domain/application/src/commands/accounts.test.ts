@@ -14,6 +14,8 @@ interface FakeAccount {
   is_archived: boolean;
   created_at: string;
   updated_at: string;
+  institution: string | null;
+  last4: string | null;
 }
 
 interface FakeGoal {
@@ -50,6 +52,8 @@ vi.mock("@spencare/domain-infra", () => ({
       is_archived: false,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
+      institution: (patch.institution as string) ?? null,
+      last4: (patch.last4 as string) ?? null,
     };
     accounts.set(id, row);
     return { ...row };
@@ -63,6 +67,8 @@ vi.mock("@spencare/domain-infra", () => ({
       if (patch.creditLimitMinor !== undefined) row.credit_limit_minor = patch.creditLimitMinor as number;
       if (patch.creditUsedMinor !== undefined) row.credit_used_minor = patch.creditUsedMinor as number;
       if (patch.marketValueMinor !== undefined) row.market_value_minor = patch.marketValueMinor as number;
+      if (patch.institution !== undefined) row.institution = patch.institution as string | null;
+      if (patch.last4 !== undefined) row.last4 = patch.last4 as string | null;
       return { ...row };
     },
   ),
@@ -108,6 +114,8 @@ describe("createAccount", () => {
       name: "HDFC Bank",
       currency: "INR",
       balanceMinor: 500000,
+      institution: "HDFC Bank",
+      last4: "8584",
     });
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.value.balance_minor).toBe(500000);
@@ -120,6 +128,8 @@ describe("createAccount", () => {
       currency: "INR",
       creditLimitMinor: 10_00000,
       creditUsedMinor: 2_00000,
+      institution: "ICICI Bank",
+      last4: "2168",
     });
     expect(result.ok).toBe(true);
     if (result.ok) {
@@ -135,6 +145,8 @@ describe("createAccount", () => {
       name: "",
       currency: "INR",
       balanceMinor: 0,
+      institution: "HDFC Bank",
+      last4: "8584",
     });
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.code).toBe("validation_error");
@@ -174,6 +186,8 @@ describe("updateAccount", () => {
       name: "Old Name",
       currency: "INR",
       balanceMinor: 1000,
+      institution: "HDFC Bank",
+      last4: "8584",
     });
     if (!created.ok) throw new Error("setup failed");
 
@@ -217,6 +231,8 @@ describe("updateAccount", () => {
       currency: "INR",
       creditLimitMinor: 1000000,
       creditUsedMinor: 0,
+      institution: "ICICI Bank",
+      last4: "2168",
     });
     if (!created.ok) throw new Error("setup failed");
 
@@ -234,6 +250,38 @@ describe("updateAccount", () => {
     } as never);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.code).toBe("not_found");
+  });
+
+  it("rejects setting institution on a cash account", async () => {
+    const created = await createAccount.execute(makeCtx(), {
+      type: "cash",
+      name: "Wallet",
+      currency: "INR",
+      balanceMinor: 0,
+    });
+    if (!created.ok) throw new Error("setup failed");
+    const result = await updateAccount.execute(makeCtx(), {
+      accountId: created.value.id,
+      institution: "Some Bank",
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe("validation_error");
+  });
+
+  it("rejects setting last4 on an investment account", async () => {
+    const created = await createAccount.execute(makeCtx(), {
+      type: "investment",
+      name: "Zerodha",
+      currency: "INR",
+      marketValueMinor: 100000,
+    });
+    if (!created.ok) throw new Error("setup failed");
+    const result = await updateAccount.execute(makeCtx(), {
+      accountId: created.value.id,
+      last4: "1234",
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe("validation_error");
   });
 });
 
@@ -301,6 +349,8 @@ describe("archiveAccount — Phase 28 Part 10: goal-funding-account protection",
       name: "HDFC Bank",
       currency: "INR",
       balanceMinor: 500000,
+      institution: "HDFC Bank",
+      last4: "8584",
     });
     if (!created.ok) throw new Error("setup failed");
     goals.push({ id: "goal-1", user_id: "user-a", name: "Emergency Fund", funding_account_id: created.value.id, status: "active" });
@@ -320,6 +370,8 @@ describe("archiveAccount — Phase 28 Part 10: goal-funding-account protection",
       name: "HDFC Bank",
       currency: "INR",
       balanceMinor: 500000,
+      institution: "HDFC Bank",
+      last4: "8584",
     });
     if (!created.ok) throw new Error("setup failed");
     goals.push({ id: "goal-1", user_id: "user-a", name: "Emergency Fund", funding_account_id: "some-other-account", status: "active" });
@@ -334,6 +386,8 @@ describe("archiveAccount — Phase 28 Part 10: goal-funding-account protection",
       name: "HDFC Bank",
       currency: "INR",
       balanceMinor: 500000,
+      institution: "HDFC Bank",
+      last4: "8584",
     });
     if (!created.ok) throw new Error("setup failed");
     goals.push({ id: "goal-1", user_id: "user-a", name: "Old Goal", funding_account_id: created.value.id, status: "completed" });
@@ -373,18 +427,21 @@ describe("correctAccountBalance — account-type guard (C5)", () => {
       balance_minor: 500000, credit_limit_minor: null, credit_used_minor: null,
       market_value_minor: null, is_archived: false,
       created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+      institution: "HDFC Bank", last4: "8584",
     });
     accounts.set(CASH_ID, {
       id: CASH_ID, user_id: "user-a", type: "cash", name: "Cash", currency: "INR",
       balance_minor: 100000, credit_limit_minor: null, credit_used_minor: null,
       market_value_minor: null, is_archived: false,
       created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+      institution: null, last4: null,
     });
     accounts.set(EPFO_ID, {
       id: EPFO_ID, user_id: "user-a", type: "epfo", name: "EPFO", currency: "INR",
       balance_minor: 0, credit_limit_minor: null, credit_used_minor: null,
       market_value_minor: null, is_archived: false,
       created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+      institution: null, last4: null,
     });
   });
 

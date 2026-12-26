@@ -398,3 +398,4 @@ export {
 export * from "./providerBoundary.js";
 export * from "./providerPolicy.js";
 export * from "./secretScan.js";
+export { formatAccountDisplayName, type AccountDisplayInput } from "./accountDisplayName.js";

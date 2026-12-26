@@ -7,12 +7,17 @@ import { EditAccountSheet } from "./edit-account-sheet";
 
 vi.mock("./actions", () => ({
   updateAccountAction: vi.fn(async () => ({ ok: true, value: {} })),
+  correctAccountBalanceAction: vi.fn(async () => ({ ok: true, value: {} })),
+  updateCreditUsedAction: vi.fn(async () => ({ ok: true, value: {} })),
+  updateInvestmentMarketValueAction: vi.fn(async () => ({ ok: true, value: {} })),
+  setCardPaymentAccountAction: vi.fn(async () => ({ ok: true, value: {} })),
+  removeCardPaymentAccountAction: vi.fn(async () => ({ ok: true, value: {} })),
 }));
 
 beforeEach(async () => {
-  const { updateAccountAction } = await import("./actions");
-  vi.mocked(updateAccountAction).mockReset();
-  vi.mocked(updateAccountAction).mockResolvedValue({ ok: true, value: {} as never });
+  const actions = await import("./actions");
+  vi.mocked(actions.updateAccountAction).mockReset();
+  vi.mocked(actions.updateAccountAction).mockResolvedValue({ ok: true, value: {} as never });
 });
 
 const bank: AccountRow = {
@@ -30,6 +35,8 @@ const bank: AccountRow = {
   updated_at: "2026-01-01T00:00:00Z",
   statement_close_day: null,
   payment_due_day: null,
+  institution: null,
+  last4: null,
 };
 
 const creditCard: AccountRow = {
@@ -195,5 +202,211 @@ describe("<EditAccountSheet> — submission", () => {
       expect.objectContaining({ name: "HDFC Bank" }),
     );
     expect(onSaved).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("<EditAccountSheet> — institution and last4 fields", () => {
+  // ── Field presence ────────────────────────────────────────────────────────
+
+  it("bank account: institution and last4 fields are present", () => {
+    render(<EditAccountSheet account={bank} open onOpenChange={() => {}} onSaved={() => {}} />);
+    expect(screen.getByLabelText("Institution")).toBeInTheDocument();
+    expect(screen.getByLabelText("Account number ending")).toBeInTheDocument();
+  });
+
+  it("credit card: institution field present and last4 label is 'Card number ending'", () => {
+    render(<EditAccountSheet account={creditCard} open onOpenChange={() => {}} onSaved={() => {}} />);
+    expect(screen.getByLabelText("Institution")).toBeInTheDocument();
+    expect(screen.getByLabelText("Card number ending")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Account number ending")).not.toBeInTheDocument();
+  });
+
+  it("cash account: no institution or last4 fields", () => {
+    const cash: AccountRow = { ...bank, id: "acc-cash", type: "cash" };
+    render(<EditAccountSheet account={cash} open onOpenChange={() => {}} onSaved={() => {}} />);
+    expect(screen.queryByLabelText("Institution")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Account number ending")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Card number ending")).not.toBeInTheDocument();
+  });
+
+  it("investment: no institution or last4 fields", () => {
+    render(<EditAccountSheet account={investment} open onOpenChange={() => {}} onSaved={() => {}} />);
+    expect(screen.queryByLabelText("Institution")).not.toBeInTheDocument();
+  });
+
+  it("pre-fills institution and last4 when account has them", () => {
+    const bankWithIdentity: AccountRow = { ...bank, institution: "HDFC Bank", last4: "8584" };
+    render(<EditAccountSheet account={bankWithIdentity} open onOpenChange={() => {}} onSaved={() => {}} />);
+    expect(screen.getByLabelText("Institution")).toHaveValue("HDFC Bank");
+    expect(screen.getByLabelText("Account number ending")).toHaveValue("8584");
+  });
+
+  // ── Unchanged vs cleared semantics ─────────────────────────────────────────
+
+  it("legacy bank account with null identity: empty fields, can save name without identity error", async () => {
+    const { updateAccountAction } = await import("./actions");
+    const user = userEvent.setup();
+    render(<EditAccountSheet account={bank} open onOpenChange={() => {}} onSaved={() => {}} />);
+    expect(screen.getByLabelText("Institution")).toHaveValue("");
+    const nameField = screen.getByLabelText("Name");
+    await user.clear(nameField);
+    await user.type(nameField, "Main Account");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    // Not dirty → omitted from patch entirely
+    const call = vi.mocked(updateAccountAction).mock.calls[0]?.[1];
+    expect(call).not.toHaveProperty("institution");
+    expect(call).not.toHaveProperty("last4");
+  });
+
+  it("existing institution preserved when only name changes (not dirty = not sent)", async () => {
+    const { updateAccountAction } = await import("./actions");
+    const user = userEvent.setup();
+    const bankWithIdentity: AccountRow = { ...bank, institution: "HDFC Bank", last4: "8584" };
+    render(<EditAccountSheet account={bankWithIdentity} open onOpenChange={() => {}} onSaved={() => {}} />);
+    const nameField = screen.getByLabelText("Name");
+    await user.clear(nameField);
+    await user.type(nameField, "Renamed");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    // Institution and last4 not touched → not dirty → not sent; DB preserves existing values
+    const call = vi.mocked(updateAccountAction).mock.calls[0]?.[1];
+    expect(call).toHaveProperty("name", "Renamed");
+    expect(call).not.toHaveProperty("institution");
+    expect(call).not.toHaveProperty("last4");
+  });
+
+  it("intentionally clearing existing institution sends null", async () => {
+    const { updateAccountAction } = await import("./actions");
+    const user = userEvent.setup();
+    const bankWithIdentity: AccountRow = { ...bank, institution: "HDFC Bank", last4: "8584" };
+    render(<EditAccountSheet account={bankWithIdentity} open onOpenChange={() => {}} onSaved={() => {}} />);
+    // User clears the Institution field
+    await user.clear(screen.getByLabelText("Institution"));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(updateAccountAction).toHaveBeenCalledWith(
+      "acc-1",
+      expect.objectContaining({ institution: null }),
+    );
+  });
+
+  it("intentionally clearing existing last4 sends null", async () => {
+    const { updateAccountAction } = await import("./actions");
+    const user = userEvent.setup();
+    const bankWithIdentity: AccountRow = { ...bank, institution: "HDFC Bank", last4: "8584" };
+    render(<EditAccountSheet account={bankWithIdentity} open onOpenChange={() => {}} onSaved={() => {}} />);
+    await user.clear(screen.getByLabelText("Account number ending"));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(updateAccountAction).toHaveBeenCalledWith(
+      "acc-1",
+      expect.objectContaining({ last4: null }),
+    );
+  });
+
+  it("entering a new institution on a legacy account (was null) sends the value", async () => {
+    const { updateAccountAction } = await import("./actions");
+    const user = userEvent.setup();
+    render(<EditAccountSheet account={bank} open onOpenChange={() => {}} onSaved={() => {}} />);
+    await user.type(screen.getByLabelText("Institution"), "SBI");
+    await user.type(screen.getByLabelText("Account number ending"), "0854");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(updateAccountAction).toHaveBeenCalledWith(
+      "acc-1",
+      expect.objectContaining({ institution: "SBI", last4: "0854" }),
+    );
+  });
+
+  it("editing institution to a new value sends the new value", async () => {
+    const { updateAccountAction } = await import("./actions");
+    const user = userEvent.setup();
+    const bankWithIdentity: AccountRow = { ...bank, institution: "HDFC Bank", last4: "8584" };
+    render(<EditAccountSheet account={bankWithIdentity} open onOpenChange={() => {}} onSaved={() => {}} />);
+    const instField = screen.getByLabelText("Institution");
+    await user.clear(instField);
+    await user.type(instField, "SBI");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(updateAccountAction).toHaveBeenCalledWith(
+      "acc-1",
+      expect.objectContaining({ institution: "SBI" }),
+    );
+  });
+
+  // ── last4 validation ───────────────────────────────────────────────────────
+
+  it("last4 validation: 3 digits shows error", async () => {
+    const user = userEvent.setup();
+    render(<EditAccountSheet account={bank} open onOpenChange={() => {}} onSaved={() => {}} />);
+    await user.type(screen.getByLabelText("Account number ending"), "123");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Enter exactly 4 digits (numbers only, no spaces).")).toBeInTheDocument();
+  });
+
+  it("last4 validation: letters are rejected", async () => {
+    const user = userEvent.setup();
+    render(<EditAccountSheet account={bank} open onOpenChange={() => {}} onSaved={() => {}} />);
+    await user.type(screen.getByLabelText("Account number ending"), "12a4");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Enter exactly 4 digits (numbers only, no spaces).")).toBeInTheDocument();
+  });
+
+  it("last4 validation: spaces are rejected", async () => {
+    const user = userEvent.setup();
+    render(<EditAccountSheet account={bank} open onOpenChange={() => {}} onSaved={() => {}} />);
+    await user.type(screen.getByLabelText("Account number ending"), "12 4");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Enter exactly 4 digits (numbers only, no spaces).")).toBeInTheDocument();
+  });
+
+  it("last4 validation: 5 digits is capped by maxLength=4", async () => {
+    const user = userEvent.setup();
+    render(<EditAccountSheet account={bank} open onOpenChange={() => {}} onSaved={() => {}} />);
+    const field = screen.getByLabelText("Account number ending");
+    await user.type(field, "12345");
+    expect(field).toHaveValue("1234");
+  });
+
+  it("last4 leading zeros are preserved on submit", async () => {
+    const { updateAccountAction } = await import("./actions");
+    const user = userEvent.setup();
+    render(<EditAccountSheet account={bank} open onOpenChange={() => {}} onSaved={() => {}} />);
+    await user.type(screen.getByLabelText("Account number ending"), "0001");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(updateAccountAction).toHaveBeenCalledWith(
+      "acc-1",
+      expect.objectContaining({ last4: "0001" }),
+    );
+  });
+
+  it("last4 leading zero pair preserved: 0100", async () => {
+    const { updateAccountAction } = await import("./actions");
+    const user = userEvent.setup();
+    render(<EditAccountSheet account={bank} open onOpenChange={() => {}} onSaved={() => {}} />);
+    await user.type(screen.getByLabelText("Account number ending"), "0100");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(updateAccountAction).toHaveBeenCalledWith(
+      "acc-1",
+      expect.objectContaining({ last4: "0100" }),
+    );
+  });
+
+  // ── Error state management ─────────────────────────────────────────────────
+
+  it("last4 error clears when user edits the field", async () => {
+    const user = userEvent.setup();
+    render(<EditAccountSheet account={bank} open onOpenChange={() => {}} onSaved={() => {}} />);
+    const field = screen.getByLabelText("Account number ending");
+    await user.type(field, "123");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Enter exactly 4 digits (numbers only, no spaces).")).toBeInTheDocument();
+    await user.type(field, "4");
+    expect(screen.queryByText("Enter exactly 4 digits (numbers only, no spaces).")).not.toBeInTheDocument();
+  });
+
+  it("server failure: shows error toast and does not call onSaved", async () => {
+    const { updateAccountAction } = await import("./actions");
+    vi.mocked(updateAccountAction).mockResolvedValueOnce({ ok: false, error: { code: "update_failed", message: "Database error." } } as never);
+    const onSaved = vi.fn();
+    const user = userEvent.setup();
+    render(<EditAccountSheet account={bank} open onOpenChange={() => {}} onSaved={onSaved} />);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(onSaved).not.toHaveBeenCalled();
   });
 });

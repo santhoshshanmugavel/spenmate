@@ -17,6 +17,8 @@ const bankAccount: AccountRow = {
   updated_at: "2026-01-01T00:00:00Z",
   statement_close_day: null,
   payment_due_day: null,
+  institution: null,
+  last4: null,
 };
 
 const cashAccount: AccountRow = { ...bankAccount, id: "acc-2", type: "cash", name: "Cash", balance_minor: 20000 };

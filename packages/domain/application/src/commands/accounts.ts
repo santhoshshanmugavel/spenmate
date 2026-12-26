@@ -48,7 +48,10 @@ export const createAccount: Command<CreateAccountInput, AccountRow> = {
         type: data.type,
         name: data.name,
         currency: data.currency,
-        ...(data.type === "bank" || data.type === "cash" ? { balanceMinor: data.balanceMinor } : {}),
+        ...(data.type === "bank"
+          ? { balanceMinor: data.balanceMinor, institution: data.institution, last4: data.last4 }
+          : {}),
+        ...(data.type === "cash" ? { balanceMinor: data.balanceMinor } : {}),
         ...(data.type === "credit_card"
           ? {
               creditLimitMinor: data.creditLimitMinor,
@@ -59,6 +62,8 @@ export const createAccount: Command<CreateAccountInput, AccountRow> = {
                 data.statementCloseDay != null && data.paymentDueDay != null
                   ? data.dueDateRelationship ?? "following_month"
                   : null,
+              institution: data.institution,
+              last4: data.last4,
             }
           : {}),
         ...(data.type === "investment" ? { marketValueMinor: data.marketValueMinor } : {}),
@@ -89,6 +94,22 @@ export const updateAccount: Command<UpdateAccountCommandInput, AccountRow> = {
         message: parsed.error.issues[0]?.message ?? "Invalid account details.",
       });
     }
+    // Identity fields (institution/last4) are only meaningful for bank and
+    // credit_card accounts. The non-discriminated updateAccountSchema cannot
+    // enforce this at the type level, so it is enforced here server-side.
+    if (parsed.data.institution !== undefined || parsed.data.last4 !== undefined) {
+      const identityAccount = await getAccountRow(ctx.supabase, ctx.userId, accountId);
+      if (!identityAccount) {
+        return err({ code: "not_found", message: "That account no longer exists." });
+      }
+      if (identityAccount.type !== "bank" && identityAccount.type !== "credit_card") {
+        return err({
+          code: "validation_error",
+          message: "Institution and account or card digits can only be set on bank and credit card accounts.",
+        });
+      }
+    }
+
     // Bill-due-day is only meaningful for credit cards -- the shared
     // (non-discriminated) updateAccountSchema can't express that at the
     // type level, so it's enforced here, server-side, never trusting the

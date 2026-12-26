@@ -146,10 +146,11 @@ interface AccountMatch {
 /**
  * Matches the candidate to exactly one compatible account.
  *
- * The current schema has no dedicated last-four column on accounts; the
- * suffix is matched against the account name with a digit-boundary check,
- * filtered by instrument-compatible account type and currency. Multiple
- * or zero matches leave account_id NULL and set account_match_required.
+ * Phase A1 added structured `institution`/`last4` columns to accounts, but
+ * this function still matches by account display name (digit-boundary regex)
+ * filtered by instrument-compatible account type and currency. The structured
+ * columns are reserved for Phase A5 matching. Multiple or zero name matches
+ * leave account_id NULL and set account_match_required.
  */
 async function matchAccount(
   ctx: AuthContext,
@@ -159,6 +160,17 @@ async function matchAccount(
     return { accountId: null, required: true };
   }
   const { last4, type } = extraction.instrument.value;
+
+  // A1-R6 safety fix: debit-card suffix identifies the CARD NUMBER, not the
+  // bank account number. These two identifiers can legitimately differ — e.g.
+  // an HDFC account ending 8584 may carry a debit card ending 9999. Without a
+  // separately verified debit-card-to-bank-account relationship, assigning a
+  // debit-card notification to a bank account via name-heuristic constitutes
+  // false identity proof. Always route to Review until Phase A5 establishes a
+  // verified association mechanism (see D-debit-card-identity owner decision).
+  if (type === "debit_card") {
+    return { accountId: null, required: true };
+  }
 
   const { data, error } = await ctx.supabase
     .from("accounts")
@@ -174,12 +186,17 @@ async function matchAccount(
   const compatible = (data ?? []).filter((account) => {
     if (amountCurrency && account.currency !== amountCurrency) return false;
     if (type === "credit_card") return account.type === "credit_card";
-    if (type === "debit_card") return account.type === "bank";
+    // debit_card is handled by the early return above — it never reaches here.
     if (type === "bank_account") return account.type === "bank" || account.type === "cash";
     // wallet/unknown: no reliable instrument identity -> never assign.
     return false;
   });
 
+  // last4 is safe to interpolate directly: extractInstrument() captures it via
+  // /(\d{4})/ without the Unicode flag, so the value is structurally guaranteed
+  // to be exactly four ASCII decimal digits (0–9). Digits are not regex
+  // metacharacters. If the upstream extraction contract ever changes to allow
+  // other characters, escapeRegexp() or equivalent validation must be added here.
   const suffixPattern = new RegExp(`(^|\\D)${last4}(\\D|$)`);
   const matches = compatible.filter((account) => suffixPattern.test(account.name));
 

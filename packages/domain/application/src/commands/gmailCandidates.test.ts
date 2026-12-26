@@ -1011,3 +1011,161 @@ describe("acceptGmailCandidate — DE08-A pre-acceptance match check", () => {
     );
   });
 });
+
+// ---------------------------------------------------------------------------
+// A1-R3 / A1-R6 — Account instrument-type matching boundary regression tests
+//
+// A1-R6 FIX (applied in this pass): matchAccount() previously included bank
+// accounts in the "compatible" set for debit_card notifications, then matched
+// them by name-regex. This produced a false positive: if a bank account's
+// display name happened to contain the debit-card suffix digits (e.g. a bank
+// account named "HDFC Savings 9999" with a debit card ending 9999), the
+// notification was silently auto-assigned. This is not identity proof — the
+// debit-card number suffix and the bank account number suffix are distinct
+// identifiers that can legitimately differ.
+//
+// The fix: matchAccount() returns {accountId: null, required: true} immediately
+// for type=debit_card, before any account query or name matching. All debit-card
+// notifications route to Review until Phase A5 establishes a verified
+// debit-card-to-bank-account association mechanism (D-debit-card-identity).
+//
+// A5 acceptance criteria are documented as it.todo() entries.
+// ---------------------------------------------------------------------------
+
+// Synthetic debit-card notification fixture (instrument.type = "debit_card"):
+// The body contains "debit card ending XXXX" so the parse layer classifies it
+// as debit_card — a distinct identifier from the bank account number suffix.
+const DEBIT_CARD_NOTIFICATION = {
+  messageId: "fixture-debit-card-9999",
+  senderAddress: "alerts@hdfc.test",
+  subject: "Debit Card Alert",
+  receivedAt: "2026-12-25T10:00:00+05:30",
+  bodyText:
+    "Rs.500.00 debited from your HDFC Bank debit card ending 9999 on 25 Dec 2026. Merchant: Amazon.",
+};
+
+describe("A1-R3/A1-R6 — instrument-type matching boundary", () => {
+  // ── Test 1 (bank_account path) ───────────────────────────────────────────
+  // Covered by the existing "assigns a unique compatible account by suffix"
+  // using HDFC_EVIDENCE (instrument.type=bank_account). No duplicate here.
+
+  // ── Test A: acknowledged false-positive is now blocked ───────────────────
+  // Before the A1-R6 fix: a bank account named "HDFC Savings 9999" would
+  // have been AUTO-ASSIGNED to this debit-card notification because the
+  // name-regex /(^|\D)9999(\D|$)/ matches the display name. This was a false
+  // positive — the debit-card suffix and the bank account number are separate
+  // identifiers. The fix ensures debit_card always routes to Review.
+  it("[A1-R6-FIX] debit_card notification cannot match a bank account whose display name contains the debit card suffix", async () => {
+    const extraction = extractFinancialEmail(DEBIT_CARD_NOTIFICATION);
+    expect(extraction.instrument.kind).toBe("present");
+    if (extraction.instrument.kind === "present") {
+      expect(extraction.instrument.value.type).toBe("debit_card");
+      expect(extraction.instrument.value.last4).toBe("9999");
+    }
+    await persistGmailCandidate(
+      makeCtx([
+        // This bank account name explicitly contains the debit card suffix.
+        // Before the fix this would have been auto-assigned (false positive).
+        { id: "bank-1", name: "HDFC Savings 9999", type: "bank", currency: "INR" },
+        { id: "bank-2", name: "Axis Bank Account 9999", type: "bank", currency: "INR" },
+      ]),
+      { extraction, receivedAt: DEBIT_CARD_NOTIFICATION.receivedAt },
+    );
+    const input = vi.mocked(insertGmailCandidateIfAbsent).mock.calls[0]![1];
+    expect(input.accountId).toBeNull();
+    expect(input.accountMatchRequired).toBe(true);
+  });
+
+  // ── Test B: coincidental suffix equality — permanently safe by construction
+  // Before A1-R6: if only one bank account name contained "9999", it would
+  // have been auto-assigned. With the fix, debit_card returns early before
+  // any account data is consulted — accounts.last4 is never read, and name
+  // matching is never attempted. The scenario is blocked by construction.
+  it("[A1-R6-FIX] debit_card notification routes to Review even when exactly one bank account name coincidentally matches the debit card suffix", async () => {
+    const extraction = extractFinancialEmail(DEBIT_CARD_NOTIFICATION);
+    await persistGmailCandidate(
+      makeCtx([
+        // Exactly one bank account whose name contains the debit card suffix.
+        // Pre-fix this would have produced a unique match and auto-assigned.
+        { id: "bank-1", name: "HDFC Bank •••• 9999", type: "bank", currency: "INR" },
+      ]),
+      { extraction, receivedAt: DEBIT_CARD_NOTIFICATION.receivedAt },
+    );
+    const input = vi.mocked(insertGmailCandidateIfAbsent).mock.calls[0]![1];
+    expect(input.accountId).toBeNull();
+    expect(input.accountMatchRequired).toBe(true);
+  });
+
+  // ── Test C: name-regex path is fully bypassed ────────────────────────────
+  it("[A1-R6-FIX] debit_card notification routes to Review regardless of how many bank account names match the name-regex pattern", async () => {
+    const extraction = extractFinancialEmail(DEBIT_CARD_NOTIFICATION);
+    await persistGmailCandidate(
+      makeCtx([
+        { id: "bank-1", name: "HDFC Savings Account 8584", type: "bank", currency: "INR" },
+        { id: "bank-2", name: "Axis Bank 1111", type: "bank", currency: "INR" },
+        // No name matches → previously also routed to Review, but for the
+        // wrong reason. Now it routes to Review unconditionally.
+      ]),
+      { extraction, receivedAt: DEBIT_CARD_NOTIFICATION.receivedAt },
+    );
+    const input = vi.mocked(insertGmailCandidateIfAbsent).mock.calls[0]![1];
+    expect(input.accountId).toBeNull();
+    expect(input.accountMatchRequired).toBe(true);
+  });
+
+  // ── Test D: extracted debit-card evidence is preserved for Review ─────────
+  it("[A1-R6] extracted debit-card instrument evidence is preserved in the candidate when routed to Review", async () => {
+    const extraction = extractFinancialEmail(DEBIT_CARD_NOTIFICATION);
+    await persistGmailCandidate(
+      makeCtx([{ id: "bank-1", name: "HDFC Savings 9999", type: "bank", currency: "INR" }]),
+      { extraction, receivedAt: DEBIT_CARD_NOTIFICATION.receivedAt },
+    );
+    const input = vi.mocked(insertGmailCandidateIfAbsent).mock.calls[0]![1];
+    // Routing to Review must not discard the extracted evidence.
+    expect(input.accountId).toBeNull();
+    expect(input.accountMatchRequired).toBe(true);
+    // Instrument data is preserved in extractionWarnings JSONB for the Review flow.
+    const instrument = (input.extractionWarnings as Record<string, unknown>)?.instrument as
+      | Record<string, unknown>
+      | null;
+    expect(instrument).not.toBeNull();
+    expect(instrument?.type).toBe("debit_card");
+    expect(instrument?.last4).toBe("9999");
+  });
+
+  // ── Test E (bank_account path unchanged) ────────────────────────────────
+  // Covered by the existing "assigns a unique compatible account by suffix"
+  // test using HDFC_EVIDENCE (instrument.type=bank_account). Explicitly
+  // confirmed: the A1-R6 fix does not touch the bank_account path.
+
+  // ── Test F (credit_card path unchanged) ─────────────────────────────────
+  // Covered by the existing "does not match a credit-card suffix to a bank
+  // account" test using IDFC_EVIDENCE. Explicitly confirmed: unaffected.
+
+  // ── Test G (unknown instrument type) ────────────────────────────────────
+  // Covered by the existing "does not assign an account when the instrument
+  // type is unknown" test. Explicitly confirmed: unaffected.
+
+  // ── Test: debit_card is not routed to a credit_card account ──────────────
+  it("debit_card notification is not routed to a credit_card account even when the account name contains the card suffix", async () => {
+    const extraction = extractFinancialEmail(DEBIT_CARD_NOTIFICATION);
+    await persistGmailCandidate(
+      makeCtx([{ id: "cc-1", name: "HDFC Credit Card 9999", type: "credit_card", currency: "INR" }]),
+      { extraction, receivedAt: DEBIT_CARD_NOTIFICATION.receivedAt },
+    );
+    const input = vi.mocked(insertGmailCandidateIfAbsent).mock.calls[0]![1];
+    expect(input.accountId).toBeNull();
+    expect(input.accountMatchRequired).toBe(true);
+  });
+
+  // ── A5 acceptance criteria ───────────────────────────────────────────────
+  // The following clarify Phase A5 requirements. The A1-R6 fix makes all
+  // debit_card notifications unconditionally safe. When A5 redesigns
+  // matchAccount() to use structured accounts.last4 column matching, the
+  // debit_card exclusion MUST be preserved — debit-card suffix is not
+  // the bank account number suffix and must never trigger auto-assignment.
+
+  it.todo(
+    "[A5-REQUIRED] when matchAccount() is redesigned to use accounts.last4, the debit_card instrument type MUST still return {accountId: null, required: true} — debit-card suffix is a separate identity from accounts.last4 (which stores the bank ACCOUNT NUMBER suffix for type=bank). Coincidental equality must never auto-assign.",
+  );
+});

@@ -40,6 +40,8 @@ function bank(overrides: Partial<AccountRow> = {}): AccountRow {
     updated_at: "2026-01-01T00:00:00Z",
     statement_close_day: null,
     payment_due_day: null,
+    institution: null,
+    last4: null,
     ...overrides,
   };
 }
@@ -64,6 +66,8 @@ const creditCard: AccountRow = {
   updated_at: "2026-01-01T00:00:00Z",
   statement_close_day: null,
   payment_due_day: null,
+  institution: null,
+  last4: null,
 };
 
 const investment: AccountRow = {
@@ -81,6 +85,8 @@ const investment: AccountRow = {
   updated_at: "2026-01-01T00:00:00Z",
   statement_close_day: null,
   payment_due_day: null,
+  institution: null,
+  last4: null,
 };
 
 describe("<AccountList> — empty state", () => {
@@ -217,6 +223,8 @@ const ccCard1: AccountRow = {
   updated_at: "2026-01-01T00:00:00Z",
   statement_close_day: null,
   payment_due_day: null,
+  institution: null,
+  last4: null,
 };
 
 const ccCard2: AccountRow = {
@@ -239,6 +247,8 @@ const ccCard2: AccountRow = {
   updated_at: "2026-01-01T00:00:00Z",
   statement_close_day: null,
   payment_due_day: null,
+  institution: null,
+  last4: null,
 };
 
 const ccStandalone: AccountRow = {
@@ -261,6 +271,8 @@ const ccStandalone: AccountRow = {
   updated_at: "2026-01-01T00:00:00Z",
   statement_close_day: null,
   payment_due_day: null,
+  institution: null,
+  last4: null,
 };
 
 const relationship: CreditRelationship = {

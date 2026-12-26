@@ -33,11 +33,23 @@ const nonNegativeMinorUnitsSchema = minorUnitsSchema.nonnegative("Amount can't b
 // tabs (SP-235: one shared component, 4 tabs, genuinely different fields
 // per tab) can each own a small, simple form/resolver instead of fighting
 // react-hook-form against one discriminated-union schema.
+const institutionSchema = z
+  .string()
+  .trim()
+  .min(1, "Enter the institution name.")
+  .max(100, "Institution name is too long.");
+
+const last4Schema = z
+  .string()
+  .regex(/^[0-9]{4}$/, "Enter exactly 4 digits (numbers only, no spaces).");
+
 export const createBankAccountSchema = z.object({
   type: z.literal("bank"),
   name: nameSchema,
   currency: currencySchema,
   balanceMinor: minorUnitsSchema, // bank balances may legitimately be negative (overdraft)
+  institution: institutionSchema,
+  last4: last4Schema,
 });
 export const createCashAccountSchema = z.object({
   type: z.literal("cash"),
@@ -66,6 +78,8 @@ export const createCreditCardAccountSchema = z.object({
   statementCloseDay: billingDaySchema,
   paymentDueDay: billingDaySchema,
   dueDateRelationship: dueDateRelationshipSchema,
+  institution: institutionSchema,
+  last4: last4Schema,
 });
 export const createInvestmentAccountSchema = z.object({
   type: z.literal("investment"),
@@ -108,6 +122,9 @@ export const updateAccountSchema = z.object({
   statementCloseDay: billingDaySchema,
   paymentDueDay: billingDaySchema,
   dueDateRelationship: dueDateRelationshipSchema,
+  // null = explicit clear (user removed an existing value); undefined = field not sent (unchanged)
+  institution: institutionSchema.nullable().optional(),
+  last4: last4Schema.nullable().optional(),
 });
 export type UpdateAccountInput = z.infer<typeof updateAccountSchema>;
 

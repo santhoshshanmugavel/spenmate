@@ -24,7 +24,9 @@ export type Database = {
           deleted_at: string | null
           due_date_relationship: string | null
           id: string
+          institution: string | null
           is_archived: boolean
+          last4: string | null
           market_value_minor: number | null
           name: string
           payment_due_day: number | null
@@ -43,7 +45,9 @@ export type Database = {
           deleted_at?: string | null
           due_date_relationship?: string | null
           id?: string
+          institution?: string | null
           is_archived?: boolean
+          last4?: string | null
           market_value_minor?: number | null
           name: string
           payment_due_day?: number | null
@@ -61,7 +65,9 @@ export type Database = {
           deleted_at?: string | null
           due_date_relationship?: string | null
           id?: string
+          institution?: string | null
           is_archived?: boolean
+          last4?: string | null
           market_value_minor?: number | null
           name?: string
           payment_due_day?: number | null
