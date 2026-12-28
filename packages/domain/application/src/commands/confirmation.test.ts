@@ -347,8 +347,8 @@ describe("confirmCommand", () => {
           code: "mcp_budget_confirmation_disabled",
           message: expect.stringMatching(
             commandType === "createBudget"
-              ? /authenticated Spencare web Spensa conversation/
-              : /authenticated Spencare Budgets interface/,
+              ? /authenticated Spenmate web Spensa conversation/
+              : /authenticated Spenmate Budgets interface/,
           ),
         },
       });
