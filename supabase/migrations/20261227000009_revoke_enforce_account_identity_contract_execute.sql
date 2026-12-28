@@ -1,0 +1,69 @@
+-- Fix: public.enforce_account_identity_contract() (the accounts-table
+-- identity-contract trigger function added in
+-- 20261226000001_fix_mcp_createaccount_identity_bypass.sql) still carries
+-- the default PUBLIC/anon/authenticated/service_role EXECUTE grants that
+-- every new function gets in PostgreSQL, instead of the explicit
+-- `revoke all ... from public, anon, authenticated, service_role` that its
+-- two sibling trigger functions on accounts-related tables both apply right
+-- after creation: public.protect_obligation_card_type()
+-- (20261209130001_transaction_refunds_lifecycle.sql) and
+-- public.prevent_obligation_card_type_change()
+-- (20261211100000_emergency_lockdown_payment_rpcs.sql). Confirmed live
+-- against supabase_db_spencare (local Docker only):
+--   select proacl from pg_proc where proname = 'enforce_account_identity_contract';
+--   -- {=X/postgres,postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}
+-- vs. the two siblings, both {postgres=X/postgres}.
+--
+-- EXPLOITABILITY (verified live, not assumed): this is NOT a live security
+-- gap. enforce_account_identity_contract() is declared `returns trigger`,
+-- so PostgreSQL refuses to invoke it directly outside trigger-firing
+-- context -- this is checked at PL/pgSQL compilation time, independent of
+-- EXECUTE grants, and fires for every role including postgres superuser:
+--   set role authenticated; select enforce_account_identity_contract();
+--   -- ERROR:  trigger functions can only be called as triggers
+-- This is strictly stricter than a permission check: even a role WITH
+-- EXECUTE granted (the current, unfixed state) cannot invoke the function's
+-- body, because the "returns trigger" pseudo-type barrier runs after the
+-- ACL check succeeds and before any user code executes. For contrast, the
+-- already-locked-down siblings fail one layer earlier for a role lacking
+-- EXECUTE (`ERROR: permission denied for function ...`) -- a different
+-- error message, but the identical practical outcome: no direct invocation
+-- is possible either way.
+--
+-- Also verified live: revoking EXECUTE has zero effect on trigger firing,
+-- RLS, or any other caller. PostgreSQL's trigger manager invokes a trigger
+-- function directly by OID when a row-level BEFORE/AFTER event fires; this
+-- path never performs an ACL/EXECUTE permission check against the
+-- transaction's current role (that check only applies to an explicit
+-- SQL-level function call). Proved by temporarily revoking EXECUTE on this
+-- function inside a transaction later rolled back, then exercising the
+-- trigger as the `authenticated` role with zero EXECUTE grant remaining:
+-- an INSERT of an identity-invalid bank account still raised
+-- `invalid_account_identity` exactly as before, a valid bank INSERT still
+-- succeeded and stored institution/last4, and an UPDATE corrupting a
+-- previously-valid row's institution to NULL was still rejected as
+-- `service_role`. enforce_account_identity_contract() also never queries
+-- any other table (it only reads NEW/OLD of the firing row), so this grant
+-- has no relationship to RLS policies on public.accounts or any other
+-- table.
+--
+-- This migration exists purely to restore consistency with the two sibling
+-- functions' least-privilege convention (no code path currently relies on
+-- any role having direct EXECUTE on this function, and none should ever
+-- need to). It changes no behavior: the trigger
+-- enforce_account_identity_contract_on_account continues to fire exactly
+-- as before for every INSERT/UPDATE OF type, institution, last4 on
+-- public.accounts, under every role, with identical accept/reject
+-- semantics.
+--
+-- Rollback:
+--   grant execute on function public.enforce_account_identity_contract()
+--     to anon, authenticated, service_role;
+-- (PUBLIC's own default EXECUTE grant cannot be restored by a plain GRANT
+-- once revoked from PUBLIC specifically; this is intentional and matches
+-- the sibling functions, which have never had a PUBLIC grant restored.)
+--
+-- No backfill, no destructive operation, no change to any row.
+
+revoke all on function public.enforce_account_identity_contract()
+  from public, anon, authenticated, service_role;
