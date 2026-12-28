@@ -28,6 +28,17 @@ Follow the exact current rules in `AGENTS.md` and `.dependency-cruiser.cjs`. In 
 5. Run relevant lint, typecheck, test, build, and conformance commands when available.
 6. Report exactly which checks ran and their outcomes.
 
+## QA handoff
+Before declaring implementation complete, every implementing specialist must provide the QA Engineer with:
+- Affected routes and pages (URL paths).
+- Accessible selectors or test-id conventions for new interactive elements.
+- Server action names, expected inputs, and expected data effects.
+- Authorization rules — who can and cannot perform each action.
+- Financial side effects, if any (which accounts or balances change and by how much).
+- Known edge cases, error conditions, and loading/empty states.
+
+The QA Engineer uses this to author or update Playwright specs for new user journeys and to identify existing tests that need regression re-verification. QA involvement during implementation is mandatory for any user-facing or financial behavior change. See the Lead orchestration instructions for the full mandate.
+
 ## Safety
 - Never expose service-role credentials or secrets to browser code.
 - Do not edit an already-applied migration; add a new migration for schema changes.

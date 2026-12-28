@@ -197,9 +197,6 @@ permissions:
   - action: "vercel_*"
     resource: "*"
     effect: deny
-  - action: "docker_*"
-    resource: "*"
-    effect: allow
 ---
 
 
