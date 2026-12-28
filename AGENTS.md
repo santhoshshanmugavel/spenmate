@@ -399,7 +399,9 @@ What exists on this branch (all gated):
 Production gates (do not enable until satisfied):
 - `GMAIL_CONNECT_ENABLED` and `GMAIL_SYNC_TEST_ENABLED` are server-only flags that default
   off; `beginGmailConnectAction` and the callback also refuse production deployments.
-- Production sync/cron is not enabled and no Gmail cron route exists.
+- Production sync/cron is not enabled and no Gmail cron route exists. When that route is eventually
+  built, see `docs/security/GMAIL_PARSING_REDOS_REMEDIATION.md` §7.1 for `maxDuration`, cadence, and
+  fan-out-shape notes already recorded for it.
 - Google OAuth verification (restricted `gmail.readonly` scope), CASA Tier 2 (if required)
   and the related privacy/consent documentation alignment remain owner/external actions.
 - Privacy rules: Gmail message content is never sent to an AI provider. Aggregate figures

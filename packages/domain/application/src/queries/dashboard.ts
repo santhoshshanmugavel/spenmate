@@ -1,4 +1,4 @@
-import { lastDayOfMonth, billingConfigFromAccount, calculateCreditCardBillCycle } from "@spencare/domain-core";
+import { lastDayOfMonth, billingConfigFromAccount, calculateCreditCardBillCycle, formatAccountDisplayName } from "@spencare/domain-core";
 import type { AuthContext } from "../types.js";
 import { getSafeToSpend } from "./safeToSpend.js";
 import { listAccounts, requireCreditCardAccounting } from "./accounts.js";
@@ -108,7 +108,7 @@ export async function getDashboardSummary(ctx: AuthContext): Promise<DashboardSu
         const accounting = requireCreditCardAccounting(a);
         return {
           accountId: a.id,
-          accountName: a.name,
+          accountName: formatAccountDisplayName(a),
           currency: a.currency,
           outstandingMinor: accounting.cardDebtMinor,
           issuerCreditBalanceMinor: accounting.issuerCreditBalanceMinor,

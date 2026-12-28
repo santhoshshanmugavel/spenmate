@@ -28,17 +28,22 @@ begin
   values (v_a, 'shared-a@spencare.test', '{"display_name":"Shared A"}'::jsonb, now(), now(), now()),
          (v_b, 'shared-b@spencare.test', '{"display_name":"Shared B"}'::jsonb, now(), now(), now());
 
-  insert into public.accounts (id, user_id, type, name, currency, balance_minor, credit_limit_minor, credit_used_minor) values
-    ('aaaa0000-0000-0000-0000-000000000001', v_a, 'credit_card', 'A Card 1', 'INR', 0, 500000,  20000),
-    ('aaaa0000-0000-0000-0000-000000000002', v_a, 'credit_card', 'A Card 2', 'INR', 0, 300000,  15000),
-    ('aaaa0000-0000-0000-0000-000000000003', v_a, 'credit_card', 'A Card 3', 'INR', 0, 200000,   5000),
-    ('aaaa0000-0000-0000-0000-000000000004', v_a, 'credit_card', 'A Card 4', 'INR', 0, 100000,      0),
-    ('aaaa0000-0000-0000-0000-000000000005', v_a, 'credit_card', 'A Card USD', 'USD', 0, 400000, 0),
-    ('aaaa0000-0000-0000-0000-000000000006', v_b, 'credit_card', 'B Card 1', 'INR', 0, 400000,  10000),
-    ('aaaa0000-0000-0000-0000-000000000007', v_a, 'bank', 'A Bank', 'INR', 1000000, null, null),
-    ('aaaa0000-0000-0000-0000-000000000008', v_a, 'cash', 'A Cash', 'INR', 50000, null, null),
-    ('aaaa0000-0000-0000-0000-000000000009', v_a, 'bank', 'A Bank USD', 'USD', 100000, null, null),
-    ('aaaa0000-0000-0000-0000-000000000010', v_b, 'bank', 'B Bank', 'INR', 100000, null, null);
+  -- institution/last4 are supplied below only because
+  -- enforce_account_identity_contract_on_account (20261226000001, applied
+  -- after this file was written) now requires them on every bank/
+  -- credit_card INSERT; this suite is about shared-limit ownership, not
+  -- identity, so the values themselves are arbitrary placeholders.
+  insert into public.accounts (id, user_id, type, name, currency, balance_minor, credit_limit_minor, credit_used_minor, institution, last4) values
+    ('aaaa0000-0000-0000-0000-000000000001', v_a, 'credit_card', 'A Card 1', 'INR', 0, 500000,  20000, 'HDFC Bank', '0001'),
+    ('aaaa0000-0000-0000-0000-000000000002', v_a, 'credit_card', 'A Card 2', 'INR', 0, 300000,  15000, 'HDFC Bank', '0002'),
+    ('aaaa0000-0000-0000-0000-000000000003', v_a, 'credit_card', 'A Card 3', 'INR', 0, 200000,   5000, 'ICICI Bank', '0003'),
+    ('aaaa0000-0000-0000-0000-000000000004', v_a, 'credit_card', 'A Card 4', 'INR', 0, 100000,      0, 'ICICI Bank', '0004'),
+    ('aaaa0000-0000-0000-0000-000000000005', v_a, 'credit_card', 'A Card USD', 'USD', 0, 400000, 0, 'Axis Bank', '0005'),
+    ('aaaa0000-0000-0000-0000-000000000006', v_b, 'credit_card', 'B Card 1', 'INR', 0, 400000,  10000, 'HDFC Bank', '0006'),
+    ('aaaa0000-0000-0000-0000-000000000007', v_a, 'bank', 'A Bank', 'INR', 1000000, null, null, 'SBI', '0007'),
+    ('aaaa0000-0000-0000-0000-000000000008', v_a, 'cash', 'A Cash', 'INR', 50000, null, null, null, null),
+    ('aaaa0000-0000-0000-0000-000000000009', v_a, 'bank', 'A Bank USD', 'USD', 100000, null, null, 'SBI', '0009'),
+    ('aaaa0000-0000-0000-0000-000000000010', v_b, 'bank', 'B Bank', 'INR', 100000, null, null, 'SBI', '0010');
 
   -- Historical payment destination for a member card (must not be rewritten
   -- when the relationship default payment source changes).
@@ -107,10 +112,12 @@ declare
   v_bad int;
   r jsonb;
 begin
+  -- institution/last4 required per card since 20261227000001 (applied after
+  -- this file was written); arbitrary placeholders, this suite doesn't test identity.
   r := create_cc_relationship_with_new_cards(v_a, 'New Facility', 50000, 'INR',
     jsonb_build_array(
-      jsonb_build_object('name','New A','outstandingMinor',10000,'statementCloseDay',20,'paymentDueDay',5,'dueDateRelationship','following_month'),
-      jsonb_build_object('name','New B','outstandingMinor',5000)));
+      jsonb_build_object('name','New A','institution','HDFC Bank','last4','1111','outstandingMinor',10000,'statementCloseDay',20,'paymentDueDay',5,'dueDateRelationship','following_month'),
+      jsonb_build_object('name','New B','institution','ICICI Bank','last4','2222','outstandingMinor',5000)));
   v_rel := (r->>'id')::uuid;
   select count(*) into v_members from public.cc_credit_relationship_members where relationship_id = v_rel and user_id = v_a;
   select count(*) into v_null_limit
@@ -154,7 +161,11 @@ do $$
 declare
   v_a uuid := '11111111-1111-1111-1111-111111111111';
   v_acc_before int; v_acc_after int; v_bad int; r jsonb;
-  cards jsonb := jsonb_build_array(jsonb_build_object('name','p1'), jsonb_build_object('name','p2'));
+  -- institution/last4 required per card since 20261227000001 (applied after
+  -- this file was written); arbitrary placeholders, this suite doesn't test identity.
+  cards jsonb := jsonb_build_array(
+    jsonb_build_object('name','p1','institution','HDFC Bank','last4','7001'),
+    jsonb_build_object('name','p2','institution','ICICI Bank','last4','7002'));
 begin
   r := create_cc_relationship_with_new_cards(v_a, 'PS Facility', 40000, 'INR', cards, 'aaaa0000-0000-0000-0000-000000000007');
   if (r->>'payment_source_account_id')::uuid = 'aaaa0000-0000-0000-0000-000000000007' then

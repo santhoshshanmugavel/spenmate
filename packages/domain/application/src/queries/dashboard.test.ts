@@ -66,6 +66,7 @@ describe("getDashboardSummary — shared credit-card projection", () => {
       payment_due_day: null,
       institution: null,
       last4: null,
+  card_network: null,
       card_debt_minor: 300_000,
       issuer_credit_balance_minor: 0,
       cash_advance_pool_minor: 0,
@@ -111,6 +112,7 @@ describe("getDashboardSummary — shared credit-card projection", () => {
       payment_due_day: null,
       institution: null,
       last4: null,
+  card_network: null,
       card_debt_minor: 2_000,
       issuer_credit_balance_minor: 0,
       cash_advance_pool_minor: 0,
@@ -134,6 +136,76 @@ describe("getDashboardSummary — shared credit-card projection", () => {
     expect(summary.creditMetrics.totalOutstandingMinor).toBe(6_000);
   });
 
+  it("accountName uses canonical formatter — includes last4 suffix when present", async () => {
+    const account: AccountRow = {
+      id: "card-b3-1",
+      user_id: "user-1",
+      type: "credit_card",
+      name: "HDFC Pixel Pay",
+      currency: "INR",
+      balance_minor: 0,
+      credit_limit_minor: 3_000_000,
+      credit_used_minor: 0,
+      market_value_minor: null,
+      is_archived: false,
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+      statement_close_day: null,
+      payment_due_day: null,
+      institution: "HDFC Bank",
+      last4: "1234",
+  card_network: null,
+      card_debt_minor: 500_000,
+      issuer_credit_balance_minor: 0,
+      cash_advance_pool_minor: 0,
+      available_credit_minor: 2_500_000,
+      utilization_percent: 17,
+    };
+    listAccountsMock.mockResolvedValue([account]);
+    const summary = await getDashboardSummary({
+      userId: "user-1",
+      email: "user@example.com",
+      supabase: {} as never,
+      serviceRoleSupabase: {} as never,
+    });
+    expect(summary.creditMetrics.cards[0]?.accountName).toBe("HDFC Pixel Pay (•••• 1234)");
+  });
+
+  it("accountName uses canonical formatter — returns name only when last4 is null", async () => {
+    const account: AccountRow = {
+      id: "card-b3-2",
+      user_id: "user-1",
+      type: "credit_card",
+      name: "ICICI Coral",
+      currency: "INR",
+      balance_minor: 0,
+      credit_limit_minor: 2_000_000,
+      credit_used_minor: 0,
+      market_value_minor: null,
+      is_archived: false,
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+      statement_close_day: null,
+      payment_due_day: null,
+      institution: null,
+      last4: null,
+  card_network: null,
+      card_debt_minor: 200_000,
+      issuer_credit_balance_minor: 0,
+      cash_advance_pool_minor: 0,
+      available_credit_minor: 1_800_000,
+      utilization_percent: 10,
+    };
+    listAccountsMock.mockResolvedValue([account]);
+    const summary = await getDashboardSummary({
+      userId: "user-1",
+      email: "user@example.com",
+      supabase: {} as never,
+      serviceRoleSupabase: {} as never,
+    });
+    expect(summary.creditMetrics.cards[0]?.accountName).toBe("ICICI Coral");
+  });
+
   it("counts a shared relationship limit exactly once and includes it in utilization", async () => {
     const member = (id: string): AccountRow => ({
       id, user_id: "user-1", type: "credit_card", name: id, currency: "INR",
@@ -141,6 +213,7 @@ describe("getDashboardSummary — shared credit-card projection", () => {
       is_archived: false, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z",
       statement_close_day: null, payment_due_day: null,
       institution: null, last4: null,
+  card_network: null,
       credit_relationship_id: "rel-1",
       card_debt_minor: 20_000, issuer_credit_balance_minor: 0, cash_advance_pool_minor: 0,
       available_credit_minor: 0, utilization_percent: 0,

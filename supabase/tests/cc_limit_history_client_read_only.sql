@@ -25,9 +25,12 @@ begin
   values (v_a, 'hist-a@spencare.test', '{}'::jsonb, now(), now(), now()),
          (v_b, 'hist-b@spencare.test', '{}'::jsonb, now(), now(), now());
 
-  insert into public.accounts (id, user_id, type, name, currency, balance_minor, credit_limit_minor, credit_used_minor)
-  values (v_acc_a, v_a, 'credit_card', 'Hist A Card', 'INR', 0, 500000, 10000),
-         (v_acc_b, v_b, 'credit_card', 'Hist B Card', 'INR', 0, 500000, 10000);
+  -- institution/last4 required by enforce_account_identity_contract_on_account
+  -- (20261226000001, applied after this file was written); placeholders only,
+  -- this suite is about limit-history access control, not identity.
+  insert into public.accounts (id, user_id, type, name, currency, balance_minor, credit_limit_minor, credit_used_minor, institution, last4)
+  values (v_acc_a, v_a, 'credit_card', 'Hist A Card', 'INR', 0, 500000, 10000, 'HDFC Bank', '0001'),
+         (v_acc_b, v_b, 'credit_card', 'Hist B Card', 'INR', 0, 500000, 10000, 'ICICI Bank', '0002');
 
   insert into public.cc_credit_relationships (id, user_id, name, credit_limit_minor, currency)
   values (v_rel, v_a, 'Hist Facility', 100000, 'INR');

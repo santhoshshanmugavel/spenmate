@@ -1,5 +1,5 @@
 import { getAccount as getAccountRow, listAccounts as listAccountsRow, getCreditCardAccounting, type AccountRow } from "@spencare/domain-infra";
-import { billingConfigFromAccount, getCurrentBillCycle, getCurrentStatementPeriod, resolvePaymentDueDate } from "@spencare/domain-core";
+import { billingConfigFromAccount, getCurrentBillCycle, getCurrentStatementPeriod, resolvePaymentDueDate, formatAccountDisplayName } from "@spencare/domain-core";
 import type { AuthContext } from "../types.js";
 
 export async function listAccounts(
@@ -274,7 +274,7 @@ export async function getCreditCardStatementSummary(
 
   return {
     accountId,
-    accountName: account.name,
+    accountName: formatAccountDisplayName(account),
     currency: account.currency,
     periodStart: openStart,
     periodEnd: periodEndInclusive,

@@ -19,6 +19,7 @@ const bankAccount: AccountRow = {
   payment_due_day: null,
   institution: null,
   last4: null,
+  card_network: null,
 };
 
 const cashAccount: AccountRow = { ...bankAccount, id: "acc-2", type: "cash", name: "Cash", balance_minor: 20000 };

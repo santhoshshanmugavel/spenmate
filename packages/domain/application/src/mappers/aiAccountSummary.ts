@@ -1,4 +1,5 @@
 import type { AiAccountSummaryInput } from "@spencare/domain-core";
+import { formatAccountNameForAi } from "@spencare/domain-core";
 import type { AccountRow } from "@spencare/domain-infra";
 
 /**
@@ -37,7 +38,7 @@ export function toAiAccountSummaryInput(a: AccountRow): AiAccountSummaryInput | 
     }
     return {
       id: a.id,
-      name: a.name,
+      name: formatAccountNameForAi(a),
       type: "credit_card",
       currency: a.currency,
       spendable: false,
@@ -50,7 +51,7 @@ export function toAiAccountSummaryInput(a: AccountRow): AiAccountSummaryInput | 
     };
   }
   if (a.type === "investment") {
-    return { id: a.id, name: a.name, type: "investment", currency: a.currency, spendable: false, marketValueMinor: a.market_value_minor ?? 0 };
+    return { id: a.id, name: formatAccountNameForAi(a), type: "investment", currency: a.currency, spendable: false, marketValueMinor: a.market_value_minor ?? 0 };
   }
   if (a.type === "epfo") {
     // Return null -- the Spensa AI integration (Phase 11) must call a
@@ -59,7 +60,7 @@ export function toAiAccountSummaryInput(a: AccountRow): AiAccountSummaryInput | 
     // that lands, hiding EPFO is strictly safer than exposing a zero.
     return null;
   }
-  return { id: a.id, name: a.name, type: a.type, currency: a.currency, spendable: true, balanceMinor: a.balance_minor };
+  return { id: a.id, name: formatAccountNameForAi(a), type: a.type, currency: a.currency, spendable: true, balanceMinor: a.balance_minor };
 }
 
 /**

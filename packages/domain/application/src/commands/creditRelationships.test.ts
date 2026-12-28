@@ -331,6 +331,11 @@ describe("createCreditRelationshipWithNewCards opening outstanding", () => {
     currency: "INR",
   };
 
+  // Cards A/B carry valid institution/last4 throughout so each test's
+  // rejection is unambiguously about outstandingMinor, not identity.
+  const cardA = { name: "A", institution: "HDFC Bank", cardNetwork: "visa", last4: "1111" };
+  const cardB = { name: "B", institution: "ICICI Bank", cardNetwork: "visa", last4: "2222" };
+
   it("rejects an unsafe opening outstanding before calling the RPC", async () => {
     const rpc = vi.fn();
     const ctx = fakeCtx({ rpc });
@@ -338,8 +343,8 @@ describe("createCreditRelationshipWithNewCards opening outstanding", () => {
       createCreditRelationshipWithNewCards(ctx, {
         ...base,
         cards: [
-          { name: "A", outstandingMinor: Number.MAX_SAFE_INTEGER + 1 },
-          { name: "B", outstandingMinor: 0 },
+          { ...cardA, outstandingMinor: Number.MAX_SAFE_INTEGER + 1 },
+          { ...cardB, outstandingMinor: 0 },
         ],
       }),
     ).rejects.toThrow("invalid_outstanding");
@@ -354,8 +359,8 @@ describe("createCreditRelationshipWithNewCards opening outstanding", () => {
         createCreditRelationshipWithNewCards(ctx, {
           ...base,
           cards: [
-            { name: "A", outstandingMinor: bad },
-            { name: "B", outstandingMinor: 0 },
+            { ...cardA, outstandingMinor: bad },
+            { ...cardB, outstandingMinor: 0 },
           ],
         }),
       ).rejects.toThrow("invalid_outstanding");
@@ -370,8 +375,8 @@ describe("createCreditRelationshipWithNewCards opening outstanding", () => {
       createCreditRelationshipWithNewCards(ctx, {
         ...base,
         cards: [
-          { name: "A", outstandingMinor: 0 },
-          { name: "B", outstandingMinor: Number.MAX_SAFE_INTEGER + 1 },
+          { ...cardA, outstandingMinor: 0 },
+          { ...cardB, outstandingMinor: Number.MAX_SAFE_INTEGER + 1 },
         ],
       }),
     ).rejects.toThrow("invalid_outstanding");
@@ -387,11 +392,173 @@ describe("createCreditRelationshipWithNewCards opening outstanding", () => {
     await createCreditRelationshipWithNewCards(ctx, {
       ...base,
       cards: [
-        { name: "A", outstandingMinor: Number.MAX_SAFE_INTEGER },
-        { name: "B", outstandingMinor: 0 },
+        { ...cardA, outstandingMinor: Number.MAX_SAFE_INTEGER },
+        { ...cardB, outstandingMinor: 0 },
       ],
     });
     const payload = rpc.mock.calls[0]![1] as { p_cards: Array<{ outstandingMinor: number }> };
     expect(payload.p_cards[0]!.outstandingMinor).toBe(Number.MAX_SAFE_INTEGER);
+  });
+});
+
+// ── institution/last4 per-card identity (Prompt 8) ──────────────────────────
+
+describe("createCreditRelationshipWithNewCards institution/last4", () => {
+  const base = {
+    name: "Facility",
+    creditLimitMinor: 100_000,
+    currency: "INR",
+  };
+
+  function okRpc() {
+    return vi.fn().mockResolvedValue({
+      data: { id: "rel-1", user_id: "user-1", name: "Facility", credit_limit_minor: 100_000, currency: "INR" },
+      error: null,
+    });
+  }
+
+  it("rejects a card missing institution before calling the RPC", async () => {
+    const rpc = vi.fn();
+    const ctx = fakeCtx({ rpc });
+    await expect(
+      createCreditRelationshipWithNewCards(ctx, {
+        ...base,
+        cards: [
+          { name: "A", outstandingMinor: 0, cardNetwork: "visa", last4: "1111" } as never,
+          { name: "B", outstandingMinor: 0, institution: "ICICI Bank", cardNetwork: "visa", last4: "2222" },
+        ],
+      }),
+    ).rejects.toThrow("invalid_account_identity");
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("rejects a card missing last4 before calling the RPC", async () => {
+    const rpc = vi.fn();
+    const ctx = fakeCtx({ rpc });
+    await expect(
+      createCreditRelationshipWithNewCards(ctx, {
+        ...base,
+        cards: [
+          { name: "A", outstandingMinor: 0, institution: "HDFC Bank" } as never,
+          { name: "B", outstandingMinor: 0, institution: "ICICI Bank", cardNetwork: "visa", last4: "2222" },
+        ],
+      }),
+    ).rejects.toThrow("invalid_account_identity");
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("rejects a malformed last4 (non-digit) before calling the RPC", async () => {
+    const rpc = vi.fn();
+    const ctx = fakeCtx({ rpc });
+    await expect(
+      createCreditRelationshipWithNewCards(ctx, {
+        ...base,
+        cards: [
+          { name: "A", outstandingMinor: 0, institution: "HDFC Bank", cardNetwork: "visa", last4: "12a4" },
+          { name: "B", outstandingMinor: 0, institution: "ICICI Bank", cardNetwork: "visa", last4: "2222" },
+        ],
+      }),
+    ).rejects.toThrow("invalid_account_identity");
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("rejects a last4 of the wrong length (too short or too long) before calling the RPC", async () => {
+    const rpc = vi.fn();
+    const ctx = fakeCtx({ rpc });
+    for (const bad of ["123", "12345"]) {
+      await expect(
+        createCreditRelationshipWithNewCards(ctx, {
+          ...base,
+          cards: [
+            { name: "A", outstandingMinor: 0, institution: "HDFC Bank", cardNetwork: "visa", last4: bad },
+            { name: "B", outstandingMinor: 0, institution: "ICICI Bank", cardNetwork: "visa", last4: "2222" },
+          ],
+        }),
+      ).rejects.toThrow("invalid_account_identity");
+    }
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("rejects a blank institution before calling the RPC", async () => {
+    const rpc = vi.fn();
+    const ctx = fakeCtx({ rpc });
+    await expect(
+      createCreditRelationshipWithNewCards(ctx, {
+        ...base,
+        cards: [
+          { name: "A", outstandingMinor: 0, institution: "   ", cardNetwork: "visa", last4: "1111" },
+          { name: "B", outstandingMinor: 0, institution: "ICICI Bank", cardNetwork: "visa", last4: "2222" },
+        ],
+      }),
+    ).rejects.toThrow("invalid_account_identity");
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("passes each card's own institution and last4 through to the RPC, unchanged and per-card distinct", async () => {
+    const rpc = okRpc();
+    const ctx = fakeCtx({ rpc });
+    await createCreditRelationshipWithNewCards(ctx, {
+      ...base,
+      cards: [
+        { name: "HDFC Regalia", outstandingMinor: 20_000, institution: "HDFC Bank", cardNetwork: "visa", last4: "8584" },
+        { name: "ICICI Sapphiro", outstandingMinor: 15_000, institution: "ICICI Bank", cardNetwork: "visa", last4: "0012" },
+      ],
+    });
+    expect(rpc).toHaveBeenCalledTimes(1);
+    const payload = rpc.mock.calls[0]![1] as {
+      p_cards: Array<{ name: string; institution: string; last4: string; outstandingMinor: number }>;
+    };
+    expect(payload.p_cards).toHaveLength(2);
+    expect(payload.p_cards[0]).toMatchObject({ name: "HDFC Regalia", institution: "HDFC Bank", cardNetwork: "visa", last4: "8584" });
+    expect(payload.p_cards[1]).toMatchObject({ name: "ICICI Sapphiro", institution: "ICICI Bank", cardNetwork: "visa", last4: "0012" });
+    // Different cards genuinely carry different institutions through to the payload.
+    expect(payload.p_cards[0]!.institution).not.toBe(payload.p_cards[1]!.institution);
+    // Leading zero in last4 survives unchanged (string, never parsed as a number).
+    expect(payload.p_cards[1]!.last4).toBe("0012");
+  });
+
+  it("passes four cards' distinct institution/last4 values through to the RPC without cross-contamination", async () => {
+    const rpc = okRpc();
+    const ctx = fakeCtx({ rpc });
+    await createCreditRelationshipWithNewCards(ctx, {
+      ...base,
+      cards: [
+        { name: "HDFC Regalia", outstandingMinor: 10_000, institution: "HDFC Bank", cardNetwork: "visa", last4: "1111" },
+        { name: "ICICI Sapphiro", outstandingMinor: 20_000, institution: "ICICI Bank", cardNetwork: "visa", last4: "2222" },
+        { name: "SBI Elite", outstandingMinor: 30_000, institution: "SBI Cards", cardNetwork: "visa", last4: "3333" },
+        { name: "Axis Magnus", outstandingMinor: 40_000, institution: "Axis Bank", cardNetwork: "visa", last4: "4444" },
+      ],
+    });
+    expect(rpc).toHaveBeenCalledTimes(1);
+    const payload = rpc.mock.calls[0]![1] as {
+      p_cards: Array<{ name: string; institution: string; last4: string; outstandingMinor: number }>;
+    };
+    expect(payload.p_cards).toHaveLength(4);
+    expect(payload.p_cards[0]).toMatchObject({ name: "HDFC Regalia", institution: "HDFC Bank", cardNetwork: "visa", last4: "1111" });
+    expect(payload.p_cards[1]).toMatchObject({ name: "ICICI Sapphiro", institution: "ICICI Bank", cardNetwork: "visa", last4: "2222" });
+    expect(payload.p_cards[2]).toMatchObject({ name: "SBI Elite", institution: "SBI Cards", cardNetwork: "visa", last4: "3333" });
+    expect(payload.p_cards[3]).toMatchObject({ name: "Axis Magnus", institution: "Axis Bank", cardNetwork: "visa", last4: "4444" });
+    // Every card's institution and last4 are genuinely distinct -- none copied from another.
+    const institutions = payload.p_cards.map((c) => c.institution);
+    const last4s = payload.p_cards.map((c) => c.last4);
+    expect(new Set(institutions).size).toBe(4);
+    expect(new Set(last4s).size).toBe(4);
+  });
+
+  it("rejects when the invalid institution is on the fourth card in a 4-card facility, before calling the RPC", async () => {
+    const rpc = vi.fn();
+    const ctx = fakeCtx({ rpc });
+    await expect(
+      createCreditRelationshipWithNewCards(ctx, {
+        ...base,
+        cards: [
+          { name: "A", outstandingMinor: 0, institution: "HDFC Bank", cardNetwork: "visa", last4: "1111" },
+          { name: "B", outstandingMinor: 0, institution: "ICICI Bank", cardNetwork: "visa", last4: "2222" },
+          { name: "C", outstandingMinor: 0, institution: "SBI Cards", cardNetwork: "visa", last4: "3333" },
+          { name: "D", outstandingMinor: 0, institution: "   ", cardNetwork: "visa", last4: "4444" },
+        ],
+      }),
+    ).rejects.toThrow("invalid_account_identity");
+    expect(rpc).not.toHaveBeenCalled();
   });
 });

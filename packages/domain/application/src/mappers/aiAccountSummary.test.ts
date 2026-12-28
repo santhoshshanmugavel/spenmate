@@ -20,6 +20,7 @@ function accountRow(overrides: Partial<AccountRow> = {}): AccountRow {
     payment_due_day: null,
     institution: null,
     last4: null,
+  card_network: null,
     ...overrides,
   };
 }
@@ -114,5 +115,68 @@ describe("toAiAccountSummariesForContext — filters out EPFO nulls", () => {
 
   it("empty input returns empty output", () => {
     expect(toAiAccountSummariesForContext([])).toEqual([]);
+  });
+});
+
+// ── Prompt 9 (Financial Identity Privacy): the AI-bound `name` must never
+// carry the last4 suffix `formatAccountDisplayName` adds for in-app display.
+// These tests previously asserted the suffix WAS present -- that was the
+// leak this mapper fed into `AiContext`/MCP's `getAccounts`, corrected here.
+describe("toAiAccountSummaryInput — AI-safe identity (never last4)", () => {
+  it("bank/cash account name omits the last4 suffix even when set", () => {
+    const result = toAiAccountSummaryInput(accountRow({ type: "bank", name: "HDFC Savings", institution: "HDFC Bank", last4: "5678" }));
+    expect(result?.name).toBe("HDFC Savings");
+  });
+
+  it("bank/cash account name is returned as-is when last4 is null", () => {
+    const result = toAiAccountSummaryInput(accountRow({ type: "bank", name: "HDFC Savings", last4: null }));
+    expect(result?.name).toBe("HDFC Savings");
+  });
+
+  it("credit card name omits the last4 suffix even when set", () => {
+    const result = toAiAccountSummaryInput(accountRow({
+      type: "credit_card", name: "ICICI Coral", institution: "ICICI Bank", last4: "1234",
+  card_network: null,
+      credit_limit_minor: 5000000, credit_used_minor: 1000000,
+      card_debt_minor: 1000000, issuer_credit_balance_minor: 0, cash_advance_pool_minor: 0,
+      available_credit_minor: 4000000, utilization_percent: 20,
+    }));
+    expect(result?.name).toBe("ICICI Coral");
+  });
+
+  it("two credit cards from the same institution and name are no longer disambiguated by name — id is the only distinguishing AI-safe field", () => {
+    const card1 = toAiAccountSummaryInput(accountRow({
+      id: "c1", type: "credit_card", name: "HDFC Regalia", institution: "HDFC Bank", last4: "1111",
+  card_network: null,
+      card_debt_minor: 0, issuer_credit_balance_minor: 0, cash_advance_pool_minor: 0,
+      available_credit_minor: 1000000, utilization_percent: 0,
+    }));
+    const card2 = toAiAccountSummaryInput(accountRow({
+      id: "c2", type: "credit_card", name: "HDFC Regalia", institution: "HDFC Bank", last4: "2222",
+  card_network: null,
+      card_debt_minor: 0, issuer_credit_balance_minor: 0, cash_advance_pool_minor: 0,
+      available_credit_minor: 1000000, utilization_percent: 0,
+    }));
+    expect(card1?.name).toBe("HDFC Regalia");
+    expect(card2?.name).toBe("HDFC Regalia");
+    expect(card1?.name).toBe(card2?.name);
+    expect(card1?.id).not.toBe(card2?.id);
+  });
+
+  it("investment account name omits the last4 suffix even when set", () => {
+    const result = toAiAccountSummaryInput(accountRow({ type: "investment", name: "Zerodha Demat", institution: null, last4: "0099",
+  card_network: null, market_value_minor: 5000000 }));
+    expect(result?.name).toBe("Zerodha Demat");
+  });
+
+  it("never leaks last4 even with a leading-zero suffix", () => {
+    const result = toAiAccountSummaryInput(accountRow({ type: "bank", name: "SBI Savings", institution: null, last4: "0012" }));
+    expect(result?.name).toBe("SBI Savings");
+    expect(result?.name).not.toContain("0012");
+  });
+
+  it("account id is never altered by the AI-safe name projection", () => {
+    const result = toAiAccountSummaryInput(accountRow({ id: "stable-uuid", name: "HDFC Savings", last4: "5678" }));
+    expect(result?.id).toBe("stable-uuid");
   });
 });
