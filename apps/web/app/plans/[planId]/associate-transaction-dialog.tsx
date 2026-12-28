@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Search } from "lucide-react";
-import { Money as DomainMoney, getTransactionDisplay } from "@spencare/domain-core";
+import { Money as DomainMoney, formatAccountDisplayName, getTransactionDisplay } from "@spencare/domain-core";
 import type {
   AccountRow,
   CategoryRow,
@@ -309,7 +309,7 @@ export function AssociateTransactionDialog({
               <SelectItem value={ALL}>All accounts</SelectItem>
               {accounts.map((a) => (
                 <SelectItem key={a.id} value={a.id}>
-                  {a.name}
+                  {formatAccountDisplayName(a)}
                 </SelectItem>
               ))}
             </SelectContent>

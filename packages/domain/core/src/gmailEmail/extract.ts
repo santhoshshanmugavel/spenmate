@@ -124,6 +124,7 @@ export function extractFinancialEmail(input: GmailMessageEvidence): FinancialEma
     warnings.add("snapshot_is_not_transaction");
   }
   if (parsed.direction.kind === "conflicting") warnings.add("direction_conflicting");
+  if (parsed.instrument.kind === "conflicting") warnings.add("instrument_type_conflicting");
   if (parsed.snapshot && eventType !== "balance_notification" && eventType !== "statement_notification") {
     warnings.add("account_snapshot_present");
   }

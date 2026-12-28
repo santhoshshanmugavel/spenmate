@@ -226,6 +226,7 @@ function mapImportError(e: unknown, fallback: string): string {
   if (msg.includes("import_batch_account_not_identified")) return "Choose the account this statement belongs to before confirming.";
   if (msg.includes("account_not_eligible")) return "That account can't be used for imported transactions.";
   if (msg.includes("category_required")) return "Every accepted row needs a category before you can confirm.";
+  if (msg.includes("category_not_found")) return "One of the staged rows has an invalid category.";
   if (msg.includes("unsupported_transaction_type")) return "One of the staged rows has an unsupported transaction type.";
   if (msg.includes("invalid_amount")) return "One of the staged rows has an invalid amount.";
   if (msg.includes("import_batch_not_cancellable")) return "This import can no longer be cancelled.";

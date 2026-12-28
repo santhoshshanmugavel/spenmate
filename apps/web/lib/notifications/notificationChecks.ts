@@ -11,7 +11,7 @@ import {
   checkCreditCardBillingReminder, checkPlanItemReminder, checkPlanBudgetRisk, checkPlanCompletion,
   checkVehicleReminder,
 } from "./eventRules";
-import { lastDayOfMonth, resolveRecurringDay } from "@spencare/domain-core";
+import { lastDayOfMonth, resolveRecurringDay, formatAccountNameForAi } from "@spencare/domain-core";
 import { savingDatesForOccurrence } from "@spencare/domain-core";
 import {
   getCreditCardBillingStatus,
@@ -172,7 +172,7 @@ async function runChecksForUser(
           userId,
           userEmail,
           accountId: account.id,
-          accountName: account.name,
+          accountName: formatAccountNameForAi(account),
           balanceMinor: account.balance_minor ?? 0,
           lowThresholdMinor: LOW_THRESHOLD,
           currency: account.currency ?? "INR",
@@ -194,7 +194,7 @@ async function runChecksForUser(
           userId,
           userEmail,
           accountId: account.id,
-          accountName: account.name,
+          accountName: formatAccountNameForAi(account),
           cardDebtMinor: accounting.cardDebtMinor,
           creditLimitMinor: account.credit_limit_minor,
           availableCreditMinor: accounting.availableCreditMinor,
@@ -484,7 +484,7 @@ async function runChecksForUser(
         await checkCreditCardBillingReminder({
           serviceRoleSupabase, userId, userEmail,
           accountId: account.id,
-          accountName: account.name,
+          accountName: formatAccountNameForAi(account),
           dueDateIso: billDueDate,
           kind: "payment",
           outstandingMinor: outstanding,

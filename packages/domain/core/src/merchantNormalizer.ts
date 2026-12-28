@@ -104,7 +104,15 @@ export function levenshteinDistance(a: string, b: string, maxDistance = Infinity
  */
 export function extractDomainHint(text: string): string | null {
   if (!text) return null;
-  // Simple heuristic: find foo.tld or www.foo.tld patterns
-  const match = text.match(/(?:www\.)?([a-z0-9-]+\.[a-z]{2,}(?:\.[a-z]{2})?)/i);
+  // Simple heuristic: find foo.tld or www.foo.tld patterns.
+  // Bounded label run: an unbounded `[a-z0-9-]+` followed by a required "."
+  // that may be entirely absent backtracks quadratically over a long,
+  // dot-free run (same root cause as the fixes in gmailEmail/parse.ts and
+  // amount.ts). Capped at 63 chars, the real DNS label length limit
+  // (RFC 1035) — every legitimate domain label is already far under this.
+  // Every current caller passes already length-capped text (merchantSchema
+  // caps raw names at 120 chars), so this is defense-in-depth, not a live
+  // production exploit.
+  const match = text.match(/(?:www\.)?([a-z0-9-]{1,63}\.[a-z]{2,}(?:\.[a-z]{2})?)/i);
   return match ? match[0]!.toLowerCase().replace(/^www\./, "") : null;
 }

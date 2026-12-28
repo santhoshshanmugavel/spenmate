@@ -360,6 +360,7 @@ export interface TestSyncGmailResult {
   status: string;
   messagesScanned: number;
   candidatesFound: number;
+  messagesQuarantined: number;
   newHistoryId: string | null;
   error?: string;
 }
@@ -397,6 +398,7 @@ export async function testSyncGmailAction(): Promise<TestSyncGmailResult> {
       status: "disabled",
       messagesScanned: 0,
       candidatesFound: 0,
+      messagesQuarantined: 0,
       newHistoryId: null,
       error: "Gmail test sync is not available in production.",
     };
@@ -407,6 +409,7 @@ export async function testSyncGmailAction(): Promise<TestSyncGmailResult> {
       status: "disabled",
       messagesScanned: 0,
       candidatesFound: 0,
+      messagesQuarantined: 0,
       newHistoryId: null,
       error: "Gmail test sync is not enabled.",
     };
@@ -420,6 +423,7 @@ export async function testSyncGmailAction(): Promise<TestSyncGmailResult> {
     status: result.status,
     messagesScanned: result.messagesScanned,
     candidatesFound: result.candidatesFound,
+    messagesQuarantined: result.messagesQuarantined,
     newHistoryId: result.newHistoryId,
     ...(result.error ? { error: result.error } : {}),
   };

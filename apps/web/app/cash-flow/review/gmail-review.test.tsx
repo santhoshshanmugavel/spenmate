@@ -17,6 +17,7 @@ import {
 } from "./gmail-review-view";
 import fs from "node:fs";
 import path from "node:path";
+import { extractFinancialEmail } from "@spencare/domain-core";
 
 const { refreshMock, pushMock } = vi.hoisted(() => ({ refreshMock: vi.fn(), pushMock: vi.fn() }));
 vi.mock("next/navigation", () => ({
@@ -58,6 +59,8 @@ const account: AccountRow = {
   payment_due_day: null,
   institution: null,
   last4: null,
+
+  card_network: null,
 };
 
 const category: CategoryRow = {
@@ -468,6 +471,62 @@ describe("GmailReviewList", () => {
     expect(screen.getByText("Conflicting direction signals").className).toMatch(/text-warning-text\b/);
   });
 
+  it("shows an Email truncated badge when the extractor warns the body was cut off", () => {
+    render(
+      <GmailReviewList
+        candidates={[
+          candidate({
+            extraction_warnings: { warnings: ["body_truncated"], uncertainty: {} },
+          }),
+        ]}
+        accounts={[account]}
+        categories={[category]}
+      />,
+    );
+    expect(screen.getByText("Email truncated")).toBeInTheDocument();
+  });
+
+  it("FIXED (previously a GAP, Prompt 7): a GENUINELY oversized real message run through the real extraction pipeline now correctly shows the 'Email truncated' badge, because the upstream truncation signal (what getGmailMessageText's own MAX_BODY_CHARS cap already knows) is threaded through as bodyTruncated instead of being re-derived from an already-capped string's length", () => {
+    // Replicates exactly what getGmailMessageText (packages/domain/infra/src/
+    // gmailApiClient.ts) returns for an oversized body: parts.join("\n")
+    // then .slice(0, MAX_BODY_CHARS) — confirmed byte-for-byte equivalent in
+    // gmailApiClient.test.ts's own test using the real function. The real
+    // caller (gmailSync.ts) also captures `truncated`, computed BEFORE the
+    // slice, and threads it through as bodyTruncated — that is the fix.
+    const joined = "Rs.733.00 debited via UPI on 01 Jan 2026. ".repeat(2000);
+    const oversizedRealBody = joined.slice(0, 50_000);
+    const bodyTruncated = joined.length > 50_000;
+    expect(oversizedRealBody.length).toBe(50_000);
+    expect(bodyTruncated).toBe(true);
+
+    const realExtraction = extractFinancialEmail({
+      messageId: "real-oversized-1",
+      senderAddress: "alerts@hdfcbank.com",
+      subject: "Debit alert",
+      receivedAt: "2026-01-01T10:00:00+05:30",
+      bodyText: oversizedRealBody,
+      bodyTruncated,
+    });
+    // Confirms this really is the "real pipeline" shape, not a direct
+    // parse.ts-only overflow: body.length (50,000) is never > MAX_BODY_LENGTH
+    // (50,000) on its own, so only the threaded upstream signal makes this
+    // warning fire — proving the fix, not the pre-existing length check.
+    expect(realExtraction.warnings).toContain("body_truncated");
+
+    render(
+      <GmailReviewList
+        candidates={[
+          candidate({
+            extraction_warnings: { warnings: realExtraction.warnings, uncertainty: {} },
+          }),
+        ]}
+        accounts={[account]}
+        categories={[category]}
+      />,
+    );
+    expect(screen.getByText("Email truncated")).toBeInTheDocument();
+  });
+
   it("masks merchant, sender and amount in the review list when Privacy Mode is on", () => {
     render(
       <GmailReviewList
@@ -809,6 +868,21 @@ describe("GmailCandidateDetailSheet", () => {
     );
     const notes = screen.getByRole("region", { name: /extraction warnings/i });
     expect(within(notes).getAllByRole("listitem")).toHaveLength(3);
+  });
+
+  it("explains a truncated email warning in plain language, with no technical detail or raw code fallback", () => {
+    render(
+      <GmailCandidateDetailSheet
+        {...defaultProps}
+        candidate={candidate({
+          extraction_warnings: { warnings: ["body_truncated"], uncertainty: {} },
+        })}
+      />,
+    );
+    const notes = screen.getByRole("region", { name: /extraction warnings/i });
+    expect(within(notes).getByText(/too long to read in full/i)).toBeInTheDocument();
+    expect(within(notes).queryByText("body truncated")).not.toBeInTheDocument();
+    expect(document.body.innerHTML).not.toMatch(/MAX_BODY_LENGTH|200000|200,000/i);
   });
 
   it("opens for a malformed-currency candidate without crashing and leaves the amount for the customer to enter", () => {

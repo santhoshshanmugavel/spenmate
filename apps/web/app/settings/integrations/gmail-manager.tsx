@@ -343,7 +343,7 @@ export function GmailManager({
           toastWarning("A sync is already in progress.");
         } else {
           toastConfirmed(
-            `Sync ${result.status}: ${result.messagesScanned} messages scanned, ${result.candidatesFound} new candidates.`,
+            `Sync ${result.status}: ${result.messagesScanned} messages scanned, ${result.candidatesFound} new candidates, ${result.messagesQuarantined} quarantined.`,
           );
         }
       } catch {

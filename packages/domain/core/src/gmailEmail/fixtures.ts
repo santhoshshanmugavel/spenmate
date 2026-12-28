@@ -255,3 +255,43 @@ export const HDFC_MARKETING = message({
   senderAddress: "offers@hdfcbank.com",
   bodyText: "Use UPI and get 5% cashback on debit card spends. Apply now, limited period offer!",
 });
+
+// 34. Realistic HTML-templated transaction alert, already converted to
+// visible text (inline <style> block, <table>/<td> structure, and a <br>
+// mid-paragraph — the shapes an HTML-to-text converter must turn into
+// clean whitespace rather than glued-together words). The raw HTML source
+// this represents, and the conversion step itself, are exercised at the
+// infra boundary (packages/domain/infra/src/gmailApiClient.test.ts,
+// "HTML-to-text conversion" describe block) since domain-core has no HTML
+// knowledge and must not depend on domain-infra. This fixture is the
+// domain-core-side half of that same scenario: it proves
+// extractFinancialEmail correctly reads the converter's *output*.
+export const HTML_TEMPLATED_UPI_DEBIT = message({
+  messageId: "fixture-html-templated-upi-debit",
+  bodyText:
+    "Dear Customer, Rs.350.00 debited from your account ending 7788 on 20 Dec 2026 via UPI. " +
+    "UPI transaction reference: 112233445566. If this was not you, contact us immediately. " +
+    "Never share your OTP or PIN with anyone. This is an automated message, please do not reply.",
+});
+
+// 35. A debit-card-only purchase: no "credit card" phrase anywhere in the
+// message, so the instrument must resolve unambiguously to debit_card.
+export const DEBIT_CARD_ONLY_PURCHASE = message({
+  messageId: "fixture-debit-card-only",
+  bodyText: "Rs.500.00 debited from your debit card ending 9999 on 19 Dec 2026. Merchant: Amazon.",
+});
+
+// 36. Both "debit card" and "credit card" phrases appear in the same
+// message: a genuine debit-card purchase alert with an unrelated
+// disclaimer footer mentioning credit card EMI conversions. Before the B5
+// parser fix, the credit_card check in extractInstrument() ran first with
+// no conflict handling, so this silently resolved to credit_card — letting
+// a real debit-card event bypass matchAccount()'s debit-card exclusion and
+// auto-match a credit_card account. Must now resolve to "conflicting".
+export const INSTRUMENT_TYPE_CONFLICT = message({
+  messageId: "fixture-instrument-type-conflict",
+  bodyText: [
+    "Rs.2,500.00 was used on your debit card ending 9999 on 19 Dec 2026.",
+    "Note: This alert is not applicable for credit card EMI conversions.",
+  ].join("\n"),
+});

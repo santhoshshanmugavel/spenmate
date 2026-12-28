@@ -61,6 +61,27 @@ const accounts: AccountRow[] = [
 
 const categories: CategoryRow[] = [];
 
+const realAccount: AccountRow = {
+  id: "acc-1",
+  user_id: "u1",
+  type: "bank",
+  name: "HDFC Savings",
+  currency: "INR",
+  balance_minor: 0,
+  credit_limit_minor: null,
+  credit_used_minor: null,
+  market_value_minor: null,
+  is_archived: false,
+  created_at: "2026-01-01T00:00:00Z",
+  updated_at: "2026-01-01T00:00:00Z",
+  statement_close_day: null,
+  payment_due_day: null,
+  institution: null,
+  last4: null,
+
+  card_network: null,
+} as never;
+
 const commonProps = {
   planName: "Thailand Trip",
   accounts,
@@ -408,5 +429,28 @@ describe("<AssociateTransactionDialog> — server-side search across the full hi
     await user.type(screen.getByLabelText("Search transactions"), "nothingmatches");
     await screen.findByText(/no transactions matched the current filters/i);
     expect(screen.getByRole("button", { name: /clear filters/i })).toBeInTheDocument();
+  });
+});
+
+describe("<AssociateTransactionDialog> — account filter picker identity display", () => {
+  it("shows the ⋯LAST4 suffix for accounts with identity fields and the bare name otherwise", async () => {
+    const accountWithIdentity: AccountRow = { ...realAccount, id: "acc-2", name: "ICICI Bank", institution: "ICICI", last4: "4321" } as never;
+    const user = userEvent.setup();
+    render(
+      <AssociateTransactionDialog
+        {...commonProps}
+        accounts={[realAccount, accountWithIdentity]}
+        planId={PLAN_ID}
+        currency="INR"
+        items={items}
+        open
+        onOpenChange={() => {}}
+        onAssociated={() => {}}
+      />,
+    );
+    await screen.findByText("Thai Airways");
+    await user.click(screen.getByRole("combobox", { name: "Filter by account" }));
+    expect(screen.getByRole("option", { name: "HDFC Savings" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "ICICI Bank (•••• 4321)" })).toBeInTheDocument();
   });
 });

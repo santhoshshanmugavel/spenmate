@@ -14,7 +14,7 @@ import {
   type AuthContext,
   getProfileForDisplay,
 } from "@spencare/domain-application";
-import { calculateGoalPaceStatus } from "@spencare/domain-core";
+import { calculateGoalPaceStatus, formatAccountDisplayName } from "@spencare/domain-core";
 import { AppShell } from "@/components/spencare/app-shell";
 import { NavigationRail } from "@/components/spencare/navigation-rail";
 import { PRIMARY_NAV_ITEMS } from "@/lib/nav-items";
@@ -257,7 +257,7 @@ export default async function HomePage({
 
   const accountOptions: AccountOption[] = accounts.map((a) => ({
     id: a.id,
-    name: a.name,
+    name: formatAccountDisplayName(a),
     type: a.type,
   }));
   const periodLabel =

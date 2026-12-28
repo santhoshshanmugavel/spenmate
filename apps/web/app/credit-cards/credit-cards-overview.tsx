@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import Link from "next/link";
-import { Money as DomainMoney } from "@spencare/domain-core";
+import { formatAccountDisplayName, Money as DomainMoney } from "@spencare/domain-core";
 import type { AccountRow } from "@spencare/domain-application";
 import type {
   CreditRelationship,
@@ -82,7 +82,7 @@ function CardRow({
       </div>
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-sm font-medium truncate">{account.name}</span>
+          <span className="text-sm font-medium truncate">{formatAccountDisplayName(account)}</span>
           {billingStatus && (
             <StatusBadge status={billingStatus.paymentStatus as PaymentStatus} />
           )}
@@ -346,7 +346,7 @@ function AddCardToGroupDialog({
                   className={`w-full px-4 py-3 text-left flex items-center justify-between gap-3 transition-colors hover:bg-accent/50 ${selectedId === acc.id ? "bg-accent" : ""}`}
                 >
                   <div>
-                    <p className="text-sm font-medium">{acc.name}</p>
+                    <p className="text-sm font-medium">{formatAccountDisplayName(acc)}</p>
                     {acc.credit_limit_minor != null && (
                       <p className="text-xs text-muted-foreground">
                         Limit: {(acc.credit_limit_minor / 100).toLocaleString()}

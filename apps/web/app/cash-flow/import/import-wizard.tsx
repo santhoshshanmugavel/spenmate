@@ -4,7 +4,7 @@ import { useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { AlertTriangle, Repeat2 } from "lucide-react";
 import { LoaderBlock } from "@/components/spencare/loader";
-import { Money as DomainMoney, LOW_CONFIDENCE_THRESHOLD, ACCOUNT_TYPE_LABELS } from "@spencare/domain-core";
+import { Money as DomainMoney, LOW_CONFIDENCE_THRESHOLD, ACCOUNT_TYPE_LABELS, formatAccountDisplayName } from "@spencare/domain-core";
 import type {
   AccountRow,
   CategoryRow,
@@ -147,11 +147,11 @@ export function ImportWizard({ accounts, categories }: { accounts: AccountRow[];
 
   const preview: ActionPreview = {
     commandType: "confirmImport",
-    summary: `Import ${willImportCount} transaction${willImportCount === 1 ? "" : "s"} into ${selectedAccount?.name ?? "this account"}`,
+    summary: `Import ${willImportCount} transaction${willImportCount === 1 ? "" : "s"} into ${selectedAccount ? formatAccountDisplayName(selectedAccount) : "this account"}`,
     fields: [
       {
         label: "Destination account",
-        value: selectedAccount ? `${selectedAccount.name} (${ACCOUNT_TYPE_LABELS[selectedAccount.type]})` : "—",
+        value: selectedAccount ? `${formatAccountDisplayName(selectedAccount)} (${ACCOUNT_TYPE_LABELS[selectedAccount.type]})` : "—",
         emphasis: true,
       },
       { label: "Transactions to import", value: String(willImportCount) },
@@ -282,7 +282,7 @@ function UploadStep({
                 <SelectContent>
                   {accounts.map((a) => (
                     <SelectItem key={a.id} value={a.id}>
-                      {a.name} · {ACCOUNT_TYPE_LABELS[a.type]}
+                      {formatAccountDisplayName(a)} · {ACCOUNT_TYPE_LABELS[a.type]}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -506,7 +506,7 @@ function CompleteStep({ summary, account, onImportAnother }: { summary: ImportSu
           <dt className="text-muted-foreground">Flagged as duplicates</dt>
           <dd className="text-foreground">{summary.duplicatesSkipped}</dd>
           <dt className="text-muted-foreground">Account</dt>
-          <dd className="text-foreground">{account?.name ?? "—"}</dd>
+          <dd className="text-foreground">{account ? formatAccountDisplayName(account) : "—"}</dd>
         </dl>
         <div className="flex justify-center gap-2 pt-2">
           <Button asChild size="touch">

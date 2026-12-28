@@ -40,6 +40,8 @@ const account: AccountRow = {
   payment_due_day: null,
   institution: null,
   last4: null,
+
+  card_network: null,
 };
 
 const category: CategoryRow = { id: "cat-1", user_id: null, name: "Dining", icon: null, is_system: true };
@@ -184,6 +186,24 @@ describe("<TransactionList> — server-side search + filters", () => {
     expect(screen.getByLabelText("Search transactions")).toBeInTheDocument();
     expect(screen.getByLabelText("Filter by category")).toBeInTheDocument();
     expect(screen.getByLabelText("Filter by account")).toBeInTheDocument();
+  });
+
+  it("shows the ⋯LAST4 suffix in the account filter when the account has identity fields, and the bare name when it does not", async () => {
+    const user = userEvent.setup();
+    const accountWithIdentity: AccountRow = { ...account, id: "acc-2", name: "ICICI Bank", institution: "ICICI", last4: "4321" };
+    render(
+      <TransactionList
+        initialTransactions={[]}
+        initialNextCursor={null}
+        accounts={[account, accountWithIdentity]}
+        allAccounts={[account, accountWithIdentity]}
+        categories={[category]}
+        masked={false}
+      />,
+    );
+    await user.click(screen.getByLabelText("Filter by account"));
+    expect(await screen.findByRole("option", { name: "HDFC Bank" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "ICICI Bank (•••• 4321)" })).toBeInTheDocument();
   });
 
   it("typing a text query triggers a debounced server search with the typed text (not a client-side filter)", async () => {

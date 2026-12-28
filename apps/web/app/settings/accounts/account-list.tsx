@@ -16,7 +16,7 @@ import type {
 import type { CardReserveDetail } from "@spencare/domain-infra";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { AccountCard } from "@/components/spencare/account-card";
+import { AccountCard, accountsNeedingIdDisambiguation } from "@/components/spencare/account-card";
 import { EmptyState } from "@/components/spencare/empty-state";
 import { AddAccountSheet } from "./add-account-sheet";
 import { EditAccountSheet } from "./edit-account-sheet";
@@ -133,35 +133,43 @@ export function AccountList({
       ) : null}
 
       {/* Non-CC account sections (Banks, Cash, Investments) */}
-      {nonCCSections.map((section) => (
-        <div key={section.type} className="space-y-3">
-          <div className="flex items-center gap-3">
-            <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground shrink-0">
-              {SECTION_ICONS[section.type]}
-              {SECTION_LABELS[section.type]}
-            </h2>
-            <div className="flex-1 h-px bg-border" />
+      {nonCCSections.map((section) => {
+        // Collision detection is scoped per section (Banks/Cash/Investments),
+        // matching how the grid actually groups cards -- a "Savings" bank
+        // account and a "Savings" investment never render side by side, so
+        // they don't need to disambiguate against each other either.
+        const collisionIds = accountsNeedingIdDisambiguation(section.accounts);
+        return (
+          <div key={section.type} className="space-y-3">
+            <div className="flex items-center gap-3">
+              <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground shrink-0">
+                {SECTION_ICONS[section.type]}
+                {SECTION_LABELS[section.type]}
+              </h2>
+              <div className="flex-1 h-px bg-border" />
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {section.accounts.map((account) => (
+                <AccountCard
+                  key={account.id}
+                  account={account}
+                  masked={masked}
+                  onEdit={() => setEditing(account)}
+                  onDelete={() => setArchiving(account)}
+                  onViewDetails={() => setViewingDetails(account)}
+                  cardReserveMinor={cardReservePerAccount[account.id] ?? 0}
+                  goalReserveMinor={goalReservePerAccount[account.id] ?? 0}
+                  commitmentReserveMinor={commitmentReservePerAccount[account.id] ?? 0}
+                  cardReserveDetails={cardReserveDetails.filter((d) => d.paymentAccountId === account.id)}
+                  paymentAccountName={paymentAccountNameByCardId[account.id] ?? null}
+                  billingStatus={billingStatusByCardId[account.id] ?? null}
+                  hasNameCollision={collisionIds.has(account.id)}
+                />
+              ))}
+            </div>
           </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {section.accounts.map((account) => (
-              <AccountCard
-                key={account.id}
-                account={account}
-                masked={masked}
-                onEdit={() => setEditing(account)}
-                onDelete={() => setArchiving(account)}
-                onViewDetails={() => setViewingDetails(account)}
-                cardReserveMinor={cardReservePerAccount[account.id] ?? 0}
-                goalReserveMinor={goalReservePerAccount[account.id] ?? 0}
-                commitmentReserveMinor={commitmentReservePerAccount[account.id] ?? 0}
-                cardReserveDetails={cardReserveDetails.filter((d) => d.paymentAccountId === account.id)}
-                paymentAccountName={paymentAccountNameByCardId[account.id] ?? null}
-                billingStatus={billingStatusByCardId[account.id] ?? null}
-              />
-            ))}
-          </div>
-        </div>
-      ))}
+        );
+      })}
 
       {/* Credit Cards section — shared relationships + standalone cards */}
       {creditCardAccounts.length > 0 && (

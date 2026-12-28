@@ -4,16 +4,20 @@ import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
 import type { AccountRow, CategoryRow, TransactionRow } from "@spencare/domain-application";
 import { TransactionDetailDialog } from "./transaction-detail-dialog";
-import { getMerchantForTransactionAction } from "./actions";
+import { getMerchantForTransactionAction, getTransactionItemsAction } from "./actions";
 
 vi.mock("./actions", () => ({
   updateTransactionAction: vi.fn(async () => ({ ok: true, value: {} })),
   deleteTransactionAction: vi.fn(async () => ({ ok: true, value: undefined })),
   createTransactionAction: vi.fn(async () => ({ ok: true, value: {} })),
   getSmartSaveAllocationAction: vi.fn(async () => ({ allocation: null, excluded: false })),
+  excludeFromSmartSaveAction: vi.fn(async () => ({ ok: true })),
+  removeFromSmartSaveExclusionAction: vi.fn(async () => ({ ok: true })),
   getMerchantForTransactionAction: vi.fn(async () => null),
   confirmMerchantForTransactionAction: vi.fn(async () => ({ ok: true })),
   createPrivateMerchantAction: vi.fn(async () => ({ id: "m1", canonical_name: "Test" })),
+  getTransactionItemsAction: vi.fn(async () => []),
+  recordItemRefundAction: vi.fn(async () => ({ ok: true, value: {} })),
 }));
 
 const account: AccountRow = {
@@ -33,6 +37,8 @@ const account: AccountRow = {
   payment_due_day: null,
   institution: null,
   last4: null,
+
+  card_network: null,
 };
 
 const category: CategoryRow = { id: "cat-1", user_id: null, name: "Dining", icon: null, is_system: true };
@@ -189,5 +195,45 @@ describe("merchant display consistency", () => {
     await userEvent.click(screen.getByRole("button", { name: "Edit" }));
     expect(screen.getByRole("img", { name: "District" })).toHaveAttribute("src", district.logo_url);
     expect(screen.getByRole("combobox", { name: /merchant/i })).toHaveValue("District");
+  });
+});
+
+describe("<TransactionDetailDialog> — refund account picker", () => {
+  const secondAccount: AccountRow = { ...account, id: "acc-2", name: "ICICI Bank", institution: "ICICI", last4: "4321" };
+  const itemizedTxn: TransactionRow = { ...expenseTxn, is_itemized: true };
+
+  it("shows the ⋯LAST4 suffix for accounts with identity fields and the bare name otherwise", async () => {
+    vi.mocked(getTransactionItemsAction).mockResolvedValue([
+      {
+        id: "item-1",
+        transaction_id: itemizedTxn.id,
+        user_id: "u1",
+        item_name: "Shoes",
+        brand: null,
+        amount_minor: 45000,
+        category_id: category.id,
+        created_at: "2026-08-25T00:00:00Z",
+        updated_at: "2026-08-25T00:00:00Z",
+        refunded_minor: 0,
+        refunds: [],
+      },
+    ] as never);
+    const user = userEvent.setup();
+    render(
+      <TransactionDetailDialog
+        transaction={itemizedTxn}
+        account={account}
+        category={category}
+        accounts={[account, secondAccount]}
+        categories={[category]}
+        open
+        onOpenChange={() => {}}
+        onMutated={() => {}}
+      />,
+    );
+    await user.click(await screen.findByRole("button", { name: "Record return / refund" }));
+    await user.click(screen.getByRole("combobox", { name: "Refund received into" }));
+    expect(await screen.findByRole("option", { name: "HDFC Bank" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "ICICI Bank (•••• 4321)" })).toBeInTheDocument();
   });
 });

@@ -433,11 +433,10 @@ export async function createRelationshipWithNewCardsAction(
 ): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   try {
     const ctx = await requireAuthContext();
-    for (const card of input.cards) {
-      if (!Number.isSafeInteger(card.outstandingMinor) || card.outstandingMinor < 0) {
-        return { ok: false, error: "Each opening outstanding must be a whole amount from 0 to 9,007,199,254,740,991." };
-      }
-    }
+    // Validation (outstanding bounds, institution/last4, etc.) is owned by
+    // createCreditRelationshipWithNewCards via the shared
+    // sharedFacilityCardSchema -- not duplicated here. Error codes below are
+    // mapped back to the same user-facing strings this action has always used.
     const relationship = await createCreditRelationshipWithNewCards(ctx, input);
     revalidatePath("/settings/accounts");
     return { ok: true, id: relationship.id };
@@ -445,6 +444,19 @@ export async function createRelationshipWithNewCardsAction(
     const message = err instanceof Error ? err.message : "Failed to create shared facility.";
     if (message.includes("shared_relationship_requires_two_cards")) {
       return { ok: false, error: "Add at least two cards to create a shared facility." };
+    }
+    if (message.includes("invalid_outstanding")) {
+      return { ok: false, error: "Each opening outstanding must be a whole amount from 0 to 9,007,199,254,740,991." };
+    }
+    if (message.includes("invalid_account_identity")) {
+      return { ok: false, error: "Enter a valid institution and 4-digit number ending for every card." };
+    }
+    // Defense-in-depth: the TS-layer schema normally rejects these first, but
+    // the create_cc_relationship_with_new_cards RPC also raises these two
+    // codes directly, so a caller that bypasses the TS validation still gets
+    // a friendly message instead of a raw Postgres error.
+    if (message.includes("invalid_card_institution") || message.includes("invalid_card_last4")) {
+      return { ok: false, error: "Enter a valid institution and 4-digit number ending for every card." };
     }
     return { ok: false, error: message };
   }

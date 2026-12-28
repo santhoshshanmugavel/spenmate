@@ -32,6 +32,8 @@ const bankAccount: AccountRow = {
   payment_due_day: null,
   institution: null,
   last4: null,
+
+  card_network: null,
 };
 
 const goal: GoalRow = {
@@ -102,5 +104,19 @@ describe("<WithdrawSheet> — behavior", () => {
     render(<WithdrawSheet goal={goal} accounts={[bankAccount]} open onOpenChange={() => {}} onWithdrawn={() => {}} />);
     await user.click(screen.getByRole("button", { name: "Withdraw" }));
     expect(withdrawContributionAction).not.toHaveBeenCalled();
+  });
+});
+
+describe("<WithdrawSheet> — account picker identity display", () => {
+  const accountWithIdentity: AccountRow = { ...bankAccount, id: "acc-2", name: "ICICI Bank", institution: "ICICI", last4: "4321" };
+
+  it("shows the ⋯LAST4 suffix for accounts with identity fields and the bare name otherwise", async () => {
+    const user = userEvent.setup();
+    render(
+      <WithdrawSheet goal={goal} accounts={[bankAccount, accountWithIdentity]} open onOpenChange={() => {}} onWithdrawn={() => {}} />,
+    );
+    await user.click(screen.getByRole("combobox", { name: "To account" }));
+    expect(await screen.findByRole("option", { name: "HDFC Bank · Bank" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "ICICI Bank (•••• 4321) · Bank" })).toBeInTheDocument();
   });
 });

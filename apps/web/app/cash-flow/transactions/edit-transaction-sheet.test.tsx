@@ -34,6 +34,8 @@ const account: AccountRow = {
   payment_due_day: null,
   institution: null,
   last4: null,
+
+  card_network: null,
 };
 
 const category: CategoryRow = {
@@ -87,6 +89,38 @@ const expenseTxn: TransactionRow = {
 };
 
 const incomeTxn: TransactionRow = { ...expenseTxn, id: "txn-2", type: "income" };
+
+describe("<EditTransactionSheet> — B3: account selector uses canonical identity formatter", () => {
+  it("shows formatted name with last4 suffix in account selector options", async () => {
+    const user = userEvent.setup();
+    // Use same id as expenseTxn.accountId so the form pre-fills correctly
+    const bankWithLast4: AccountRow = { ...account, name: "HDFC Savings", institution: "HDFC Bank", last4: "9876" };
+    render(
+      <EditTransactionSheet transaction={expenseTxn} accounts={[bankWithLast4]} categories={[category]} open onOpenChange={() => {}} onSaved={() => {}} />,
+    );
+    // Open the Account combobox to see selector options
+    await user.click(screen.getByRole("combobox", { name: "Account" }));
+    expect(await screen.findByRole("option", { name: /HDFC Savings \(•••• 9876\)/ })).toBeInTheDocument();
+  });
+
+  it("account UUID remains in submitted payload after selecting formatted account option", async () => {
+    const { updateTransactionAction } = await import("./actions");
+    const user = userEvent.setup();
+    const bankWithLast4: AccountRow = { ...account, name: "HDFC Savings", institution: "HDFC Bank", last4: "9876" };
+    render(
+      <EditTransactionSheet transaction={expenseTxn} accounts={[bankWithLast4]} categories={[category]} open onOpenChange={() => {}} onSaved={() => {}} />,
+    );
+    // Select the formatted account option explicitly
+    await user.click(screen.getByRole("combobox", { name: "Account" }));
+    await user.click(await screen.findByRole("option", { name: /HDFC Savings \(•••• 9876\)/ }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    // The UUID (account.id) must be in the submitted payload, not the display string
+    expect(updateTransactionAction).toHaveBeenCalledWith(
+      expenseTxn.id,
+      expect.objectContaining({ accountId: account.id }),
+    );
+  });
+});
 
 describe("<EditTransactionSheet> — Phase 28 account-type capability filtering", () => {
   it("an expense can be reassigned to a Credit Card, clearly labeled by type", async () => {

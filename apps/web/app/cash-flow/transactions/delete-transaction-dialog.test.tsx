@@ -35,6 +35,8 @@ const account: AccountRow = {
   payment_due_day: null,
   institution: null,
   last4: null,
+
+  card_network: null,
 };
 
 const category: CategoryRow = { id: "cat-1", user_id: null, name: "Dining", icon: null, is_system: true };

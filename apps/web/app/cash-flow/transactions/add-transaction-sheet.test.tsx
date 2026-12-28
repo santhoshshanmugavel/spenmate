@@ -58,6 +58,8 @@ const accounts: AccountRow[] = [
     payment_due_day: null,
     institution: null,
     last4: null,
+
+    card_network: null,
   },
   {
     id: "97126e31-f576-4e29-8036-eafe20d4dc5e",
@@ -76,6 +78,8 @@ const accounts: AccountRow[] = [
     payment_due_day: null,
     institution: null,
     last4: null,
+
+    card_network: null,
   },
   {
     id: "8cad1f12-3b01-4a55-9aa9-3ce1fef58491",
@@ -94,6 +98,8 @@ const accounts: AccountRow[] = [
     payment_due_day: null,
     institution: null,
     last4: null,
+
+    card_network: null,
   },
   {
     id: "1a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d",
@@ -112,6 +118,8 @@ const accounts: AccountRow[] = [
     payment_due_day: null,
     institution: null,
     last4: null,
+
+    card_network: null,
   },
 ];
 
@@ -634,6 +642,68 @@ describe("<AddTransactionSheet> - USD to USD preserves amount (A26 #9)", () => {
     await user.click(screen.getByRole("combobox", { name: "Paid from" }));
     await user.click(screen.getByRole("option", { name: "USD Two · Bank" }));
     expect((screen.getByLabelText(/Amount \(/) as HTMLInputElement).value).toBe("123.45");
+  });
+});
+
+describe("<AddTransactionSheet> — B3: account selector uses canonical identity formatter", () => {
+  it("shows account name with last4 suffix in selector when last4 is set", async () => {
+    const user = userEvent.setup();
+    const bankWithLast4: AccountRow = {
+      ...accounts[0]!,
+      id: "b3-bank-id",
+      name: "HDFC Savings Account",
+      institution: "HDFC Bank",
+      last4: "5678",
+
+      card_network: null,
+    };
+    render(
+      <AddTransactionSheet open onOpenChange={() => {}} onCreated={() => {}} accounts={[bankWithLast4]} categories={categories} />,
+    );
+    await user.click(screen.getByRole("combobox", { name: "Paid from" }));
+    // Formatted name with suffix must appear; raw name without suffix must not
+    expect(screen.getByRole("option", { name: "HDFC Savings Account (•••• 5678) · Bank" })).toBeInTheDocument();
+  });
+
+  it("shows account name without suffix when last4 is null (backward compatible)", async () => {
+    const user = userEvent.setup();
+    render(
+      <AddTransactionSheet open onOpenChange={() => {}} onCreated={() => {}} accounts={accounts} categories={categories} />,
+    );
+    await user.click(screen.getByRole("combobox", { name: "Paid from" }));
+    // Existing test accounts have last4: null; name appears as-is
+    expect(screen.getByRole("option", { name: "HDFC Bank · Bank" })).toBeInTheDocument();
+  });
+
+  it("two cards from same institution are distinguishable by their last4 suffix", async () => {
+    const user = userEvent.setup();
+    const card1: AccountRow = { ...accounts[2]!, id: "b3-cc-1", name: "ICICI Coral", institution: "ICICI Bank", last4: "1111" };
+    const card2: AccountRow = { ...accounts[2]!, id: "b3-cc-2", name: "ICICI Coral", institution: "ICICI Bank", last4: "2222" };
+    render(
+      <AddTransactionSheet open onOpenChange={() => {}} onCreated={() => {}} accounts={[card1, card2]} categories={categories} />,
+    );
+    await user.click(screen.getByRole("combobox", { name: "Paid from" }));
+    // Both options must be visible and distinguishable via their suffix
+    expect(screen.getByRole("option", { name: "ICICI Coral (•••• 1111) · Credit Card" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "ICICI Coral (•••• 2222) · Credit Card" })).toBeInTheDocument();
+  });
+
+  it("preserves leading zeroes in last4 suffix display", async () => {
+    const user = userEvent.setup();
+    const bankWithLeadingZero: AccountRow = {
+      ...accounts[0]!,
+      id: "b3-leading-zero",
+      name: "SBI Salary Account",
+      institution: null,
+      last4: "0012",
+
+      card_network: null,
+    };
+    render(
+      <AddTransactionSheet open onOpenChange={() => {}} onCreated={() => {}} accounts={[bankWithLeadingZero]} categories={categories} />,
+    );
+    await user.click(screen.getByRole("combobox", { name: "Paid from" }));
+    expect(screen.getByRole("option", { name: "SBI Salary Account (•••• 0012) · Bank" })).toBeInTheDocument();
   });
 });
 

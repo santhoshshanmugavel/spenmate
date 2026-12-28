@@ -4,6 +4,7 @@ import type {
   GmailCandidateDirection,
   GmailCandidateRow,
 } from "@spencare/domain-application";
+import { formatAccountDisplayName } from "@spencare/domain-core";
 
 /**
  * Minimal server-to-client view of a Gmail Review candidate.
@@ -65,6 +66,7 @@ const KNOWN_WARNING_CODES = new Set([
   "direction_conflicting",
   "failed_payment_not_completed",
   "institution_unknown",
+  "instrument_type_conflicting",
   "liability_settlement_not_expense",
   "marketing_with_amount",
   "refund_not_income",
@@ -172,7 +174,7 @@ export function toGmailReviewCandidateView(
 export function toGmailReviewAccountOption(account: AccountRow): GmailReviewAccountOption {
   return {
     id: account.id,
-    name: account.name,
+    name: formatAccountDisplayName(account),
     type: account.type,
     currency: account.currency,
   };

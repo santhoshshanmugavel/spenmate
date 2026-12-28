@@ -44,6 +44,8 @@ const baseCard: AccountRow = {
   updated_at: "2026-01-01T00:00:00Z",
   institution: null,
   last4: null,
+
+  card_network: null,
 };
 
 const obligation: CreditCardObligation = {
@@ -181,5 +183,67 @@ describe("CardDetail", () => {
   it("masks financial values in privacy mode", () => {
     render(<CardDetail {...baseProps()} masked={true} />);
     expect(screen.getByText("IDFC First Millennia")).toBeInTheDocument();
+  });
+});
+
+// ── B1: formatAccountDisplayName adoption ───────────────────────────────────
+
+describe("<CardDetail> — account identity display (B1)", () => {
+  const cardWithIdentity: AccountRow = {
+    id: "acc-cc-identity",
+    user_id: "u1",
+    type: "credit_card",
+    name: "IDFC First Millennia Credit Card",
+    currency: "INR",
+    balance_minor: 0,
+    credit_limit_minor: 10000000,
+    credit_used_minor: 0,
+    card_debt_minor: 2500000,
+    issuer_credit_balance_minor: 0,
+    cash_advance_pool_minor: 0,
+    available_credit_minor: 7500000,
+    utilization_percent: 25,
+    market_value_minor: null,
+    is_archived: false,
+    statement_close_day: 20,
+    payment_due_day: 5,
+    due_date_relationship: "following_month",
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+    institution: "IDFC First Bank Credit Card",
+    last4: "2168",
+
+    card_network: null,
+  };
+
+  function identityProps() {
+    return {
+      account: cardWithIdentity,
+      allAccounts: [cardWithIdentity],
+      billingStatus: null,
+      obligation: null,
+      statements: [],
+      drafts: [],
+      relationship: null,
+      accounting: null,
+      masked: false,
+      currency: "INR",
+    };
+  }
+
+  it("h1 card header shows formatted name with last4 suffix", () => {
+    render(<CardDetail {...identityProps()} />);
+    expect(screen.getByRole("heading", { name: "IDFC First Millennia Credit Card (•••• 2168)", level: 1 })).toBeInTheDocument();
+  });
+
+  it("institution name alone is NOT the h1 heading", () => {
+    render(<CardDetail {...identityProps()} />);
+    expect(screen.queryByRole("heading", { name: /IDFC First Bank Credit Card/, level: 1 })).not.toBeInTheDocument();
+  });
+
+  it("card without last4 shows name alone in h1", () => {
+    const noSuffix = { ...cardWithIdentity, last4: null };
+    render(<CardDetail {...identityProps()} account={noSuffix} />);
+    expect(screen.getByRole("heading", { name: "IDFC First Millennia Credit Card", level: 1 })).toBeInTheDocument();
   });
 });

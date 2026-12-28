@@ -5,7 +5,7 @@ import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { updateTransactionSchema, type UpdateTransactionInput } from "@spencare/validation";
 import type { AccountRow, CategoryRow, TransactionRow } from "@spencare/domain-application";
-import { ACCOUNT_TYPE_LABELS, filterByCapability, Money as DomainMoney } from "@spencare/domain-core";
+import { ACCOUNT_TYPE_LABELS, filterByCapability, Money as DomainMoney, formatAccountDisplayName } from "@spencare/domain-core";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -143,7 +143,7 @@ function EditSingleTransactionSheet({
                   <SelectContent>
                     {accountOptions.map((a) => (
                       <SelectItem key={a.id} value={a.id}>
-                        {a.name} · {ACCOUNT_TYPE_LABELS[a.type]}
+                        {formatAccountDisplayName(a)} · {ACCOUNT_TYPE_LABELS[a.type]}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -353,7 +353,7 @@ function EditItemizedTransactionSheet({
               <SelectContent>
                 {currencyAccounts.map((account) => (
                   <SelectItem key={account.id} value={account.id}>
-                    {account.name} · {ACCOUNT_TYPE_LABELS[account.type]}
+                    {formatAccountDisplayName(account)} · {ACCOUNT_TYPE_LABELS[account.type]}
                   </SelectItem>
                 ))}
               </SelectContent>

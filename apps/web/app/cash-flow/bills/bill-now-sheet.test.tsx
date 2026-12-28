@@ -43,6 +43,8 @@ const accounts: AccountRow[] = [
     payment_due_day: null,
     institution: null,
     last4: null,
+
+    card_network: null,
   },
   {
     id: "cc-1",
@@ -61,6 +63,8 @@ const accounts: AccountRow[] = [
     payment_due_day: null,
     institution: null,
     last4: null,
+
+    card_network: null,
   },
 ];
 
@@ -116,6 +120,17 @@ describe("<BillNowSheet> — behavior", () => {
     await user.click(screen.getByRole("combobox", { name: "Paid from" }));
     expect(screen.getByRole("option", { name: "HDFC Bank · Bank" })).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "Amex" })).not.toBeInTheDocument();
+  });
+
+  it("shows the ⋯LAST4 suffix in the Paid from picker when the account has identity fields", async () => {
+    const user = userEvent.setup();
+    const accountWithIdentity: AccountRow = { ...accounts[0]!, id: "acc-2", name: "ICICI Bank", institution: "ICICI", last4: "4321" };
+    render(
+      <BillNowSheet prediction={prediction()} accounts={[accounts[0]!, accountWithIdentity]} categories={categories} open onOpenChange={() => {}} onPaid={() => {}} />,
+    );
+    await user.click(screen.getByRole("combobox", { name: "Paid from" }));
+    expect(screen.getByRole("option", { name: "HDFC Bank · Bank" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "ICICI Bank (•••• 4321) · Bank" })).toBeInTheDocument();
   });
 
   it("submits the REAL entered amount, not silently the prediction's expected amount, when the user changes it", async () => {

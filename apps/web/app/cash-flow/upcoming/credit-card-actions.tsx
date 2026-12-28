@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { CircleCheck } from "lucide-react";
-import { Money as DomainMoney } from "@spencare/domain-core";
+import { Money as DomainMoney, formatAccountDisplayName } from "@spencare/domain-core";
 import type { AccountRow } from "@spencare/domain-application";
 import { Button } from "@/components/ui/button";
 import {
@@ -79,8 +79,8 @@ export function CreditCardPaymentDialog({
     setLoading(false);
     if (!result.ok) { toastError(result.error.message); return; }
     toastConfirmed(masked
-      ? `${creditCardAccount.name} payment recorded.`
-      : `${creditCardAccount.name} payment of ${minorUnitsToDisplay(amountMinor, CURRENCY)} recorded.`);
+      ? `${formatAccountDisplayName(creditCardAccount)} payment recorded.`
+      : `${formatAccountDisplayName(creditCardAccount)} payment of ${minorUnitsToDisplay(amountMinor, CURRENCY)} recorded.`);
     onOpenChange(false);
     onPaid();
   }
@@ -91,7 +91,7 @@ export function CreditCardPaymentDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Pay {creditCardAccount.name}</DialogTitle>
+          <DialogTitle>Pay {formatAccountDisplayName(creditCardAccount)}</DialogTitle>
         <DialogDescription>
           Record a payment toward this credit card. The amount will be transferred from the selected bank account.
         </DialogDescription>
@@ -147,7 +147,7 @@ export function CreditCardPaymentDialog({
               </SelectTrigger>
               <SelectContent>
                 {bankAccounts.map((a) => (
-                  <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>
+                  <SelectItem key={a.id} value={a.id}>{formatAccountDisplayName(a)}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
@@ -183,7 +183,7 @@ export function CreditCardPaymentDialog({
                 });
                 setLoading(false);
                 if (!result.ok) { toastError((result as { ok: false; error: { message: string } }).error.message); return; }
-                toastConfirmed(`${creditCardAccount.name} bill marked as paid.`);
+                toastConfirmed(`${formatAccountDisplayName(creditCardAccount)} bill marked as paid.`);
                 onOpenChange(false);
                 onPaid();
               }}

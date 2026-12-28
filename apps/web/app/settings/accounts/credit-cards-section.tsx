@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Money as DomainMoney } from "@spencare/domain-core";
+import { formatAccountDisplayName, Money as DomainMoney } from "@spencare/domain-core";
 import type {
   AccountRow,
   CreditCardPaymentSourceRow,
@@ -12,7 +12,7 @@ import type {
 } from "@spencare/domain-application";
 import type { CardReserveDetail } from "@spencare/domain-infra";
 import { Money } from "@/components/spencare/money";
-import { AccountCard } from "@/components/spencare/account-card";
+import { AccountCard, accountsNeedingIdDisambiguation } from "@/components/spencare/account-card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
@@ -604,7 +604,7 @@ function EditRelationshipDialog({
               <SelectContent>
                 <SelectItem value="__none__">None</SelectItem>
                 {eligibleSources.map((a) => (
-                  <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>
+                  <SelectItem key={a.id} value={a.id}>{formatAccountDisplayName(a)}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
@@ -963,6 +963,7 @@ export function CreditCardsSection({
   const [createOpen, setCreateOpen] = useState(false);
 
   const standaloneCards = accounts.filter((a) => !relationshipByCardId[a.id]);
+  const standaloneCollisionIds = accountsNeedingIdDisambiguation(standaloneCards);
 
   const cardsByRelationshipId: Record<string, AccountRow[]> = {};
   for (const acc of accounts) {
@@ -1052,6 +1053,7 @@ export function CreditCardsSection({
                   cardReserveDetails={cardReserveDetails.filter((d) => d.paymentAccountId === account.id)}
                   paymentAccountName={paymentAccountNameByCardId[account.id] ?? null}
                   billingStatus={billingStatusByCardId[account.id] ?? null}
+                  hasNameCollision={standaloneCollisionIds.has(account.id)}
                 />
                 <Link
                   href={`/credit-cards/${account.id}`}

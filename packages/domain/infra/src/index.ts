@@ -32,6 +32,7 @@ export * from "./vehiclePhotoStorageRepo.js";
 export * from "./gmailConnectionsRepo.js";
 export * from "./gmailApiClient.js";
 export * from "./gmailFinancialCandidatesRepo.js";
+export * from "./gmailSyncMessageAttemptsRepo.js";
 export * from "./creditCardPaymentSourcesRepo.js";
 export * from "./financialPlansRepo.js";
 export {

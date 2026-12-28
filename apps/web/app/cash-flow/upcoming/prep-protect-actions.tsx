@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { ShieldCheck } from "lucide-react";
-import { Money as DomainMoney } from "@spencare/domain-core";
+import { Money as DomainMoney, formatAccountDisplayName } from "@spencare/domain-core";
 import type { PlannedCommitmentRow, AccountRow } from "@spencare/domain-application";
 import { Button } from "@/components/ui/button";
 import {
@@ -138,7 +138,7 @@ export function PrepProtectActions({
               {reserveAccount ? (
                 <div className="flex justify-between text-sm">
                   <span className="text-muted-foreground">Reserve account</span>
-                  <span className="font-medium">{reserveAccount.name}</span>
+                  <span className="font-medium">{formatAccountDisplayName(reserveAccount)}</span>
                 </div>
               ) : (
                 <div className="space-y-1.5">
@@ -152,7 +152,7 @@ export function PrepProtectActions({
                     <SelectContent>
                       {bankCashAccounts.map((a) => (
                         <SelectItem key={a.id} value={a.id}>
-                          {a.name}
+                          {formatAccountDisplayName(a)}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -167,7 +167,7 @@ export function PrepProtectActions({
 
           {effectiveAccount && (
             <p className="text-xs text-muted-foreground">
-              Safe to Spend for {effectiveAccount.name} will decrease by{" "}
+              Safe to Spend for {formatAccountDisplayName(effectiveAccount)} will decrease by{" "}
               {minorUnitsToDisplay(protectAmount, CURRENCY)}. No money moves.
             </p>
           )}

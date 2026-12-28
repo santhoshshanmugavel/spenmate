@@ -12,6 +12,7 @@
 export function mapTransactionErrorMessage(msg: string, fallback: string): string {
   if (msg.includes("account_not_eligible")) return "That account can't be used for this transaction.";
   if (msg.includes("category_not_found") || msg.includes("category_required")) return "Choose a valid category.";
+  if (msg.includes("merchant_identity_not_found")) return "Choose a valid merchant.";
   if (msg.includes("invalid_amount")) return "Enter a valid amount.";
   if (msg.includes("same_account")) return "Choose two different accounts.";
   if (msg.includes("currency_mismatch")) return "Both accounts must use the same currency.";

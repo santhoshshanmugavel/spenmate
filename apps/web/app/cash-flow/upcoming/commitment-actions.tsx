@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { MoreHorizontal, Coins, CircleCheck, SkipForward, Pause, Play, Pencil, Trash2 } from "lucide-react";
-import { Money as DomainMoney } from "@spencare/domain-core";
+import { Money as DomainMoney, formatAccountDisplayName } from "@spencare/domain-core";
 import type { PlannedCommitmentOccurrenceWithCommitment, PlannedCommitmentRow, AccountRow, CategoryRow } from "@spencare/domain-application";
 import { Button } from "@/components/ui/button";
 import {
@@ -297,7 +297,7 @@ export function CommitmentActions({ occ, commitment, accounts, categories, onCha
                 </SelectTrigger>
                 <SelectContent>
                   {paymentAccounts.map((a) => (
-                    <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>
+                    <SelectItem key={a.id} value={a.id}>{formatAccountDisplayName(a)}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>

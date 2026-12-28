@@ -25,7 +25,7 @@ import {
   requireCreditCardAccounting,
   type AuthContext,
 } from "@spencare/domain-application";
-import { lastDayOfMonth, redactFinancialSnapshot, redactBudgetSummaries, redactGoalSummaries, redactBillSummaries, redactCashFlowSummary } from "@spencare/domain-core";
+import { lastDayOfMonth, redactFinancialSnapshot, redactBudgetSummaries, redactGoalSummaries, redactBillSummaries, redactCashFlowSummary, formatAccountNameForAi } from "@spencare/domain-core";
 import {
   getBudgetRecommendationsSchema,
   searchTransactionsToolSchema,
@@ -423,7 +423,7 @@ const getCreditCardBillingTool: ReadToolHandler = {
     if (!billing) {
       return {
         accountId,
-        accountName: account.name,
+        accountName: formatAccountNameForAi(account),
         currency: account.currency,
         billDueDay: null,
          currentOutstandingMinor: privacyModeEnabled ? null : currentOutstandingMinor,
@@ -440,7 +440,7 @@ const getCreditCardBillingTool: ReadToolHandler = {
 
     return {
       accountId,
-      accountName: account.name,
+      accountName: formatAccountNameForAi(account),
       currency: account.currency,
       billDueDay: acctRow.payment_due_day ?? null,
       // Dates for the cycle that most recently closed (the bill owed now)

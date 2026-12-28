@@ -81,6 +81,7 @@ export async function upsertGmailConnection(
         last_sync_at: null,
         last_sync_error: null,
         candidates_found_last_sync: null,
+        messages_quarantined_last_sync: null,
       },
       { onConflict: "user_id" },
     )
@@ -154,6 +155,8 @@ export interface UpdateGmailSyncStateInput {
   historyId?: string | null;
   lastSyncError?: string | null;
   candidatesFoundLastSync?: number | null;
+  /** Count of messages quarantined this run. Distinct from candidatesFoundLastSync. */
+  messagesQuarantinedLastSync?: number | null;
 }
 
 /**
@@ -174,6 +177,9 @@ export async function updateGmailSyncState(
       ...("lastSyncError" in input ? { last_sync_error: input.lastSyncError ?? null } : {}),
       ...("candidatesFoundLastSync" in input
         ? { candidates_found_last_sync: input.candidatesFoundLastSync ?? null }
+        : {}),
+      ...("messagesQuarantinedLastSync" in input
+        ? { messages_quarantined_last_sync: input.messagesQuarantinedLastSync ?? null }
         : {}),
     })
     .eq("user_id", userId);
@@ -251,6 +257,9 @@ export async function releaseGmailSyncLock(
       ...("lastSyncError" in input ? { last_sync_error: input.lastSyncError ?? null } : {}),
       ...("candidatesFoundLastSync" in input
         ? { candidates_found_last_sync: input.candidatesFoundLastSync ?? null }
+        : {}),
+      ...("messagesQuarantinedLastSync" in input
+        ? { messages_quarantined_last_sync: input.messagesQuarantinedLastSync ?? null }
         : {}),
     })
     .eq("user_id", userId)

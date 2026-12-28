@@ -144,6 +144,28 @@ describe("extractEmailFromHeader", () => {
   it("returns trimmed string when no angle brackets", () => {
     expect(extractEmailFromHeader("  alerts@hdfcbank.com  ")).toBe("alerts@hdfcbank.com");
   });
+
+  it("stays fast on a 400,000-char header value with '<' but no '>' (regression guard)", () => {
+    // Previously O(n^2): an unbounded `[^>]*` followed by a required `>`
+    // that may be entirely absent backtracks quadratically at every "<" in
+    // the input. This runs on raw, uncapped From: header text at the
+    // metadata stage, before any body-length cap applies.
+    const adversarial = "<".repeat(400_000);
+    const start = performance.now();
+    const result = extractEmailFromHeader(adversarial);
+    const elapsed = performance.now() - start;
+    expect(typeof result).toBe("string");
+    expect(elapsed).toBeLessThan(500);
+  });
+
+  it("isLikelyFinancialSender also stays fast on the same adversarial header", () => {
+    const adversarial = "<".repeat(400_000);
+    const start = performance.now();
+    const result = isLikelyFinancialSender(adversarial);
+    const elapsed = performance.now() - start;
+    expect(typeof result).toBe("boolean");
+    expect(elapsed).toBeLessThan(500);
+  });
 });
 
 // ---------------------------------------------------------------------------

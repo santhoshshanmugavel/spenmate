@@ -146,35 +146,81 @@ interface AccountMatch {
 /**
  * Matches the candidate to exactly one compatible account.
  *
- * Phase A1 added structured `institution`/`last4` columns to accounts, but
- * this function still matches by account display name (digit-boundary regex)
- * filtered by instrument-compatible account type and currency. The structured
- * columns are reserved for Phase A5 matching. Multiple or zero name matches
- * leave account_id NULL and set account_match_required.
+ * Phase A5/B5: structured matching. Uses the Phase A1 `accounts.last4`
+ * column (the account's own structured identity, validated at write time by
+ * the `accounts_last4_format` CHECK) instead of the retired account-name
+ * digit-boundary regex. `institution` is deliberately NOT part of the
+ * predicate: the owner's CF-02 decision designates it backend metadata for
+ * future use, and a card/account name or institution label must never
+ * substitute for instrument identity (A5/B5 scope). last4 + instrument type
+ * + ownership + currency is the complete, sufficient predicate — it already
+ * distinguishes multiple cards at the same institution, since each must
+ * carry its own last4.
+ *
+ * Five distinct non-match outcomes are preserved in control flow (never
+ * collapsed into one unconditional branch), even though all five persist as
+ * the same `{ accountId: null, required: true }` pair on the existing
+ * schema — introducing a new persisted "reason" enum is out of this pass's
+ * scope (no Review-surface consumer reads one today). Listed here in
+ * priority order; the debit-card exclusion deliberately checks before the
+ * generic unsupported-instrument check below, since it must never let a
+ * debit-card suffix reach the account query at all, not merely end up
+ * excluded by it:
+ *   1. Insufficient evidence   — missing/conflicting/malformed instrument.
+ *   2. Debit-card exclusion    — see the A1-R6 note below; distinct from
+ *                                 "unsupported" because debit_card IS a
+ *                                 recognized, well-formed instrument type,
+ *                                 deliberately excluded from auto-match.
+ *   3. Unsupported instrument  — wallet/unknown types have no reliable
+ *                                 structured identity to match against.
+ *   4. No match                — zero eligible accounts share the last4.
+ *   5. Ambiguous match          — more than one eligible account shares it.
  */
 async function matchAccount(
   ctx: AuthContext,
   extraction: FinancialEmailExtraction,
 ): Promise<AccountMatch> {
   if (extraction.instrument.kind !== "present" || !extraction.instrument.value.last4) {
+    // (1) Insufficient evidence: instrument missing, conflicting, or present
+    // without a captured suffix.
     return { accountId: null, required: true };
   }
   const { last4, type } = extraction.instrument.value;
 
-  // A1-R6 safety fix: debit-card suffix identifies the CARD NUMBER, not the
-  // bank account number. These two identifiers can legitimately differ — e.g.
-  // an HDFC account ending 8584 may carry a debit card ending 9999. Without a
-  // separately verified debit-card-to-bank-account relationship, assigning a
-  // debit-card notification to a bank account via name-heuristic constitutes
-  // false identity proof. Always route to Review until Phase A5 establishes a
-  // verified association mechanism (see D-debit-card-identity owner decision).
+  // (1) Insufficient evidence, defensive: the extraction layer's own capture
+  // group already guarantees exactly four ASCII digits, but this function no
+  // longer trusts that invariant implicitly — a malformed suffix must route
+  // to Review rather than silently comparing against a stale/short value.
+  if (!/^[0-9]{4}$/.test(last4)) {
+    return { accountId: null, required: true };
+  }
+
+  // A1-R6 safety fix, preserved under structured matching (3): debit-card
+  // suffix identifies the CARD NUMBER, not the bank account number. These two
+  // identifiers can legitimately differ — e.g. an HDFC account ending 8584
+  // may carry a debit card ending 9999. Without a separately verified
+  // debit-card-to-bank-account relationship, a coincidentally equal last4
+  // would be false identity proof under the exact same predicate used for
+  // bank_account/credit_card below. Always route to Review until a verified
+  // association mechanism exists (see D-debit-card-identity owner decision).
+  // This check must stay structurally earlier than the account query: it
+  // must never read accounts.last4 for a debit-card suffix at all.
   if (type === "debit_card") {
+    // (2) Debit-card exclusion.
+    return { accountId: null, required: true };
+  }
+
+  // (3) Unsupported instrument: wallet/unknown instruments carry no
+  // structured account identity to compare against. Checked before the
+  // account query so no unnecessary round-trip is made for a type that can
+  // never produce a match.
+  if (type !== "bank_account" && type !== "credit_card") {
     return { accountId: null, required: true };
   }
 
   const { data, error } = await ctx.supabase
     .from("accounts")
-    .select("id, name, type, currency")
+    .select("id, type, currency, last4")
     .eq("user_id", ctx.userId)
     .is("deleted_at", null)
     .eq("is_archived", false);
@@ -184,26 +230,24 @@ async function matchAccount(
     extraction.amount.kind === "present" ? extraction.amount.value.currency : null;
 
   const compatible = (data ?? []).filter((account) => {
+    // Structured identity only: an account with no recorded last4 (legacy
+    // record, or a type that never collects one) can never be proven to
+    // match — it is excluded rather than treated as a wildcard.
+    if (account.last4 !== last4) return false;
     if (amountCurrency && account.currency !== amountCurrency) return false;
     if (type === "credit_card") return account.type === "credit_card";
     // debit_card is handled by the early return above — it never reaches here.
-    if (type === "bank_account") return account.type === "bank" || account.type === "cash";
-    // wallet/unknown: no reliable instrument identity -> never assign.
-    return false;
+    // bank_account matches bank accounts only. Cash accounts are explicitly
+    // excluded: a cash account has no card/account number to carry a last4,
+    // and must never be treated as instrument-compatible.
+    return account.type === "bank";
   });
 
-  // last4 is safe to interpolate directly: extractInstrument() captures it via
-  // /(\d{4})/ without the Unicode flag, so the value is structurally guaranteed
-  // to be exactly four ASCII decimal digits (0–9). Digits are not regex
-  // metacharacters. If the upstream extraction contract ever changes to allow
-  // other characters, escapeRegexp() or equivalent validation must be added here.
-  const suffixPattern = new RegExp(`(^|\\D)${last4}(\\D|$)`);
-  const matches = compatible.filter((account) => suffixPattern.test(account.name));
-
-  if (matches.length === 1) {
-    return { accountId: matches[0]!.id, required: false };
+  if (compatible.length === 1) {
+    // (Unique match)
+    return { accountId: compatible[0]!.id, required: false };
   }
-  // Zero or several matches: never guess.
+  // (4) No match (zero) or (5) Ambiguous match (more than one): never guess.
   return { accountId: null, required: true };
 }
 

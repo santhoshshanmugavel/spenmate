@@ -48,6 +48,7 @@ export function evaluateConfidence(
 
   // Instrument identity (masked suffix only).
   if (parsed.instrument.kind === "present") add(10, "instrument_present");
+  else if (parsed.instrument.kind === "conflicting") add(-10, "instrument_type_conflicting");
 
   // Stable references.
   if (parsed.identifiers.length > 0) add(8, "identifier_present");

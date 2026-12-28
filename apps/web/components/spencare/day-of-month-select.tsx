@@ -36,18 +36,22 @@ export function DayOfMonthSelect({
   value,
   onChange,
   placeholder = "Choose a day",
+  ariaInvalid,
+  ariaDescribedby,
 }: {
   id: string;
   value: number | null;
   onChange: (value: number | null) => void;
   placeholder?: string;
+  ariaInvalid?: boolean;
+  ariaDescribedby?: string;
 }) {
   return (
     <Select
       value={value != null ? String(value) : ""}
       onValueChange={(v) => onChange(v ? parseInt(v, 10) : null)}
     >
-      <SelectTrigger id={id}>
+      <SelectTrigger id={id} aria-invalid={ariaInvalid} aria-describedby={ariaDescribedby}>
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
       <SelectContent>

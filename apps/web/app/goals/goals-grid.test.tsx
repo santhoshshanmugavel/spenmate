@@ -41,6 +41,8 @@ const account: AccountRow = {
   payment_due_day: null,
   institution: null,
   last4: null,
+
+  card_network: null,
 };
 
 const investmentAccount: AccountRow = {

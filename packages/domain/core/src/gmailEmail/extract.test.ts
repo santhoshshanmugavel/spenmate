@@ -33,6 +33,9 @@ import {
   MASK_THEN_FULL_CARD,
   PENDING_PAYMENT,
   HDFC_MARKETING,
+  HTML_TEMPLATED_UPI_DEBIT,
+  DEBIT_CARD_ONLY_PURCHASE,
+  INSTRUMENT_TYPE_CONFLICT,
 } from "./fixtures.js";
 import { GMAIL_TEMPLATE_REGISTRY, SUPPORTED_INSTITUTION_TEMPLATE_IDS } from "./templates.js";
 import { decimalToMinorUnits } from "./amount.js";
@@ -249,6 +252,44 @@ describe("extractFinancialEmail — review-driven regressions", () => {
     expect(r.warnings).toContain("direction_conflicting");
   });
 
+  // [B5] extractInstrument() instrument-type conflict regression. See
+  // fixtures.ts INSTRUMENT_TYPE_CONFLICT for the exploit this closes: before
+  // this fix, a message containing both "debit card" and "credit card"
+  // phrases resolved to credit_card unconditionally (the credit_card check
+  // ran first with no conflict handling), silently letting a genuine
+  // debit-card event bypass matchAccount()'s debit-card auto-match
+  // exclusion in packages/domain/application.
+  it("resolves an unambiguous debit-card purchase to debit_card", () => {
+    const r = extractFinancialEmail(DEBIT_CARD_ONLY_PURCHASE);
+    expect(r.instrument.kind).toBe("present");
+    if (r.instrument.kind === "present") {
+      expect(r.instrument.value.type).toBe("debit_card");
+      expect(r.instrument.value.last4).toBe("9999");
+    }
+  });
+
+  it("resolves an unambiguous credit-card purchase to credit_card", () => {
+    const r = extractFinancialEmail(IDFC_CREDIT_CARD_PURCHASE);
+    expect(r.instrument.kind).toBe("present");
+    if (r.instrument.kind === "present") expect(r.instrument.value.type).toBe("credit_card");
+  });
+
+  it("[B5] never resolves to credit_card when a debit-card message also contains an unrelated credit-card phrase", () => {
+    const r = extractFinancialEmail(INSTRUMENT_TYPE_CONFLICT);
+    expect(r.instrument.kind).toBe("conflicting");
+    if (r.instrument.kind === "conflicting") {
+      const types = r.instrument.values.map((v) => v.type).sort();
+      expect(types).toEqual(["credit_card", "debit_card"]);
+      expect(r.instrument.values.every((v) => v.last4 === "9999")).toBe(true);
+    }
+  });
+
+  it("[B5] flags an instrument-type conflict as a warning and a confidence penalty", () => {
+    const r = extractFinancialEmail(INSTRUMENT_TYPE_CONFLICT);
+    expect(r.warnings).toContain("instrument_type_conflicting");
+    expect(r.confidence.reasons).toContain("instrument_type_conflicting(-10)");
+  });
+
   it("rejects a malformed three-decimal amount rather than truncating it", () => {
     const r = extractFinancialEmail(THREE_DECIMAL_AMOUNT);
     expect(r.amount.kind).toBe("missing");
@@ -301,6 +342,27 @@ describe("extractFinancialEmail — review-driven regressions", () => {
     });
     expect(r.rail).not.toBe("upi");
     expect(r.eventType).toBe("non_financial");
+  });
+
+  it("extracts amount/date/account-suffix from text equivalent to a stripped HTML template", () => {
+    // See fixtures.ts for why this is plain text here: the raw-HTML source
+    // and the stripping step are exercised in domain-infra's
+    // gmailApiClient.test.ts; this confirms extractFinancialEmail reads
+    // the stripper's output correctly.
+    const r = extractFinancialEmail(HTML_TEMPLATED_UPI_DEBIT);
+    expect(r.eventType).toBe("upi_payment");
+    expect(r.rail).toBe("upi");
+    expect(r.direction).toBe("debit");
+    expect(r.amount.kind).toBe("present");
+    if (r.amount.kind === "present") {
+      expect(r.amount.value.minorUnits).toBe(35000n);
+      expect(r.amount.value.currency).toBe("INR");
+    }
+    expect(r.instrument.kind).toBe("present");
+    if (r.instrument.kind === "present") expect(r.instrument.value.last4).toBe("7788");
+    expect(r.occurredAt.kind).toBe("present");
+    if (r.occurredAt.kind === "present") expect(r.occurredAt.value).toBe("2026-12-20");
+    expect(r.identifiers).toContainEqual({ type: "upi_ref", value: "112233445566" });
   });
 
   it("keeps a promotional message with an amount unresolved instead of asserting a payment", () => {

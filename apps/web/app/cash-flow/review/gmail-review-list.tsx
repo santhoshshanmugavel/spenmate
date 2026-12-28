@@ -269,6 +269,7 @@ function extractWarningLabels(candidate: GmailReviewCandidateView): string[] {
     if (warn === "direction_conflict") labels.push("Conflicting direction signals");
     else if (warn === "ambiguous_event_unresolved") labels.push("Ambiguous event");
     else if (warn === "amount_conflict") labels.push("Conflicting amounts");
+    else if (warn === "body_truncated") labels.push("Email truncated");
   }
   if (candidate.account_match_required) {
     // surfaced in the card body already

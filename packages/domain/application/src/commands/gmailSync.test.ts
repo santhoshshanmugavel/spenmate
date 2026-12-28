@@ -14,6 +14,15 @@ vi.mock("@spencare/domain-infra", () => ({
   listGmailHistory: vi.fn(),
   getGmailMessageMetadata: vi.fn(),
   getGmailMessageText: vi.fn(),
+  listGmailSyncMessageAttempts: vi.fn(),
+  beginGmailSyncMessageAttempt: vi.fn(),
+  resolveGmailSyncMessageAttempt: vi.fn(),
+  recordGmailSyncMessageAttemptFailure: vi.fn(),
+  quarantineStalledGmailSyncMessageAttempt: vi.fn(),
+  revertGmailSyncMessageAttemptBegin: vi.fn(),
+  recordGmailSyncMessageRateLimitAbort: vi.fn(),
+  requeueGmailSyncMessageAttempt: vi.fn(),
+  listQuarantinedGmailSyncMessageAttempts: vi.fn(),
   GmailAuthError: class GmailAuthError extends Error {
     constructor(msg: string) { super(msg); this.name = "GmailAuthError"; }
   },
@@ -43,13 +52,28 @@ import {
   listGmailHistory,
   getGmailMessageMetadata,
   getGmailMessageText,
+  listGmailSyncMessageAttempts,
+  beginGmailSyncMessageAttempt,
+  resolveGmailSyncMessageAttempt,
+  recordGmailSyncMessageAttemptFailure,
+  quarantineStalledGmailSyncMessageAttempt,
+  revertGmailSyncMessageAttemptBegin,
+  recordGmailSyncMessageRateLimitAbort,
+  requeueGmailSyncMessageAttempt,
+  listQuarantinedGmailSyncMessageAttempts,
   GmailAuthError,
   GmailHistoryExpiredError,
   GmailRateLimitError,
 } from "@spencare/domain-infra";
 import { processGmailMessageForCandidates } from "./gmailCandidates.js";
 
-import { syncGmailMessages } from "./gmailSync.js";
+import {
+  syncGmailMessages,
+  requeueQuarantinedGmailMessage,
+  listQuarantinedGmailMessages,
+  GMAIL_SYNC_MESSAGE_MAX_ATTEMPTS,
+  GMAIL_SYNC_MESSAGE_MAX_RATE_LIMIT_ABORTS,
+} from "./gmailSync.js";
 import type { AuthContext } from "../types.js";
 
 const TEST_KEY = "a".repeat(64);
@@ -103,8 +127,111 @@ function primeHappyPath() {
     internalDate: "1700000000000",
     headers: { From: "alerts@hdfcbank.com", Subject: "Alert", Date: "Mon, 1 Jan 2026 10:00:00 +0000" },
   });
-  vi.mocked(getGmailMessageText).mockResolvedValue("Your account has been debited INR 500.");
+  vi.mocked(getGmailMessageText).mockResolvedValue({ text: "Your account has been debited INR 500.", truncated: false });
   vi.mocked(processGmailMessageForCandidates).mockResolvedValue({ status: "skipped", reason: "non_financial" });
+  // Message-attempt ledger: no prior attempts, every write succeeds — tests
+  // that don't care about retry/quarantine mechanics see today's behavior.
+  vi.mocked(listGmailSyncMessageAttempts).mockResolvedValue([]);
+  vi.mocked(beginGmailSyncMessageAttempt).mockResolvedValue(undefined);
+  vi.mocked(resolveGmailSyncMessageAttempt).mockResolvedValue(undefined);
+  vi.mocked(recordGmailSyncMessageAttemptFailure).mockResolvedValue(undefined);
+  vi.mocked(quarantineStalledGmailSyncMessageAttempt).mockResolvedValue(undefined);
+  vi.mocked(revertGmailSyncMessageAttemptBegin).mockResolvedValue(undefined);
+  vi.mocked(recordGmailSyncMessageRateLimitAbort).mockResolvedValue(undefined);
+}
+
+/**
+ * In-memory fake backing `gmail_sync_message_attempts` row-by-message-id,
+ * wired into the mocked repo functions so state persists ACROSS multiple
+ * sequential calls to syncGmailMessages within one test — simulating
+ * separate sync runs the way the real durable table would.
+ */
+function makeAttemptsStore() {
+  interface Row {
+    gmail_message_id: string;
+    gmail_thread_id: string | null;
+    sender_domain: string | null;
+    attempts: number;
+    consecutive_rate_limit_aborts: number;
+    status: "in_progress" | "failed" | "quarantined";
+    last_error_category: string | null;
+    last_error_detail: string | null;
+    quarantined_at: string | null;
+  }
+  const store = new Map<string, Row>();
+
+  vi.mocked(listGmailSyncMessageAttempts).mockImplementation(async (_client, _userId, ids: string[]) =>
+    ids.map((id) => store.get(id)).filter((r): r is Row => r !== undefined) as never,
+  );
+  vi.mocked(beginGmailSyncMessageAttempt).mockImplementation(async (_client, _userId, messageId: string, attempts: number) => {
+    const existing = store.get(messageId);
+    store.set(messageId, {
+      gmail_message_id: messageId,
+      gmail_thread_id: existing?.gmail_thread_id ?? null,
+      sender_domain: existing?.sender_domain ?? null,
+      attempts,
+      consecutive_rate_limit_aborts: existing?.consecutive_rate_limit_aborts ?? 0,
+      status: "in_progress",
+      last_error_category: existing?.last_error_category ?? null,
+      last_error_detail: existing?.last_error_detail ?? null,
+      quarantined_at: existing?.quarantined_at ?? null,
+    });
+  });
+  vi.mocked(resolveGmailSyncMessageAttempt).mockImplementation(async (_client, _userId, messageId: string) => {
+    store.delete(messageId);
+  });
+  vi.mocked(recordGmailSyncMessageAttemptFailure).mockImplementation(
+    async (_client, _userId, messageId: string, input: { attempts: number; status: "failed" | "quarantined"; category: string; detail: string; gmailThreadId: string | null; senderDomain: string | null }) => {
+      store.set(messageId, {
+        gmail_message_id: messageId,
+        gmail_thread_id: input.gmailThreadId,
+        sender_domain: input.senderDomain,
+        attempts: input.attempts,
+        consecutive_rate_limit_aborts: 0,
+        status: input.status,
+        last_error_category: input.category,
+        last_error_detail: input.detail,
+        quarantined_at: input.status === "quarantined" ? "2026-01-01T00:00:00Z" : null,
+      });
+    },
+  );
+  vi.mocked(quarantineStalledGmailSyncMessageAttempt).mockImplementation(async (_client, _userId, messageId: string, category: string) => {
+    const existing = store.get(messageId);
+    if (!existing) return;
+    store.set(messageId, { ...existing, status: "quarantined", last_error_category: category, quarantined_at: "2026-01-01T00:00:00Z" });
+  });
+  vi.mocked(revertGmailSyncMessageAttemptBegin).mockImplementation(async (_client, _userId, messageId: string, priorRow: Row | null) => {
+    if (!priorRow) store.delete(messageId);
+    else store.set(messageId, priorRow);
+  });
+  vi.mocked(recordGmailSyncMessageRateLimitAbort).mockImplementation(
+    async (
+      _client,
+      _userId,
+      messageId: string,
+      input: {
+        priorRow: Row | null;
+        consecutiveRateLimitAborts: number;
+        quarantine: boolean;
+        gmailThreadId: string | null;
+        senderDomain: string | null;
+      },
+    ) => {
+      store.set(messageId, {
+        gmail_message_id: messageId,
+        gmail_thread_id: input.gmailThreadId,
+        sender_domain: input.senderDomain,
+        attempts: input.priorRow?.attempts ?? 0,
+        consecutive_rate_limit_aborts: input.consecutiveRateLimitAborts,
+        status: input.quarantine ? "quarantined" : "failed",
+        last_error_category: "rate_limited",
+        last_error_detail: input.priorRow?.last_error_detail ?? null,
+        quarantined_at: input.quarantine ? "2026-01-01T00:00:00Z" : null,
+      });
+    },
+  );
+
+  return store;
 }
 
 beforeEach(() => {
@@ -482,7 +609,10 @@ describe("syncGmailMessages — Gmail data isolation", () => {
 
     for (const call of vi.mocked(releaseGmailSyncLock).mock.calls) {
       for (const key of Object.keys(call[3])) {
-        expect(key).not.toMatch(/subject|from|body|content|email|message|sender/i);
+        // message(?!s): allows safe plural count fields like
+        // messagesQuarantinedLastSync/messagesScanned while still catching
+        // any singular email-content-smelling field (e.g. "messageBody").
+        expect(key).not.toMatch(/subject|from|body|content|email|message(?!s)|sender/i);
       }
     }
   });
@@ -552,7 +682,7 @@ describe("syncGmailMessages — extraction pass", () => {
       // Real Gmail API returns display-name format for From: header.
       headers: { From: "HDFC Bank Alerts <alerts@hdfcbank.com>", Subject: "Debit Alert", Date: "Mon, 1 Jan 2026 10:00:00 +0000" },
     });
-    vi.mocked(getGmailMessageText).mockResolvedValue("Your account was debited INR 500.");
+    vi.mocked(getGmailMessageText).mockResolvedValue({ text: "Your account was debited INR 500.", truncated: false });
 
     await syncGmailMessages(makeCtx());
 
@@ -575,7 +705,7 @@ describe("syncGmailMessages — extraction pass", () => {
       internalDate: "1700000000000",
       headers: { From: "alerts@hdfcbank.com", Subject: "Debit Alert", Date: "Mon, 1 Jan 2026 10:00:00 +0000" },
     });
-    vi.mocked(getGmailMessageText).mockResolvedValue("Your account was debited INR 500.");
+    vi.mocked(getGmailMessageText).mockResolvedValue({ text: "Your account was debited INR 500.", truncated: false });
 
     await syncGmailMessages(makeCtx());
 
@@ -584,6 +714,34 @@ describe("syncGmailMessages — extraction pass", () => {
     expect(call[1].messageId).toBe("m3");
     expect(call[1].senderAddress).toBe("alerts@hdfcbank.com");
     expect(call[1].bodyText).toBe("Your account was debited INR 500.");
+    expect(call[1].bodyTruncated).toBe(false);
+  });
+
+  it("threads getGmailMessageText's real truncated signal through to processGmailMessageForCandidates (Prompt 7 fix: body_truncated was previously dead code for every real message)", async () => {
+    primeHappyPath();
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "H0", messagesTotal: 1 });
+    vi.mocked(listGmailMessages).mockResolvedValue({
+      messages: [{ id: "m-truncated", threadId: "t-truncated" }],
+      nextPageToken: null,
+      resultSizeEstimate: 1,
+    });
+    vi.mocked(getGmailMessageMetadata).mockResolvedValue({
+      id: "m-truncated",
+      threadId: "t-truncated",
+      historyId: "H1",
+      internalDate: "1700000000000",
+      headers: { From: "alerts@hdfcbank.com", Subject: "Debit Alert", Date: "Mon, 1 Jan 2026 10:00:00 +0000" },
+    });
+    // Simulates getGmailMessageText's own MAX_BODY_CHARS cap having already
+    // fired: text.length alone can never reveal this downstream, which was
+    // exactly the bug — this must be threaded as its own field.
+    vi.mocked(getGmailMessageText).mockResolvedValue({ text: "Your account was debited INR 500.", truncated: true });
+
+    await syncGmailMessages(makeCtx());
+
+    expect(processGmailMessageForCandidates).toHaveBeenCalledOnce();
+    const call = vi.mocked(processGmailMessageForCandidates).mock.calls[0]!;
+    expect(call[1].bodyTruncated).toBe(true);
   });
 
   it("counts inserted candidates in candidatesFound", async () => {
@@ -717,5 +875,736 @@ describe("syncGmailMessages — extraction pass", () => {
 
     // Only 200 metadata calls, not 250.
     expect(getGmailMessageMetadata).toHaveBeenCalledTimes(200);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Message-attempt tracking: liveness hardening (dead-letter/quarantine)
+// ---------------------------------------------------------------------------
+
+describe("syncGmailMessages — message attempt tracking (liveness hardening)", () => {
+  it("quarantines a message that throws every time, after the bounded retry limit, and never silently drops it", async () => {
+    primeHappyPath();
+    const store = makeAttemptsStore();
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "H0", messagesTotal: 1 });
+    vi.mocked(listGmailMessages).mockResolvedValue({
+      messages: [{ id: "m-poison", threadId: "t-poison" }],
+      nextPageToken: null,
+      resultSizeEstimate: 1,
+    });
+    vi.mocked(getGmailMessageMetadata).mockRejectedValue(new Error("stuck"));
+
+    for (let attempt = 1; attempt <= GMAIL_SYNC_MESSAGE_MAX_ATTEMPTS; attempt++) {
+      const result = await syncGmailMessages(makeCtx());
+      // A single bad message must never abort the whole sync.
+      expect(result.status).toBe("completed");
+      expect(store.get("m-poison")?.attempts).toBe(attempt);
+      if (attempt < GMAIL_SYNC_MESSAGE_MAX_ATTEMPTS) {
+        expect(store.get("m-poison")?.status).toBe("failed");
+        expect(result.messagesQuarantined).toBe(0);
+      } else {
+        expect(store.get("m-poison")?.status).toBe("quarantined");
+        expect(result.messagesQuarantined).toBe(1);
+      }
+    }
+
+    // Next run: Gmail still lists the same message (nothing removed it from
+    // the mailbox), but it must be skipped WITHOUT another API call — bounded
+    // retry means it is never retried automatically once quarantined.
+    vi.mocked(getGmailMessageMetadata).mockClear();
+    const after = await syncGmailMessages(makeCtx());
+    expect(getGmailMessageMetadata).not.toHaveBeenCalled();
+    expect(after.messagesQuarantined).toBe(1);
+    expect(after.status).toBe("completed");
+
+    // Never silently dropped: still present with a recorded reason, not
+    // just absent from view.
+    const row = store.get("m-poison");
+    expect(row?.status).toBe("quarantined");
+    expect(row?.last_error_category).toBeTruthy();
+    // Never the raw error message/body — only a safe category/detail.
+    expect(row?.last_error_detail).not.toMatch(/stuck/i);
+  });
+
+  it("does not quarantine a message that fails once but succeeds on a later attempt", async () => {
+    primeHappyPath();
+    const store = makeAttemptsStore();
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "H0", messagesTotal: 1 });
+    vi.mocked(listGmailMessages).mockResolvedValue({
+      messages: [{ id: "m-transient", threadId: "t-transient" }],
+      nextPageToken: null,
+      resultSizeEstimate: 1,
+    });
+    vi.mocked(getGmailMessageMetadata)
+      .mockRejectedValueOnce(new Error("transient blip"))
+      .mockResolvedValue({
+        id: "m-transient",
+        threadId: "t-transient",
+        historyId: "H1",
+        internalDate: "1700000000000",
+        headers: { From: "alerts@hdfcbank.com", Subject: "Alert", Date: "Mon, 1 Jan 2026 10:00:00 +0000" },
+      });
+    vi.mocked(processGmailMessageForCandidates).mockResolvedValue({
+      status: "inserted",
+      candidate: { id: "gc-transient" } as never,
+    });
+
+    // Run 1: fails once — recorded, not yet quarantined (well under the cap).
+    const first = await syncGmailMessages(makeCtx());
+    expect(first.messagesQuarantined).toBe(0);
+    expect(store.get("m-transient")?.status).toBe("failed");
+    expect(store.get("m-transient")?.attempts).toBe(1);
+
+    // Run 2: succeeds — resolved (row cleared), never quarantined.
+    const second = await syncGmailMessages(makeCtx());
+    expect(second.messagesQuarantined).toBe(0);
+    expect(second.candidatesFound).toBe(1);
+    expect(store.has("m-transient")).toBe(false);
+  });
+
+  it("does not spend retry budget on a Gmail rate limit (environmental, not a property of the message), but tracks it as a separate, independently-bounded streak (AppSec Bug A fix)", async () => {
+    primeHappyPath();
+    const store = makeAttemptsStore();
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "H0", messagesTotal: 1 });
+    vi.mocked(listGmailMessages).mockResolvedValue({
+      messages: [{ id: "m-rl", threadId: "t-rl" }],
+      nextPageToken: null,
+      resultSizeEstimate: 1,
+    });
+    vi.mocked(getGmailMessageMetadata).mockRejectedValue(
+      new (GmailRateLimitError as new (s: number) => Error)(30),
+    );
+
+    const result = await syncGmailMessages(makeCtx());
+
+    // Rate limiting aborts the whole sync (existing top-level handling),
+    // not just this one message.
+    expect(result.status).toBe("rate_limited");
+    // Processing-attempt budget NOT consumed for an environmental failure.
+    expect(store.get("m-rl")?.attempts).toBe(0);
+    // But, unlike a bare revert, a row persists tracking the CONSECUTIVE
+    // rate-limit-abort streak, so a chronically-rate-limited message can
+    // eventually be resolved instead of reverting forever.
+    expect(store.get("m-rl")?.consecutive_rate_limit_aborts).toBe(1);
+    expect(store.get("m-rl")?.status).toBe("failed");
+  });
+
+  it("quarantines a message whose rate-limit abort streak alone reaches its own bound, unblocking every message listed after it — WITHOUT consuming any of the ordinary processing-attempt budget (AppSec Bug A fix)", async () => {
+    primeHappyPath();
+    const store = makeAttemptsStore();
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "H0", messagesTotal: 1 });
+    vi.mocked(listGmailMessages).mockResolvedValue({
+      messages: [{ id: "m-chronic-rl", threadId: "t-rl" }],
+      nextPageToken: null,
+      resultSizeEstimate: 1,
+    });
+    vi.mocked(getGmailMessageMetadata).mockRejectedValue(
+      new (GmailRateLimitError as new (s: number) => Error)(30),
+    );
+
+    // Separate runs, each hitting the rate limit on the SAME message first.
+    for (let i = 1; i < GMAIL_SYNC_MESSAGE_MAX_RATE_LIMIT_ABORTS; i++) {
+      const result = await syncGmailMessages(makeCtx());
+      expect(result.status).toBe("rate_limited");
+      expect(store.get("m-chronic-rl")?.consecutive_rate_limit_aborts).toBe(i);
+      expect(store.get("m-chronic-rl")?.status).toBe("failed");
+      expect(store.get("m-chronic-rl")?.attempts).toBe(0);
+    }
+
+    // The Nth consecutive abort reaches the bound: quarantined instead of
+    // reverting forever, and THIS run no longer aborts — resolved within a
+    // bounded number of runs, with zero processing-attempt budget ever spent.
+    const finalResult = await syncGmailMessages(makeCtx());
+    expect(finalResult.status).toBe("completed");
+    expect(finalResult.messagesQuarantined).toBe(1);
+    expect(store.get("m-chronic-rl")?.status).toBe("quarantined");
+    expect(store.get("m-chronic-rl")?.consecutive_rate_limit_aborts).toBe(GMAIL_SYNC_MESSAGE_MAX_RATE_LIMIT_ABORTS);
+    expect(store.get("m-chronic-rl")?.attempts).toBe(0);
+
+    // Now permanently neutralized: future runs skip it without another API call.
+    vi.mocked(getGmailMessageMetadata).mockClear();
+    const after = await syncGmailMessages(makeCtx());
+    expect(getGmailMessageMetadata).not.toHaveBeenCalled();
+    expect(after.status).toBe("completed");
+    expect(after.messagesQuarantined).toBe(1);
+  });
+
+  it("a persistently rate-limited message no longer blocks OTHER messages in the same batch once its own streak is quarantined mid-run (AppSec Bug A fix)", async () => {
+    primeHappyPath();
+    const store = makeAttemptsStore();
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "H0", messagesTotal: 2 });
+    vi.mocked(listGmailMessages).mockResolvedValue({
+      messages: [
+        { id: "m-chronic-rl2", threadId: "t-rl2" },
+        { id: "m-after", threadId: "t-after" },
+      ],
+      nextPageToken: null,
+      resultSizeEstimate: 2,
+    });
+    // Pre-seed the streak one abort away from its own cap, so quarantine
+    // happens WITHIN this single run, before the second message is reached.
+    store.set("m-chronic-rl2", {
+      gmail_message_id: "m-chronic-rl2",
+      gmail_thread_id: "t-rl2",
+      sender_domain: null,
+      attempts: 0,
+      consecutive_rate_limit_aborts: GMAIL_SYNC_MESSAGE_MAX_RATE_LIMIT_ABORTS - 1,
+      status: "failed",
+      last_error_category: "rate_limited",
+      last_error_detail: null,
+      quarantined_at: null,
+    });
+    vi.mocked(getGmailMessageMetadata).mockImplementation(async (_token: string, id: string) => {
+      if (id === "m-chronic-rl2") throw new (GmailRateLimitError as new (s: number) => Error)(30);
+      return {
+        id,
+        threadId: "t-after",
+        historyId: "H1",
+        internalDate: "1700000000000",
+        headers: { From: "alerts@hdfcbank.com", Subject: "Alert", Date: "Mon, 1 Jan 2026 10:00:00 +0000" },
+      };
+    });
+
+    const result = await syncGmailMessages(makeCtx());
+
+    // The chronic blocker is quarantined mid-run, and the run CONTINUES to
+    // the second message instead of aborting the whole batch.
+    expect(store.get("m-chronic-rl2")?.status).toBe("quarantined");
+    expect(getGmailMessageMetadata).toHaveBeenCalledWith("tok", "m-after", expect.any(Array));
+    expect(result.status).toBe("completed");
+    expect(result.messagesQuarantined).toBe(1);
+  });
+
+  it("quarantining a message does not change the history cursor's own advancement", async () => {
+    primeHappyPath();
+    const store = makeAttemptsStore();
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "H0", messagesTotal: 1 });
+    vi.mocked(listGmailMessages).mockResolvedValue({
+      messages: [{ id: "m-poison2", threadId: "t2" }],
+      nextPageToken: null,
+      resultSizeEstimate: 1,
+    });
+    vi.mocked(getGmailMessageMetadata).mockRejectedValue(new Error("stuck"));
+
+    let result = await syncGmailMessages(makeCtx());
+    for (let i = 1; i < GMAIL_SYNC_MESSAGE_MAX_ATTEMPTS; i++) {
+      result = await syncGmailMessages(makeCtx());
+    }
+
+    expect(store.get("m-poison2")?.status).toBe("quarantined");
+    // Cursor correctness is unaffected by message-level quarantine: the
+    // initial scan still completed and the pre-listing cursor still advances.
+    expect(result.status).toBe("completed");
+    expect(result.newHistoryId).toBe("H0");
+  });
+
+  it("batches the attempt-row lookup for the whole extraction pass into one call", async () => {
+    primeHappyPath();
+    makeAttemptsStore();
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "H0", messagesTotal: 2 });
+    vi.mocked(listGmailMessages).mockResolvedValue({
+      messages: [
+        { id: "m-a", threadId: "ta" },
+        { id: "m-b", threadId: "tb" },
+      ],
+      nextPageToken: null,
+      resultSizeEstimate: 2,
+    });
+
+    await syncGmailMessages(makeCtx());
+
+    expect(listGmailSyncMessageAttempts).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(listGmailSyncMessageAttempts).mock.calls[0]![2]).toEqual(["m-a", "m-b"]);
+  });
+
+  it("quarantines a prior run's STALLED attempt (never threw, never resolved) without making another API call — the literal scenario the mechanism exists to fix", async () => {
+    primeHappyPath();
+    const store = makeAttemptsStore();
+    // Simulates a prior run that was killed mid-attempt by a platform
+    // execution-duration limit: the durable pre-commit write happened
+    // (attempts reached the cap) but no outcome was ever recorded, because
+    // the message stalled without throwing rather than failing and being
+    // caught. status is still 'in_progress' — NOT 'failed'. This is the one
+    // untested branch that matters most: it must be detected and
+    // quarantined WITHOUT retrying (no new Gmail API call for this id).
+    store.set("m-stalled", {
+      gmail_message_id: "m-stalled",
+      gmail_thread_id: null,
+      sender_domain: null,
+      attempts: GMAIL_SYNC_MESSAGE_MAX_ATTEMPTS,
+      consecutive_rate_limit_aborts: 0,
+      status: "in_progress",
+      last_error_category: null,
+      last_error_detail: null,
+      quarantined_at: null,
+    });
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "H0", messagesTotal: 1 });
+    vi.mocked(listGmailMessages).mockResolvedValue({
+      messages: [{ id: "m-stalled", threadId: "t-stalled" }],
+      nextPageToken: null,
+      resultSizeEstimate: 1,
+    });
+
+    const result = await syncGmailMessages(makeCtx());
+
+    // Never retried: no Gmail API call at all for the stalled message —
+    // this is what restores liveness for a cause that never throws.
+    expect(getGmailMessageMetadata).not.toHaveBeenCalled();
+    expect(getGmailMessageText).not.toHaveBeenCalled();
+    expect(beginGmailSyncMessageAttempt).not.toHaveBeenCalled();
+    expect(quarantineStalledGmailSyncMessageAttempt).toHaveBeenCalledWith(
+      expect.anything(),
+      "user-1",
+      "m-stalled",
+      "attempt_budget_exhausted_without_result",
+    );
+    expect(result.messagesQuarantined).toBe(1);
+    expect(result.status).toBe("completed");
+
+    const row = store.get("m-stalled");
+    expect(row?.status).toBe("quarantined");
+    expect(row?.last_error_category).toBe("attempt_budget_exhausted_without_result");
+    // attempts/quarantined_at are populated by quarantineStalledGmailSyncMessageAttempt's
+    // own (untouched-by-the-test-fake) field set — the fake only updates
+    // status/category/quarantined_at, matching the real repo function's contract.
+  });
+
+  it("durably pre-commits the attempt BEFORE calling the Gmail API for that message — not just that both eventually get called", async () => {
+    primeHappyPath();
+    makeAttemptsStore();
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "H0", messagesTotal: 2 });
+    vi.mocked(listGmailMessages).mockResolvedValue({
+      messages: [
+        { id: "m-order-a", threadId: "ta" },
+        { id: "m-order-b", threadId: "tb" },
+      ],
+      nextPageToken: null,
+      resultSizeEstimate: 2,
+    });
+
+    await syncGmailMessages(makeCtx());
+
+    // For EACH message, the durable pre-commit must happen before any Gmail
+    // API call for that same message — this ordering is what gives liveness
+    // back even when the API call itself is what stalls and the whole
+    // invocation gets killed before a result is ever known.
+    const beginOrderByMessage = new Map(
+      vi.mocked(beginGmailSyncMessageAttempt).mock.calls.map((call, i) => [
+        call[2],
+        vi.mocked(beginGmailSyncMessageAttempt).mock.invocationCallOrder[i]!,
+      ]),
+    );
+    const metaOrderByMessage = new Map(
+      vi.mocked(getGmailMessageMetadata).mock.calls.map((call, i) => [
+        call[1],
+        vi.mocked(getGmailMessageMetadata).mock.invocationCallOrder[i]!,
+      ]),
+    );
+    expect(beginOrderByMessage.size).toBe(2);
+    expect(metaOrderByMessage.size).toBe(2);
+    for (const messageId of ["m-order-a", "m-order-b"]) {
+      expect(beginOrderByMessage.get(messageId)).toBeLessThan(metaOrderByMessage.get(messageId)!);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Application-layer wrappers: requeueQuarantinedGmailMessage / listQuarantinedGmailMessages
+// ---------------------------------------------------------------------------
+
+describe("requeueQuarantinedGmailMessage / listQuarantinedGmailMessages — application-layer wrappers", () => {
+  it("requeueQuarantinedGmailMessage forwards ctx.serviceRoleSupabase/ctx.userId and passes through the infra result", async () => {
+    const ctx = makeCtx();
+    vi.mocked(requeueGmailSyncMessageAttempt).mockResolvedValue(true);
+
+    const result = await requeueQuarantinedGmailMessage(ctx, "m-quarantined");
+
+    expect(result).toBe(true);
+    expect(requeueGmailSyncMessageAttempt).toHaveBeenCalledWith(ctx.serviceRoleSupabase, "user-1", "m-quarantined");
+  });
+
+  it("requeueQuarantinedGmailMessage returns false (not an error) for a message id that was never quarantined", async () => {
+    const ctx = makeCtx();
+    vi.mocked(requeueGmailSyncMessageAttempt).mockResolvedValue(false);
+
+    const result = await requeueQuarantinedGmailMessage(ctx, "m-never-quarantined");
+
+    expect(result).toBe(false);
+    expect(requeueGmailSyncMessageAttempt).toHaveBeenCalledWith(
+      ctx.serviceRoleSupabase,
+      "user-1",
+      "m-never-quarantined",
+    );
+  });
+
+  it("requeueQuarantinedGmailMessage always forwards the calling ctx's own userId, never a cached/hardcoded one", async () => {
+    vi.mocked(requeueGmailSyncMessageAttempt).mockResolvedValue(true);
+    const ctxA = { ...makeCtx(), userId: "user-A" };
+    const ctxB = { ...makeCtx(), userId: "user-B" };
+
+    await requeueQuarantinedGmailMessage(ctxA, "m-shared-id");
+    await requeueQuarantinedGmailMessage(ctxB, "m-shared-id");
+
+    expect(requeueGmailSyncMessageAttempt).toHaveBeenNthCalledWith(1, ctxA.serviceRoleSupabase, "user-A", "m-shared-id");
+    expect(requeueGmailSyncMessageAttempt).toHaveBeenNthCalledWith(2, ctxB.serviceRoleSupabase, "user-B", "m-shared-id");
+  });
+
+  it("listQuarantinedGmailMessages forwards ctx.serviceRoleSupabase/ctx.userId and the default limit, and passes through the infra result", async () => {
+    const ctx = makeCtx();
+    const rows = [{ id: "a1" }] as never;
+    vi.mocked(listQuarantinedGmailSyncMessageAttempts).mockResolvedValue(rows);
+
+    const result = await listQuarantinedGmailMessages(ctx);
+
+    expect(result).toBe(rows);
+    expect(listQuarantinedGmailSyncMessageAttempts).toHaveBeenCalledWith(ctx.serviceRoleSupabase, "user-1", 50);
+  });
+
+  it("listQuarantinedGmailMessages forwards a custom limit", async () => {
+    const ctx = makeCtx();
+    vi.mocked(listQuarantinedGmailSyncMessageAttempts).mockResolvedValue([]);
+
+    await listQuarantinedGmailMessages(ctx, 10);
+
+    expect(listQuarantinedGmailSyncMessageAttempts).toHaveBeenCalledWith(ctx.serviceRoleSupabase, "user-1", 10);
+  });
+
+  it("listQuarantinedGmailMessages always forwards the calling ctx's own userId, never a cached/hardcoded one", async () => {
+    vi.mocked(listQuarantinedGmailSyncMessageAttempts).mockResolvedValue([]);
+    const ctxA = { ...makeCtx(), userId: "user-A" };
+    const ctxB = { ...makeCtx(), userId: "user-B" };
+
+    await listQuarantinedGmailMessages(ctxA);
+    await listQuarantinedGmailMessages(ctxB);
+
+    expect(listQuarantinedGmailSyncMessageAttempts).toHaveBeenNthCalledWith(1, ctxA.serviceRoleSupabase, "user-A", 50);
+    expect(listQuarantinedGmailSyncMessageAttempts).toHaveBeenNthCalledWith(2, ctxB.serviceRoleSupabase, "user-B", 50);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Phase 4 residual-risk verification (Prompt 7): independent scenario checks
+// ---------------------------------------------------------------------------
+
+describe("syncGmailMessages — Phase 4 residual-risk verification (Prompt 7)", () => {
+  /** Models persistGmailCandidate's real idempotency: one candidate row per message id, ever. */
+  function makeIdempotentCandidateStore() {
+    const candidates = new Map<string, { id: string }>();
+    vi.mocked(processGmailMessageForCandidates).mockImplementation(async (_ctx, evidence) => {
+      const existing = candidates.get(evidence.messageId);
+      if (existing) {
+        return { status: "updated_pending", candidate: { id: existing.id } as never };
+      }
+      const id = `cand-${evidence.messageId}`;
+      candidates.set(evidence.messageId, { id });
+      return { status: "inserted", candidate: { id } as never };
+    });
+    return candidates;
+  }
+
+  it("scenario 2 — crash AFTER persistence commits but BEFORE the attempt ledger row is cleared: a retry re-runs extraction+persistence from scratch but never creates a second candidate", async () => {
+    primeHappyPath();
+    const store = makeAttemptsStore();
+    const candidates = makeIdempotentCandidateStore();
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "H0", messagesTotal: 1 });
+    vi.mocked(listGmailMessages).mockResolvedValue({
+      messages: [{ id: "m-crash-after-persist", threadId: "t1" }],
+      nextPageToken: null,
+      resultSizeEstimate: 1,
+    });
+    vi.mocked(getGmailMessageMetadata).mockResolvedValue({
+      id: "m-crash-after-persist",
+      threadId: "t1",
+      historyId: "H1",
+      internalDate: "1700000000000",
+      headers: { From: "alerts@hdfcbank.com", Subject: "Alert", Date: "Mon, 1 Jan 2026 10:00:00 +0000" },
+    });
+
+    // Simulates the crash: the durable pre-commit happened (attempts=1,
+    // in_progress) and persistence had ALREADY committed (reflected below
+    // in `candidates`) before resolveGmailSyncMessageAttempt ever ran —
+    // the process died in between those two writes.
+    store.set("m-crash-after-persist", {
+      gmail_message_id: "m-crash-after-persist",
+      gmail_thread_id: null,
+      sender_domain: null,
+      attempts: 1,
+      consecutive_rate_limit_aborts: 0,
+      status: "in_progress",
+      last_error_category: null,
+      last_error_detail: null,
+      quarantined_at: null,
+    });
+    candidates.set("m-crash-after-persist", { id: "cand-m-crash-after-persist" });
+
+    const result = await syncGmailMessages(makeCtx());
+
+    // A stale in_progress row below the quarantine cap is retried
+    // normally — re-running metadata/body/extraction/persistence from
+    // scratch (NOT detected/short-circuited as a stalled attempt, since
+    // that path only applies once attempts >= the cap).
+    expect(processGmailMessageForCandidates).toHaveBeenCalledTimes(1);
+    expect(candidates.size).toBe(1); // still exactly one candidate — not two
+    expect(store.has("m-crash-after-persist")).toBe(false); // cleared after the successful retry
+    expect(result.status).toBe("completed");
+    expect(result.messagesQuarantined).toBe(0);
+  });
+
+  it("scenario 4 — a concurrent duplicate invocation is blocked by the lease BEFORE the message-attempts ledger is touched at all", async () => {
+    vi.mocked(getGmailConnection).mockResolvedValue(connectedStatus());
+    vi.mocked(acquireGmailSyncLock).mockResolvedValue(false);
+
+    const result = await syncGmailMessages(makeCtx());
+
+    expect(result.status).toBe("skipped_concurrent");
+    expect(beginGmailSyncMessageAttempt).not.toHaveBeenCalled();
+    expect(listGmailSyncMessageAttempts).not.toHaveBeenCalled();
+  });
+
+  it("scenario 5 (extended) — stays quarantined across at least TWO further sync runs (not just one) and never makes another API call for it", async () => {
+    primeHappyPath();
+    const store = makeAttemptsStore();
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "H0", messagesTotal: 1 });
+    vi.mocked(listGmailMessages).mockResolvedValue({
+      messages: [{ id: "m-poison-long", threadId: "t-poison" }],
+      nextPageToken: null,
+      resultSizeEstimate: 1,
+    });
+    vi.mocked(getGmailMessageMetadata).mockRejectedValue(new Error("stuck"));
+
+    for (let attempt = 1; attempt <= GMAIL_SYNC_MESSAGE_MAX_ATTEMPTS; attempt++) {
+      await syncGmailMessages(makeCtx());
+    }
+    expect(store.get("m-poison-long")?.status).toBe("quarantined");
+    expect(store.get("m-poison-long")?.attempts).toBe(GMAIL_SYNC_MESSAGE_MAX_ATTEMPTS);
+
+    vi.mocked(getGmailMessageMetadata).mockClear();
+    const runPlus1 = await syncGmailMessages(makeCtx());
+    expect(getGmailMessageMetadata).not.toHaveBeenCalled();
+    expect(runPlus1.messagesQuarantined).toBe(1);
+
+    const runPlus2 = await syncGmailMessages(makeCtx());
+    expect(getGmailMessageMetadata).not.toHaveBeenCalled();
+    expect(runPlus2.messagesQuarantined).toBe(1);
+    expect(store.get("m-poison-long")?.attempts).toBe(GMAIL_SYNC_MESSAGE_MAX_ATTEMPTS); // never incremented further
+  });
+
+  it("scenario 6 — a message quarantined in a PRIOR run does not block a valid message processed in the SAME batch", async () => {
+    primeHappyPath();
+    const store = makeAttemptsStore();
+    store.set("m-already-quarantined", {
+      gmail_message_id: "m-already-quarantined",
+      gmail_thread_id: "t-q",
+      sender_domain: "unknown.test",
+      attempts: GMAIL_SYNC_MESSAGE_MAX_ATTEMPTS,
+      consecutive_rate_limit_aborts: 0,
+      status: "quarantined",
+      last_error_category: "extraction_error",
+      last_error_detail: "Error",
+      quarantined_at: "2026-01-01T00:00:00Z",
+    });
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "H0", messagesTotal: 2 });
+    vi.mocked(listGmailMessages).mockResolvedValue({
+      messages: [
+        { id: "m-already-quarantined", threadId: "t-q" },
+        { id: "m-fresh-valid", threadId: "t-v" },
+      ],
+      nextPageToken: null,
+      resultSizeEstimate: 2,
+    });
+    vi.mocked(getGmailMessageMetadata).mockResolvedValue({
+      id: "m-fresh-valid",
+      threadId: "t-v",
+      historyId: "H1",
+      internalDate: "1700000000000",
+      headers: { From: "alerts@hdfcbank.com", Subject: "Alert", Date: "Mon, 1 Jan 2026 10:00:00 +0000" },
+    });
+    vi.mocked(processGmailMessageForCandidates).mockResolvedValue({ status: "inserted", candidate: { id: "c1" } as never });
+
+    const result = await syncGmailMessages(makeCtx());
+
+    expect(getGmailMessageMetadata).toHaveBeenCalledTimes(1);
+    expect(getGmailMessageMetadata).toHaveBeenCalledWith("tok", "m-fresh-valid", ["From", "Subject", "Date"]);
+    expect(result.candidatesFound).toBe(1);
+    expect(result.messagesQuarantined).toBe(1); // the already-quarantined one, counted, never retried
+    expect(result.status).toBe("completed");
+  });
+
+  it("scenario 7 — an expired history cursor falls back to a bounded initial rescan, and a message quarantined under the OLD cursor stays quarantined rather than un-quarantining itself", async () => {
+    primeHappyPath();
+    const store = makeAttemptsStore();
+    store.set("m-quarantined-before-reset", {
+      gmail_message_id: "m-quarantined-before-reset",
+      gmail_thread_id: null,
+      sender_domain: null,
+      attempts: GMAIL_SYNC_MESSAGE_MAX_ATTEMPTS,
+      consecutive_rate_limit_aborts: 0,
+      status: "quarantined",
+      last_error_category: "extraction_error",
+      last_error_detail: "Error",
+      quarantined_at: "2026-01-01T00:00:00Z",
+    });
+    vi.mocked(listGmailHistory).mockRejectedValue(new (GmailHistoryExpiredError as new (m?: string) => Error)());
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "H-NEW", messagesTotal: 2 });
+    vi.mocked(listGmailMessages).mockResolvedValue({
+      messages: [
+        { id: "m-quarantined-before-reset", threadId: "t1" }, // still present in the mailbox
+        { id: "m-new-after-reset", threadId: "t2" },
+      ],
+      nextPageToken: null,
+      resultSizeEstimate: 2,
+    });
+    vi.mocked(getGmailMessageMetadata).mockResolvedValue({
+      id: "m-new-after-reset",
+      threadId: "t2",
+      historyId: "H1",
+      internalDate: "1700000000000",
+      headers: { From: "alerts@hdfcbank.com", Subject: "Alert", Date: "Mon, 1 Jan 2026 10:00:00 +0000" },
+    });
+    vi.mocked(processGmailMessageForCandidates).mockResolvedValue({ status: "inserted", candidate: { id: "c1" } as never });
+
+    const result = await syncGmailMessages(
+      makeCtx({ history_id: "stale-cursor", revoked_at: null, last_sync_at: null }),
+    );
+
+    expect(result.status).toBe("completed");
+    expect(result.newHistoryId).toBe("H-NEW"); // the rescan's own cursor, from runInitialScan
+    expect(getGmailMessageMetadata).toHaveBeenCalledTimes(1);
+    expect(getGmailMessageMetadata).toHaveBeenCalledWith("tok", "m-new-after-reset", ["From", "Subject", "Date"]);
+    expect(store.get("m-quarantined-before-reset")?.status).toBe("quarantined"); // unchanged
+    expect(result.messagesQuarantined).toBe(1);
+    expect(result.candidatesFound).toBe(1);
+  });
+
+  it("scenario 8 — reconnection with no cursor at all (historyId null: first sync, or after a long-outage) uses the initial scan directly, and a stale quarantined message does not block fresh processing", async () => {
+    primeHappyPath();
+    const store = makeAttemptsStore();
+    store.set("m-stale-quarantine", {
+      gmail_message_id: "m-stale-quarantine",
+      gmail_thread_id: null,
+      sender_domain: null,
+      attempts: GMAIL_SYNC_MESSAGE_MAX_ATTEMPTS,
+      consecutive_rate_limit_aborts: 0,
+      status: "quarantined",
+      last_error_category: "extraction_error",
+      last_error_detail: "Error",
+      quarantined_at: "2025-06-01T00:00:00Z",
+    });
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "H-FIRST", messagesTotal: 2 });
+    vi.mocked(listGmailMessages).mockResolvedValue({
+      messages: [
+        { id: "m-stale-quarantine", threadId: "t1" },
+        { id: "m-after-outage", threadId: "t2" },
+      ],
+      nextPageToken: null,
+      resultSizeEstimate: 2,
+    });
+    vi.mocked(getGmailMessageMetadata).mockResolvedValue({
+      id: "m-after-outage",
+      threadId: "t2",
+      historyId: "H1",
+      internalDate: "1700000000000",
+      headers: { From: "alerts@hdfcbank.com", Subject: "Alert", Date: "Mon, 1 Jan 2026 10:00:00 +0000" },
+    });
+    vi.mocked(processGmailMessageForCandidates).mockResolvedValue({ status: "inserted", candidate: { id: "c1" } as never });
+
+    // history_id: null -> syncGmailMessages takes the runInitialScan branch
+    // directly; listGmailHistory must never be called.
+    const result = await syncGmailMessages(makeCtx({ history_id: null, revoked_at: null, last_sync_at: null }));
+
+    expect(listGmailHistory).not.toHaveBeenCalled();
+    expect(result.status).toBe("completed");
+    expect(getGmailMessageMetadata).toHaveBeenCalledTimes(1);
+    expect(getGmailMessageMetadata).toHaveBeenCalledWith("tok", "m-after-outage", ["From", "Subject", "Date"]);
+    expect(store.get("m-stale-quarantine")?.status).toBe("quarantined");
+    expect(result.candidatesFound).toBe(1);
+  });
+
+  it("scenario 9 — requeueQuarantinedGmailMessage gives a quarantined message a FRESH attempt budget on the next sync run, and does not create a duplicate candidate when it then succeeds for the first time", async () => {
+    primeHappyPath();
+    const store = makeAttemptsStore();
+    vi.mocked(requeueGmailSyncMessageAttempt).mockImplementation(async (_client, _userId, id: string) => {
+      const existed = store.has(id);
+      store.delete(id);
+      return existed;
+    });
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "H0", messagesTotal: 1 });
+    vi.mocked(listGmailMessages).mockResolvedValue({
+      messages: [{ id: "m-will-be-requeued", threadId: "t1" }],
+      nextPageToken: null,
+      resultSizeEstimate: 1,
+    });
+    vi.mocked(getGmailMessageMetadata).mockRejectedValue(new Error("stuck"));
+
+    // Quarantine across 3 runs — never successfully processed.
+    for (let i = 1; i <= GMAIL_SYNC_MESSAGE_MAX_ATTEMPTS; i++) {
+      await syncGmailMessages(makeCtx());
+    }
+    expect(store.get("m-will-be-requeued")?.status).toBe("quarantined");
+    expect(processGmailMessageForCandidates).not.toHaveBeenCalled();
+
+    // Operator replay after fixing the root cause.
+    const requeued = await requeueQuarantinedGmailMessage(makeCtx(), "m-will-be-requeued");
+    expect(requeued).toBe(true);
+    expect(store.has("m-will-be-requeued")).toBe(false);
+
+    vi.mocked(getGmailMessageMetadata).mockResolvedValue({
+      id: "m-will-be-requeued",
+      threadId: "t1",
+      historyId: "H1",
+      internalDate: "1700000000000",
+      headers: { From: "alerts@hdfcbank.com", Subject: "Alert", Date: "Mon, 1 Jan 2026 10:00:00 +0000" },
+    });
+    vi.mocked(processGmailMessageForCandidates).mockResolvedValue({ status: "inserted", candidate: { id: "c1" } as never });
+
+    const result = await syncGmailMessages(makeCtx());
+
+    expect(result.messagesQuarantined).toBe(0); // not immediately re-quarantined
+    expect(result.candidatesFound).toBe(1);
+    expect(processGmailMessageForCandidates).toHaveBeenCalledTimes(1); // exactly once — no duplicate candidate
+    const beginCallsForMessage = vi
+      .mocked(beginGmailSyncMessageAttempt)
+      .mock.calls.filter((c) => c[2] === "m-will-be-requeued");
+    // The latest begin call (this run, after requeue) starts the budget
+    // over at 1 — it does not continue from the old 3.
+    expect(beginCallsForMessage[beginCallsForMessage.length - 1]![3]).toBe(1);
+    expect(store.has("m-will-be-requeued")).toBe(false); // resolved after success
+  });
+
+  it("scenario 10 — FIXED: a Gmail auth error DURING the extraction pass (mid-run disconnect) is special-cased like a rate limit — reverted (never debited from either message's retry budget) and surfaced as auth_error, not swallowed as an ordinary per-message failure (QA Bug B fix)", async () => {
+    primeHappyPath();
+    const store = makeAttemptsStore();
+    vi.mocked(getGmailProfile).mockResolvedValue({ historyId: "H0", messagesTotal: 2 });
+    vi.mocked(listGmailMessages).mockResolvedValue({
+      messages: [
+        { id: "m-never-attempted-1", threadId: "t1" },
+        { id: "m-never-attempted-2", threadId: "t2" },
+      ],
+      nextPageToken: null,
+      resultSizeEstimate: 2,
+    });
+    // Simulates the access token obtained at the top of syncGmailMessages
+    // being revoked mid-run (e.g. the user revokes access from their
+    // Google account while the sync is in progress): every per-message
+    // Gmail API call now fails with GmailAuthError, not just one message's.
+    vi.mocked(getGmailMessageMetadata).mockRejectedValue(
+      new (GmailAuthError as new (m: string) => Error)("unauthorized"),
+    );
+
+    const result = await syncGmailMessages(makeCtx());
+
+    // The run reports the existing connection-level auth_error status
+    // (the same one already used when token refresh fails) instead of
+    // silently completing as if nothing happened.
+    expect(result.status).toBe("auth_error");
+    expect(result.error).toMatch(/revoked|unauthorized/i);
+    // Neither message — neither of which has anything individually wrong
+    // with it — had an attempt consumed for what is an account-level
+    // failure: the first message's pre-commit is reverted away entirely.
+    expect(store.has("m-never-attempted-1")).toBe(false);
+    // The second message is never even reached: the whole pass aborts on
+    // the first auth error, exactly like a rate limit does.
+    expect(store.has("m-never-attempted-2")).toBe(false);
+    expect(result.messagesQuarantined).toBe(0);
   });
 });

@@ -40,13 +40,15 @@ import {
   mapEventToDirection,
   isAllowedGmailCandidateTransition,
 } from "./gmailCandidates.js";
-import { extractFinancialEmail } from "@spencare/domain-core";
+import { extractFinancialEmail, MAX_BODY_LENGTH } from "@spencare/domain-core";
 
 interface AccountRow {
   id: string;
   name: string;
   type: string;
   currency: string;
+  /** Structured identity (Phase A1/A5/B5). Matching keys off this, never off `name`. */
+  last4?: string | null;
 }
 
 function makeCtx(accounts: AccountRow[] = []): AuthContext {
@@ -204,12 +206,14 @@ describe("persistGmailCandidate", () => {
     expect(mapEventToCandidateType("non_financial")).toBeNull();
   });
 
-  it("assigns a unique compatible account by suffix", async () => {
+  it("assigns a unique compatible account by structured last4, never by name", async () => {
     const extraction = extractFinancialEmail(HDFC_EVIDENCE);
     await persistGmailCandidate(
       makeCtx([
-        { id: "acc-1", name: "HDFC Bank (•••• 8584)", type: "bank", currency: "INR" },
-        { id: "acc-2", name: "Other Bank (•••• 9999)", type: "bank", currency: "INR" },
+        // Deliberately named to NOT contain the suffix, proving the match is
+        // keyed on the structured column, not a name heuristic.
+        { id: "acc-1", name: "Primary Savings", type: "bank", currency: "INR", last4: "8584" },
+        { id: "acc-2", name: "Other Bank", type: "bank", currency: "INR", last4: "9999" },
       ]),
       { extraction, receivedAt: HDFC_EVIDENCE.receivedAt },
     );
@@ -218,12 +222,13 @@ describe("persistGmailCandidate", () => {
     expect(input.accountMatchRequired).toBe(false);
   });
 
-  it("keeps an ambiguous suffix unresolved instead of guessing", async () => {
+  it("[B5] does not fall back to the account display name when last4 is absent on an otherwise name-matching account", async () => {
     const extraction = extractFinancialEmail(HDFC_EVIDENCE);
     await persistGmailCandidate(
       makeCtx([
-        { id: "acc-1", name: "HDFC Bank (•••• 8584)", type: "bank", currency: "INR" },
-        { id: "acc-2", name: "HDFC Savings (•••• 8584)", type: "bank", currency: "INR" },
+        // Name embeds the suffix, but the structured column is unset — must
+        // never be treated as a wildcard/fallback match.
+        { id: "acc-1", name: "HDFC Bank (•••• 8584)", type: "bank", currency: "INR", last4: null },
       ]),
       { extraction, receivedAt: HDFC_EVIDENCE.receivedAt },
     );
@@ -232,18 +237,99 @@ describe("persistGmailCandidate", () => {
     expect(input.accountMatchRequired).toBe(true);
   });
 
-  it("does not match a credit-card suffix to a bank account", async () => {
+  it("keeps an ambiguous suffix unresolved instead of guessing, including two accounts at the same institution", async () => {
+    const extraction = extractFinancialEmail(HDFC_EVIDENCE);
+    await persistGmailCandidate(
+      makeCtx([
+        { id: "acc-1", name: "HDFC Bank", type: "bank", currency: "INR", last4: "8584" },
+        { id: "acc-2", name: "HDFC Savings", type: "bank", currency: "INR", last4: "8584" },
+      ]),
+      { extraction, receivedAt: HDFC_EVIDENCE.receivedAt },
+    );
+    const input = vi.mocked(insertGmailCandidateIfAbsent).mock.calls[0]![1];
+    expect(input.accountId).toBeNull();
+    expect(input.accountMatchRequired).toBe(true);
+  });
+
+  it("does not match a credit-card suffix to a bank account, even when both share the same last4", async () => {
     const extraction = extractFinancialEmail(IDFC_EVIDENCE);
     await persistGmailCandidate(
       makeCtx([
-        { id: "bank-1", name: "IDFC Bank (•••• 2168)", type: "bank", currency: "INR" },
-        { id: "card-1", name: "IDFC Card (•••• 2168)", type: "credit_card", currency: "INR" },
+        { id: "bank-1", name: "IDFC Bank", type: "bank", currency: "INR", last4: "2168" },
+        { id: "card-1", name: "IDFC Card", type: "credit_card", currency: "INR", last4: "2168" },
       ]),
       { extraction, receivedAt: IDFC_EVIDENCE.receivedAt },
     );
     const input = vi.mocked(insertGmailCandidateIfAbsent).mock.calls[0]![1];
     expect(input.accountId).toBe("card-1");
     expect(input.direction).toBe("expense");
+  });
+
+  // ── [QA gap 2] zero-match is also exercised for credit_card, not only for
+  // bank_account (the existing default-empty-accounts case covers only the
+  // bank_account branch of the shared `compatible.length === 1` check).
+  it("[B5] a credit-card suffix with zero matching credit-card accounts routes to Review, not just zero accounts overall", async () => {
+    const extraction = extractFinancialEmail(IDFC_EVIDENCE);
+    await persistGmailCandidate(
+      makeCtx([
+        // A bank account coincidentally shares the last4, but is never
+        // instrument-compatible with a credit_card suffix — this must not
+        // be mistaken for a match, and no credit_card account exists.
+        { id: "bank-1", name: "Unrelated Bank", type: "bank", currency: "INR", last4: "2168" },
+      ]),
+      { extraction, receivedAt: IDFC_EVIDENCE.receivedAt },
+    );
+    const input = vi.mocked(insertGmailCandidateIfAbsent).mock.calls[0]![1];
+    expect(input.accountId).toBeNull();
+    expect(input.accountMatchRequired).toBe(true);
+  });
+
+  it("[B5] distinguishes two credit cards from the same institution by last4 alone", async () => {
+    const extraction = extractFinancialEmail(IDFC_EVIDENCE);
+    await persistGmailCandidate(
+      makeCtx([
+        { id: "card-1", name: "IDFC FIRST Bank Card", type: "credit_card", currency: "INR", last4: "2168" },
+        { id: "card-2", name: "IDFC FIRST Bank Card", type: "credit_card", currency: "INR", last4: "9999" },
+      ]),
+      { extraction, receivedAt: IDFC_EVIDENCE.receivedAt },
+    );
+    const input = vi.mocked(insertGmailCandidateIfAbsent).mock.calls[0]![1];
+    expect(input.accountId).toBe("card-1");
+    expect(input.accountMatchRequired).toBe(false);
+  });
+
+  it("[B5] the currency filter disambiguates two accounts that would otherwise share an identical type+last4 match", async () => {
+    const extraction = extractFinancialEmail(HDFC_EVIDENCE);
+    expect(extraction.amount.kind).toBe("present");
+    if (extraction.amount.kind === "present") {
+      expect(extraction.amount.value.currency).toBe("INR");
+    }
+    await persistGmailCandidate(
+      makeCtx([
+        // Same type and same last4 as the INR account below. Without the
+        // currency filter this would be ambiguous (ties with acc-inr);
+        // the filter must exclude it so the match stays unique.
+        { id: "acc-usd", name: "HDFC Bank (US)", type: "bank", currency: "USD", last4: "8584" },
+        { id: "acc-inr", name: "HDFC Bank (India)", type: "bank", currency: "INR", last4: "8584" },
+      ]),
+      { extraction, receivedAt: HDFC_EVIDENCE.receivedAt },
+    );
+    const input = vi.mocked(insertGmailCandidateIfAbsent).mock.calls[0]![1];
+    expect(input.accountId).toBe("acc-inr");
+    expect(input.accountMatchRequired).toBe(false);
+  });
+
+  it("[B5] a cash account is never instrument-compatible for a bank_account suffix, even with a matching last4", async () => {
+    const extraction = extractFinancialEmail(HDFC_EVIDENCE);
+    await persistGmailCandidate(
+      makeCtx([
+        { id: "cash-1", name: "Wallet Cash", type: "cash", currency: "INR", last4: "8584" },
+      ]),
+      { extraction, receivedAt: HDFC_EVIDENCE.receivedAt },
+    );
+    const input = vi.mocked(insertGmailCandidateIfAbsent).mock.calls[0]![1];
+    expect(input.accountId).toBeNull();
+    expect(input.accountMatchRequired).toBe(true);
   });
 
   it("skips non-financial content", async () => {
@@ -1013,23 +1099,25 @@ describe("acceptGmailCandidate — DE08-A pre-acceptance match check", () => {
 });
 
 // ---------------------------------------------------------------------------
-// A1-R3 / A1-R6 — Account instrument-type matching boundary regression tests
+// A1-R3 / A1-R6 / A5 (B5) — Account instrument-type matching boundary
+// regression tests
 //
-// A1-R6 FIX (applied in this pass): matchAccount() previously included bank
-// accounts in the "compatible" set for debit_card notifications, then matched
-// them by name-regex. This produced a false positive: if a bank account's
-// display name happened to contain the debit-card suffix digits (e.g. a bank
-// account named "HDFC Savings 9999" with a debit card ending 9999), the
-// notification was silently auto-assigned. This is not identity proof — the
-// debit-card number suffix and the bank account number suffix are distinct
-// identifiers that can legitimately differ.
+// A1-R6 (original fix): matchAccount() previously included bank accounts in
+// the "compatible" set for debit_card notifications, then matched them by
+// name-regex. This produced a false positive: if a bank account's display
+// name happened to contain the debit-card suffix digits (e.g. a bank account
+// named "HDFC Savings 9999" with a debit card ending 9999), the notification
+// was silently auto-assigned. This is not identity proof — the debit-card
+// number suffix and the bank account number suffix are distinct identifiers
+// that can legitimately differ.
 //
-// The fix: matchAccount() returns {accountId: null, required: true} immediately
-// for type=debit_card, before any account query or name matching. All debit-card
-// notifications route to Review until Phase A5 establishes a verified
-// debit-card-to-bank-account association mechanism (D-debit-card-identity).
-//
-// A5 acceptance criteria are documented as it.todo() entries.
+// A5/B5 (this pass): matchAccount() was redesigned to key off the structured
+// `accounts.last4` column instead of the account display name entirely. The
+// debit_card early return is preserved unconditionally — it must never read
+// accounts.last4 for a debit-card suffix at all, so a coincidentally equal
+// last4 on a bank account can never auto-assign either. The tests below now
+// exercise structured last4 fixtures (never names) to prove the exclusion
+// holds under the new predicate, not just the retired one.
 // ---------------------------------------------------------------------------
 
 // Synthetic debit-card notification fixture (instrument.type = "debit_card"):
@@ -1044,18 +1132,14 @@ const DEBIT_CARD_NOTIFICATION = {
     "Rs.500.00 debited from your HDFC Bank debit card ending 9999 on 25 Dec 2026. Merchant: Amazon.",
 };
 
-describe("A1-R3/A1-R6 — instrument-type matching boundary", () => {
-  // ── Test 1 (bank_account path) ───────────────────────────────────────────
-  // Covered by the existing "assigns a unique compatible account by suffix"
-  // using HDFC_EVIDENCE (instrument.type=bank_account). No duplicate here.
-
-  // ── Test A: acknowledged false-positive is now blocked ───────────────────
-  // Before the A1-R6 fix: a bank account named "HDFC Savings 9999" would
-  // have been AUTO-ASSIGNED to this debit-card notification because the
-  // name-regex /(^|\D)9999(\D|$)/ matches the display name. This was a false
-  // positive — the debit-card suffix and the bank account number are separate
-  // identifiers. The fix ensures debit_card always routes to Review.
-  it("[A1-R6-FIX] debit_card notification cannot match a bank account whose display name contains the debit card suffix", async () => {
+describe("A1-R3/A1-R6/A5(B5) — instrument-type matching boundary", () => {
+  // ── Test A: structured last4 equality is also blocked for debit_card ─────
+  // Under the retired name-regex predicate this scenario was already named
+  // to false-positive; under the new last4 predicate the bank account's
+  // *structured* last4 coincidentally equals the debit-card suffix. The
+  // debit_card early return must still fire before accounts.last4 is ever
+  // read, so this must route to Review exactly like every other case.
+  it("[B5] debit_card notification cannot match a bank account whose structured last4 coincidentally equals the debit card suffix", async () => {
     const extraction = extractFinancialEmail(DEBIT_CARD_NOTIFICATION);
     expect(extraction.instrument.kind).toBe("present");
     if (extraction.instrument.kind === "present") {
@@ -1064,10 +1148,11 @@ describe("A1-R3/A1-R6 — instrument-type matching boundary", () => {
     }
     await persistGmailCandidate(
       makeCtx([
-        // This bank account name explicitly contains the debit card suffix.
-        // Before the fix this would have been auto-assigned (false positive).
-        { id: "bank-1", name: "HDFC Savings 9999", type: "bank", currency: "INR" },
-        { id: "bank-2", name: "Axis Bank Account 9999", type: "bank", currency: "INR" },
+        // This bank account's structured last4 explicitly equals the debit
+        // card suffix. Under a naive last4-equality redesign this would be
+        // auto-assigned; the debit_card early return must prevent it.
+        { id: "bank-1", name: "HDFC Savings", type: "bank", currency: "INR", last4: "9999" },
+        { id: "bank-2", name: "Axis Bank Account", type: "bank", currency: "INR", last4: "1111" },
       ]),
       { extraction, receivedAt: DEBIT_CARD_NOTIFICATION.receivedAt },
     );
@@ -1076,18 +1161,12 @@ describe("A1-R3/A1-R6 — instrument-type matching boundary", () => {
     expect(input.accountMatchRequired).toBe(true);
   });
 
-  // ── Test B: coincidental suffix equality — permanently safe by construction
-  // Before A1-R6: if only one bank account name contained "9999", it would
-  // have been auto-assigned. With the fix, debit_card returns early before
-  // any account data is consulted — accounts.last4 is never read, and name
-  // matching is never attempted. The scenario is blocked by construction.
-  it("[A1-R6-FIX] debit_card notification routes to Review even when exactly one bank account name coincidentally matches the debit card suffix", async () => {
+  // ── Test B: coincidental equality with exactly one eligible account ──────
+  it("[B5] debit_card notification routes to Review even when exactly one bank account's last4 coincidentally matches the debit card suffix", async () => {
     const extraction = extractFinancialEmail(DEBIT_CARD_NOTIFICATION);
     await persistGmailCandidate(
       makeCtx([
-        // Exactly one bank account whose name contains the debit card suffix.
-        // Pre-fix this would have produced a unique match and auto-assigned.
-        { id: "bank-1", name: "HDFC Bank •••• 9999", type: "bank", currency: "INR" },
+        { id: "bank-1", name: "HDFC Bank", type: "bank", currency: "INR", last4: "9999" },
       ]),
       { extraction, receivedAt: DEBIT_CARD_NOTIFICATION.receivedAt },
     );
@@ -1096,28 +1175,38 @@ describe("A1-R3/A1-R6 — instrument-type matching boundary", () => {
     expect(input.accountMatchRequired).toBe(true);
   });
 
-  // ── Test C: name-regex path is fully bypassed ────────────────────────────
-  it("[A1-R6-FIX] debit_card notification routes to Review regardless of how many bank account names match the name-regex pattern", async () => {
+  // ── Test C: no eligible last4 at all ──────────────────────────────────────
+  it("[B5] debit_card notification routes to Review regardless of whether any bank account's last4 matches", async () => {
     const extraction = extractFinancialEmail(DEBIT_CARD_NOTIFICATION);
     await persistGmailCandidate(
       makeCtx([
-        { id: "bank-1", name: "HDFC Savings Account 8584", type: "bank", currency: "INR" },
-        { id: "bank-2", name: "Axis Bank 1111", type: "bank", currency: "INR" },
-        // No name matches → previously also routed to Review, but for the
-        // wrong reason. Now it routes to Review unconditionally.
+        { id: "bank-1", name: "HDFC Savings Account", type: "bank", currency: "INR", last4: "8584" },
+        { id: "bank-2", name: "Axis Bank", type: "bank", currency: "INR", last4: "1111" },
       ]),
       { extraction, receivedAt: DEBIT_CARD_NOTIFICATION.receivedAt },
     );
     const input = vi.mocked(insertGmailCandidateIfAbsent).mock.calls[0]![1];
     expect(input.accountId).toBeNull();
     expect(input.accountMatchRequired).toBe(true);
+  });
+
+  // ── [QA gap 1] the debit_card early return skips the account query entirely
+  // The outcome-only tests above prove accountId is always null/required for
+  // debit_card, but not that accounts.last4 was never read at all. Assert
+  // the query itself (ctx.supabase.from) is never invoked, so this is
+  // verified structurally by the test, not just by code reading.
+  it("[B5] debit_card never invokes the accounts query at all, not just an unmatched outcome", async () => {
+    const extraction = extractFinancialEmail(DEBIT_CARD_NOTIFICATION);
+    const ctx = makeCtx([{ id: "bank-1", name: "HDFC Savings", type: "bank", currency: "INR", last4: "9999" }]);
+    await persistGmailCandidate(ctx, { extraction, receivedAt: DEBIT_CARD_NOTIFICATION.receivedAt });
+    expect(ctx.supabase.from).not.toHaveBeenCalledWith("accounts");
   });
 
   // ── Test D: extracted debit-card evidence is preserved for Review ─────────
   it("[A1-R6] extracted debit-card instrument evidence is preserved in the candidate when routed to Review", async () => {
     const extraction = extractFinancialEmail(DEBIT_CARD_NOTIFICATION);
     await persistGmailCandidate(
-      makeCtx([{ id: "bank-1", name: "HDFC Savings 9999", type: "bank", currency: "INR" }]),
+      makeCtx([{ id: "bank-1", name: "HDFC Savings", type: "bank", currency: "INR", last4: "9999" }]),
       { extraction, receivedAt: DEBIT_CARD_NOTIFICATION.receivedAt },
     );
     const input = vi.mocked(insertGmailCandidateIfAbsent).mock.calls[0]![1];
@@ -1133,24 +1222,11 @@ describe("A1-R3/A1-R6 — instrument-type matching boundary", () => {
     expect(instrument?.last4).toBe("9999");
   });
 
-  // ── Test E (bank_account path unchanged) ────────────────────────────────
-  // Covered by the existing "assigns a unique compatible account by suffix"
-  // test using HDFC_EVIDENCE (instrument.type=bank_account). Explicitly
-  // confirmed: the A1-R6 fix does not touch the bank_account path.
-
-  // ── Test F (credit_card path unchanged) ─────────────────────────────────
-  // Covered by the existing "does not match a credit-card suffix to a bank
-  // account" test using IDFC_EVIDENCE. Explicitly confirmed: unaffected.
-
-  // ── Test G (unknown instrument type) ────────────────────────────────────
-  // Covered by the existing "does not assign an account when the instrument
-  // type is unknown" test. Explicitly confirmed: unaffected.
-
-  // ── Test: debit_card is not routed to a credit_card account ──────────────
-  it("debit_card notification is not routed to a credit_card account even when the account name contains the card suffix", async () => {
+  // ── Test E: debit_card is not routed to a credit_card account either ─────
+  it("[B5] debit_card notification is not routed to a credit_card account even when its structured last4 matches", async () => {
     const extraction = extractFinancialEmail(DEBIT_CARD_NOTIFICATION);
     await persistGmailCandidate(
-      makeCtx([{ id: "cc-1", name: "HDFC Credit Card 9999", type: "credit_card", currency: "INR" }]),
+      makeCtx([{ id: "cc-1", name: "HDFC Credit Card", type: "credit_card", currency: "INR", last4: "9999" }]),
       { extraction, receivedAt: DEBIT_CARD_NOTIFICATION.receivedAt },
     );
     const input = vi.mocked(insertGmailCandidateIfAbsent).mock.calls[0]![1];
@@ -1158,14 +1234,145 @@ describe("A1-R3/A1-R6 — instrument-type matching boundary", () => {
     expect(input.accountMatchRequired).toBe(true);
   });
 
-  // ── A5 acceptance criteria ───────────────────────────────────────────────
-  // The following clarify Phase A5 requirements. The A1-R6 fix makes all
-  // debit_card notifications unconditionally safe. When A5 redesigns
-  // matchAccount() to use structured accounts.last4 column matching, the
-  // debit_card exclusion MUST be preserved — debit-card suffix is not
-  // the bank account number suffix and must never trigger auto-assignment.
+  // ── [B5] formerly it.todo("[A5-REQUIRED]...") — now a real, passing test ──
+  // matchAccount() has been redesigned to use accounts.last4. This proves the
+  // debit_card exclusion survives the redesign: debit-card suffix is a
+  // separate identity from accounts.last4 (which stores the bank ACCOUNT
+  // NUMBER suffix for type=bank). Coincidental equality must never auto-assign.
+  it("[B5] (formerly A5-REQUIRED todo) matchAccount() redesigned to use accounts.last4 still returns {accountId: null, required: true} for debit_card", async () => {
+    const extraction = extractFinancialEmail(DEBIT_CARD_NOTIFICATION);
+    await persistGmailCandidate(
+      makeCtx([
+        { id: "bank-1", name: "HDFC Savings", type: "bank", currency: "INR", last4: "9999" },
+        { id: "cc-1", name: "HDFC Credit Card", type: "credit_card", currency: "INR", last4: "9999" },
+      ]),
+      { extraction, receivedAt: DEBIT_CARD_NOTIFICATION.receivedAt },
+    );
+    const input = vi.mocked(insertGmailCandidateIfAbsent).mock.calls[0]![1];
+    expect(input.accountId).toBeNull();
+    expect(input.accountMatchRequired).toBe(true);
+  });
 
-  it.todo(
-    "[A5-REQUIRED] when matchAccount() is redesigned to use accounts.last4, the debit_card instrument type MUST still return {accountId: null, required: true} — debit-card suffix is a separate identity from accounts.last4 (which stores the bank ACCOUNT NUMBER suffix for type=bank). Coincidental equality must never auto-assign.",
-  );
+  // ── [B5] AppSec finding: instrument-type conflict must never auto-match ──
+  // A genuine debit-card purchase whose body also contains an unrelated
+  // "not applicable for credit card EMI" disclaimer. Before the companion
+  // parser fix (extractInstrument() in packages/domain/core), this silently
+  // resolved to credit_card and bypassed the debit_card exclusion entirely,
+  // letting it auto-match a real credit_card account. The parser now
+  // reports this as instrument.kind === "conflicting", which must route to
+  // Review the same as every other non-"present" instrument state.
+  it("[B5] an email containing both debit-card and credit-card phrases never auto-matches any account", async () => {
+    const extraction = extractFinancialEmail({
+      messageId: "fixture-instrument-type-conflict",
+      senderAddress: "alerts@hdfc.test",
+      subject: "Card Alert",
+      receivedAt: "2026-12-19T10:00:00+05:30",
+      bodyText:
+        "Rs.2,500.00 was used on your debit card ending 9999 on 19 Dec 2026.\n" +
+        "Note: This alert is not applicable for credit card EMI conversions.",
+    });
+    expect(extraction.instrument.kind).toBe("conflicting");
+    await persistGmailCandidate(
+      makeCtx([
+        { id: "cc-1", name: "HDFC Credit Card", type: "credit_card", currency: "INR", last4: "9999" },
+        { id: "bank-1", name: "HDFC Savings", type: "bank", currency: "INR", last4: "9999" },
+      ]),
+      { extraction, receivedAt: "2026-12-19T10:00:00+05:30" },
+    );
+    const input = vi.mocked(insertGmailCandidateIfAbsent).mock.calls[0]![1];
+    expect(input.accountId).toBeNull();
+    expect(input.accountMatchRequired).toBe(true);
+  });
+
+  // ── [B5] unsupported instrument type: no reliable identity to compare ────
+  it("[B5] a wallet instrument never matches an account, regardless of last4", async () => {
+    const extraction = extractFinancialEmail({
+      messageId: "fixture-wallet",
+      senderAddress: "alerts@wallet.test",
+      subject: "Wallet debit",
+      receivedAt: "2026-12-19T10:00:00+05:30",
+      bodyText: "Rs.120.00 debited from your Paytm wallet ending 9999 on 19 Dec 2026.",
+    });
+    await persistGmailCandidate(
+      makeCtx([{ id: "bank-1", name: "HDFC Savings", type: "bank", currency: "INR", last4: "9999" }]),
+      { extraction, receivedAt: "2026-12-19T10:00:00+05:30" },
+    );
+    const input = vi.mocked(insertGmailCandidateIfAbsent).mock.calls[0]![1];
+    expect(input.accountId).toBeNull();
+    expect(input.accountMatchRequired).toBe(true);
+  });
+
+  // ── [B5] malformed last4 defensive guard ──────────────────────────────────
+  it("[B5] a malformed (non-4-digit) extracted last4 never reaches the equality comparison", async () => {
+    const extraction = extractFinancialEmail(HDFC_EVIDENCE);
+    // Construct a malformed extraction by cloning and corrupting the instrument
+    // value directly — exercising the defensive guard rather than relying on
+    // the upstream parser invariant to hold forever.
+    const malformed = {
+      ...extraction,
+      instrument:
+        extraction.instrument.kind === "present"
+          ? { kind: "present" as const, value: { ...extraction.instrument.value, last4: "85" } }
+          : extraction.instrument,
+    };
+    await persistGmailCandidate(
+      makeCtx([{ id: "acc-1", name: "HDFC Bank", type: "bank", currency: "INR", last4: "85" }]),
+      { extraction: malformed, receivedAt: HDFC_EVIDENCE.receivedAt },
+    );
+    const input = vi.mocked(insertGmailCandidateIfAbsent).mock.calls[0]![1];
+    expect(input.accountId).toBeNull();
+    expect(input.accountMatchRequired).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Phase 2 residual-risk verification (Prompt 7): a truncation-induced
+// mis-paired (amount, date) extraction must never become anything other
+// than a pending candidate awaiting human review.
+// ---------------------------------------------------------------------------
+
+describe("persistGmailCandidate — truncated/mis-paired extraction never bypasses review", () => {
+  it("stores a mis-paired truncated extraction as an ordinary PENDING candidate (with body_truncated preserved), and never calls the transaction-creation path", async () => {
+    // Same adversarial construction as
+    // gmailEmail/truncation-pairing.test.ts: an unrelated login date
+    // survives truncation as the only date, while the real transaction's
+    // own date is pushed past the MAX_BODY_LENGTH cap and dropped.
+    const unrelatedDateSentence = "Your last successful login was recorded on 01 Jan 2026.";
+    const chargeIntro = "A new charge of Rs.733.00 was debited from your account via UPI on ";
+    const chargeTail = "15 Mar 2026 for Coffee Shop purchase. Thank you for banking with us.";
+    const fillerLen = MAX_BODY_LENGTH - (unrelatedDateSentence.length + 2 + chargeIntro.length);
+    const prefix = `${unrelatedDateSentence} ${"F".repeat(fillerLen)} ${chargeIntro}`;
+    const bodyText = prefix + chargeTail;
+
+    const extraction = extractFinancialEmail({
+      messageId: "adversarial-pairing-persist-1",
+      senderAddress: "alerts@hdfcbank.com",
+      subject: "Account notice",
+      receivedAt: "2026-03-15T10:00:00+05:30",
+      bodyText,
+    });
+
+    // Sanity: this really is the mis-pairing case, not some other shape.
+    expect(extraction.warnings).toContain("body_truncated");
+    expect(extraction.amount.kind).toBe("present");
+    expect(extraction.occurredAt.kind).toBe("present");
+    if (extraction.occurredAt.kind === "present") {
+      expect(extraction.occurredAt.value).toBe("2026-01-01");
+    }
+
+    const result = await persistGmailCandidate(makeCtx(), {
+      extraction,
+      receivedAt: "2026-03-15T10:00:00+05:30",
+    });
+
+    // Only ever a pending candidate row — persistGmailCandidate has no path
+    // that creates a transaction or auto-confirms anything.
+    expect(result.status).toBe("inserted");
+    expect(callAcceptGmailCandidateAtomic).not.toHaveBeenCalled();
+    const input = vi.mocked(insertGmailCandidateIfAbsent).mock.calls[0]![1];
+    expect((input.extractionWarnings as { warnings: string[] }).warnings).toContain("body_truncated");
+    // The row this test's own mock returns is the fixture's pending row —
+    // persistGmailCandidate never overrides review_status itself.
+    expect(result.status === "inserted" && result.candidate.review_status).toBe("pending");
+  });
 });

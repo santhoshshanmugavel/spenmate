@@ -287,3 +287,143 @@ describe("buildAiContext — CC payment items in bills", () => {
     expect(context.bills.find((b) => b.id === "p1")).toBeDefined();
   });
 });
+
+// ── Prompt 9 (Financial Identity Privacy): AI context must never carry a
+// card/account last4 suffix ───────────────────────────────────────────────
+//
+// This block previously asserted the OPPOSITE (that `formatAccountDisplayName`'s
+// "•••• LAST4" suffix WAS present in what reaches the AI provider) -- that was
+// the privacy leak itself. These tests now assert the suffix is absent, while
+// confirming the plain name/institution-free identity still renders correctly
+// and that UUIDs (never names) remain the real per-account distinguisher.
+
+describe("buildAiContext — account/card identity sent to the AI provider never includes last4", () => {
+  it("creditCards[].accountName omits the last4 suffix even when the account has one", async () => {
+    const mod = await setupMocks(false);
+    // Override listAccounts to include a CC with last4 set
+    vi.mocked(mod.listAccounts).mockResolvedValue([
+      {
+        id: "cc-b4", user_id: "u1", type: "credit_card", name: "HDFC Regalia",
+        currency: "INR", balance_minor: 0, credit_limit_minor: 5000000, credit_used_minor: 1500000,
+        card_debt_minor: 1500000, issuer_credit_balance_minor: 0, cash_advance_pool_minor: 0,
+        available_credit_minor: 3500000, utilization_percent: 30,
+        market_value_minor: null, is_archived: false, created_at: "", updated_at: "",
+        institution: "HDFC Bank", last4: "9876",
+      },
+    ] as never);
+    vi.mocked(mod.getCreditCardBillingStatus).mockResolvedValue(null as never);
+
+    const { buildAiContext } = await import("./context.js");
+    const context = await buildAiContext(ctx);
+    const cc = context.creditCards[0];
+    expect(cc).toBeDefined();
+    expect(cc!.accountName).toBe("HDFC Regalia");
+    expect(cc!.accountName).not.toContain("9876");
+    expect(cc!.accountName).not.toContain("••••");
+    // UUID is never replaced
+    expect(cc!.accountId).toBe("cc-b4");
+  });
+
+  it("creditCards[].accountName returns plain name when last4 is null (backward compatible)", async () => {
+    const mod = await setupMocks(false);
+    vi.mocked(mod.listAccounts).mockResolvedValue([
+      {
+        id: "cc-b4-null", user_id: "u1", type: "credit_card", name: "HDFC Credit Card",
+        currency: "INR", balance_minor: 0, credit_limit_minor: 5000000, credit_used_minor: 1500000,
+        card_debt_minor: 1500000, issuer_credit_balance_minor: 0, cash_advance_pool_minor: 0,
+        available_credit_minor: 3500000, utilization_percent: 30,
+        market_value_minor: null, is_archived: false, created_at: "", updated_at: "",
+        institution: null, last4: null,
+      },
+    ] as never);
+    vi.mocked(mod.getCreditCardBillingStatus).mockResolvedValue(null as never);
+
+    const { buildAiContext } = await import("./context.js");
+    const context = await buildAiContext(ctx);
+    const cc = context.creditCards[0];
+    expect(cc!.accountName).toBe("HDFC Credit Card");
+  });
+
+  it("CC payment item merchant omits the last4 suffix even when the account has one", async () => {
+    const mod = await setupMocks(false);
+    vi.mocked(mod.listAccounts).mockResolvedValue([
+      {
+        id: "cc-b4-merchant", user_id: "u1", type: "credit_card", name: "Axis Magnus",
+        currency: "INR", balance_minor: 0, credit_limit_minor: 10000000, credit_used_minor: 2000000,
+        card_debt_minor: 2000000, issuer_credit_balance_minor: 0, cash_advance_pool_minor: 0,
+        available_credit_minor: 8000000, utilization_percent: 20,
+        market_value_minor: null, is_archived: false, created_at: "", updated_at: "",
+        institution: "Axis Bank", last4: "1234",
+      },
+    ] as never);
+    vi.mocked(mod.getCreditCardBillingStatus).mockResolvedValue({
+      openCycleBalanceMinor: 100000,
+      statementBalanceMinor: 2000000,
+      paymentStatus: "unpaid",
+      obligation: { remainingMinor: 2000000, dueDate: "2026-10-10", status: "unpaid" },
+      snapshot: { mostRecentClosedCycle: { cycleStart: "2026-09-01", cycleEnd: "2026-09-21", dueDate: "2026-10-10" }, openCycle: { cycleEnd: "2026-10-21", dueDate: "2026-11-10" } },
+    } as never);
+
+    const { buildAiContext } = await import("./context.js");
+    const context = await buildAiContext(ctx);
+    const ccPayment = context.bills.find((b) => b.id === "cc-payment-cc-b4-merchant");
+    expect(ccPayment).toBeDefined();
+    expect(ccPayment!.merchant).toBe("Axis Magnus");
+    expect(ccPayment!.merchant).not.toContain("1234");
+    expect(ccPayment!.merchant).not.toContain("••••");
+    // Amount semantics unchanged
+    expect(ccPayment!.kind).toBe("credit_card_payment");
+  });
+
+  it("two CC cards from the same institution and name share the same AI-safe accountName -- accountId is the real distinguisher, never a leaked suffix", async () => {
+    const mod = await setupMocks(false);
+    vi.mocked(mod.listAccounts).mockResolvedValue([
+      {
+        id: "cc-b4-a", user_id: "u1", type: "credit_card", name: "HDFC Regalia",
+        currency: "INR", balance_minor: 0, credit_limit_minor: 5000000, credit_used_minor: 0,
+        card_debt_minor: 0, issuer_credit_balance_minor: 0, cash_advance_pool_minor: 0,
+        available_credit_minor: 5000000, utilization_percent: 0,
+        market_value_minor: null, is_archived: false, created_at: "", updated_at: "",
+        institution: "HDFC Bank", last4: "1111",
+      },
+      {
+        id: "cc-b4-b", user_id: "u1", type: "credit_card", name: "HDFC Regalia",
+        currency: "INR", balance_minor: 0, credit_limit_minor: 5000000, credit_used_minor: 0,
+        card_debt_minor: 0, issuer_credit_balance_minor: 0, cash_advance_pool_minor: 0,
+        available_credit_minor: 5000000, utilization_percent: 0,
+        market_value_minor: null, is_archived: false, created_at: "", updated_at: "",
+        institution: "HDFC Bank", last4: "2222",
+      },
+    ] as never);
+    vi.mocked(mod.getCreditCardBillingStatus).mockResolvedValue(null as never);
+
+    const { buildAiContext } = await import("./context.js");
+    const context = await buildAiContext(ctx);
+    const names = context.creditCards.map((c) => c.accountName);
+    expect(names).toEqual(["HDFC Regalia", "HDFC Regalia"]);
+    expect(new Set(names).size).toBe(1);
+    // accountId remains the real per-card distinguisher Spensa must use in tool calls.
+    const ids = context.creditCards.map((c) => c.accountId);
+    expect(new Set(ids).size).toBe(2);
+  });
+
+  it("account snapshot name (via toAiAccountSummaryInput) omits the last4 suffix even when set", async () => {
+    const mod = await setupMocks(false);
+    vi.mocked(mod.listAccounts).mockResolvedValue([
+      {
+        id: "bank-b4", user_id: "u1", type: "bank", name: "SBI Salary Account",
+        currency: "INR", balance_minor: 300000, credit_limit_minor: null, credit_used_minor: null,
+        market_value_minor: null, is_archived: false, created_at: "", updated_at: "",
+        institution: null, last4: "0012",
+      },
+    ] as never);
+
+    const { buildAiContext } = await import("./context.js");
+    const context = await buildAiContext(ctx);
+    const account = context.financialSnapshot.accounts[0];
+    expect(account?.name).toBe("SBI Salary Account");
+    expect(account?.name).not.toContain("0012");
+    // UUID is unchanged
+    expect(account?.id).toBe("bank-b4");
+  });
+});

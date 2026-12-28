@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { PiggyBank } from "lucide-react";
-import { Money as DomainMoney, getTransactionDisplay } from "@spencare/domain-core";
+import { Money as DomainMoney, formatAccountDisplayName, getTransactionDisplay } from "@spencare/domain-core";
 import type { AccountRow, CategoryRow, TransactionRow } from "@spencare/domain-application";
 import type { TransactionItemDetail } from "@spencare/domain-application";
 import {
@@ -350,7 +350,7 @@ export function TransactionDetailDialog({
                                     <SelectTrigger id={`refund-account-${item.id}`}><SelectValue /></SelectTrigger>
                                     <SelectContent>
                                       {accounts.filter((a) => a.currency === transaction.currency && ["bank", "cash", "credit_card"].includes(a.type)).map((a) => (
-                                        <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>
+                                        <SelectItem key={a.id} value={a.id}>{formatAccountDisplayName(a)}</SelectItem>
                                       ))}
                                     </SelectContent>
                                   </Select>

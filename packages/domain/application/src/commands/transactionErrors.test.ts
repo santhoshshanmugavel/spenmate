@@ -6,6 +6,7 @@ describe("mapTransactionErrorMessage", () => {
     ["account_not_eligible", "That account can't be used for this transaction."],
     ["category_not_found", "Choose a valid category."],
     ["category_required", "Choose a valid category."],
+    ["merchant_identity_not_found", "Choose a valid merchant."],
     ["invalid_amount", "Enter a valid amount."],
     ["same_account", "Choose two different accounts."],
     ["currency_mismatch", "Both accounts must use the same currency."],

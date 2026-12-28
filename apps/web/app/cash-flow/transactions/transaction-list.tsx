@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, PiggyBank, Search } from "lucide-react";
-import { Money as DomainMoney, getTransactionDisplay } from "@spencare/domain-core";
+import { Money as DomainMoney, formatAccountDisplayName, getTransactionDisplay } from "@spencare/domain-core";
 import type {
   AccountRow,
   CategoryRow,
@@ -346,7 +346,7 @@ export function TransactionList({
               <SelectItem value={ALL}>All accounts</SelectItem>
               {allAccounts.map((a) => (
                 <SelectItem key={a.id} value={a.id}>
-                  {a.name}
+                  {formatAccountDisplayName(a)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -563,7 +563,7 @@ export function TransactionList({
                   <SelectItem value={ALL}>All accounts</SelectItem>
                   {allAccounts.map((a) => (
                     <SelectItem key={a.id} value={a.id}>
-                      {a.name}
+                      {formatAccountDisplayName(a)}
                     </SelectItem>
                   ))}
                 </SelectContent>

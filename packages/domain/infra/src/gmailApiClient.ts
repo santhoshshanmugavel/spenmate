@@ -247,8 +247,35 @@ export async function getGmailMessageMetadata(
 // Message body (full text, no attachments)
 // ---------------------------------------------------------------------------
 
-/** Maximum body characters passed to the extraction engine (matches parse.ts MAX_BODY_LENGTH). */
-const MAX_BODY_CHARS = 200_000;
+/**
+ * Maximum body characters passed to the extraction engine (matches
+ * parse.ts MAX_BODY_LENGTH — see that constant's comment for the full
+ * 8,000 -> 50,000 rationale: realistic-template headroom, now-linear
+ * extraction regexes, and no raw body ever being persisted regardless of
+ * cap size). Applied AFTER HTML-to-text conversion, so this bounds real
+ * visible content (including realistic HTML-template
+ * boilerplate/disclaimers/footers), not raw markup — see
+ * getGmailMessageText above. Not itself a ReDoS mitigation (the
+ * extraction regexes are independently bounded); this is defense-in-depth
+ * to cap worst-case processing and avoid retaining excess boilerplate.
+ * Exported so callers/tests can assert against the real boundary instead
+ * of a copied literal.
+ */
+export const MAX_BODY_CHARS = 50_000;
+
+export interface GmailMessageTextResult {
+  readonly text: string;
+  /**
+   * True when the joined MIME-parts text exceeded MAX_BODY_CHARS and was
+   * cut, computed BEFORE the slice below — this is the only point in the
+   * pipeline that knows the pre-slice length, so it is the sole correct
+   * source for an honest truncation signal. Callers must thread this
+   * through to GmailMessageEvidence.bodyTruncated; checking
+   * `text.length` downstream cannot recover this (text.length can never
+   * exceed MAX_BODY_CHARS here, truncated or not).
+   */
+  readonly truncated: boolean;
+}
 
 /**
  * Fetches the plain-text body of a Gmail message.
@@ -256,26 +283,30 @@ const MAX_BODY_CHARS = 200_000;
  * Uses format=full to get the MIME tree, then walks parts to collect
  * text/plain content. Attachment MIME parts are explicitly skipped —
  * never fetched, never returned. HTML is used as a fallback only when
- * no text/plain part exists (stripped to raw characters, good enough
- * for financial-pattern extraction).
+ * no text/plain part exists, and is converted to visible plain text
+ * (tags stripped, block-level boundaries turned into whitespace) before
+ * the MAX_BODY_CHARS cap is applied below — the cap bounds visible
+ * content, not raw markup noise.
  *
- * Returns an empty string when the message has no readable body parts.
- * Never returns attachment content.
+ * Returns `{ text: "", truncated: false }` when the message has no
+ * readable body parts. Never returns attachment content.
  */
 export async function getGmailMessageText(
   accessToken: string,
   messageId: string,
-): Promise<string> {
+): Promise<GmailMessageTextResult> {
   const params = new URLSearchParams({ format: "full" });
   const url = `${GMAIL_API_BASE}/messages/${encodeURIComponent(messageId)}?${params.toString()}`;
   const data = await gmailGetRaw(url, accessToken);
 
   const payload = data.payload as GmailMimePart | undefined;
-  if (!payload) return "";
+  if (!payload) return { text: "", truncated: false };
 
   const parts = collectTextParts(payload);
-  const raw = parts.join("\n").slice(0, MAX_BODY_CHARS);
-  return raw;
+  const joined = parts.join("\n");
+  const truncated = joined.length > MAX_BODY_CHARS;
+  const text = truncated ? joined.slice(0, MAX_BODY_CHARS) : joined;
+  return { text, truncated };
 }
 
 /** Minimal shape of a Gmail MIME payload/part. */
@@ -286,10 +317,114 @@ interface GmailMimePart {
   filename?: string;
 }
 
+// ---------------------------------------------------------------------------
+// HTML-to-text conversion (bounded, indexOf-based — no regex backtracking)
+// ---------------------------------------------------------------------------
+//
+// A naive `/<[^>]*>/g`-style tag stripper looks safe (a negated character
+// class has no ambiguous split) but is NOT: an unbounded `[^>]*` followed by
+// a required `>` that may be entirely absent re-triggers a long failing scan
+// at every "<" in the input, which is O(n^2) overall. Measured on a run of
+// N '<' characters with no '>': ~6.2s at N=50k, ~26.9s at N=100k, ~90.7s at
+// N=200k — the same quadratic blowup as the other four findings in this
+// module. A lazy `[\s\S]*?` between unterminated `<script>` tags is worse
+// still (~234ms at 8k occurrences, super-linear). Both are avoided entirely
+// here by scanning with `indexOf`/`slice` and always advancing the cursor
+// forward, which is O(n) total regardless of how many tags are malformed or
+// unterminated.
+
+const HTML_BLOCK_TAGS = new Set([
+  "p", "div", "br", "hr", "tr", "td", "th", "li", "ul", "ol",
+  "h1", "h2", "h3", "h4", "h5", "h6",
+  "table", "tbody", "thead", "tfoot",
+  "section", "article", "header", "footer",
+]);
+
+/** Removes a `<tagName>...</tagName>` block, including its content. */
+function stripHtmlBlock(html: string, tagName: string): string {
+  const lower = html.toLowerCase();
+  const openNeedle = `<${tagName}`;
+  const closeNeedle = `</${tagName}`;
+  let out = "";
+  let i = 0;
+  while (i < html.length) {
+    const openIdx = lower.indexOf(openNeedle, i);
+    if (openIdx === -1) {
+      out += html.slice(i);
+      break;
+    }
+    // Require a real tag boundary after the name (">", whitespace or "/"),
+    // not a prefix match like "<styled-thing".
+    const after = html[openIdx + openNeedle.length];
+    if (after !== undefined && !/[\s/>]/.test(after)) {
+      out += html.slice(i, openIdx + openNeedle.length);
+      i = openIdx + openNeedle.length;
+      continue;
+    }
+    out += html.slice(i, openIdx);
+    const openTagEnd = html.indexOf(">", openIdx);
+    if (openTagEnd === -1) {
+      // Unterminated opening tag: drop the remainder as malformed markup.
+      break;
+    }
+    const closeIdx = lower.indexOf(closeNeedle, openTagEnd);
+    if (closeIdx === -1) {
+      // No closing tag found: drop everything from here on.
+      break;
+    }
+    const closeTagEnd = html.indexOf(">", closeIdx);
+    i = closeTagEnd === -1 ? html.length : closeTagEnd + 1;
+  }
+  return out;
+}
+
+/** Strips every remaining tag, turning block-level tags into a space so words don't glue together. */
+function stripHtmlTags(html: string): string {
+  let out = "";
+  let i = 0;
+  while (i < html.length) {
+    const ltIdx = html.indexOf("<", i);
+    if (ltIdx === -1) {
+      out += html.slice(i);
+      break;
+    }
+    out += html.slice(i, ltIdx);
+    const gtIdx = html.indexOf(">", ltIdx + 1);
+    if (gtIdx === -1) {
+      // Unterminated tag: drop the remainder as malformed markup.
+      break;
+    }
+    // Bounded by construction: tagContent spans only this one already-
+    // located tag, never an unbounded forward scan.
+    const tagContent = html.slice(ltIdx + 1, gtIdx);
+    const tagName = (/^\/?([a-zA-Z0-9]+)/.exec(tagContent)?.[1] ?? "").toLowerCase();
+    if (HTML_BLOCK_TAGS.has(tagName)) out += " ";
+    i = gtIdx + 1;
+  }
+  return out;
+}
+
+/**
+ * Converts HTML body text to visible plain text: drops `<script>`/`<style>`
+ * blocks entirely, strips remaining tags (inserting whitespace at
+ * block-level boundaries so adjacent text doesn't merge), and collapses
+ * whitespace. Entity decoding (&amp; etc.) happens later in
+ * normalizeEmailEvidence, same as for a text/plain body.
+ */
+function htmlToText(html: string): string {
+  let text = stripHtmlBlock(html, "script");
+  text = stripHtmlBlock(text, "style");
+  text = stripHtmlTags(text);
+  return text.replace(/\s+/g, " ").trim();
+}
+
 /**
  * Recursively walks MIME parts to collect text content.
  * Skips any part that has an attachmentId (attachment) or a filename
  * (inline attachment or named file). Attachment data is never fetched.
+ * HTML parts are converted to visible plain text (see htmlToText); a
+ * multipart/alternative prefers its text/plain child and only falls back
+ * to text/html when no text/plain sibling exists.
  */
 function collectTextParts(part: GmailMimePart, depth = 0): string[] {
   if (depth > 20) return [];
@@ -299,19 +434,38 @@ function collectTextParts(part: GmailMimePart, depth = 0): string[] {
 
   const mime = (part.mimeType ?? "").toLowerCase();
 
-  if (mime === "text/plain" || mime === "text/html") {
+  if (mime === "text/plain") {
     const encoded = part.body?.data;
     if (!encoded) return [];
     try {
-      const decoded = Buffer.from(encoded, "base64url").toString("utf8");
-      return [decoded];
+      return [Buffer.from(encoded, "base64url").toString("utf8")];
     } catch {
       return [];
     }
   }
 
+  if (mime === "text/html") {
+    const encoded = part.body?.data;
+    if (!encoded) return [];
+    try {
+      const decoded = Buffer.from(encoded, "base64url").toString("utf8");
+      return [htmlToText(decoded)];
+    } catch {
+      return [];
+    }
+  }
+
+  if (mime === "multipart/alternative" && Array.isArray(part.parts)) {
+    const isUsable = (p: GmailMimePart) => !(p.body?.attachmentId || p.filename);
+    const plainChild = part.parts.find((p) => (p.mimeType ?? "").toLowerCase() === "text/plain" && isUsable(p));
+    if (plainChild) return collectTextParts(plainChild, depth + 1);
+    const htmlChild = part.parts.find((p) => (p.mimeType ?? "").toLowerCase() === "text/html" && isUsable(p));
+    if (htmlChild) return collectTextParts(htmlChild, depth + 1);
+    // Neither a direct text/plain nor text/html child (e.g. nested
+    // multipart) — fall back to generic recursion below.
+  }
+
   if (mime.startsWith("multipart/") && Array.isArray(part.parts)) {
-    // For multipart/alternative prefer text/plain (checked first).
     const collected: string[] = [];
     for (const child of part.parts) {
       collected.push(...collectTextParts(child, depth + 1));

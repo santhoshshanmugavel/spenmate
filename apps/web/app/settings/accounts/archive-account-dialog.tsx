@@ -9,6 +9,7 @@ import {
 } from "@/components/spencare/consequential-action-preview";
 import { formatMinorUnits } from "@/lib/currency-format";
 import { toastConfirmed, toastError } from "@/lib/toast";
+import { formatAccountDisplayName } from "@spencare/domain-core";
 import { archiveAccountAction } from "./actions";
 import type { AccountRow } from "@spencare/domain-application";
 
@@ -75,9 +76,9 @@ export function ArchiveAccountDialog({
   const { label, value } = valueField(account);
   const preview: ActionPreview = {
     commandType: "archiveAccount",
-    summary: `Delete this account? "${account.name}" will be hidden from your accounts list. Nothing is permanently erased.`,
+    summary: `Delete this account? "${formatAccountDisplayName(account)}" will be hidden from your accounts list. Nothing is permanently erased.`,
     fields: [
-      { label: "Account", value: account.name },
+      { label: "Account", value: formatAccountDisplayName(account) },
       { label: "Type", value: accountTypeLabel(account.type) },
       { label, value, emphasis: true },
     ],
@@ -94,7 +95,7 @@ export function ArchiveAccountDialog({
       return;
     }
     setState("confirmed");
-    toastConfirmed(`${account.name} deleted.`);
+    toastConfirmed(`${formatAccountDisplayName(account)} deleted.`);
     setTimeout(() => {
       onArchived();
     }, 1200);

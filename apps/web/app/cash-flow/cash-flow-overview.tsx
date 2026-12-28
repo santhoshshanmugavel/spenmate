@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { CalendarClock, CreditCard, Search, Sparkles, Target } from "lucide-react";
 import { transactionTypeIcon } from "@/lib/transaction-type-icon";
-import { Money as DomainMoney, ACCOUNT_TYPE_LABELS, filterByCapability, getSpendableMinor, getTransactionDisplay } from "@spencare/domain-core";
+import { Money as DomainMoney, ACCOUNT_TYPE_LABELS, filterByCapability, formatAccountDisplayName, getSpendableMinor, getTransactionDisplay } from "@spencare/domain-core";
 import type {
   AccountRow,
   BudgetWithUsage,
@@ -295,7 +295,7 @@ export function CashFlowOverview({
             <SelectItem value="all">All accounts</SelectItem>
             {cashAccounts.map((a) => (
               <SelectItem key={a.id} value={a.id}>
-                {a.name} · {ACCOUNT_TYPE_LABELS[a.type]}
+                {formatAccountDisplayName(a)} · {ACCOUNT_TYPE_LABELS[a.type]}
               </SelectItem>
             ))}
           </SelectContent>

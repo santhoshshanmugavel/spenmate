@@ -22,7 +22,7 @@ import {
   updateAccount as updateAccountRow,
   type AccountRow,
 } from "@spencare/domain-infra";
-import { err, ok, type AuthContext, type Command, type Result } from "../types.js";
+import { err, ok, type AuthContext, type Command, type DomainError, type Result } from "../types.js";
 
 /**
  * Exactly the three commands domain-architecture.md §3 lists --
@@ -64,6 +64,7 @@ export const createAccount: Command<CreateAccountInput, AccountRow> = {
                   : null,
               institution: data.institution,
               last4: data.last4,
+              cardNetwork: data.cardNetwork ?? null,
             }
           : {}),
         ...(data.type === "investment" ? { marketValueMinor: data.marketValueMinor } : {}),
@@ -97,6 +98,13 @@ export const updateAccount: Command<UpdateAccountCommandInput, AccountRow> = {
     // Identity fields (institution/last4) are only meaningful for bank and
     // credit_card accounts. The non-discriminated updateAccountSchema cannot
     // enforce this at the type level, so it is enforced here server-side.
+    // Captured in this outer-scoped variable so the catch block below can
+    // word the `invalid_account_identity` trigger rejection for the right
+    // account type, without a second DB round-trip -- this fetch already
+    // only runs when institution/last4 is part of the update, which is
+    // exactly the same condition under which that trigger can fire (it
+    // only fires on UPDATE OF type, institution, last4).
+    let identityAccountType: AccountRow["type"] | undefined;
     if (parsed.data.institution !== undefined || parsed.data.last4 !== undefined) {
       const identityAccount = await getAccountRow(ctx.supabase, ctx.userId, accountId);
       if (!identityAccount) {
@@ -108,6 +116,7 @@ export const updateAccount: Command<UpdateAccountCommandInput, AccountRow> = {
           message: "Institution and account or card digits can only be set on bank and credit card accounts.",
         });
       }
+      identityAccountType = identityAccount.type;
     }
 
     // Bill-due-day is only meaningful for credit cards -- the shared
@@ -156,11 +165,52 @@ export const updateAccount: Command<UpdateAccountCommandInput, AccountRow> = {
     try {
       const row = await updateAccountRow(ctx.supabase, ctx.userId, accountId, parsed.data);
       return ok(row);
-    } catch {
-      return err({ code: "update_failed", message: "Couldn't save your changes. Try again." });
+    } catch (e) {
+      return err(mapUpdateAccountError(e, identityAccountType));
     }
   },
 };
+
+/**
+ * Same shape-safe extraction as the other command files' identical
+ * `extractErrorMessage` (goals.ts, bills.ts, plans.ts, budgets.ts,
+ * imports.ts) -- a real Supabase/Postgres error thrown by `if (error)
+ * throw error;` in the infra layer is a plain `{code, details, hint,
+ * message}`-SHAPED OBJECT, never a genuine `Error` instance, so
+ * `e instanceof Error` alone would silently never match.
+ */
+function extractErrorMessage(e: unknown): string {
+  if (e instanceof Error) return e.message;
+  if (typeof e === "object" && e !== null && "message" in e && typeof (e as { message: unknown }).message === "string") {
+    return (e as { message: string }).message;
+  }
+  return String(e);
+}
+
+/**
+ * `public.enforce_account_identity_contract()` (migration
+ * 20261226000001) raises plain `invalid_account_identity` when an UPDATE
+ * would clear or corrupt an already-complete institution/last4 on a
+ * bank/credit_card account. That trigger is intentionally strict --
+ * "never silently lose a valid identity" -- and retrying the same request
+ * will never succeed, so this is distinguished from every other
+ * update_failed cause with its own typed code and a message that tells
+ * the user what to actually do, instead of the generic "try again" that
+ * previously swallowed it indistinguishably from a transient failure.
+ * Every other failure (connection errors, other constraints, auth) falls
+ * through to the unchanged generic fallback.
+ */
+function mapUpdateAccountError(e: unknown, accountType: AccountRow["type"] | undefined): DomainError {
+  const msg = extractErrorMessage(e);
+  if (msg.includes("invalid_account_identity")) {
+    const subject = accountType === "credit_card" ? "card" : "account";
+    return {
+      code: "invalid_account_identity",
+      message: `This ${subject} already has an institution and number ending saved — they can't be cleared, only changed. Enter a valid institution and 4-digit number to update them.`,
+    };
+  }
+  return { code: "update_failed", message: "Couldn't save your changes. Try again." };
+}
 
 // ---------------------------------------------------------------------------
 // Financial correction commands — each routes through a SECURITY DEFINER RPC

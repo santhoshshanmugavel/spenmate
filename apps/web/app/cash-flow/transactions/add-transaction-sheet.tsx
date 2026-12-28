@@ -12,7 +12,7 @@ import {
 } from "@spencare/validation";
 import type { AccountRow, CategoryRow } from "@spencare/domain-application";
 import type { ReceiptExtraction } from "@spencare/ai";
-import { ACCOUNT_TYPE_LABELS, filterByCapability } from "@spencare/domain-core";
+import { ACCOUNT_TYPE_LABELS, filterByCapability, formatAccountDisplayName } from "@spencare/domain-core";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -74,7 +74,7 @@ function AccountSelect({
         <SelectContent>
           {accounts.map((a) => (
             <SelectItem key={a.id} value={a.id}>
-              {a.name} · {ACCOUNT_TYPE_LABELS[a.type]}
+              {formatAccountDisplayName(a)} · {ACCOUNT_TYPE_LABELS[a.type]}
             </SelectItem>
           ))}
         </SelectContent>
@@ -341,7 +341,7 @@ function ExpenseIncomeForm({
         easily misread as spending cash they still have.
       */}
       {kind === "expense" && selectedAccount?.type === "credit_card" ? (
-        <p className="text-xs text-muted-foreground">This adds to what you owe on {selectedAccount.name} -- it doesn&apos;t reduce cash in any other account.</p>
+        <p className="text-xs text-muted-foreground">This adds to what you owe on {formatAccountDisplayName(selectedAccount)} -- it doesn&apos;t reduce cash in any other account.</p>
       ) : null}
       {kind === "expense" ? (
         <Button

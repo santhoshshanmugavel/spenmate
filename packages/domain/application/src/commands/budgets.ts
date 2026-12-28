@@ -206,5 +206,6 @@ function mapBudgetError(e: unknown, fallback: string): string {
     return "A budget for this category and month already exists.";
   }
   if (msg.includes("budgets_amount_nonnegative")) return "Enter a valid amount.";
+  if (msg.includes("category_not_found") || msg.includes("category_required")) return "Choose a valid category.";
   return fallback;
 }

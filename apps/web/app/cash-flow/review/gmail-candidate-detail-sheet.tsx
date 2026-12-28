@@ -965,6 +965,7 @@ function humaniseWarning(code: string): string {
     direction_conflict: "Conflicting signals about whether this is a debit or credit.",
     ambiguous_event_unresolved: "The event type could not be determined with certainty.",
     amount_conflict: "Multiple different amounts were found in this email.",
+    body_truncated: "This email was too long to read in full, so the amount, date, or other details shown may be missing or incorrect.",
     upi_weak_evidence: "UPI payment inferred from limited evidence.",
     marketing_with_amount: "Email appears promotional; transaction details may not be real.",
   };

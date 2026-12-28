@@ -27,7 +27,8 @@ node .opencode/sync-agents.mjs --check    # verify agents + installed skills
 `--check` validates registry duplicates, missing agent definitions or skills, YAML
 frontmatter, per-agent skill assignments, and permission invariants (default deny,
 read-only Design Critic, GitHub merge denied, Vercel only for DevOps, Supabase allow-list,
-Figma work account denied, delegation only for the Lead). A write run backs up every
+per-role personal Figma tiers with named tools only and `figma-cli` gated, Figma work account
+denied, delegation only for the Lead). A write run backs up every
 changed file under `backups/pre-sync-<timestamp>/` before overwriting it.
 
 Generated agents have no model pin. Subagents inherit the parent session's selected
@@ -64,7 +65,17 @@ Every agent starts from a default deny and receives only what its role needs.
 | Private secret requests | Lead, DevOps, Database & Security, Application Security, AI Systems, MCP Platform |
 | Supabase MCP | Database & Security + Data (reads allowed, mutations ask); Backend + App Security (everything asks) |
 | Vercel MCP | DevOps only (production actions ask, deletes denied) |
-| Figma (personal) | Read and extract: all roles when requested. Authoring: design roles only when requested. |
+| Figma (personal), author | Product Designer, Design Systems Architect, Interaction/Motion Designer, Service Designer, Design Engineer: read tools plus canvas and Code Connect write tools, only when explicitly requested. `figma-cli` allowed. |
+| Figma (personal), read-only | Lead, Product Manager, Frontend Architect, UX Writer, UX Researcher, Visual QA, Accessibility Specialist, Design Critic: read and extract tools only. `figma-cli` denied. |
+| Figma (personal), none | All other roles. Every `figma-personal_*` tool and `figma-cli` is denied. |
+
+Figma tiers live in `AGENT_POLICY` (`figma: 'author' | 'read'`, omitted for none) in
+`sync-agents.mjs`. Tools are granted by name from `FIGMA_READ_TOOLS` and
+`FIGMA_AUTHOR_TOOLS`; there is no `figma-personal_*` allow, so account-level tools (Weave,
+custom skills, generative plugins, shaders, library-guideline updates, comment resolution,
+branch creation, AI image generation) stay denied for every agent. `figma-cli` edits Figma
+live from the shell and bypasses MCP permissions, so shell-capable roles below the author
+tier have it denied by shell rule. Work account and Google Drive are denied for everyone.
 
 GitHub is available to agents for inspection and PR work, except the read-only Design
 Critic, which has no GitHub MCP access. Merging a pull request, deleting a repository,
@@ -73,6 +84,9 @@ agent; those stay human-only.
 
 ## Important limitations
 
+- A sync overwrites the generated agent files. Rules added to them by hand (for example a
+  `docker_*` allow appended to each agent) are lost on the next write run, and the backup is
+  the only record. Put lasting policy in `rulesFor` / `AGENT_POLICY` instead.
 - Agent definitions are loaded when a session starts. Reload OpenChamber (or start a new
   session) after changing `agents/`.
 - The global permission mode is currently `auto`. OpenChamber's runtime upgrades any

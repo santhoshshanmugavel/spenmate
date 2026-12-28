@@ -1,10 +1,22 @@
 /**
  * Canonical upcoming financial event projection.
  *
- * ONE source of truth for forward-looking financial obligations. Every
- * surface (Upcoming page, Cash Flow Overview, Home widget, MCP, Spensa,
- * notifications) must call getUpcomingProjection rather than running its
- * own recurrence algorithm.
+ * ONE source of truth for forward-looking financial obligations. Any surface
+ * that needs this exact recurrence/preparation/dedup logic must call
+ * getUpcomingProjection rather than running its own algorithm.
+ *
+ * Actual current consumers (verified by import trace, not assumed): the
+ * Upcoming page (apps/web/app/cash-flow/upcoming/page.tsx) and Cash Flow
+ * Overview (apps/web/app/cash-flow/page.tsx) only. MCP, Spensa, the Home
+ * widget, and notifications do NOT call this function today -- each uses
+ * its own narrower query (e.g. getUpcomingBills, listUpcoming,
+ * calculatePlanUpcomingAmount) for its own purpose. An earlier version of
+ * this docstring claimed those four as consumers; that claim was traced to
+ * a documentation error in docs/phase-40/plans-gate0-architecture-assessment.md
+ * that propagated forward uncorrected -- it was never an implemented or
+ * planned wiring. If a future change genuinely needs a surface to converge
+ * onto this function, that belongs in a roadmap/planning doc with an
+ * explicit gate, not asserted here as present-tense fact.
  *
  * Event kinds:
  *   commitment_payment  -- a planned commitment due on a date
@@ -47,6 +59,7 @@ import {
   type RecurrenceInterval,
   type EpfoContributionProfile,
   type CurrencyCode,
+  formatAccountDisplayName,
 } from "@spencare/domain-core";
 
 import { listCommitments, listUpcoming } from "./plannedCommitments.js";
@@ -744,7 +757,7 @@ export async function getUpcomingProjection(
         id: projectedId("cc_payment", account.id, billDueDate),
         kind: "credit_card_payment",
         date: billDueDate,
-        title: `${account.name} bill`,
+        title: `${formatAccountDisplayName(account)} bill`,
         subtitle,
         amountMinor,
         currency: account.currency,
@@ -796,7 +809,7 @@ export async function getUpcomingProjection(
             id: e.id,
             kind: "epfo_contribution",
             date: e.expectedDate,
-            title: account.name,
+            title: formatAccountDisplayName(account),
             subtitle: labelForEpfoKind(e.kind),
             amountMinor: Number(e.expectedAmountMinor),
             currency: e.currency,

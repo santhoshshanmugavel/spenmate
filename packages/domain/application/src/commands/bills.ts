@@ -284,6 +284,7 @@ function mapBillError(e: unknown, fallback: string): string {
   if (msg.includes("prediction_already_settled")) return "This bill has already been settled.";
   if (msg.includes("account_not_eligible")) return "That account can't be used for this payment.";
   if (msg.includes("category_not_found") || msg.includes("category_required")) return "Choose a valid category.";
+  if (msg.includes("merchant_identity_not_found")) return "Choose a valid merchant.";
   if (msg.includes("invalid_amount")) return "Enter a valid amount.";
   if (msg.includes("transaction_not_found")) return "That transaction no longer exists.";
   if (msg.includes("transaction_not_eligible")) return "Only expense transactions can settle a bill.";

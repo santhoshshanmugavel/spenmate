@@ -276,42 +276,27 @@ describe("proposeCommand — canonical confirmation cascade (Phase 18: relocated
 });
 
 describe("confirmCommand", () => {
-  it("uses the token-resolved MCP session for a transfer, not the generic confirmation RPC", async () => {
+  it("rejects an MCP-sourced transfer confirmed via the generic path regardless of actor, pointing to the dedicated approval page", async () => {
     const { callConfirmCommand, callConfirmApprovedMcpTransfer, getPendingConfirmation } = await import("@spencare/domain-infra");
     vi.mocked(getPendingConfirmation).mockResolvedValue({
-      id: "conf-transfer", user_id: "u1", command_type: "transfer",
+      id: "conf-transfer", user_id: "u1", source: "mcp", command_type: "transfer",
     } as never);
-    vi.mocked(callConfirmApprovedMcpTransfer).mockResolvedValue({ transferred: true });
     const { confirmCommand } = await import("./confirmation.js");
     const mcpCtx = { ...ctx, mcpSessionId: "trusted-session" };
     const result = await confirmCommand(mcpCtx, "conf-transfer", "mcp");
-    expect(result).toEqual({ ok: true, result: { transferred: true } });
-    expect(callConfirmApprovedMcpTransfer).toHaveBeenCalledWith(ctx.supabase, "conf-transfer", "trusted-session");
-    expect(callConfirmCommand).not.toHaveBeenCalled();
-  });
-
-  it("fails closed for an MCP transfer without a token-resolved session", async () => {
-    const { callConfirmCommand, callConfirmApprovedMcpTransfer, getPendingConfirmation } = await import("@spencare/domain-infra");
-    vi.mocked(getPendingConfirmation).mockResolvedValue({
-      id: "conf-transfer", user_id: "u1", command_type: "transfer",
-    } as never);
-    const { confirmCommand } = await import("./confirmation.js");
-    expect(await confirmCommand(ctx, "conf-transfer", "mcp")).toMatchObject({
-      ok: false, error: { code: "not_authorized" },
-    });
+    expect(result).toMatchObject({ ok: false, error: { code: "mcp_confirmation_requires_dedicated_approval" } });
     expect(callConfirmApprovedMcpTransfer).not.toHaveBeenCalled();
     expect(callConfirmCommand).not.toHaveBeenCalled();
   });
 
-  it("does not expose unexpected database details to an MCP client", async () => {
-    const { callConfirmApprovedMcpTransfer, getPendingConfirmation } = await import("@spencare/domain-infra");
+  it("does not expose unexpected database details to an MCP actor", async () => {
+    const { callConfirmCommand, getPendingConfirmation } = await import("@spencare/domain-infra");
     vi.mocked(getPendingConfirmation).mockResolvedValue({
-      id: "conf-transfer", user_id: "u1", command_type: "transfer",
+      id: "conf-1", user_id: "u1", source: "mcp", command_type: "createTransaction",
     } as never);
-    vi.mocked(callConfirmApprovedMcpTransfer).mockRejectedValue(new Error("private database details"));
+    vi.mocked(callConfirmCommand).mockRejectedValue(new Error("private database details"));
     const { confirmCommand } = await import("./confirmation.js");
-    const mcpCtx = { ...ctx, mcpSessionId: "trusted-session" };
-    const result = await confirmCommand(mcpCtx, "conf-transfer", "mcp");
+    const result = await confirmCommand(ctx, "conf-1", "mcp");
     expect(result).toEqual({ ok: false, error: { code: "unknown_error", message: "Could not confirm that action." } });
   });
 
@@ -447,7 +432,7 @@ describe("confirmCommand", () => {
     const result = await confirmCommand(ctx, "conf-budget", "spensa");
 
     expect(result).toEqual({ ok: true, result: { id: "budget-1", amount_minor: 20_000 } });
-    expect(getPendingConfirmation).not.toHaveBeenCalled();
+    expect(getPendingConfirmation).toHaveBeenCalledWith(ctx.supabase, "u1", "conf-budget");
     expect(callConfirmCommand).toHaveBeenCalledWith(ctx.supabase, "u1", "conf-budget", "spensa");
   });
 
@@ -472,6 +457,149 @@ describe("confirmCommand", () => {
     const result = await confirmCommand(ctx, "conf-1", "spensa");
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.code).toBe("confirmation_not_pending");
+  });
+});
+
+describe("confirmCommand — SECURITY FIX: MCP restrictions key off the proposal's own stored `pending.source`, never the caller-supplied `actor` argument", () => {
+  // confirmCommandAction (apps/web/app/spensa/actions.ts) is the only production
+  // caller of this generic path and it hardcodes actor: "spensa" unconditionally.
+  // It never reads the confirmation's own stored `source`. Before the fix, a
+  // proposal genuinely created with source: "mcp" (e.g. via the MCP
+  // proposeUpdatePrivacyMode/proposeUpdateProfile/proposeTransfer tools) could be
+  // confirmed through this same-user, authenticated Server Action with none of the
+  // MCP-specific restrictions applied, because those restrictions only ran inside
+  // an `actor === "mcp"` branch this real call never enters. These tests prove the
+  // bypass is now closed, using the exact production call shape
+  // `confirmCommand(ctx, id, "spensa")`.
+  it.each(["updatePrivacyMode", "updateProfile"] as const)(
+    "REJECTS an MCP-sourced %s proposal confirmed via the generic path with actor='spensa'",
+    async (commandType) => {
+      const { callConfirmCommand, getPendingConfirmation } = await import("@spencare/domain-infra");
+      vi.mocked(getPendingConfirmation).mockResolvedValue({
+        id: "conf-mcp-privacy",
+        user_id: "u1",
+        source: "mcp",
+        command_type: commandType,
+        payload: { enabled: false },
+        preview: {},
+        status: "pending",
+        created_at: "",
+        expires_at: "",
+        confirmed_at: null,
+        cancelled_at: null,
+      } as never);
+      vi.mocked(callConfirmCommand).mockResolvedValue({ updated: true } as never);
+
+      const { confirmCommand } = await import("./confirmation.js");
+      const result = await confirmCommand(ctx, "conf-mcp-privacy", "spensa");
+
+      expect(result).toMatchObject({ ok: false, error: { code: "mcp_confirmation_not_allowed" } });
+      expect(getPendingConfirmation).toHaveBeenCalledWith(ctx.supabase, "u1", "conf-mcp-privacy");
+      expect(callConfirmCommand).not.toHaveBeenCalled();
+    },
+  );
+
+  it("REJECTS an MCP-sourced transfer proposal confirmed via the generic path with actor='spensa', pointing to the dedicated approval page", async () => {
+    const { callConfirmCommand, callConfirmApprovedMcpTransfer, getPendingConfirmation } = await import("@spencare/domain-infra");
+    vi.mocked(getPendingConfirmation).mockResolvedValue({
+      id: "conf-mcp-transfer",
+      user_id: "u1",
+      source: "mcp",
+      command_type: "transfer",
+      payload: { fromAccountId: "a1", toAccountId: "a2", amountMinor: 50_000, occurredAt: "2026-12-27" },
+      preview: {},
+      status: "pending",
+      created_at: "",
+      expires_at: "",
+      confirmed_at: null,
+      cancelled_at: null,
+    } as never);
+    vi.mocked(callConfirmCommand).mockResolvedValue({ id: "txn-transfer", type: "transfer" } as never);
+
+    const { confirmCommand } = await import("./confirmation.js");
+    const result = await confirmCommand(ctx, "conf-mcp-transfer", "spensa");
+
+    expect(result).toMatchObject({ ok: false, error: { code: "mcp_confirmation_requires_dedicated_approval" } });
+    expect(callConfirmApprovedMcpTransfer).not.toHaveBeenCalled();
+    expect(getPendingConfirmation).toHaveBeenCalledWith(ctx.supabase, "u1", "conf-mcp-transfer");
+    expect(callConfirmCommand).not.toHaveBeenCalled();
+  });
+
+  it.each(["spensa", "web"] as const)(
+    "still allows a %s-sourced transfer/updateProfile/updatePrivacyMode proposal to be confirmed normally",
+    async (source) => {
+      const { callConfirmCommand, getPendingConfirmation } = await import("@spencare/domain-infra");
+      for (const commandType of ["transfer", "updateProfile", "updatePrivacyMode"] as const) {
+        vi.mocked(getPendingConfirmation).mockResolvedValue({
+          id: "conf-ok",
+          user_id: "u1",
+          source,
+          command_type: commandType,
+          payload: {},
+          preview: {},
+          status: "pending",
+          created_at: "",
+          expires_at: "",
+          confirmed_at: null,
+          cancelled_at: null,
+        } as never);
+        vi.mocked(callConfirmCommand).mockResolvedValue({ ok: true } as never);
+
+        const { confirmCommand } = await import("./confirmation.js");
+        const result = await confirmCommand(ctx, "conf-ok", "spensa");
+
+        expect(result).toEqual({ ok: true, result: { ok: true } });
+        expect(callConfirmCommand).toHaveBeenCalledWith(ctx.supabase, "u1", "conf-ok", "spensa");
+      }
+    },
+  );
+
+  it("does NOT block a web-sourced transfer just because the caller passes actor='mcp' -- the gate is pending.source, never actor", async () => {
+    const { callConfirmCommand, getPendingConfirmation } = await import("@spencare/domain-infra");
+    vi.mocked(getPendingConfirmation).mockResolvedValue({
+      id: "conf-web-transfer",
+      user_id: "u1",
+      source: "web",
+      command_type: "transfer",
+      payload: { fromAccountId: "a1", toAccountId: "a2", amountMinor: 10_000 },
+      preview: {},
+      status: "pending",
+      created_at: "",
+      expires_at: "",
+      confirmed_at: null,
+      cancelled_at: null,
+    } as never);
+    vi.mocked(callConfirmCommand).mockResolvedValue({ id: "txn-transfer", type: "transfer" } as never);
+
+    const { confirmCommand } = await import("./confirmation.js");
+    const result = await confirmCommand(ctx, "conf-web-transfer", "mcp");
+
+    expect(result).toEqual({ ok: true, result: { id: "txn-transfer", type: "transfer" } });
+    expect(callConfirmCommand).toHaveBeenCalledWith(ctx.supabase, "u1", "conf-web-transfer", "mcp");
+  });
+
+  it("still allows an MCP-sourced createTransaction proposal to be confirmed via the normal web Confirm button, unaffected by the transfer/privacy/profile restrictions", async () => {
+    const { callConfirmCommand, getPendingConfirmation } = await import("@spencare/domain-infra");
+    vi.mocked(getPendingConfirmation).mockResolvedValue({
+      id: "conf-mcp-txn",
+      user_id: "u1",
+      source: "mcp",
+      command_type: "createTransaction",
+      payload: { accountId: "a1", amountMinor: 1_000, type: "expense" },
+      preview: {},
+      status: "pending",
+      created_at: "",
+      expires_at: "",
+      confirmed_at: null,
+      cancelled_at: null,
+    } as never);
+    vi.mocked(callConfirmCommand).mockResolvedValue({ id: "txn-1", type: "expense" } as never);
+
+    const { confirmCommand } = await import("./confirmation.js");
+    const result = await confirmCommand(ctx, "conf-mcp-txn", "spensa");
+
+    expect(result).toEqual({ ok: true, result: { id: "txn-1", type: "expense" } });
+    expect(callConfirmCommand).toHaveBeenCalledWith(ctx.supabase, "u1", "conf-mcp-txn", "spensa");
   });
 });
 

@@ -32,6 +32,8 @@ const account: AccountRow = {
   payment_due_day: null,
   institution: null,
   last4: null,
+
+  card_network: null,
 };
 
 describe("<ArchiveAccountDialog> — accessibility", () => {
@@ -133,5 +135,60 @@ describe("<ArchiveAccountDialog> — content", () => {
     expect(
       screen.getByText(/couldn't archive the account/i, { ignore: ".sr-only" }),
     ).toBeInTheDocument();
+  });
+});
+
+// ── B1: formatAccountDisplayName adoption ───────────────────────────────────
+
+describe("<ArchiveAccountDialog> — account identity display (B1)", () => {
+  const accountWithIdentity: AccountRow = {
+    id: "acc-id-2",
+    user_id: "u1",
+    type: "bank",
+    name: "HDFC Savings Account",
+    currency: "INR",
+    balance_minor: 12500000,
+    credit_limit_minor: null,
+    credit_used_minor: null,
+    market_value_minor: null,
+    is_archived: false,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+    statement_close_day: null,
+    payment_due_day: null,
+    institution: "HDFC Bank",
+    last4: "8584",
+
+    card_network: null,
+  };
+
+  it("formatted name with last4 appears in both summary and field (at least once)", () => {
+    render(
+      <ArchiveAccountDialog account={accountWithIdentity} open onOpenChange={() => {}} onArchived={() => {}} />,
+    );
+    const matches = screen.getAllByText(/HDFC Savings Account \(•••• 8584\)/);
+    expect(matches.length).toBeGreaterThan(0);
+  });
+
+  it("account field row shows formatted name as the definition value", () => {
+    render(
+      <ArchiveAccountDialog account={accountWithIdentity} open onOpenChange={() => {}} onArchived={() => {}} />,
+    );
+    expect(screen.getAllByText("HDFC Savings Account (•••• 8584)").length).toBeGreaterThan(0);
+  });
+
+  it("institution name alone is NOT shown in the confirmation fields", () => {
+    render(
+      <ArchiveAccountDialog account={accountWithIdentity} open onOpenChange={() => {}} onArchived={() => {}} />,
+    );
+    expect(screen.queryByText("HDFC Bank (•••• 8584)")).not.toBeInTheDocument();
+  });
+
+  it("account without last4 shows name alone in confirmation", () => {
+    const noSuffix = { ...accountWithIdentity, last4: null };
+    render(
+      <ArchiveAccountDialog account={noSuffix} open onOpenChange={() => {}} onArchived={() => {}} />,
+    );
+    expect(screen.getAllByText(/HDFC Savings Account/).length).toBeGreaterThan(0);
   });
 });

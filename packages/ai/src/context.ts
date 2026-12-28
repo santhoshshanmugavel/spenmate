@@ -20,6 +20,7 @@ import {
   redactGoalSummaries,
   redactBillSummaries,
   redactCashFlowSummary,
+  formatAccountNameForAi,
 } from "@spencare/domain-core";
 import type {
   AiFinancialSnapshotRedacted,
@@ -190,7 +191,7 @@ export async function buildAiContext(ctx: AuthContext, uiContext?: AiContext["ui
     const accounting = requireCreditCardAccounting(a);
     return {
       accountId: a.id,
-      accountName: a.name,
+      accountName: formatAccountNameForAi(a),
       outstandingMinor: privacyModeEnabled ? null : accounting.cardDebtMinor,
       issuerCreditBalanceMinor: privacyModeEnabled ? null : accounting.issuerCreditBalanceMinor,
       cashAdvancePoolMinor: privacyModeEnabled ? null : accounting.cashAdvancePoolMinor,
@@ -207,7 +208,7 @@ export async function buildAiContext(ctx: AuthContext, uiContext?: AiContext["ui
     .filter(({ billing }) => billing !== null && billing.obligation.remainingMinor > 0)
     .map(({ account: a, billing }) => ({
       id: `cc-payment-${a.id}`,
-      merchant: a.name,
+      merchant: formatAccountNameForAi(a),
       expectedAmountMinor: billing!.obligation.remainingMinor,
       currency: CURRENCY,
       expectedDate: billing!.obligation.dueDate ?? billing!.snapshot.openCycle.dueDate,

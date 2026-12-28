@@ -10,7 +10,7 @@ import {
   type GoalContributionFrequencyInput,
 } from "@spencare/validation";
 import type { AccountRow, GoalRow, GoalContributionPlanRow } from "@spencare/domain-application";
-import { ACCOUNT_TYPE_LABELS, FREQUENCY_LABELS, calculateNextOccurrence } from "@spencare/domain-core";
+import { ACCOUNT_TYPE_LABELS, FREQUENCY_LABELS, calculateNextOccurrence, formatAccountDisplayName } from "@spencare/domain-core";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -253,7 +253,7 @@ export function EditGoalSheet({
                   <SelectContent>
                     {selectableAccounts.map((a) => (
                       <SelectItem key={a.id} value={a.id}>
-                        {a.name} · {ACCOUNT_TYPE_LABELS[a.type]}
+                        {formatAccountDisplayName(a)} · {ACCOUNT_TYPE_LABELS[a.type]}
                       </SelectItem>
                     ))}
                   </SelectContent>

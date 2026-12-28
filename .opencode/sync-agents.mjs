@@ -116,6 +116,15 @@ const CORE_ALLOW = [
   'openchamber_web',
 ];
 
+// Figma (personal account only). Access is tiered per role and every tool is
+// granted by name: there is deliberately no `figma-personal_*` allow rule, so
+// account-level tools (Weave, custom skills, generative plugins, shaders,
+// library-guideline updates, comment resolution, branch creation, AI image
+// generation) stay denied for every agent unless added to a list below.
+//
+//   author  read tools + canvas/Code Connect write tools; figma-cli allowed
+//   read    read tools only; figma-cli denied
+//   (none)  no Figma access at all; figma-cli denied
 const FIGMA_READ_TOOLS = [
   'whoami',
   'create_session',
@@ -126,14 +135,52 @@ const FIGMA_READ_TOOLS = [
   'get_figjam',
   'get_libraries',
   'get_library_guidelines',
+  'list_library_guidelines',
   'search_design_system',
   'get_interaction_context',
   'get_motion_context',
+  'export_video',
   'get_code_connect_map',
+  'get_code_connect_suggestions',
+  'get_context_for_code_connect',
   'get_comments',
   'download_assets',
   'send_feedback',
 ];
+
+const FIGMA_AUTHOR_TOOLS = [
+  'use_figma',
+  'create_new_file',
+  'generate_figma_design',
+  'html_to_figma',
+  'send_code_to_figma',
+  'upload_assets',
+  'generate_diagram',
+  'save_file_version',
+  'add_code_connect_map',
+  'send_code_connect_mappings',
+];
+
+// figma-cli drives Figma live from the shell and bypasses MCP permissions, so
+// it is denied for every role below the author tier. The shell scanner emits
+// one resource per simple command, so start-anchored patterns are sufficient.
+const FIGMA_CLI_SHELL_DENY = [
+  'figma-cli *',
+  'figma-ds-cli *',
+  '*/figma-cli *',
+  '*/figma-ds-cli *',
+];
+
+const FIGMA_TIERS = ['author', 'read'];
+
+const FIGMA_TIER_NOTES = {
+  author:
+    '- **Role access: read and authoring.** Extract references freely; edit the personal Figma file only when explicitly asked. Account-level tools (custom skills, generative plugins, shaders, Weave, comment resolution, branch creation, AI image generation) are not available to this role.',
+  read: '- **Role access: read-only.** Extract and cite references, but you cannot edit Figma files, and you must not use `figma-cli`, which can edit them. If a design change is needed, report the Figma node and the change to the Lead or the design owner.',
+};
+
+const FIGMA_NO_ACCESS_NOTE =
+  '- **Role access: none.** This role has no Figma access. Do not use `figma-personal`, `figma-work`, `figma-cli`, direct Figma API credentials, or any other account. Ask the Lead for the extracted design values and the cited Figma node instead.';
 
 function rulesFor(policy) {
   const rules = [['*', '*', 'deny']];
@@ -158,10 +205,17 @@ function rulesFor(policy) {
   for (const action of GITHUB_DENY) rules.push([action, '*', 'deny']);
 
   // Figma: this team uses the personal account only; work and Drive are off.
-  if (policy.figma === 'design') rules.push(['figma-personal_*', '*', 'allow']);
-  else {
-    rules.push(['figma-personal_*', '*', 'deny']);
+  // Default deny, then grant named tools by tier (see FIGMA_* above). Later
+  // rules win, so the per-tool allows override the wildcard deny.
+  rules.push(['figma-personal_*', '*', 'deny']);
+  if (policy.figma === 'read' || policy.figma === 'author') {
     for (const tool of FIGMA_READ_TOOLS) rules.push([`figma-personal_${tool}`, '*', 'allow']);
+  }
+  if (policy.figma === 'author') {
+    for (const tool of FIGMA_AUTHOR_TOOLS) rules.push([`figma-personal_${tool}`, '*', 'allow']);
+  } else if (policy.shell) {
+    // Must come after the broad shell allow above.
+    for (const resource of FIGMA_CLI_SHELL_DENY) rules.push(['shell', resource, 'deny']);
   }
   rules.push(['figma-work_*', '*', 'deny']);
   rules.push(['google-drive_*', '*', 'deny']);
@@ -191,12 +245,12 @@ function rulesFor(policy) {
 
 // Per-role capabilities. Everything not listed falls back to the defaults:
 // no shell, no file writes, no subagent spawning, no secret access, and no
-// Supabase/Vercel MCP access or Figma authoring access.
+// Supabase/Vercel/Figma MCP access. `figma` is 'author' | 'read' | omitted.
 const AGENT_POLICY = {
-  'spenmate-lead': { shell: true, edit: true, subagent: true, secret: true },
-  'spenmate-product-manager': { edit: true },
-  'spenmate-product-designer': { edit: true, figma: 'design' },
-  'spenmate-frontend-architect': { shell: true, edit: true },
+  'spenmate-lead': { shell: true, edit: true, subagent: true, secret: true, figma: 'read' },
+  'spenmate-product-manager': { edit: true, figma: 'read' },
+  'spenmate-product-designer': { edit: true, figma: 'author' },
+  'spenmate-frontend-architect': { shell: true, edit: true, figma: 'read' },
   'spenmate-backend-engineer': { shell: true, edit: true, supabase: 'all-ask' },
   'spenmate-database-security': {
     shell: true,
@@ -208,8 +262,8 @@ const AGENT_POLICY = {
   'spenmate-code-reviewer': {},
   'spenmate-ai-systems-engineer': { shell: true, edit: true, secret: true },
   'spenmate-devops-engineer': { shell: true, edit: true, secret: true, vercel: 'devops' },
-  'spenmate-ux-writer': { edit: true },
-  'spenmate-visual-qa': { shell: true, figma: 'design' },
+  'spenmate-ux-writer': { edit: true, figma: 'read' },
+  'spenmate-visual-qa': { shell: true, figma: 'read' },
   'spenmate-product-analytics': { shell: true, edit: true },
   'spenmate-application-security': {
     shell: true,
@@ -220,15 +274,15 @@ const AGENT_POLICY = {
   'spenmate-performance-engineer': { shell: true },
   'spenmate-technical-documentation': { edit: true },
   'spenmate-product-operations': { edit: true },
-  'spenmate-ux-researcher': { edit: true },
-  'spenmate-design-systems-architect': { edit: true, figma: 'design' },
-  'spenmate-interaction-motion-designer': { edit: true, figma: 'design' },
-  'spenmate-accessibility-specialist': { shell: true, figma: 'design' },
-  'spenmate-design-engineer': { shell: true, edit: true, figma: 'design' },
-  'spenmate-service-designer': { edit: true, figma: 'design' },
+  'spenmate-ux-researcher': { edit: true, figma: 'read' },
+  'spenmate-design-systems-architect': { edit: true, figma: 'author' },
+  'spenmate-interaction-motion-designer': { edit: true, figma: 'author' },
+  'spenmate-accessibility-specialist': { shell: true, figma: 'read' },
+  'spenmate-design-engineer': { shell: true, edit: true, figma: 'author' },
+  'spenmate-service-designer': { edit: true, figma: 'author' },
   'spenmate-mcp-ai-platform-engineer': { shell: true, edit: true, secret: true },
   'spenmate-data-engineer': { shell: true, edit: true, supabase: 'mutations-ask' },
-  'spenmate-design-critic': { github: 'none', notion: 'none' },
+  'spenmate-design-critic': { github: 'none', notion: 'none', figma: 'read' },
 };
 
 // Cosmetic agent colors, preserved from the previous configuration.
@@ -268,6 +322,16 @@ function renderFrontmatter(agent, policy) {
   return lines.join('\n');
 }
 
+// The shared FIGMA.md assumes Figma access. Roles with access get it plus a
+// tier note; roles without access get only the heading and a "no access" note
+// so the prompt never contradicts the permission rules.
+function figmaSection(policy, figmaPolicy) {
+  if (FIGMA_TIERS.includes(policy.figma)) {
+    return `${figmaPolicy}\n${FIGMA_TIER_NOTES[policy.figma]}`;
+  }
+  return `${figmaPolicy.split('\n')[0]}\n\n${FIGMA_NO_ACCESS_NOTE}`;
+}
+
 function renderAgent(agent, definition, figmaPolicy) {
   const policy = AGENT_POLICY[agent.slug] || {};
   const frontmatter = renderFrontmatter(agent, policy);
@@ -276,7 +340,7 @@ function renderAgent(agent, definition, figmaPolicy) {
   // Replace any hand-written skill section with the registry-derived one so
   // assignments can be verified mechanically.
   body = body.replace(/\n## Skill assignments[\s\S]*$/, '').trimEnd();
-  body += `\n\n${figmaPolicy}`;
+  body += `\n\n${figmaSection(policy, figmaPolicy)}`;
 
   const skillLines = agent.skills.map((skill) => `- \`${skill}\``).join('\n');
   body +=
@@ -292,6 +356,16 @@ function renderAgent(agent, definition, figmaPolicy) {
 // Validation helpers
 // ---------------------------------------------------------------------------
 
+// Generated files use JSON-quoted scalars, but a file re-saved by hand or by a
+// UI may use plain YAML scalars. Accept both so drift is reported, not a crash.
+function unquote(value) {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value.trim();
+  }
+}
+
 function parseFrontmatter(text) {
   const block = (text.match(/^---\n([\s\S]*?)\n---/) || [])[1];
   if (!block) return null;
@@ -299,14 +373,14 @@ function parseFrontmatter(text) {
   let current = null;
   for (const line of block.split('\n')) {
     let match;
-    if ((match = line.match(/^description: (.*)$/))) fm.description = JSON.parse(match[1]);
+    if ((match = line.match(/^description: (.*)$/))) fm.description = unquote(match[1]);
     else if ((match = line.match(/^mode: (.*)$/))) fm.mode = match[1];
     else if ((match = line.match(/^color: "(.*)"$/))) fm.color = match[1];
     else if ((match = line.match(/^  - action: (.*)$/))) {
-      current = { action: JSON.parse(match[1]) };
+      current = { action: unquote(match[1]) };
       fm.permissions.push(current);
     } else if (current && (match = line.match(/^    resource: (.*)$/))) {
-      current.resource = JSON.parse(match[1]);
+      current.resource = unquote(match[1]);
     } else if (current && (match = line.match(/^    effect: (\w+)$/))) {
       current.effect = match[1];
     }
@@ -321,6 +395,10 @@ function checkRegistry(registry) {
     if (seen.has(agent.slug)) problems.push(`duplicate registry slug: ${agent.slug}`);
     seen.add(agent.slug);
     if (!AGENT_POLICY[agent.slug]) problems.push(`no permission policy for: ${agent.slug}`);
+    const figmaTier = AGENT_POLICY[agent.slug]?.figma;
+    if (figmaTier !== undefined && !FIGMA_TIERS.includes(figmaTier)) {
+      problems.push(`invalid figma tier "${figmaTier}" for: ${agent.slug}`);
+    }
     for (const skill of agent.skills) {
       try {
         const file = `skills/${skill}/SKILL.md`;
@@ -372,11 +450,57 @@ function checkAgent(agent, content) {
       if (has(action, 'allow')) problems.push(`${action} is enabled for the read-only Design Critic`);
     }
   }
-  const expectedFigmaRules = rulesFor(policy).filter(([action]) => action.startsWith('figma-personal_'));
-  const actualFigmaRules = rules.filter(({ action }) => action.startsWith('figma-personal_'))
+  // Figma: the rules must match the role's tier exactly, and a set of
+  // invariants is checked independently of the generator so a generator bug
+  // cannot validate itself.
+  const isFigmaRule = (action, resource) =>
+    action.startsWith('figma-personal_') || (action === 'shell' && /figma/.test(resource));
+  const expectedFigmaRules = rulesFor(policy).filter(([action, resource]) =>
+    isFigmaRule(action, resource),
+  );
+  const actualFigmaRules = rules
+    .filter(({ action, resource }) => isFigmaRule(action, resource))
     .map(({ action, resource, effect }) => [action, resource, effect]);
   if (JSON.stringify(actualFigmaRules) !== JSON.stringify(expectedFigmaRules)) {
     problems.push('personal Figma permissions do not match the role');
+  }
+
+  const figmaTier = policy.figma;
+  const personalRules = rules.filter(({ action }) => action.startsWith('figma-personal_'));
+  const firstPersonal = personalRules[0];
+  if (!firstPersonal || firstPersonal.action !== 'figma-personal_*' || firstPersonal.effect !== 'deny') {
+    problems.push('personal Figma is not default-deny');
+  }
+  const figmaAllowed = personalRules.filter(({ effect }) => effect === 'allow');
+  if (figmaAllowed.some(({ action }) => action.includes('*'))) {
+    problems.push('wildcard personal Figma allow found; grant tools by name');
+  }
+  const figmaAllowedTools = new Set(
+    figmaAllowed.map(({ action }) => action.replace(/^figma-personal_/, '')),
+  );
+  if (!FIGMA_TIERS.includes(figmaTier) && figmaAllowedTools.size) {
+    problems.push('personal Figma access granted to a role without Figma access');
+  }
+  if (figmaTier === 'read') {
+    for (const tool of FIGMA_AUTHOR_TOOLS) {
+      if (figmaAllowedTools.has(tool)) problems.push(`read-only Figma role can author: ${tool}`);
+    }
+  }
+  if (figmaTier === 'author') {
+    for (const tool of FIGMA_AUTHOR_TOOLS) {
+      if (!figmaAllowedTools.has(tool)) problems.push(`Figma author tool missing: ${tool}`);
+    }
+  }
+  if (figmaTier !== 'author' && policy.shell) {
+    for (const resource of FIGMA_CLI_SHELL_DENY) {
+      const denied = rules.some(
+        (rule) => rule.action === 'shell' && rule.resource === resource && rule.effect === 'deny',
+      );
+      if (!denied) problems.push(`figma-cli is not denied for shell: ${resource}`);
+    }
+  }
+  if (!content.includes(FIGMA_TIER_NOTES[figmaTier] || FIGMA_NO_ACCESS_NOTE)) {
+    problems.push('Figma role-access note missing from the agent prompt');
   }
   if (policy.vercel === 'devops') {
     if (!has('vercel_*', 'allow')) problems.push('DevOps has no Vercel access');

@@ -52,6 +52,8 @@ const accounts: AccountRow[] = [
     payment_due_day: null,
     institution: null,
     last4: null,
+
+    card_network: null,
   },
   {
     id: "b2f8f6b4-3f0f-4f3a-9c1f-2f6c1c9a1a11",
@@ -70,6 +72,8 @@ const accounts: AccountRow[] = [
     payment_due_day: null,
     institution: null,
     last4: null,
+
+    card_network: null,
   },
 ];
 
@@ -139,5 +143,14 @@ describe("<EditGoalSheet> — behavior", () => {
   it("still includes the goal's current account in the list even if it were omitted from the eligible-accounts prop", () => {
     render(<EditGoalSheet goal={goal} accounts={[accounts[1]!]} open onOpenChange={() => {}} onUpdated={() => {}} />);
     expect(screen.getByLabelText("Funding account")).toHaveTextContent("Current account");
+  });
+
+  it("shows the ⋯LAST4 suffix in the funding account picker when the account has identity fields", async () => {
+    const user = userEvent.setup();
+    const accountWithIdentity: AccountRow = { ...accounts[1]!, institution: "ICICI", last4: "4321" };
+    render(<EditGoalSheet goal={goal} accounts={[accounts[0]!, accountWithIdentity]} open onOpenChange={() => {}} onUpdated={() => {}} />);
+    await user.click(screen.getByLabelText("Funding account"));
+    expect(await screen.findByRole("option", { name: "HDFC Savings · Bank" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "ICICI Savings (•••• 4321) · Bank" })).toBeInTheDocument();
   });
 });

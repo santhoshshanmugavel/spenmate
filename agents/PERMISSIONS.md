@@ -20,5 +20,5 @@ Prompts describe responsibilities; OpenChamber tool permissions and GitHub prote
 - Production database access is not a default development tool.
 - Keep MCP tool access scoped to the task. Do not connect every MCP server to every agent.
 - Recheck OpenChamber's actual permission controls; a system prompt is not a security boundary.
-- All agents may read user-requested Figma references through personal MCP. Existing design roles retain their authoring access; work MCP stays denied for everyone. See [Figma access and design handoff](FIGMA.md).
+- Personal Figma access is tiered by role and granted per tool, never by wildcard. Author (read plus canvas and Code Connect writes): Product Designer, Design Systems Architect, Interaction/Motion Designer, Service Designer, Design Engineer. Read-only: Lead, Product Manager, Frontend Architect, UX Writer, UX Researcher, Visual QA, Accessibility Specialist, Design Critic. All other roles have none. `figma-cli` can edit Figma from the shell, so it is denied below the author tier. Work MCP stays denied for everyone. See [Figma access and design handoff](FIGMA.md).
 - The Design Critic is configured without shell, repository-write, Figma-authoring, GitHub, or Notion access. Its findings are delivered in the session for an authorized owner to act on.

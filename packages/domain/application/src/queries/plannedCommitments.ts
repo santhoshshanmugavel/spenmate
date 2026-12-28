@@ -20,7 +20,26 @@ import {
   type UpdatePlannedCommitmentPatch,
 } from "@spencare/domain-infra";
 import { predictNextOccurrence, projectOccurrenceDates, type RecurrenceInterval, type PaymentFrequency } from "@spencare/domain-core";
+import { mapTransactionErrorMessage } from "../commands/transactionErrors.js";
 import type { AuthContext } from "../types.js";
+
+/**
+ * Supabase/Postgrest errors from `if (error) throw error` are plain parsed-JSON
+ * objects, never `instanceof Error` (no caller here uses `.throwOnError()`) --
+ * `String(e)` on one of those stringifies to the useless literal `"[object
+ * Object]"`, silently defeating every `mapTransactionErrorMessage` substring
+ * check below. Same root cause already fixed in `commands/budgets.ts`/
+ * `commands/bills.ts`'s own `extractErrorMessage`; mirrored here rather than
+ * widening `transactionErrors.ts`'s shared `mapTransactionError` helper, which
+ * other callers still rely on unchanged.
+ */
+function extractErrorMessage(e: unknown): string {
+  if (e instanceof Error) return e.message;
+  if (typeof e === "object" && e !== null && "message" in e && typeof (e as { message: unknown }).message === "string") {
+    return (e as { message: string }).message;
+  }
+  return String(e);
+}
 
 export type {
   PlannedCommitmentRow,
@@ -54,10 +73,19 @@ export async function addCommitment(
 ): Promise<PlannedCommitmentRow> {
   // autoProtectEnabled requires a saving cadence; clear if not applicable
   const autoProtectEnabled = !!(patch.autoProtectEnabled && patch.savingCadence && patch.savingAmountMinor);
-  return createPlannedCommitment(ctx.supabase, ctx.userId, {
-    ...patch,
-    autoProtectEnabled,
-  });
+  try {
+    return await createPlannedCommitment(ctx.supabase, ctx.userId, {
+      ...patch,
+      autoProtectEnabled,
+    });
+  } catch (e) {
+    // Database/Security ownership trigger (enforce_planned_commitment_category_merchant_ownership)
+    // raises bare codes like `category_not_found`/`merchant_identity_not_found`; map them to a
+    // user-safe sentence before they reach a Server Action's raw e.message, same as
+    // transactions.ts/bills.ts/budgets.ts already do for their own RPC/repo errors.
+    const msg = extractErrorMessage(e);
+    throw new Error(mapTransactionErrorMessage(msg, "Couldn't create the commitment. Try again."));
+  }
 }
 
 export async function editCommitment(
@@ -65,7 +93,12 @@ export async function editCommitment(
   commitmentId: string,
   patch: UpdatePlannedCommitmentPatch,
 ): Promise<PlannedCommitmentRow> {
-  return updatePlannedCommitment(ctx.supabase, ctx.userId, commitmentId, patch);
+  try {
+    return await updatePlannedCommitment(ctx.supabase, ctx.userId, commitmentId, patch);
+  } catch (e) {
+    const msg = extractErrorMessage(e);
+    throw new Error(mapTransactionErrorMessage(msg, "Couldn't save your changes. Try again."));
+  }
 }
 
 export async function removeCommitment(ctx: AuthContext, commitmentId: string): Promise<void> {

@@ -2,7 +2,7 @@
 
 import { useState, useCallback, useId } from "react";
 import { PiggyBank, Pause, Play, Plus, Trash2, Info, ChevronRight } from "lucide-react";
-import { calculateSmartSaveContribution, Money as DomainMoney, INR_SMART_SAVE_CONFIG } from "@spencare/domain-core";
+import { calculateSmartSaveContribution, Money as DomainMoney, INR_SMART_SAVE_CONFIG, formatAccountDisplayName } from "@spencare/domain-core";
 import type { SmartSaveConfig, SmartSaveTier } from "@spencare/domain-core";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 import { saveSmartSaveConfigAction, toggleSmartSaveEnabledAction, addSmartSaveAccountAction, removeSmartSaveAccountAction } from "./actions";
 
 import type { AccountRow } from "@spencare/domain-infra";
-type AccountInfo = Pick<AccountRow, "id" | "name" | "type" | "currency" | "balance_minor" | "is_archived">;
+type AccountInfo = Pick<AccountRow, "id" | "name" | "type" | "currency" | "balance_minor" | "is_archived" | "institution" | "last4">;
 
 interface CurrencySection {
   currency: string;
@@ -234,7 +234,7 @@ function CurrencyConfigSection({ section }: { section: CurrencySection }) {
           <div className="space-y-1">
             {accounts.map((a) => (
               <div key={a.id} className="flex items-center justify-between py-1">
-                <span className="text-sm text-foreground">{a.name}</span>
+                <span className="text-sm text-foreground">{formatAccountDisplayName(a)}</span>
                 {hasConfig ? (
                   <button
                     onClick={() => handleAccountToggle(a.id)}
@@ -247,7 +247,7 @@ function CurrencyConfigSection({ section }: { section: CurrencySection }) {
                       togglingAccountId === a.id && "opacity-50 cursor-wait",
                     )}
                     aria-pressed={selectedIds.has(a.id)}
-                    aria-label={selectedIds.has(a.id) ? `Remove ${a.name} from Smart Save` : `Add ${a.name} to Smart Save`}
+                    aria-label={selectedIds.has(a.id) ? `Remove ${formatAccountDisplayName(a)} from Smart Save` : `Add ${formatAccountDisplayName(a)} to Smart Save`}
                   >
                     {selectedIds.has(a.id) && <span className="text-[9px] leading-none">✓</span>}
                   </button>

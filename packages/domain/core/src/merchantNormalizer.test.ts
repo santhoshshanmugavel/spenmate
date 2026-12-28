@@ -117,5 +117,18 @@ describe("normalizeMerchantName", () => {
     it("extracts .co.in domain", () => {
       expect(extractDomainHint("irctc.co.in booking")).toBe("irctc.co.in");
     });
+
+    it("stays fast on a long adversarial string with no '.' (regression guard)", () => {
+      // No current production caller passes unbounded text (merchantSchema
+      // caps raw names at 120 chars), but a future caller wiring up
+      // rawDescription (currently dead code) must not reintroduce quadratic
+      // backtracking. Bounded [a-z0-9-]{1,63} keeps this linear.
+      const adversarial = "a".repeat(50_000);
+      const start = performance.now();
+      const result = extractDomainHint(adversarial);
+      const elapsed = performance.now() - start;
+      expect(result).toBeNull();
+      expect(elapsed).toBeLessThan(100);
+    });
   });
 });

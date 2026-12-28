@@ -5,7 +5,7 @@ import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { markPaidSchema, type MarkPaidInput } from "@spencare/validation";
 import type { AccountRow, BillPredictionWithDefinition, CategoryRow } from "@spencare/domain-application";
-import { ACCOUNT_TYPE_LABELS, filterByCapability } from "@spencare/domain-core";
+import { ACCOUNT_TYPE_LABELS, filterByCapability, formatAccountDisplayName } from "@spencare/domain-core";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -134,7 +134,7 @@ export function BillNowSheet({
                   <SelectContent>
                     {eligibleAccounts.map((a) => (
                       <SelectItem key={a.id} value={a.id}>
-                        {a.name} · {ACCOUNT_TYPE_LABELS[a.type]}
+                        {formatAccountDisplayName(a)} · {ACCOUNT_TYPE_LABELS[a.type]}
                       </SelectItem>
                     ))}
                   </SelectContent>

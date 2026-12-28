@@ -34,6 +34,8 @@ const bankAccount: AccountRow = {
   payment_due_day: null,
   institution: null,
   last4: null,
+
+  card_network: null,
 };
 
 const diningCategory: CategoryRow = { id: "dining", user_id: null, name: "Dining", icon: "utensils", is_system: true };
@@ -323,6 +325,15 @@ describe("<CashFlowOverview> — account filter and month stepper", () => {
     render(<CashFlowOverview {...baseProps} />);
     await user.click(screen.getByRole("button", { name: "Next month" }));
     expect(push).toHaveBeenCalledWith("/cash-flow?month=2026-09-01");
+  });
+
+  it("shows the ⋯LAST4 suffix in the account filter when the account has identity fields, and the bare name when it does not", async () => {
+    const user = userEvent.setup();
+    const accountWithIdentity: AccountRow = { ...bankAccount, id: "acc-2", name: "ICICI Bank", institution: "ICICI", last4: "4321" };
+    render(<CashFlowOverview {...baseProps} accounts={[bankAccount, accountWithIdentity]} />);
+    await user.click(screen.getByRole("combobox", { name: "Filter by account" }));
+    expect(screen.getByRole("option", { name: "HDFC Bank · Bank" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "ICICI Bank (•••• 4321) · Bank" })).toBeInTheDocument();
   });
 
   it("Phase 28: offers Credit Card in the filter too (now Safe-to-Spend-eligible) but never Investment -- SP-092's full rollup panel is still out of scope", async () => {

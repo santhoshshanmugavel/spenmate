@@ -153,6 +153,18 @@ export interface GmailMessageEvidence {
   readonly subject: string;
   readonly receivedAt: string;
   readonly bodyText: string;
+  /**
+   * True when the caller already knows bodyText was cut short upstream
+   * (e.g. gmailApiClient.getGmailMessageText's own MAX_BODY_CHARS cap, which
+   * applies BEFORE this text is received here and can leave bodyText at or
+   * under MAX_BODY_LENGTH even though real content was discarded).
+   * normalizeEmailEvidence ORs this with its own `bodyText.length >
+   * MAX_BODY_LENGTH` check, so a caller that omits this field still gets
+   * the length-based safety net. Optional and defaults to undefined/false
+   * for callers (e.g. tests passing raw, uncapped text directly) that have
+   * no upstream truncation to report.
+   */
+  readonly bodyTruncated?: boolean;
 }
 
 // ---------------------------------------------------------------------------

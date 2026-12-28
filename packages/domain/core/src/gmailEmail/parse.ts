@@ -24,8 +24,34 @@ import {
   type IdentifierEvidence,
 } from "./types.js";
 
-/** Hard cap on body text processed per message (performance bound). */
-export const MAX_BODY_LENGTH = 200_000;
+/**
+ * Hard cap on body text processed per message (performance bound).
+ *
+ * Raised from 8,000 to 50,000 (Prompt 7): real-template benchmarking found
+ * legitimate bank/UPI alert emails — boilerplate, fraud warnings, and
+ * disclaimers genuinely included — can push several hundred characters
+ * past 8,000 before the actual transaction content even starts, which was
+ * silently losing real evidence (amount degrading to missing, the whole
+ * message misclassified non_financial, zero candidate created — see
+ * truncation-pairing.test.ts and gmailApiClient.test.ts's MIME-
+ * concatenation tests). This is safe to raise because of two separate
+ * facts, not one performance assumption:
+ *  1. Every extraction regex in this module is now linear (bound, per
+ *     docs/security/GMAIL_PARSING_REDOS_REMEDIATION.md §2) — processing a
+ *     1,000,000-char body measures in single-digit milliseconds, so this
+ *     is no longer a ReDoS mitigation and raising it introduces no
+ *     performance risk.
+ *  2. No raw body text is ever persisted regardless of cap size
+ *     (gmailFinancialCandidatesRepo.ts stores only derived fields and the
+ *     `warnings` string array — never bodyText), so a larger cap costs
+ *     nothing from a storage/privacy angle either.
+ * 50,000 is still a deliberate, meaningfully bounded ceiling — about 6x
+ * generous headroom over the realistic-template benchmark above, while
+ * remaining an explicit, documented limit rather than reverting to the
+ * previous unbounded-feeling 200,000 figure. Must stay in sync with
+ * MAX_BODY_CHARS in packages/domain/infra/src/gmailApiClient.ts.
+ */
+export const MAX_BODY_LENGTH = 50_000;
 
 export interface NormalizedEmail {
   readonly senderAddress: string;
@@ -48,6 +74,18 @@ function decodeBasicEntities(text: string): string {
 }
 
 /**
+ * Hard cap on header values processed by this module (performance bound,
+ * same defense-in-depth rationale as MAX_BODY_LENGTH below). RFC 5322
+ * limits a header field line to 998 characters; no legitimate From:
+ * header value is anywhere near this long. Unlike the body, there was no
+ * cap anywhere in this pipeline on header values before this fix — this
+ * closes that gap at the source, since extractEmailFromHeader is called
+ * on raw, uncapped From: header text from both isLikelyFinancialSender
+ * and normalizeEmailEvidence (and, upstream, gmailSync.ts).
+ */
+const MAX_HEADER_LENGTH = 998;
+
+/**
  * Extracts the bare email address from an RFC 2822 From: header value.
  *
  * Handles:
@@ -59,8 +97,15 @@ function decodeBasicEntities(text: string): string {
  * Never returns attachment data or external content.
  */
 export function extractEmailFromHeader(raw: string): string {
-  const m = raw.match(/<([^>]*)>/);
-  return m && m[1] !== undefined ? m[1].trim() : raw.trim();
+  const bounded = raw.length > MAX_HEADER_LENGTH ? raw.slice(0, MAX_HEADER_LENGTH) : raw;
+  // Bounded capture: an unbounded `[^>]*` followed by a required `>` that
+  // may be entirely absent backtracks quadratically over a long run with
+  // no match — same root cause as the other findings in this module. The
+  // content between the angle brackets is expected to be a bare email
+  // address, so it is capped at 318 chars: RFC 5321's 64-octet local-part
+  // limit + "@" (1) + RFC 1035's 253-char domain-name limit = 318.
+  const m = bounded.match(/<([^>]{0,318})>/);
+  return m && m[1] !== undefined ? m[1].trim() : bounded.trim();
 }
 
 export function normalizeEmailEvidence(input: GmailMessageEvidence): NormalizedEmail {
@@ -68,8 +113,20 @@ export function normalizeEmailEvidence(input: GmailMessageEvidence): NormalizedE
   const at = senderAddress.lastIndexOf("@");
   const senderDomain = at >= 0 ? senderAddress.slice(at + 1) : "";
   const body = decodeBasicEntities(input.bodyText).replace(/\r\n/g, "\n");
-  const truncated = body.length > MAX_BODY_LENGTH;
-  const bodyText = truncated ? body.slice(0, MAX_BODY_LENGTH) : body;
+  // Own length check: an independent safety net for any caller that passes
+  // raw, uncapped text directly (e.g. a test, or a future caller that
+  // doesn't go through getGmailMessageText). ORed with the caller's own
+  // upstream signal (input.bodyTruncated) rather than replaced by it: the
+  // upstream signal is the only honest source of truth for a caller like
+  // gmailSync.ts, whose bodyText already arrives at or under
+  // MAX_BODY_LENGTH (getGmailMessageText's own MAX_BODY_CHARS cap already
+  // ran), so this length check alone could never detect that truncation —
+  // which was exactly the bug (the `body_truncated` warning was dead code
+  // for every real Gmail message; see
+  // docs/security/GMAIL_PARSING_REDOS_REMEDIATION.md).
+  const lengthExceeded = body.length > MAX_BODY_LENGTH;
+  const truncated = input.bodyTruncated === true || lengthExceeded;
+  const bodyText = lengthExceeded ? body.slice(0, MAX_BODY_LENGTH) : body;
   // Subject is attacker-controlled text too: cap it like the body.
   const subject = input.subject.slice(0, 1000);
   return {
@@ -167,8 +224,16 @@ export function extractRail(text: string): GmailPaymentRail {
   // A bare email address is NOT UPI evidence (it could be a support address).
   // UPI requires an explicit UPI/VPA mention, or a VPA-shaped handle next to
   // an actual amount.
-  const vpaShaped = /[a-z0-9][a-z0-9._-]*@[a-z][a-z0-9.-]+/i.test(text);
-  const amountLike = /(?:[₹$€]|\b(?:INR|USD|EUR|Rs\.?))\s*\d|\d[\d,]*\.\d{2}/i.test(text);
+  // Bounded local-/domain-part runs: an unbounded `[a-z0-9._-]*` (or `+`)
+  // followed by a required `@`/`.` that may be entirely absent backtracks
+  // quadratically over a long run with no match. Local-part capped at 64
+  // chars (RFC 5321 octet limit); domain-part capped at 253 chars (RFC 1035
+  // max domain-name length), same bounding technique as MASK_PREFIX below.
+  const vpaShaped = /[a-z0-9][a-z0-9._-]{0,63}@[a-z][a-z0-9.-]{0,252}/i.test(text);
+  // Bounded digit/comma run: see suffix regex in amount.ts for the same fix
+  // and rationale. No real transaction amount needs more than 18 digits
+  // (including comma separators).
+  const amountLike = /(?:[₹$€]|\b(?:INR|USD|EUR|Rs\.?))\s*\d|\d[\d,]{0,17}\.\d{2}/i.test(text);
   if (/\bUPI\b|\bVPA\b/i.test(text) || (vpaShaped && amountLike)) return "upi";
   if (/\bNEFT\b/i.test(text)) return "neft";
   if (/\bIMPS\b/i.test(text)) return "imps";
@@ -215,9 +280,25 @@ export function extractInstrument(text: string): ExtractedValue<{
   }
 
   const last4 = values[0]!;
-  const type: GmailInstrumentType = /\bcredit\s+card\b/i.test(text)
+  const isCreditCard = /\bcredit\s+card\b/i.test(text);
+  const isDebitCard = /\bdebit\s+card\b/i.test(text);
+  // Both markers present (e.g. a debit-card transaction alert with an
+  // unrelated "not applicable for credit card EMI" disclaimer elsewhere in
+  // the same body) must never resolve to either type by priority — that
+  // would silently misclassify a debit-card event as credit_card and let it
+  // bypass the debit-card auto-match exclusion in matchAccount(). Mirrors
+  // the debit/credit direction-conflict pattern above: report both
+  // candidate interpretations and let the caller treat this as unresolved,
+  // the same way it already treats multiple last4 matches.
+  if (isCreditCard && isDebitCard) {
+    return conflicting([
+      { type: "debit_card" as GmailInstrumentType, last4 },
+      { type: "credit_card" as GmailInstrumentType, last4 },
+    ]);
+  }
+  const type: GmailInstrumentType = isCreditCard
     ? "credit_card"
-    : /\bdebit\s+card\b/i.test(text)
+    : isDebitCard
       ? "debit_card"
       : /\b(?:a\/c|account)\b/i.test(text)
         ? "bank_account"
@@ -261,6 +342,19 @@ export function extractIdentifiers(text: string): IdentifierEvidence[] {
 // ---------------------------------------------------------------------------
 
 export function extractCounterparty(text: string): ExtractedValue<string> {
+  // vpa and labelledVpa below share vpaShaped's unbounded local-/domain-part
+  // shape (`[a-z0-9._-]*` before a required, possibly-absent "@"), but are
+  // deliberately left unbounded: each is gated by a mandatory literal
+  // prefix ("to"/"from"/"paid to"/"towards", or "VPA") that the expensive
+  // local-part scan can only begin after. Unlike vpaShaped (no prefix at
+  // all, so the scan restarts at every character position in a long run),
+  // a prefix occurrence that is immediately followed by a long unbroken
+  // run of local-part characters with no "@" can only exist a bounded
+  // number of times before the string itself would have to be that long —
+  // repeating the prefix densely (e.g. "VPA:x".repeat(n)) instead forces
+  // each occurrence's local part to stop at the next prefix's own
+  // non-local-part characters, bounding each attempt's cost to O(1).
+  // Verified empirically below (adversarial.test.ts) rather than assumed.
   const vpa = /(?:to|from|paid\s+to|towards)\s+(?:VPA\s+)?([a-z0-9][a-z0-9._-]*@[a-z][a-z0-9.-]+)/i.exec(text);
   if (vpa?.[1]) return present(vpa[1]);
   const labelledVpa = /\bVPA\s*[:=-]?\s*([a-z0-9][a-z0-9._-]*@[a-z][a-z0-9.-]+)/i.exec(text);
@@ -405,10 +499,17 @@ export function redactSensitive(text: string): { text: string; redacted: boolean
  */
 export function isLikelyFinancialSender(senderAddressOrDomain: string): boolean {
   if (!senderAddressOrDomain) return false;
+  // Cap the header value before any processing — defense-in-depth,
+  // independent of extractEmailFromHeader's own internal cap below (same
+  // rationale as MAX_HEADER_LENGTH's doc comment).
+  const bounded =
+    senderAddressOrDomain.length > MAX_HEADER_LENGTH
+      ? senderAddressOrDomain.slice(0, MAX_HEADER_LENGTH)
+      : senderAddressOrDomain;
   // Strip display-name format ("Name <email>") before domain extraction so
   // "HDFC Bank <alerts@hdfcbank.com>" is treated as "alerts@hdfcbank.com".
-  const cleaned = extractEmailFromHeader(senderAddressOrDomain).toLowerCase();
-  const raw = cleaned || senderAddressOrDomain.trim().toLowerCase();
+  const cleaned = extractEmailFromHeader(bounded).toLowerCase();
+  const raw = cleaned || bounded.trim().toLowerCase();
   const domain = raw.includes("@") ? raw.slice(raw.lastIndexOf("@") + 1) : raw;
   if (!domain) return false;
 

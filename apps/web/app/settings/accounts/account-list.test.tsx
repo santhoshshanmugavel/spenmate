@@ -42,6 +42,8 @@ function bank(overrides: Partial<AccountRow> = {}): AccountRow {
     payment_due_day: null,
     institution: null,
     last4: null,
+
+    card_network: null,
     ...overrides,
   };
 }
@@ -68,6 +70,8 @@ const creditCard: AccountRow = {
   payment_due_day: null,
   institution: null,
   last4: null,
+
+  card_network: null,
 };
 
 const investment: AccountRow = {
@@ -87,6 +91,8 @@ const investment: AccountRow = {
   payment_due_day: null,
   institution: null,
   last4: null,
+
+  card_network: null,
 };
 
 describe("<AccountList> — empty state", () => {
@@ -225,6 +231,8 @@ const ccCard1: AccountRow = {
   payment_due_day: null,
   institution: null,
   last4: null,
+
+  card_network: null,
 };
 
 const ccCard2: AccountRow = {
@@ -249,6 +257,8 @@ const ccCard2: AccountRow = {
   payment_due_day: null,
   institution: null,
   last4: null,
+
+  card_network: null,
 };
 
 const ccStandalone: AccountRow = {
@@ -273,6 +283,8 @@ const ccStandalone: AccountRow = {
   payment_due_day: null,
   institution: null,
   last4: null,
+
+  card_network: null,
 };
 
 const relationship: CreditRelationship = {

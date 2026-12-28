@@ -20,6 +20,7 @@ import {
   listBillPredictions,
   proposeRecommendedBudgetCommand,
 } from "@spencare/domain-application";
+import { formatAccountNameForAi } from "@spencare/domain-core";
 import type { ToolDefinition } from "../provider.js";
 import { proposeCommand, describeAmountForProvider, type ProposalResult, type ProposalPreviewField } from "../confirmation.js";
 import type { ToolHandlerContext } from "./readTools.js";
@@ -44,7 +45,8 @@ export interface WriteToolHandler {
 
 async function accountName(ctx: AuthContext, accountId: string): Promise<string> {
   const accounts = await listAccounts(ctx);
-  return accounts.find((a) => a.id === accountId)?.name ?? "the selected account";
+  const a = accounts.find((a) => a.id === accountId);
+  return a ? formatAccountNameForAi(a) : "the selected account";
 }
 
 async function categoryName(ctx: AuthContext, categoryId: string): Promise<string> {
@@ -130,7 +132,7 @@ const proposeAddItemizedExpenseTool: WriteToolHandler = {
     }
     const amountText = describeAmountForProvider(input.amountMinor, account.currency, privacyModeEnabled);
     const fields: ProposalPreviewField[] = [
-      { label: "Account", value: account.name },
+      { label: "Account", value: formatAccountNameForAi(account) },
       { label: "Merchant", value: input.merchant ?? "Not specified" },
       ...input.items.map((item, index) => ({
         label: `${index + 1}. ${item.name}${item.brand ? ` · ${item.brand}` : ""}`,

@@ -56,7 +56,14 @@ export function findAmounts(text: string): ParsedAmount[] {
   // (e.g. "Rs. 1.234" must not silently become 123 paise).
   const prefix = /(₹|INR|Rs\.?|USD|\$|EUR|€)\s*(\d[\d,]*(?:\.\d{1,2})?)(?!\d)(?!\.\d)(?!,?\d)/gi;
   // Suffix form:  1,234.56 INR | 20 Rs
-  const suffix = /(\d[\d,]*(?:\.\d{1,2})?)(?!\d)(?!\.\d)(?!,?\d)\s*(₹|INR|Rs\.?|USD|\$|EUR|€)/gi;
+  // Bounded digit/comma run: unlike the prefix form above (currency token
+  // required first, decimal group optional after — no backtracking blowup),
+  // here the currency token is required LAST and may be entirely absent, so
+  // an unbounded `[\d,]*` backtracks quadratically over a long digit-only
+  // run with no trailing currency marker. 18 digits (including commas) is
+  // far beyond any real transaction amount, so this cannot affect a
+  // legitimate match.
+  const suffix = /(\d[\d,]{0,17}(?:\.\d{1,2})?)(?!\d)(?!\.\d)(?!,?\d)\s*(₹|INR|Rs\.?|USD|\$|EUR|€)/gi;
 
   const consider = (raw: string, decimal: string, index: number, currencyToken: string) => {
     const currency = currencyFromToken(currencyToken);
