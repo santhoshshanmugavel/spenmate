@@ -193,6 +193,14 @@
       "category": "internal-source-comment",
       "reason": "Non-visible developer comments. Customer-facing strings are not allowed by this rule.",
       "deferred": true
+    },
+    {
+      "id": "sql-test-comments",
+      "pathPattern": "^supabase/tests/",
+      "lineKind": "comment",
+      "category": "test-fixture",
+      "reason": "SQL test fixture files in supabase/tests/; legacy header comments and synthetic data reference historical product name.",
+      "deferred": true
     }
   ]
 }

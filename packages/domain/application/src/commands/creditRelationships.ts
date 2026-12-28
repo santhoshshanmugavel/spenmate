@@ -1,3 +1,4 @@
+import { sharedFacilityCardSchema } from "@spencare/validation";
 import type { AuthContext } from "../types.js";
 
 export interface CreditRelationshipInput {
@@ -91,6 +92,9 @@ export interface NewPhysicalCardInput {
   statementCloseDay?: number | null;
   paymentDueDay?: number | null;
   dueDateRelationship?: "same_month" | "following_month" | null;
+  institution: string;
+  last4: string;
+  cardNetwork: string;
 }
 
 export interface CreateRelationshipWithNewCardsInput extends CreditRelationshipInput {
@@ -103,12 +107,22 @@ export async function createCreditRelationshipWithNewCards(
   input: CreateRelationshipWithNewCardsInput,
 ): Promise<CreditRelationship> {
   if (input.cards.length < 2) throw new Error("shared_relationship_requires_two_cards");
-  // The opening outstanding is a user assertion stored in credit_used_minor
-  // (card debt). It must be an exact non-negative safe integer so no unsafe
-  // JavaScript number conversion can corrupt the stored bigint.
+  // Every card is validated against the same schema the wizard's client-side
+  // validation and this command share (@spencare/validation's
+  // sharedFacilityCardSchema) -- single source of truth, not duplicated
+  // per-field checks. Failures are translated to the established
+  // cross-layer error codes: "invalid_outstanding" matches the RPC's own
+  // defense-in-depth exception name for this field (see
+  // create_cc_relationship_with_new_cards), and "invalid_account_identity"
+  // matches the existing institution/last4 trigger convention used by
+  // createAccount/updateAccount.
   for (const card of input.cards) {
-    if (!Number.isSafeInteger(card.outstandingMinor) || card.outstandingMinor < 0) {
-      throw new Error("invalid_outstanding");
+    const parsed = sharedFacilityCardSchema.safeParse(card);
+    if (!parsed.success) {
+      const field = parsed.error.issues[0]?.path[0];
+      if (field === "outstandingMinor") throw new Error("invalid_outstanding");
+      if (field === "institution" || field === "last4" || field === "cardNetwork") throw new Error("invalid_account_identity");
+      throw new Error(`invalid_card: ${parsed.error.issues[0]?.message ?? "Invalid card details."}`);
     }
   }
   const { data, error } = await ctx.supabase.rpc("create_cc_relationship_with_new_cards" as never, {
@@ -122,6 +136,9 @@ export async function createCreditRelationshipWithNewCards(
       statementCloseDay: c.statementCloseDay ?? null,
       paymentDueDay: c.paymentDueDay ?? null,
       dueDateRelationship: c.dueDateRelationship ?? "following_month",
+      institution: c.institution,
+      last4: c.last4,
+      cardNetwork: c.cardNetwork,
     })),
     p_payment_source_account_id: input.paymentSourceAccountId ?? null,
   } as never);

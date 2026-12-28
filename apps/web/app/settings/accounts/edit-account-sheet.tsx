@@ -1,11 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Controller, useForm, type Control, type FieldErrors } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { updateAccountSchema, type UpdateAccountInput } from "@spencare/validation";
 import type { AccountRow } from "@spencare/domain-application";
-import { calculateCreditCardBillCycle, isSameMonthCreditCardBillingConfigValid } from "@spencare/domain-core";
+import { calculateCreditCardBillCycle, formatAccountDisplayName, isSameMonthCreditCardBillingConfigValid } from "@spencare/domain-core";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -25,6 +25,8 @@ import {
 } from "@/components/ui/sheet";
 import { FormField, errorId, hintId } from "@/components/spencare/form-field";
 import { DayOfMonthSelect, dayOfMonthLabel } from "@/components/spencare/day-of-month-select";
+import { InstitutionPicker, type InstitutionPickerHandle } from "@/components/spencare/institution-picker";
+import { CardNetworkSelect } from "@/components/spencare/card-network-select";
 import { toastConfirmed, toastError } from "@/lib/toast";
 import { parseMoneyInput, minorUnitsToDisplay } from "@/lib/money-input";
 import {
@@ -210,6 +212,16 @@ export function EditAccountSheet({
   const [institutionError, setInstitutionError] = useState("");
   const [last4, setLast4] = useState(initialLast4);
   const [last4Error, setLast4Error] = useState("");
+  // Institution/last4 live outside react-hook-form, so RHF's own
+  // shouldFocusError (which moves focus to the first invalid *registered*
+  // field after a failed submit, e.g. `name`) never sees them. These refs
+  // let onSubmit move focus itself on the branches below, matching the
+  // behavior RHF would have given these fields had they been registered.
+  const institutionRef = useRef<InstitutionPickerHandle>(null);
+  const last4Ref = useRef<HTMLInputElement>(null);
+  const initialCardNetwork = account.type === "credit_card" ? (account.card_network ?? "") : "";
+  const [cardNetwork, setCardNetwork] = useState(initialCardNetwork);
+  const [cardNetworkError, setCardNetworkError] = useState("");
   const {
     register,
     control,
@@ -242,10 +254,12 @@ export function EditAccountSheet({
     // Validate only when dirty and non-empty (empty dirty = intentional clear → valid)
     if (institutionDirty && cleanInstitution && cleanInstitution.length > 100) {
       setInstitutionError("Institution name is too long.");
+      institutionRef.current?.focus();
       return;
     }
     if (last4Dirty && cleanLast4 && !/^[0-9]{4}$/.test(cleanLast4)) {
       setLast4Error("Enter exactly 4 digits (numbers only, no spaces).");
+      last4Ref.current?.focus();
       return;
     }
     setInstitutionError("");
@@ -254,15 +268,31 @@ export function EditAccountSheet({
     // Build identity patch: only include fields the user actually changed.
     // Sending undefined omits the field from the SQL UPDATE (DB column untouched).
     // Sending null explicitly sets the column to NULL (intentional clear).
-    const identityPatch: { institution?: string | null; last4?: string | null } = {};
+    const cardNetworkDirty = cardNetwork !== initialCardNetwork;
+    const identityPatch: { institution?: string | null; last4?: string | null; cardNetwork?: import("@spencare/validation").CardNetworkValue | null } = {};
     if (hasIdentityFields) {
       if (institutionDirty) identityPatch.institution = cleanInstitution || null;
       if (last4Dirty) identityPatch.last4 = cleanLast4 || null;
+      if (cardNetworkDirty && account.type === "credit_card") identityPatch.cardNetwork = (cardNetwork || null) as import("@spencare/validation").CardNetworkValue | null;
     }
 
     // 1. Metadata update (name, billing days, identity)
     const result = await updateAccountAction(account.id, { ...data, ...identityPatch });
     if (!result.ok) {
+      // Field-associated, like the institution length check above (SC 3.3.1) --
+      // a toast alone isn't programmatically linked to the Institution/last4 input.
+      // The DB trigger can be raised by clearing either field independently, so route
+      // the error to whichever field(s) the user actually touched this submit.
+      if (result.error.code === "invalid_account_identity") {
+        if (institutionDirty) setInstitutionError(result.error.message);
+        if (last4Dirty) setLast4Error(result.error.message);
+        if (!institutionDirty && !last4Dirty) setInstitutionError(result.error.message);
+        // Mirror RHF's shouldFocusError ordering: focus the first invalid
+        // field in field order (institution, then last4).
+        if (institutionDirty || (!institutionDirty && !last4Dirty)) institutionRef.current?.focus();
+        else last4Ref.current?.focus();
+        return;
+      }
       toastError(result.error.message);
       return;
     }
@@ -315,115 +345,141 @@ export function EditAccountSheet({
           <SheetTitle>Edit account</SheetTitle>
           <SheetDescription>Update {account.name}&apos;s name or value.</SheetDescription>
         </SheetHeader>
-        <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4 px-4">
-          <FormField id="edit-name" label="Name" error={errors.name?.message}>
-            <Input
-              id="edit-name"
-              aria-invalid={!!errors.name}
-              aria-describedby={errors.name ? errorId("edit-name") : undefined}
-              {...register("name")}
-            />
-          </FormField>
-          {hasIdentityFields ? (
-            <>
-              <FormField
-                id="edit-institution"
-                label="Institution"
-                error={institutionError || undefined}
-                hint="Helps identify the correct account when matching bank notifications."
-              >
-                <Input
-                  id="edit-institution"
-                  placeholder={account.type === "credit_card" ? "e.g. HDFC, ICICI, SBI Cards" : "e.g. HDFC Bank, SBI, Axis Bank"}
-                  autoComplete="organization"
-                  value={institution}
-                  onChange={(e) => { setInstitution(e.target.value); setInstitutionError(""); }}
-                  aria-invalid={!!institutionError}
-                  aria-describedby={[
-                    hintId("edit-institution"),
-                    institutionError ? errorId("edit-institution") : undefined,
-                  ].filter(Boolean).join(" ") || undefined}
-                />
-              </FormField>
-              <FormField
-                id="edit-last4"
-                label={account.type === "credit_card" ? "Card number ending" : "Account number ending"}
-                error={last4Error || undefined}
-                hint={
-                  account.type === "credit_card"
-                    ? "Enter the last 4 digits of your credit card so Spenmate can identify the correct card when matching card notifications."
-                    : "Enter the last 4 digits of your bank account number so Spenmate can identify the correct account when matching bank notifications."
-                }
-              >
-                <Input
-                  id="edit-last4"
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={4}
-                  placeholder="1234"
-                  autoComplete="off"
-                  value={last4}
-                  onChange={(e) => { setLast4(e.target.value); setLast4Error(""); }}
-                  aria-invalid={!!last4Error}
-                  aria-describedby={[
-                    hintId("edit-last4"),
-                    last4Error ? errorId("edit-last4") : undefined,
-                  ].filter(Boolean).join(" ") || undefined}
-                />
-              </FormField>
-            </>
-          ) : null}
-          {valueField !== null && (
-            <FormField id="edit-value" label={valueField.label}>
+        <form onSubmit={handleSubmit(onSubmit)} noValidate className="flex min-h-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 pb-4">
+            <FormField id="edit-name" label="Account or card name" error={errors.name?.message}>
               <Input
-                id="edit-value"
-                inputMode="decimal"
-                value={display}
-                onChange={(e) => {
-                  const raw = e.target.value;
-                  const cleaned = raw.replace(/[^0-9.]/g, "");
-                  const parts = cleaned.split(".");
-                  const normalized = parts.length > 2 ? parts[0] + "." + parts.slice(1).join("") : cleaned;
-                  setDisplay(normalized);
-                  if (normalized === "" || normalized === ".") { setFinancialMinor(0); return; }
-                  const { minor } = parseMoneyInput(normalized, account.currency);
-                  setFinancialMinor(minor);
-                }}
+                id="edit-name"
+                aria-invalid={!!errors.name}
+                aria-describedby={errors.name ? errorId("edit-name") : undefined}
+                {...register("name")}
               />
             </FormField>
-          )}
-          {account.type === "credit_card" ? (
-            <>
-              <CreditCardBillingFields control={control} errors={errors} />
-              <BillingCyclePreview
-                paymentDueDay={watch("paymentDueDay") ?? null}
-                statementCloseDay={watch("statementCloseDay") ?? null}
-                dueDateRelationship={watch("dueDateRelationship") ?? null}
-              />
-            </>
-          ) : null}
-          {account.type === "credit_card" && bankAccounts.length > 0 ? (
-            <FormField
-              id="edit-payment-source"
-              label="Pay from account"
-              hint="Spenmate reserves this card's balance from your bank account so you don't accidentally spend money you owe. No money is moved."
-            >
-              <Select value={selectedPaymentAccountId} onValueChange={setSelectedPaymentAccountId}>
-                <SelectTrigger id="edit-payment-source">
-                  <SelectValue placeholder="Not configured" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__none__">Not configured</SelectItem>
-                  {bankAccounts.map((ba) => (
-                    <SelectItem key={ba.id} value={ba.id}>
-                      {ba.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </FormField>
-          ) : null}
-          <SheetFooter className="px-0">
+            {hasIdentityFields ? (
+              <>
+                <FormField
+                  id="edit-institution"
+                  label="Institution"
+                  error={institutionError || undefined}
+                  hint={
+                    account.type === "credit_card"
+                      ? "Helps identify the correct card when matching card notifications."
+                      : "Helps identify the correct account when matching bank notifications."
+                  }
+                >
+                  <InstitutionPicker
+                    ref={institutionRef}
+                    id="edit-institution"
+                    placeholder={account.type === "credit_card" ? "e.g. HDFC, ICICI, SBI Cards" : "e.g. HDFC Bank, SBI, Axis Bank"}
+                    value={institution}
+                    onChange={(v) => { setInstitution(v); setInstitutionError(""); }}
+                    aria-invalid={!!institutionError}
+                    aria-describedby={[
+                      hintId("edit-institution"),
+                      institutionError ? errorId("edit-institution") : undefined,
+                    ].filter(Boolean).join(" ") || undefined}
+                  />
+                </FormField>
+                <FormField
+                  id="edit-last4"
+                  label={account.type === "credit_card" ? "Card number ending" : "Account number ending"}
+                  error={last4Error || undefined}
+                  hint={
+                    account.type === "credit_card"
+                      ? "Enter the last 4 digits of your credit card so Spenmate can identify the correct card when matching card notifications."
+                      : "Enter the last 4 digits of your bank account number so Spenmate can identify the correct account when matching bank notifications."
+                  }
+                >
+                  <Input
+                    id="edit-last4"
+                    ref={last4Ref}
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={4}
+                    placeholder="1234"
+                    autoComplete="off"
+                    value={last4}
+                    onChange={(e) => { setLast4(e.target.value); setLast4Error(""); }}
+                    aria-invalid={!!last4Error}
+                    aria-describedby={[
+                      hintId("edit-last4"),
+                      last4Error ? errorId("edit-last4") : undefined,
+                    ].filter(Boolean).join(" ") || undefined}
+                  />
+                </FormField>
+                {account.type === "credit_card" && (
+                  <FormField
+                    id="edit-card-network"
+                    label="Card network"
+                    error={cardNetworkError || undefined}
+                    hint="The payment network on the card — Visa, Mastercard, Amex, RuPay, etc."
+                  >
+                    <CardNetworkSelect
+                      id="edit-card-network"
+                      aria-invalid={!!cardNetworkError}
+                      aria-describedby={[
+                        hintId("edit-card-network"),
+                        cardNetworkError ? errorId("edit-card-network") : undefined,
+                      ].filter(Boolean).join(" ") || undefined}
+                      value={cardNetwork}
+                      onChange={(v) => { setCardNetwork(v); setCardNetworkError(""); }}
+                    />
+                  </FormField>
+                )}
+              </>
+            ) : null}
+            {valueField !== null && (
+              <FormField id="edit-value" label={valueField.label}>
+                <Input
+                  id="edit-value"
+                  inputMode="decimal"
+                  value={display}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    const cleaned = raw.replace(/[^0-9.]/g, "");
+                    const parts = cleaned.split(".");
+                    const normalized = parts.length > 2 ? parts[0] + "." + parts.slice(1).join("") : cleaned;
+                    setDisplay(normalized);
+                    if (normalized === "" || normalized === ".") { setFinancialMinor(0); return; }
+                    const { minor } = parseMoneyInput(normalized, account.currency);
+                    setFinancialMinor(minor);
+                  }}
+                />
+              </FormField>
+            )}
+            {account.type === "credit_card" ? (
+              <>
+                <CreditCardBillingFields control={control} errors={errors} />
+                <BillingCyclePreview
+                  paymentDueDay={watch("paymentDueDay") ?? null}
+                  statementCloseDay={watch("statementCloseDay") ?? null}
+                  dueDateRelationship={watch("dueDateRelationship") ?? null}
+                />
+              </>
+            ) : null}
+            {account.type === "credit_card" && bankAccounts.length > 0 ? (
+              <FormField
+                id="edit-payment-source"
+                label="Pay from account"
+                hint="Spenmate reserves this card's balance from your bank account so you don't accidentally spend money you owe. No money is moved."
+              >
+                <Select value={selectedPaymentAccountId} onValueChange={setSelectedPaymentAccountId}>
+                  <SelectTrigger id="edit-payment-source">
+                    <SelectValue placeholder="Not configured" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__none__">Not configured</SelectItem>
+                    {bankAccounts.map((ba) => (
+                      <SelectItem key={ba.id} value={ba.id}>
+                        {formatAccountDisplayName(ba)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </FormField>
+            ) : null}
+          </div>
+          <SheetFooter>
             <Button type="submit" size="touch" className="w-full" disabled={isSubmitting}>
               {isSubmitting ? "Saving…" : "Save changes"}
             </Button>

@@ -4,7 +4,9 @@ import { useState } from "react";
 import {
   derivePreparationStatus,
   deriveCreditCardPaymentStatus,
+  formatAccountDisplayName,
   Money as DomainMoney,
+  CARD_NETWORK_META,
   type CreditCardPaymentStatus,
 } from "@spencare/domain-core";
 import type { AccountRow, UnbilledCardActivity, CreditCardStatementDraft } from "@spencare/domain-application";
@@ -260,7 +262,16 @@ export function AccountDetailsSheet({
         <SheetHeader className="mb-2">
           <div className="flex items-center gap-3 pt-2">
             <Icon className="size-5 text-muted-foreground" />
-            <SheetTitle className="text-lg font-semibold">{account.name}</SheetTitle>
+            <div className="min-w-0 flex-1">
+              <SheetTitle className="text-lg font-semibold">{formatAccountDisplayName(account)}</SheetTitle>
+              {account.type === "credit_card" && account.card_network && (
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  {account.card_network === "other"
+                    ? "Credit card"
+                    : `${CARD_NETWORK_META[account.card_network as keyof typeof CARD_NETWORK_META]?.label ?? account.card_network} credit card`}
+                </p>
+              )}
+            </div>
           </div>
         </SheetHeader>
 

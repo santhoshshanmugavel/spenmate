@@ -47,10 +47,12 @@ export interface AccountRow {
    * account types.
    */
   last4: string | null;
+  /** Card payment network (visa, mastercard, amex, rupay, etc.). null for non-credit_card types and legacy rows. */
+  card_network: string | null;
 }
 
 const ACCOUNT_COLUMNS =
-  "id, user_id, type, name, currency, balance_minor, credit_limit_minor, credit_used_minor, market_value_minor, is_archived, created_at, updated_at, statement_close_day, payment_due_day, due_date_relationship, institution, last4";
+  "id, user_id, type, name, currency, balance_minor, credit_limit_minor, credit_used_minor, market_value_minor, is_archived, created_at, updated_at, statement_close_day, payment_due_day, due_date_relationship, institution, last4, card_network";
 
 export interface CreateAccountPatch {
   type: "bank" | "cash" | "credit_card" | "investment" | "epfo";
@@ -67,6 +69,8 @@ export interface CreateAccountPatch {
   institution?: string | null;
   /** Type-specific suffix: account number suffix for type=bank, card number suffix for type=credit_card. Required via application validation. */
   last4?: string | null;
+  /** Card payment network. Only meaningful for credit_card type; null for all others. */
+  cardNetwork?: string | null;
 }
 
 export async function createAccount(
@@ -90,6 +94,7 @@ export async function createAccount(
       due_date_relationship: patch.dueDateRelationship ?? null,
       institution: patch.institution ?? null,
       last4: patch.last4 ?? null,
+      card_network: patch.cardNetwork ?? null,
     })
     .select(ACCOUNT_COLUMNS)
     .single();
@@ -107,6 +112,8 @@ export interface UpdateAccountPatch {
   institution?: string | null;
   /** Type-specific suffix: account number for type=bank, card number for type=credit_card. Only valid for bank/credit_card; enforced at command layer. */
   last4?: string | null;
+  /** Card payment network. Only valid for credit_card accounts; enforced at command layer. */
+  cardNetwork?: string | null;
 }
 
 export async function updateAccount(
@@ -124,6 +131,7 @@ export async function updateAccount(
       ...(patch.dueDateRelationship !== undefined ? { due_date_relationship: patch.dueDateRelationship } : {}),
       ...(patch.institution !== undefined ? { institution: patch.institution } : {}),
       ...(patch.last4 !== undefined ? { last4: patch.last4 } : {}),
+      ...(patch.cardNetwork !== undefined ? { card_network: patch.cardNetwork } : {}),
     })
     .eq("id", accountId)
     .eq("user_id", userId)

@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import Link from "next/link";
-import { Money as DomainMoney } from "@spencare/domain-core";
+import { formatAccountDisplayName, Money as DomainMoney, CARD_NETWORK_META } from "@spencare/domain-core";
 import type {
   AccountRow,
   CreditCardObligation,
@@ -319,8 +319,15 @@ export function CardDetail({
           <CreditCard className="size-5 text-muted-foreground" />
         </div>
         <div className="min-w-0 flex-1">
-          <h1 className="text-xl font-semibold tracking-tight">{account.name}</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">{account.currency} credit card</p>
+          <h1 className="text-xl font-semibold tracking-tight">{formatAccountDisplayName(account)}</h1>
+          <p className="text-sm text-muted-foreground mt-0.5">
+            {account.currency} credit card
+            {account.card_network && account.card_network !== "other" ? (
+              <span className="ml-1.5 inline-flex items-center rounded-sm bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
+                {CARD_NETWORK_META[account.card_network as keyof typeof CARD_NETWORK_META]?.label ?? account.card_network}
+              </span>
+            ) : null}
+          </p>
         </div>
         {billingStatus && statusConfig && (
           <Badge variant={statusConfig.variant} className="flex items-center gap-1 shrink-0 mt-1">

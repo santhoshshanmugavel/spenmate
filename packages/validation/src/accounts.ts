@@ -1,5 +1,13 @@
 import { z } from "zod";
 
+// Card network values mirrored from domain-core's CARD_NETWORKS.
+// Keep in sync with cardProducts.ts when adding/removing network IDs.
+const CARD_NETWORK_VALUES = [
+  "visa", "mastercard", "amex", "discover", "diners",
+  "jcb", "unionpay", "rupay", "interac", "eftpos",
+  "cartes_bancaires", "elo", "nets", "other",
+] as const;
+
 /**
  * Account validation (database-architecture.md's `accounts` table +
  * domain-architecture.md §3). `account_type` is the DB enum verbatim --
@@ -69,6 +77,12 @@ const billingDaySchema = z
 export const creditCardDueDateRelationshipSchema = z.enum(["same_month", "following_month"]);
 const dueDateRelationshipSchema = creditCardDueDateRelationshipSchema.nullable().optional();
 
+const cardNetworkSchema = z.enum(CARD_NETWORK_VALUES, {
+  error: "Select a card network.",
+});
+export { cardNetworkSchema };
+export type CardNetworkValue = z.infer<typeof cardNetworkSchema>;
+
 export const createCreditCardAccountSchema = z.object({
   type: z.literal("credit_card"),
   name: nameSchema,
@@ -80,6 +94,7 @@ export const createCreditCardAccountSchema = z.object({
   dueDateRelationship: dueDateRelationshipSchema,
   institution: institutionSchema,
   last4: last4Schema,
+  cardNetwork: cardNetworkSchema,
 });
 export const createInvestmentAccountSchema = z.object({
   type: z.literal("investment"),
@@ -125,8 +140,40 @@ export const updateAccountSchema = z.object({
   // null = explicit clear (user removed an existing value); undefined = field not sent (unchanged)
   institution: institutionSchema.nullable().optional(),
   last4: last4Schema.nullable().optional(),
+  cardNetwork: cardNetworkSchema.nullable().optional(),
 });
 export type UpdateAccountInput = z.infer<typeof updateAccountSchema>;
+
+/**
+ * Shared Credit Facility wizard: a single new physical card's input
+ * (`createCreditRelationshipWithNewCards`'s `NewPhysicalCardInput`).
+ * Reuses `institutionSchema`/`last4Schema` so every path that creates a
+ * card-bearing account enforces the identity rule identically. This is
+ * the single source of truth both the command and the wizard's
+ * client-side validation import -- do not re-implement these rules.
+ *
+ * `outstandingMinor` is deliberately NOT `minorUnitsSchema`: the opening
+ * outstanding is a user assertion of existing card debt, not a new
+ * balance, and has always allowed the full safe-integer range
+ * (`Number.isSafeInteger`), not the 1e12 cap other minor-unit fields use.
+ * `z.number().safe()` reproduces that existing bound exactly.
+ */
+const sharedFacilityCardOutstandingSchema = z
+  .number()
+  .safe("Amount must be a whole number of minor units within the safe integer range.")
+  .nonnegative("Amount can't be negative.");
+
+export const sharedFacilityCardSchema = z.object({
+  name: nameSchema,
+  outstandingMinor: sharedFacilityCardOutstandingSchema,
+  statementCloseDay: billingDaySchema,
+  paymentDueDay: billingDaySchema,
+  dueDateRelationship: dueDateRelationshipSchema,
+  institution: institutionSchema,
+  last4: last4Schema,
+  cardNetwork: cardNetworkSchema,
+});
+export type SharedFacilityCardInput = z.infer<typeof sharedFacilityCardSchema>;
 
 export const correctAccountBalanceSchema = z.object({
   accountId: z.string().uuid(),

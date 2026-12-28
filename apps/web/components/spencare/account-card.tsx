@@ -4,7 +4,10 @@ import { MoreHorizontal, Landmark, Banknote, CreditCard, TrendingUp, AlertTriang
 import {
   Money as DomainMoney,
   deriveCreditCardCardStatus,
+  formatAccountDisplayName,
+  formatAccountDisplayNameAriaLabel,
   type CreditCardCardStatus,
+  CARD_NETWORK_META,
 } from "@spencare/domain-core";
 import type { AccountRow } from "@spencare/domain-application";
 import type { CreditCardBillingStatusView } from "@/app/settings/accounts/account-details-sheet";
@@ -43,6 +46,35 @@ import { Money } from "@/components/spencare/money";
  */
 
 const CREDIT_UTILIZATION_THRESHOLDS = { warning: 70, danger: 90 } as const;
+
+function hasAccountIdentity(account: AccountRow): boolean {
+  return Boolean(account.institution?.trim()) || Boolean(account.last4?.trim());
+}
+
+/**
+ * Account ids that need the id-based disambiguation fallback below: accounts
+ * sharing their exact `name` with another account in the same rendered list,
+ * where neither has an institution nor a last4 -- formatAccountDisplayName
+ * would render both as the identical bare name with zero way to tell them
+ * apart. Accounts with an institution or last4 are never flagged, even if
+ * their name collides, since formatAccountDisplayName can still show a last4
+ * suffix for them (or they're simply out of this narrow fix's scope).
+ * Callers that render a single AccountCard outside a list, or that can't
+ * cheaply assemble the sibling list, may omit this and pass nothing --
+ * AccountCard defaults to not showing the fallback rather than guessing.
+ */
+export function accountsNeedingIdDisambiguation(accounts: AccountRow[]): Set<string> {
+  const counts = new Map<string, number>();
+  for (const a of accounts) {
+    if (hasAccountIdentity(a)) continue;
+    counts.set(a.name, (counts.get(a.name) ?? 0) + 1);
+  }
+  const ids = new Set<string>();
+  for (const a of accounts) {
+    if (!hasAccountIdentity(a) && (counts.get(a.name) ?? 0) > 1) ids.add(a.id);
+  }
+  return ids;
+}
 
 function typeIcon(type: AccountRow["type"]) {
   const base = "flex size-10 items-center justify-center rounded-xl";
@@ -90,6 +122,7 @@ export function AccountCard({
   cardReserveDetails = [],
   paymentAccountName = null,
   billingStatus = null,
+  hasNameCollision = false,
 }: {
   account: AccountRow;
   masked: boolean;
@@ -108,16 +141,49 @@ export function AccountCard({
   paymentAccountName?: string | null;
   /** For credit card accounts: the server-fetched billing status used to render the bill status row (paid / overdue / upcoming). Null means no bill info yet; the row stays silent rather than fabricating a status. */
   billingStatus?: CreditCardBillingStatusView | null;
+  /**
+   * True when another account rendered alongside this one shares this
+   * account's exact name, as computed by `accountsNeedingIdDisambiguation`
+   * over the full sibling list. Only takes effect when this account also has
+   * no institution and no last4 (the case formatAccountDisplayName can't
+   * otherwise disambiguate). Defaults to false so callers that render a
+   * single card, or that don't have the sibling list handy, get unchanged
+   * output rather than a guessed fallback.
+   */
+  hasNameCollision?: boolean;
 }) {
   const labels = actionLabels(account.type);
+  const displayName = formatAccountDisplayName(account);
+  const needsIdDisambiguation = hasNameCollision && !hasAccountIdentity(account);
+  // Used for aria-labels OTHER than the primary name below: adds the id
+  // suffix when a collision needs it, but otherwise stays byte-identical to
+  // `displayName` (no digit-spacing) -- those aria-labels predate this fix
+  // and callers/tests already depend on their exact un-spaced wording.
+  const idAwareLabel = needsIdDisambiguation ? `${account.name}, ID ending ${account.id.slice(-4)}` : displayName;
+  // Used only for the primary name's own aria-label: same id-suffix rule,
+  // but also space-separates last4 so a screen reader spells it out digit by
+  // digit instead of reading it as one cardinal number.
+  const primaryNameAriaLabel = needsIdDisambiguation ? idAwareLabel : formatAccountDisplayNameAriaLabel(account);
 
   return (
     <Card className="gap-0 p-0 overflow-hidden">
       <div className="flex items-start gap-3 p-4 pb-3">
         {typeIcon(account.type)}
         <div className="min-w-0 flex-1 pt-0.5">
-          <p className="truncate font-semibold text-foreground text-sm leading-tight">{account.name}</p>
-          <p className="text-xs text-muted-foreground mt-0.5">{TYPE_LABELS[account.type]}</p>
+          <p className="truncate font-semibold text-foreground text-sm leading-tight" aria-label={primaryNameAriaLabel}>
+            {displayName}
+            {needsIdDisambiguation ? (
+              <span className="font-normal text-muted-foreground"> (ID ending {account.id.slice(-4)})</span>
+            ) : null}
+          </p>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            {TYPE_LABELS[account.type]}
+            {account.type === "credit_card" && account.card_network && account.card_network !== "other" ? (
+              <span className="ml-1.5 inline-flex items-center rounded-sm bg-muted px-1 py-0.5 text-[10px] font-medium text-muted-foreground leading-none">
+                {CARD_NETWORK_META[account.card_network as keyof typeof CARD_NETWORK_META]?.shortLabel ?? account.card_network}
+              </span>
+            ) : null}
+          </p>
         </div>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -125,7 +191,7 @@ export function AccountCard({
               type="button"
               variant="ghost"
               size="icon"
-              aria-label={`Actions for ${account.name}`}
+              aria-label={`Actions for ${idAwareLabel}`}
               className="shrink-0 -mt-1 -mr-1"
               data-size="touch"
             >
@@ -154,6 +220,7 @@ export function AccountCard({
           cardReserveDetails={cardReserveDetails}
           paymentAccountName={paymentAccountName}
           billingStatus={billingStatus}
+          idAwareLabel={idAwareLabel}
         />
       </div>
     </Card>
@@ -245,6 +312,7 @@ function AccountCardBody({
   cardReserveDetails,
   paymentAccountName,
   billingStatus,
+  idAwareLabel,
 }: {
   account: AccountRow;
   masked: boolean;
@@ -254,6 +322,8 @@ function AccountCardBody({
   cardReserveDetails: CardReserveDetail[];
   paymentAccountName: string | null;
   billingStatus: CreditCardBillingStatusView | null | undefined;
+  /** `AccountCard`'s id-suffix-aware identity string (see there); used for the Money aria-labels below instead of re-deriving the plain formatted name. */
+  idAwareLabel: string;
 }) {
   if (account.type === "credit_card") {
     const limit = account.credit_limit_minor ?? 0;
@@ -275,7 +345,7 @@ function AccountCardBody({
           value={available}
           masked={masked}
           size="numeric"
-          aria-label={`Credit limit available for ${account.name}`}
+          aria-label={`Credit limit available for ${idAwareLabel}`}
         />
         <p className="text-xs text-muted-foreground">Credit limit available</p>
         <Progress value={percent} tone={tone} className="mt-3" aria-label="Credit utilization" />
@@ -312,7 +382,7 @@ function AccountCardBody({
     const value = DomainMoney.fromMinorUnits(BigInt(account.market_value_minor ?? 0), account.currency as never);
     return (
       <div>
-        <Money value={value} masked={masked} size="numeric" aria-label={`Total invested in ${account.name}`} />
+        <Money value={value} masked={masked} size="numeric" aria-label={`Total invested in ${idAwareLabel}`} />
         <p className="text-xs text-muted-foreground">Total invested</p>
       </div>
     );
@@ -333,7 +403,7 @@ function AccountCardBody({
 
   return (
     <div>
-      <Money value={value} masked={masked} size="numeric" tone="auto" aria-label={`Balance for ${account.name}`} />
+      <Money value={value} masked={masked} size="numeric" tone="auto" aria-label={`Balance for ${idAwareLabel}`} />
       <p className="text-xs text-muted-foreground">Total balance</p>
       {hasAllocation ? (
         <div className="mt-3 space-y-1.5">

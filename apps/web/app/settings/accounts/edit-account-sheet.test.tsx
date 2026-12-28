@@ -37,6 +37,8 @@ const bank: AccountRow = {
   payment_due_day: null,
   institution: null,
   last4: null,
+
+  card_network: null,
 };
 
 const creditCard: AccountRow = {
@@ -80,7 +82,7 @@ describe("<EditAccountSheet> — field scope by account type", () => {
 
   it("bank account: edits name + Available balance, pre-filled from the account", () => {
     render(<EditAccountSheet account={bank} open onOpenChange={() => {}} onSaved={() => {}} />);
-    expect(screen.getByLabelText("Name")).toHaveValue("HDFC Savings");
+    expect(screen.getByLabelText("Account or card name")).toHaveValue("HDFC Savings");
     expect(screen.getByText("Available balance")).toBeInTheDocument();
     expect(screen.getByLabelText("Available balance")).toHaveValue("125000");
   });
@@ -193,7 +195,7 @@ describe("<EditAccountSheet> — submission", () => {
     const onSaved = vi.fn();
     const user = userEvent.setup();
     render(<EditAccountSheet account={bank} open onOpenChange={() => {}} onSaved={onSaved} />);
-    const nameField = screen.getByLabelText("Name");
+    const nameField = screen.getByLabelText("Account or card name");
     await user.clear(nameField);
     await user.type(nameField, "HDFC Bank");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
@@ -248,7 +250,7 @@ describe("<EditAccountSheet> — institution and last4 fields", () => {
     const user = userEvent.setup();
     render(<EditAccountSheet account={bank} open onOpenChange={() => {}} onSaved={() => {}} />);
     expect(screen.getByLabelText("Institution")).toHaveValue("");
-    const nameField = screen.getByLabelText("Name");
+    const nameField = screen.getByLabelText("Account or card name");
     await user.clear(nameField);
     await user.type(nameField, "Main Account");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
@@ -263,7 +265,7 @@ describe("<EditAccountSheet> — institution and last4 fields", () => {
     const user = userEvent.setup();
     const bankWithIdentity: AccountRow = { ...bank, institution: "HDFC Bank", last4: "8584" };
     render(<EditAccountSheet account={bankWithIdentity} open onOpenChange={() => {}} onSaved={() => {}} />);
-    const nameField = screen.getByLabelText("Name");
+    const nameField = screen.getByLabelText("Account or card name");
     await user.clear(nameField);
     await user.type(nameField, "Renamed");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
@@ -389,6 +391,65 @@ describe("<EditAccountSheet> — institution and last4 fields", () => {
 
   // ── Error state management ─────────────────────────────────────────────────
 
+  // ── Focus management (institution/last4 live outside RHF, so RHF's own
+  // shouldFocusError never reaches them -- onSubmit must move focus itself). ─
+
+  it("last4 format validation failure moves focus to the last4 field (institution/name are valid)", async () => {
+    const user = userEvent.setup();
+    render(<EditAccountSheet account={bank} open onOpenChange={() => {}} onSaved={() => {}} />);
+    const last4Field = screen.getByLabelText("Account number ending");
+    await user.type(last4Field, "123");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Enter exactly 4 digits (numbers only, no spaces).")).toBeInTheDocument();
+    expect(last4Field).toHaveFocus();
+  });
+
+  it("institution length validation failure moves focus to the institution field", async () => {
+    const user = userEvent.setup();
+    render(<EditAccountSheet account={bank} open onOpenChange={() => {}} onSaved={() => {}} />);
+    const institutionField = screen.getByLabelText("Institution");
+    await user.type(institutionField, "A".repeat(101));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Institution name is too long.")).toBeInTheDocument();
+    expect(institutionField).toHaveFocus();
+  });
+
+  it("server invalid_account_identity rejection on an institution-only edit moves focus to Institution", async () => {
+    const { updateAccountAction } = await import("./actions");
+    const message =
+      "This account already has an institution and number ending saved — they can't be cleared, only changed. Enter a valid institution and 4-digit number to update them.";
+    vi.mocked(updateAccountAction).mockResolvedValueOnce({
+      ok: false,
+      error: { code: "invalid_account_identity", message },
+    } as never);
+    const user = userEvent.setup();
+    render(<EditAccountSheet account={{ ...bank, institution: "HDFC Bank", last4: "8584" }} open onOpenChange={() => {}} onSaved={() => {}} />);
+    const institutionField = screen.getByLabelText("Institution");
+    await user.clear(institutionField);
+    await user.type(institutionField, "SBI");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await screen.findByText(message);
+    expect(institutionField).toHaveFocus();
+  });
+
+  it("server invalid_account_identity rejection on a last4-only edit moves focus to last4, not Institution", async () => {
+    const { updateAccountAction } = await import("./actions");
+    const message =
+      "This account already has an institution and number ending saved — they can't be cleared, only changed. Enter a valid institution and 4-digit number to update them.";
+    vi.mocked(updateAccountAction).mockResolvedValueOnce({
+      ok: false,
+      error: { code: "invalid_account_identity", message },
+    } as never);
+    const user = userEvent.setup();
+    render(<EditAccountSheet account={{ ...bank, institution: "HDFC Bank", last4: "8584" }} open onOpenChange={() => {}} onSaved={() => {}} />);
+    const last4Field = screen.getByLabelText("Account number ending");
+    await user.clear(last4Field);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await screen.findByText(message);
+    expect(last4Field).toHaveFocus();
+    expect(screen.getByLabelText("Institution")).not.toHaveFocus();
+  });
+
   it("last4 error clears when user edits the field", async () => {
     const user = userEvent.setup();
     render(<EditAccountSheet account={bank} open onOpenChange={() => {}} onSaved={() => {}} />);
@@ -408,5 +469,150 @@ describe("<EditAccountSheet> — institution and last4 fields", () => {
     render(<EditAccountSheet account={bank} open onOpenChange={() => {}} onSaved={onSaved} />);
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  it("invalid_account_identity rejection renders as a field-level error on Institution, associated via aria-describedby/aria-invalid -- not only a toast", async () => {
+    const { updateAccountAction } = await import("./actions");
+    const message =
+      "This account already has an institution and number ending saved — they can't be cleared, only changed. Enter a valid institution and 4-digit number to update them.";
+    vi.mocked(updateAccountAction).mockResolvedValueOnce({
+      ok: false,
+      error: { code: "invalid_account_identity", message },
+    } as never);
+    const onSaved = vi.fn();
+    const user = userEvent.setup();
+    render(<EditAccountSheet account={{ ...bank, institution: "HDFC Bank", last4: "8584" }} open onOpenChange={() => {}} onSaved={onSaved} />);
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    const field = await screen.findByLabelText("Institution");
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    const errorEl = await screen.findByText(message);
+    expect(errorEl).toHaveAttribute("id", "edit-institution-error");
+    expect(field.getAttribute("aria-describedby")).toContain("edit-institution-error");
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  it("invalid_account_identity rejection for a last4-only edit renders as a field-level error on last4, not Institution", async () => {
+    const { updateAccountAction } = await import("./actions");
+    const message =
+      "This account already has an institution and number ending saved — they can't be cleared, only changed. Enter a valid institution and 4-digit number to update them.";
+    vi.mocked(updateAccountAction).mockResolvedValueOnce({
+      ok: false,
+      error: { code: "invalid_account_identity", message },
+    } as never);
+    const onSaved = vi.fn();
+    const user = userEvent.setup();
+    render(<EditAccountSheet account={{ ...bank, institution: "HDFC Bank", last4: "8584" }} open onOpenChange={() => {}} onSaved={onSaved} />);
+
+    // Only last4 is touched -- Institution is left untouched (not dirty).
+    await user.clear(screen.getByLabelText("Account number ending"));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    const last4Field = await screen.findByLabelText("Account number ending");
+    expect(last4Field).toHaveAttribute("aria-invalid", "true");
+    const errorEl = await screen.findByText(message);
+    expect(errorEl).toHaveAttribute("id", "edit-last4-error");
+    expect(last4Field.getAttribute("aria-describedby")).toContain("edit-last4-error");
+
+    const institutionField = screen.getByLabelText("Institution");
+    expect(institutionField).toHaveAttribute("aria-invalid", "false");
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+});
+
+describe("<EditAccountSheet> — card network field (Wave 1)", () => {
+  const creditCardWithNetwork: AccountRow = { ...creditCard, card_network: "visa" };
+
+  it("credit card: Card network field is present", () => {
+    render(<EditAccountSheet account={creditCard} open onOpenChange={() => {}} onSaved={() => {}} />);
+    expect(screen.getByLabelText("Card network")).toBeInTheDocument();
+  });
+
+  it("bank account: Card network field is not present", () => {
+    render(<EditAccountSheet account={bank} open onOpenChange={() => {}} onSaved={() => {}} />);
+    expect(screen.queryByLabelText("Card network")).not.toBeInTheDocument();
+  });
+
+  it("cash account: Card network field is not present", () => {
+    const cash: AccountRow = { ...bank, id: "acc-cash", type: "cash" };
+    render(<EditAccountSheet account={cash} open onOpenChange={() => {}} onSaved={() => {}} />);
+    expect(screen.queryByLabelText("Card network")).not.toBeInTheDocument();
+  });
+
+  it("pre-fills the Card network trigger from account.card_network", () => {
+    render(<EditAccountSheet account={creditCardWithNetwork} open onOpenChange={() => {}} onSaved={() => {}} />);
+    expect(screen.getByLabelText("Card network")).toHaveTextContent("Visa");
+  });
+
+  it("selecting a card network sends cardNetwork in the update patch", async () => {
+    const { updateAccountAction } = await import("./actions");
+    const user = userEvent.setup();
+    render(<EditAccountSheet account={creditCard} open onOpenChange={() => {}} onSaved={() => {}} />);
+    await user.click(screen.getByLabelText("Card network"));
+    await user.click(await screen.findByRole("option", { name: "RuPay" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(updateAccountAction).toHaveBeenCalledWith(
+      "acc-cc",
+      expect.objectContaining({ cardNetwork: "rupay" }),
+    );
+  });
+
+  it("existing card network not changed: cardNetwork is omitted from the patch (not dirty)", async () => {
+    const { updateAccountAction } = await import("./actions");
+    const user = userEvent.setup();
+    render(<EditAccountSheet account={creditCardWithNetwork} open onOpenChange={() => {}} onSaved={() => {}} />);
+    // Submit without touching the network field
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const call = vi.mocked(updateAccountAction).mock.calls[0]?.[1];
+    expect(call).not.toHaveProperty("cardNetwork");
+  });
+
+  it("changing card network from visa to mastercard sends the new value", async () => {
+    const { updateAccountAction } = await import("./actions");
+    const user = userEvent.setup();
+    render(<EditAccountSheet account={creditCardWithNetwork} open onOpenChange={() => {}} onSaved={() => {}} />);
+    await user.click(screen.getByLabelText("Card network"));
+    await user.click(await screen.findByRole("option", { name: "Mastercard" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(updateAccountAction).toHaveBeenCalledWith(
+      "acc-cc",
+      expect.objectContaining({ cardNetwork: "mastercard" }),
+    );
+  });
+});
+
+describe("<EditAccountSheet> — pay from account picker", () => {
+  const bankWithIdentity: AccountRow = { ...bank, id: "acc-bank-1", name: "HDFC Savings", institution: "HDFC Bank", last4: "8584" };
+  const bankLegacy: AccountRow = { ...bank, id: "acc-bank-2", name: "Legacy Account", institution: null, last4: null };
+
+  it("shows the ⋯LAST4 suffix for bank accounts with identity fields set", async () => {
+    const user = userEvent.setup();
+    render(
+      <EditAccountSheet
+        account={creditCard}
+        open
+        onOpenChange={() => {}}
+        onSaved={() => {}}
+        bankAccounts={[bankWithIdentity]}
+      />,
+    );
+    await user.click(screen.getByLabelText("Pay from account"));
+    expect(await screen.findByRole("option", { name: "HDFC Savings (•••• 8584)" })).toBeInTheDocument();
+  });
+
+  it("falls back to the bare name for legacy accounts without last4 (no fabrication)", async () => {
+    const user = userEvent.setup();
+    render(
+      <EditAccountSheet
+        account={creditCard}
+        open
+        onOpenChange={() => {}}
+        onSaved={() => {}}
+        bankAccounts={[bankLegacy]}
+      />,
+    );
+    await user.click(screen.getByLabelText("Pay from account"));
+    expect(await screen.findByRole("option", { name: "Legacy Account" })).toBeInTheDocument();
   });
 });

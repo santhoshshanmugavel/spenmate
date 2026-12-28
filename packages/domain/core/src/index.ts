@@ -398,4 +398,27 @@ export {
 export * from "./providerBoundary.js";
 export * from "./providerPolicy.js";
 export * from "./secretScan.js";
-export { formatAccountDisplayName, type AccountDisplayInput } from "./accountDisplayName.js";
+export {
+  formatAccountDisplayName,
+  formatAccountDisplayNameAriaLabel,
+  formatAccountNameForAi,
+  type AccountDisplayInput,
+} from "./accountDisplayName.js";
+export {
+  searchInstitutions,
+  buildInstitutionLogoUrl,
+  INSTITUTION_CATALOGUE,
+  type InstitutionEntry,
+  type InstitutionSearchResult,
+  type InstitutionType,
+} from "./institutions.js";
+export {
+  searchCardProducts,
+  CARD_NETWORKS,
+  CARD_NETWORK_META,
+  CARD_PRODUCT_CATALOGUE,
+  type CardNetwork,
+  type CardNetworkMeta,
+  type CardProductEntry,
+  type CardProductStatus,
+} from "./cardProducts.js";

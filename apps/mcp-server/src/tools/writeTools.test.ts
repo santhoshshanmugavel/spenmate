@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 
 vi.mock("@spencare/domain-application", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@spencare/domain-application")>();
@@ -189,6 +189,119 @@ describe("registerWriteTools — itemized expense", () => {
       expect.objectContaining({ amountMinor: 10000, items: expect.arrayContaining([expect.objectContaining({ name: "Milk" })]) }),
       expect.objectContaining({ fields: expect.arrayContaining([expect.objectContaining({ label: "1. Milk" })]) }));
     expect(vi.mocked(domain.confirmCommand)).not.toHaveBeenCalled();
+  });
+});
+
+describe("registerWriteTools — proposeCreateAccount (identity preview fields)", () => {
+  it("includes Institution and Last 4 digits preview fields for a bank account", async () => {
+    const domainApp = await import("@spencare/domain-application");
+    vi.mocked(domainApp.proposeCommand).mockResolvedValue({ confirmationId: "conf-1", summary: "Create...", fields: [], expiresAt: "2026-12-26T00:10:00Z" });
+
+    const { registerWriteTools } = await import("./writeTools.js");
+    const server = fakeServer();
+    registerWriteTools(server as never, ctxWithScopes(["write"]));
+
+    const result = await server.call("proposeCreateAccount", {
+      type: "bank",
+      name: "HDFC Savings",
+      currency: "INR",
+      balanceMinor: 500000,
+      institution: "HDFC Bank",
+      last4: "4242",
+    });
+
+    expect(result.isError).toBeUndefined();
+    expect(vi.mocked(domainApp.proposeCommand)).toHaveBeenCalledWith(
+      expect.anything(),
+      "mcp",
+      "createAccount",
+      expect.objectContaining({ type: "bank", institution: "HDFC Bank", last4: "4242" }),
+      expect.objectContaining({
+        fields: expect.arrayContaining([
+          { label: "Institution", value: "HDFC Bank" },
+          { label: "Last 4 digits", value: "4242" },
+        ]),
+      }),
+    );
+  });
+
+  it("includes Institution and Last 4 digits preview fields for a credit_card account", async () => {
+    const domainApp = await import("@spencare/domain-application");
+    vi.mocked(domainApp.proposeCommand).mockResolvedValue({ confirmationId: "conf-2", summary: "Create...", fields: [], expiresAt: "2026-12-26T00:10:00Z" });
+
+    const { registerWriteTools } = await import("./writeTools.js");
+    const server = fakeServer();
+    registerWriteTools(server as never, ctxWithScopes(["write"]));
+
+    const result = await server.call("proposeCreateAccount", {
+      type: "credit_card",
+      name: "ICICI Amazon Pay",
+      currency: "INR",
+      creditLimitMinor: 100000,
+      creditUsedMinor: 25000,
+      institution: "ICICI Bank",
+      last4: "7777",
+      cardNetwork: "visa",
+    });
+
+    expect(result.isError).toBeUndefined();
+    expect(vi.mocked(domainApp.proposeCommand)).toHaveBeenCalledWith(
+      expect.anything(),
+      "mcp",
+      "createAccount",
+      expect.objectContaining({ type: "credit_card" }),
+      expect.objectContaining({
+        fields: expect.arrayContaining([
+          { label: "Institution", value: "ICICI Bank" },
+          { label: "Last 4 digits", value: "7777" },
+          { label: "Card network", value: "visa" },
+        ]),
+      }),
+    );
+  });
+
+  it.each(["cash", "investment", "epfo"] as const)("omits Institution/Last 4 digits preview fields for a %s account", async (type) => {
+    const domainApp = await import("@spencare/domain-application");
+    vi.mocked(domainApp.proposeCommand).mockResolvedValue({ confirmationId: "conf-3", summary: "Create...", fields: [], expiresAt: "2026-12-26T00:10:00Z" });
+
+    const { registerWriteTools } = await import("./writeTools.js");
+    const server = fakeServer();
+    registerWriteTools(server as never, ctxWithScopes(["write"]));
+
+    const extra = type === "investment" ? { marketValueMinor: 100000 } : { balanceMinor: 100000 };
+    const result = await server.call("proposeCreateAccount", {
+      type,
+      name: `Test ${type} account`,
+      currency: "INR",
+      ...extra,
+    });
+
+    expect(result.isError).toBeUndefined();
+    expect(vi.mocked(domainApp.proposeCommand)).toHaveBeenCalledWith(
+      expect.anything(),
+      "mcp",
+      "createAccount",
+      expect.anything(),
+      expect.objectContaining({
+        fields: expect.not.arrayContaining([expect.objectContaining({ label: "Institution" })]),
+      }),
+    );
+    const call = vi.mocked(domainApp.proposeCommand).mock.calls[0]!;
+    const preview = call[4] as { fields: { label: string }[] };
+    expect(preview.fields.some((f) => f.label === "Institution" || f.label === "Last 4 digits")).toBe(false);
+  });
+
+  it("rejects a bank account proposal missing institution/last4 via the shared Zod schema before calling proposeCommand", async () => {
+    const domainApp = await import("@spencare/domain-application");
+    const { registerWriteTools } = await import("./writeTools.js");
+    const server = fakeServer();
+    registerWriteTools(server as never, ctxWithScopes(["write"]));
+
+    const result = await server.call("proposeCreateAccount", { type: "bank", name: "No identity", currency: "INR" });
+
+    expect(result.isError).toBe(true);
+    expect(result.data.code).toBe("VALIDATION_FAILED");
+    expect(vi.mocked(domainApp.proposeCommand)).not.toHaveBeenCalled();
   });
 });
 
@@ -397,6 +510,63 @@ describe("registerWriteTools — financial Plan propose tools (Gate 11, write-sc
     expect(result.isError).toBe(true);
     expect(result.data.code).toBe("INSUFFICIENT_SCOPE");
     expect(vi.mocked(domainApp.proposeCommand)).not.toHaveBeenCalled();
+  });
+});
+
+describe("registerWriteTools — proposeCreateBill (initialExpectedDate)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("computes initialExpectedDate from today's date via the same predictNextOccurrence used by the direct web path", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-27T10:00:00Z"));
+    const domainApp = await import("@spencare/domain-application");
+    vi.mocked(domainApp.proposeCommand).mockResolvedValue({ confirmationId: "conf-1", summary: "Create...", fields: [], expiresAt: "2026-12-27T00:10:00Z" });
+
+    const { registerWriteTools } = await import("./writeTools.js");
+    const server = fakeServer();
+    registerWriteTools(server as never, ctxWithScopes(["write"]));
+
+    const result = await server.call("proposeCreateBill", {
+      merchantPattern: "Netflix",
+      recurrenceInterval: "monthly",
+      expectedAmountMinor: 65000,
+    });
+
+    expect(result.isError).toBeUndefined();
+    expect(vi.mocked(domainApp.proposeCommand)).toHaveBeenCalledWith(
+      expect.anything(),
+      "mcp",
+      "createBill",
+      expect.objectContaining({ merchantPattern: "Netflix", recurrenceInterval: "monthly", initialExpectedDate: "2027-01-27" }),
+      expect.anything(),
+    );
+  });
+
+  it("sends a null initialExpectedDate for an irregular bill, never fabricating a first occurrence", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-27T10:00:00Z"));
+    const domainApp = await import("@spencare/domain-application");
+    vi.mocked(domainApp.proposeCommand).mockResolvedValue({ confirmationId: "conf-2", summary: "Create...", fields: [], expiresAt: "2026-12-27T00:10:00Z" });
+
+    const { registerWriteTools } = await import("./writeTools.js");
+    const server = fakeServer();
+    registerWriteTools(server as never, ctxWithScopes(["write"]));
+
+    const result = await server.call("proposeCreateBill", {
+      merchantPattern: "Electricity",
+      recurrenceInterval: "irregular",
+    });
+
+    expect(result.isError).toBeUndefined();
+    expect(vi.mocked(domainApp.proposeCommand)).toHaveBeenCalledWith(
+      expect.anything(),
+      "mcp",
+      "createBill",
+      expect.objectContaining({ merchantPattern: "Electricity", recurrenceInterval: "irregular", initialExpectedDate: null }),
+      expect.anything(),
+    );
   });
 });
 

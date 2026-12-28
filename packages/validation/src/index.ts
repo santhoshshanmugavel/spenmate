@@ -53,12 +53,16 @@ export {
   correctAccountBalanceSchema,
   updateCreditUsedSchema,
   updateInvestmentMarketValueSchema,
+  sharedFacilityCardSchema,
+  cardNetworkSchema,
   type AccountType,
   type CreateAccountInput,
   type UpdateAccountInput,
   type CorrectAccountBalanceInput,
   type UpdateCreditUsedInput,
   type UpdateInvestmentMarketValueInput,
+  type SharedFacilityCardInput,
+  type CardNetworkValue,
 } from "./accounts.js";
 
 export {

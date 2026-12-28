@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState, type KeyboardEvent } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
@@ -27,6 +27,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { FormField, errorId, hintId } from "@/components/spencare/form-field";
 import { DayOfMonthSelect, dayOfMonthLabel } from "@/components/spencare/day-of-month-select";
+import { InstitutionPicker } from "@/components/spencare/institution-picker";
+import { CardNetworkSelect } from "@/components/spencare/card-network-select";
 import { toastConfirmed, toastError } from "@/lib/toast";
 import { parseMoneyInput } from "@/lib/money-input";
 import { calculateCreditCardBillCycle, isSameMonthCreditCardBillingConfigValid } from "@spencare/domain-core";
@@ -145,14 +147,27 @@ function BankForm({ onDone }: { onDone: () => void }) {
 
   return (
     <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4">
-      <FormField id="bank-name" label="Bank name" error={errors.name?.message}>
-        <Input id="bank-name" placeholder="Eg: HDFC, IDFC Bank" aria-invalid={!!errors.name} aria-describedby={errors.name ? errorId("bank-name") : undefined} {...register("name")} />
+      <FormField id="bank-name" label="Account name" hint="Enter a recognisable name, e.g. HDFC Savings Account or IDFC First Salary Account." error={errors.name?.message}>
+        <Input id="bank-name" placeholder="e.g. HDFC Savings Account" aria-invalid={!!errors.name} aria-describedby={[hintId("bank-name"), errors.name ? errorId("bank-name") : undefined].filter(Boolean).join(" ") || undefined} {...register("name")} />
       </FormField>
-      <FormField id="bank-institution" label="Institution" error={errors.institution?.message}>
-        <Input id="bank-institution" placeholder="e.g. HDFC Bank, SBI, Axis Bank" autoComplete="organization" aria-invalid={!!errors.institution} aria-describedby={errors.institution ? errorId("bank-institution") : undefined} {...register("institution")} />
+      <FormField id="bank-institution" label="Institution" required hint="The bank that issues this account — used with the number ending below to match notifications automatically." error={errors.institution?.message}>
+        <Controller
+          control={control}
+          name="institution"
+          render={({ field }) => (
+            <InstitutionPicker
+              id="bank-institution"
+              required
+              aria-invalid={!!errors.institution}
+              aria-describedby={[hintId("bank-institution"), errors.institution ? errorId("bank-institution") : undefined].filter(Boolean).join(" ") || undefined}
+              value={field.value ?? ""}
+              onChange={field.onChange}
+            />
+          )}
+        />
       </FormField>
-      <FormField id="bank-last4" label="Account number ending" hint="Enter the last 4 digits of your bank account number so Spenmate can identify the correct account when matching bank notifications." error={errors.last4?.message}>
-        <Input id="bank-last4" type="text" inputMode="numeric" maxLength={4} placeholder="1234" autoComplete="off" aria-invalid={!!errors.last4} aria-describedby={[hintId("bank-last4"), errors.last4 ? errorId("bank-last4") : undefined].filter(Boolean).join(" ")} {...register("last4")} />
+      <FormField id="bank-last4" label="Account number ending" required hint="Enter the last 4 digits of your bank account number so Spenmate can identify the correct account when matching bank notifications." error={errors.last4?.message}>
+        <Input id="bank-last4" required aria-required="true" type="text" inputMode="numeric" maxLength={4} placeholder="1234" autoComplete="off" aria-invalid={!!errors.last4} aria-describedby={[hintId("bank-last4"), errors.last4 ? errorId("bank-last4") : undefined].filter(Boolean).join(" ")} {...register("last4")} />
       </FormField>
       <FormField id="bank-balance" label={`Available balance (${currency} ₹)`} error={errors.balanceMinor?.message}>
         <Controller
@@ -244,6 +259,7 @@ function IndividualCreditCardForm({ onDone }: { onDone: () => void }) {
       dueDateRelationship: "following_month" as const,
       institution: "",
       last4: "",
+      cardNetwork: undefined,
     },
   });
   const [currencyDialogOpen, setCurrencyDialogOpen] = useState(false);
@@ -269,14 +285,43 @@ function IndividualCreditCardForm({ onDone }: { onDone: () => void }) {
           This card owns its own credit limit, outstanding balance and available credit.
         </p>
       </div>
-      <FormField id="cc-name" label="Card provider" error={errors.name?.message}>
-        <Input id="cc-name" placeholder="Eg: ICICI, HDFC" aria-invalid={!!errors.name} aria-describedby={errors.name ? errorId("cc-name") : undefined} {...register("name")} />
+      <FormField id="cc-name" label="Card name" hint="Enter a recognisable name, e.g. HDFC Pixel Pay Credit Card or IDFC First Millennia Credit Card." error={errors.name?.message}>
+        <Input id="cc-name" placeholder="e.g. HDFC Pixel Pay Credit Card" aria-invalid={!!errors.name} aria-describedby={[hintId("cc-name"), errors.name ? errorId("cc-name") : undefined].filter(Boolean).join(" ") || undefined} {...register("name")} />
       </FormField>
-      <FormField id="cc-institution" label="Institution" error={errors.institution?.message}>
-        <Input id="cc-institution" placeholder="e.g. HDFC, ICICI, SBI Cards" autoComplete="organization" aria-invalid={!!errors.institution} aria-describedby={errors.institution ? errorId("cc-institution") : undefined} {...register("institution")} />
+      <FormField id="cc-institution" label="Institution" required hint="The bank that issues this card — used with the number ending below to match notifications automatically." error={errors.institution?.message}>
+        <Controller
+          control={control}
+          name="institution"
+          render={({ field }) => (
+            <InstitutionPicker
+              id="cc-institution"
+              required
+              aria-invalid={!!errors.institution}
+              aria-describedby={[hintId("cc-institution"), errors.institution ? errorId("cc-institution") : undefined].filter(Boolean).join(" ") || undefined}
+              value={field.value ?? ""}
+              onChange={field.onChange}
+            />
+          )}
+        />
       </FormField>
-      <FormField id="cc-last4" label="Card number ending" hint="Enter the last 4 digits of your credit card so Spenmate can identify the correct card when matching card notifications." error={errors.last4?.message}>
-        <Input id="cc-last4" type="text" inputMode="numeric" maxLength={4} placeholder="1234" autoComplete="off" aria-invalid={!!errors.last4} aria-describedby={[hintId("cc-last4"), errors.last4 ? errorId("cc-last4") : undefined].filter(Boolean).join(" ")} {...register("last4")} />
+      <FormField id="cc-network" label="Card network" required hint="The payment network on the card — Visa, Mastercard, Amex, RuPay, etc." error={errors.cardNetwork?.message}>
+        <Controller
+          control={control}
+          name="cardNetwork"
+          render={({ field }) => (
+            <CardNetworkSelect
+              id="cc-network"
+              required
+              aria-invalid={!!errors.cardNetwork}
+              aria-describedby={[hintId("cc-network"), errors.cardNetwork ? errorId("cc-network") : undefined].filter(Boolean).join(" ") || undefined}
+              value={field.value}
+              onChange={field.onChange}
+            />
+          )}
+        />
+      </FormField>
+      <FormField id="cc-last4" label="Card number ending" required hint="Enter the last 4 digits of your credit card so Spenmate can identify the correct card when matching card notifications." error={errors.last4?.message}>
+        <Input id="cc-last4" required aria-required="true" type="text" inputMode="numeric" maxLength={4} placeholder="1234" autoComplete="off" aria-invalid={!!errors.last4} aria-describedby={[hintId("cc-last4"), errors.last4 ? errorId("cc-last4") : undefined].filter(Boolean).join(" ")} {...register("last4")} />
       </FormField>
       <FormField id="cc-limit" label={`Total credit limit (${currency} ₹)`} error={errors.creditLimitMinor?.message}>
         <Controller
@@ -380,19 +425,56 @@ function IndividualCreditCardForm({ onDone }: { onDone: () => void }) {
 
 function CreditCardForm({ onDone, paymentSourceAccounts }: { onDone: () => void; paymentSourceAccounts: AccountRow[] }) {
   const [mode, setMode] = useState<"individual" | "shared">("individual");
+  const individualRef = useRef<HTMLButtonElement>(null);
+  const sharedRef = useRef<HTMLButtonElement>(null);
   const optionClass = (active: boolean) =>
     [
       "rounded-lg border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
       active ? "border-primary bg-primary/5" : "border-border hover:bg-accent/50",
     ].join(" ");
+
+  function selectMode(next: "individual" | "shared") {
+    setMode(next);
+    (next === "individual" ? individualRef : sharedRef).current?.focus();
+  }
+
+  // WAI-ARIA radiogroup keyboard pattern: with exactly two options, any
+  // arrow key just toggles between them (both "next" and "previous" land on
+  // the other option) -- the roving tabIndex below keeps only the selected
+  // button a Tab stop, matching this pattern's single-Tab-stop convention.
+  function handleRadioKeyDown(e: KeyboardEvent<HTMLButtonElement>) {
+    if (e.key === "ArrowRight" || e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "ArrowUp") {
+      e.preventDefault();
+      selectMode(mode === "individual" ? "shared" : "individual");
+    }
+  }
+
   return (
     <div className="space-y-4">
       <div role="radiogroup" aria-label="Credit card type" className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <button type="button" role="radio" aria-checked={mode === "individual"} onClick={() => setMode("individual")} className={optionClass(mode === "individual")}>
+        <button
+          ref={individualRef}
+          type="button"
+          role="radio"
+          aria-checked={mode === "individual"}
+          tabIndex={mode === "individual" ? 0 : -1}
+          onClick={() => selectMode("individual")}
+          onKeyDown={handleRadioKeyDown}
+          className={optionClass(mode === "individual")}
+        >
           <span className="block text-sm font-medium">Individual credit card</span>
           <span className="mt-0.5 block text-xs text-muted-foreground">One card with its own credit limit.</span>
         </button>
-        <button type="button" role="radio" aria-checked={mode === "shared"} onClick={() => setMode("shared")} className={optionClass(mode === "shared")}>
+        <button
+          ref={sharedRef}
+          type="button"
+          role="radio"
+          aria-checked={mode === "shared"}
+          tabIndex={mode === "shared" ? 0 : -1}
+          onClick={() => selectMode("shared")}
+          onKeyDown={handleRadioKeyDown}
+          className={optionClass(mode === "shared")}
+        >
           <span className="block text-sm font-medium">Shared credit facility</span>
           <span className="mt-0.5 block text-xs text-muted-foreground">Several cards share one limit. Each keeps its own outstanding and billing cycle.</span>
         </button>

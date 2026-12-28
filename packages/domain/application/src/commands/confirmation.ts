@@ -1,6 +1,5 @@
 import {
   callConfirmCommand,
-  callConfirmApprovedMcpTransfer,
   cancelConfirmation,
   cancelMcpConfirmation,
   getPendingConfirmation,
@@ -222,10 +221,18 @@ const CONFIRM_ERROR_MESSAGES: Record<string, string> = {
   human_approval_expired: "The transfer approval expired. Review it again in Spenmate.",
   proposal_changed: "The proposed transfer changed after approval. Review it again in Spenmate.",
   mcp_session_not_authorized: "This MCP session is no longer authorized to confirm the transfer.",
+  // MCP-sourced proposals confirmed via the generic path (keyed off the proposal's
+  // own stored `source`, never the caller-supplied `actor` -- see confirmCommand).
+  // Proposed names pending reconciliation with the SQL-layer exception codes
+  // Database/Security add in the parallel confirm_command_pre_refund migration.
+  mcp_confirmation_not_allowed: "This proposal was created by an MCP client and can't be confirmed this way. Privacy Mode and profile privacy settings can only be changed directly in the authenticated Spenmate settings.",
+  mcp_confirmation_requires_dedicated_approval: "This transfer was created by an MCP client and can only be approved on the dedicated MCP transfer approval page (Settings → MCP), not confirmed here.",
   // create_transaction / mark_bill_paid / transfer
   account_not_eligible: "That account can't be used for this transaction — it may be archived or the wrong type.",
   category_not_found: "That category wasn't found.",
   category_required: "A category is required.",
+  // create_bill / bill_definitions ownership trigger
+  merchant_identity_not_found: "That merchant wasn't found.",
   unsupported_transaction_type: "That transaction type isn't supported.",
   invalid_amount: "The amount must be greater than zero.",
   // generic record mutations
@@ -247,22 +254,33 @@ const CONFIRM_ERROR_MESSAGES: Record<string, string> = {
 
 /**
  * `confirmCommand`. `actor` is REQUIRED, matching `proposeCommand`'s
- * `source` -- the caller (Spensa or MCP) must always pass its own real
- * identity, never rely on a default.
+ * `source`, but it now plays a narrower role: it is an audit-trail label
+ * for which surface made *this* confirm call (passed through to
+ * `callConfirmCommand`'s `p_actor` for RPC attribution) and it still gates
+ * the budget-family block below, unchanged from before. It is NOT used to
+ * decide any other MCP-specific restriction, because `actor` is caller
+ * supplied and the one production caller of this generic path
+ * (`confirmCommandAction`) always passes `actor: "spensa"`, even when
+ * confirming an MCP-originated proposal via the ordinary web Confirm
+ * button -- gating on `actor` for those restrictions would let such a
+ * proposal through with none of them applied. Instead, every other
+ * restriction keys off the pending confirmation's own stored `source`
+ * column, fetched once up front and set immutably at propose time, which
+ * the caller of this function cannot influence.
  */
 export async function confirmCommand(ctx: AuthContext, confirmationId: string, actor: ConfirmationSource): Promise<ConfirmResult | ConfirmError> {
   try {
+    const pending = await getPendingConfirmation(ctx.supabase, ctx.userId, confirmationId);
+    if (pending && pending.user_id !== ctx.userId) {
+      return {
+        ok: false,
+        error: { code: "confirmation_not_found", message: CONFIRM_ERROR_MESSAGES.confirmation_not_found! },
+      };
+    }
     if (actor === "mcp") {
       // MCP sessions do not carry a server-verifiable human-approval signal.
       // Inspect the user-scoped stored command, not model-supplied source or
       // payload metadata, and fail closed for every budget mutation.
-      const pending = await getPendingConfirmation(ctx.supabase, ctx.userId, confirmationId);
-      if (pending && pending.user_id !== ctx.userId) {
-        return {
-          ok: false,
-          error: { code: "confirmation_not_found", message: CONFIRM_ERROR_MESSAGES.confirmation_not_found! },
-        };
-      }
       if (
         pending &&
         (pending.command_type === "createBudget" ||
@@ -272,8 +290,8 @@ export async function confirmCommand(ctx: AuthContext, confirmationId: string, a
       ) {
         const message =
           pending.command_type === "createBudget"
-            ? "MCP cannot confirm budget proposals. Open the authenticated Spencare web Spensa conversation containing this proposal and confirm it there."
-            : "MCP cannot confirm budget edits or deletions. Review or make those changes in the authenticated Spencare Budgets interface.";
+            ? "MCP cannot confirm budget proposals. Open the authenticated Spenmate web Spensa conversation containing this proposal and confirm it there."
+            : "MCP cannot confirm budget edits or deletions. Review or make those changes in the authenticated Spenmate Budgets interface.";
         return {
           ok: false,
           error: {
@@ -282,28 +300,32 @@ export async function confirmCommand(ctx: AuthContext, confirmationId: string, a
           },
         };
       }
-      if (pending?.command_type === "updatePrivacyMode" || pending?.command_type === "updateProfile") {
-        // Privacy Mode (and profile privacy fields) are user-controlled only.
-        // MCP/AI must never change them, directly or through confirmation.
-        return {
-          ok: false,
-          error: {
-            code: "mcp_privacy_confirmation_disabled",
-            message: "MCP cannot change Privacy Mode or privacy settings. Use the authenticated Spencare settings.",
-          },
-        };
-      }
-      if (pending?.command_type === "transfer") {
-        // The session id comes from the verified MCP bearer-token lookup, not
-        // tool arguments. The dedicated RPC verifies the session and the
-        // exact user-approved proposal again inside the payment transaction.
-        const sessionId = "mcpSessionId" in ctx ? ctx.mcpSessionId : undefined;
-        if (typeof sessionId !== "string" || !sessionId) {
-          return { ok: false, error: { code: "not_authorized", message: CONFIRM_ERROR_MESSAGES.not_authorized! } };
-        }
-        const result = await callConfirmApprovedMcpTransfer(ctx.supabase, confirmationId, sessionId);
-        return { ok: true, result };
-      }
+    }
+    if (pending?.source === "mcp" && (pending.command_type === "updatePrivacyMode" || pending.command_type === "updateProfile")) {
+      // Privacy Mode (and profile privacy fields) are user-controlled only.
+      // An MCP-originated proposal must never change them, no matter which
+      // surface (actor) is used to confirm it.
+      return {
+        ok: false,
+        error: {
+          code: "mcp_confirmation_not_allowed",
+          message: CONFIRM_ERROR_MESSAGES.mcp_confirmation_not_allowed!,
+        },
+      };
+    }
+    if (pending?.source === "mcp" && pending.command_type === "transfer") {
+      // MCP-originated transfers have their own authenticated human-approval
+      // lifecycle (apps/web/app/settings/mcp/approve, `approve_mcp_transfer`
+      // + `callConfirmApprovedMcpTransfer`) that never goes through this
+      // generic path. Reject here regardless of `actor` and point the user
+      // at that dedicated flow.
+      return {
+        ok: false,
+        error: {
+          code: "mcp_confirmation_requires_dedicated_approval",
+          message: CONFIRM_ERROR_MESSAGES.mcp_confirmation_requires_dedicated_approval!,
+        },
+      };
     }
     const result = await callConfirmCommand(ctx.supabase, ctx.userId, confirmationId, actor);
     return { ok: true, result };
