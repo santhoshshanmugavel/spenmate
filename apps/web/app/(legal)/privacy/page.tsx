@@ -9,7 +9,7 @@ export default function PrivacyPolicyPage() {
   return (
     <>
       <h1>Privacy Policy</h1>
-      <p className="text-muted-foreground">Last updated: 22 December 2026</p>
+      <p className="text-muted-foreground">Last updated: 1 January 2027</p>
 
       <p>
         Spenmate (&ldquo;we&rdquo;, &ldquo;us&rdquo;, &ldquo;our&rdquo;) is a personal finance
@@ -80,39 +80,50 @@ export default function PrivacyPolicyPage() {
         the OAuth 2.0 authorisation flow with the <code>gmail.readonly</code> scope, which
         grants read-only access to your Gmail messages, together with the <code>openid</code>{" "}
         and <code>email</code> scopes used to identify the Google account you connected. We do
-        not send, delete, or modify any messages.
+        not send, delete, or modify any messages. The requested scopes are used solely for
+        the transaction email review feature described below.
       </p>
 
       <h3>Purpose and scope of access</h3>
       <p>
         The <code>gmail.readonly</code> scope is requested to enable Gmail email sync: reading
         bank and payment-service alert emails and extracting transaction data for your review.
-        This scope gives technical read-only access to all messages in your Gmail account.
-        When email sync is enabled, we will process only messages that match a financial alert
-        pattern and discard all others without retaining any content. We do not read or process
-        email attachments.
+        This scope gives technical read-only access to all messages in your Gmail account. When
+        email sync is active, Spenmate processes only messages that match a financial alert
+        pattern and retains no content from non-matching messages. We do not read or process
+        email attachments at any stage.
       </p>
 
       <h3>Current capability (connection phase)</h3>
       <p>
-        As of this release, connecting Gmail establishes a secure OAuth connection: an
-        encrypted refresh token is stored and your Google account email is recorded. Email
-        sync is not enabled in this release &mdash; we do not read Gmail message content. You
-        can connect and disconnect at any time.
+        As of this release, the Gmail integration is in its connection phase. When you connect
+        your Gmail account via Settings &rarr; Integrations, Spenmate establishes a secure
+        OAuth 2.0 connection: the OAuth refresh token is stored encrypted at rest using
+        AES-256-GCM, and your Google account email, OAuth scopes, and connection status are
+        recorded. The encrypted token is used only by the server-side credential service to
+        refresh access tokens and is never accessible from the browser. You can connect and
+        disconnect at any time.
+      </p>
+      <p>
+        Email message sync is not enabled in this release, meaning Spenmate does not read the
+        content of your Gmail messages during the connection phase. Message reading will begin
+        only when the email sync feature is activated in a future release, as described below.
+        This staged approach ensures that Google&rsquo;s data-access verification is complete
+        before any Gmail messages are processed.
       </p>
 
       <h3>When email sync is active</h3>
       <p>
-        When the email sync feature is enabled in a future release, Spenmate will
-        periodically read your Gmail messages to identify bank and payment-service alert
-        emails (transaction notifications from your bank, credit card provider, or payment
-        service). We will read message metadata (sender, subject, received date, Gmail message
-        ID) for messages evaluated; for messages that match a financial pattern, we will
-        additionally read the message text needed to extract financial data. After
-        extraction, the raw email body will not be retained in our systems. Attachments are
-        not read or stored. Sync is bounded: it processes a limited number of messages per run.
-        The initial scan covers the inbox; incremental sync follows messages added since the
-        stored cursor. We will explain the lookback and its coverage before sync is enabled.
+        When the email sync feature is enabled in a future release, Spenmate periodically
+        reads your Gmail messages to identify bank and payment-service alert emails
+        (transaction notifications from your bank, credit card provider, or payment service).
+        Message metadata (sender, subject, received date, Gmail message ID) is read for every
+        message evaluated. For messages that match a financial alert pattern, the message text
+        is additionally read to extract financial data. After extraction, the raw email body is
+        not retained in our systems. Attachments are never read or stored. Sync is bounded: it
+        processes a limited number of messages per run. The initial scan covers the inbox only;
+        incremental sync follows messages added since the stored history cursor. The lookback
+        and coverage are explained before sync is enabled.
       </p>
 
       <h3>What we store</h3>

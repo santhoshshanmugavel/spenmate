@@ -126,7 +126,7 @@ describe("legal page content integrity", () => {
     const privacy = renderPage(PrivacyPage).container.textContent ?? "";
     // Current state: connection only, no message content read
     expect(privacy).toMatch(/email sync is not enabled in this release/i);
-    expect(privacy).toMatch(/do not read Gmail message content/i);
+    expect(privacy).toMatch(/does not read (the content of your )?Gmail message/i);
     // Future sync framed conditionally
     expect(privacy).toMatch(/when email sync is active|when the email sync feature is enabled/i);
     // Attachments are not claimed as processed
