@@ -547,7 +547,7 @@ ID is a public analytics identifier, safe to expose.
 
 ### Deploy command (CLI, from monorepo root)
 ```bash
-cd /path/to/spencare && npx vercel deploy --prod --yes --scope spencare --project spencare
+cd /path/to/spencare && npx vercel deploy --prod --yes --scope spenmate --project spenmate
 ```
 
 ### `.vercel/project.json`
