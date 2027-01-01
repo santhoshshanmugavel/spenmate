@@ -40,6 +40,43 @@ function envelope(payload: unknown, isError: boolean | undefined, privacyMode: b
   return isError ? { content: [{ type: "text", text: text ?? "null" }], isError: true } : { content: [{ type: "text", text: text ?? "null" }] };
 }
 
+/**
+ * A propose-tool result shape (`ProposalResult`, domain-application
+ * confirmation.ts). Read/cancel/disabled tools never match this shape, so the
+ * discriminator is safe: only propose results get the approval envelope.
+ */
+export function isProposalResult(value: unknown): value is { confirmationId: string; summary: string; fields: unknown[]; expiresAt: string } {
+  if (!value || typeof value !== "object") return false;
+  const o = value as Record<string, unknown>;
+  return (
+    typeof o.confirmationId === "string" &&
+    typeof o.summary === "string" &&
+    Array.isArray(o.fields) &&
+    typeof o.expiresAt === "string"
+  );
+}
+
+/**
+ * Every MCP propose result advertises the one surface where the signed-in user
+ * can review and confirm it, plus an explicit "still pending, nothing recorded"
+ * marker. Single helper applied centrally in `runScopedTool` so no future
+ * propose tool can ship without a confirmation path (the P0 root cause was
+ * exactly that: only `proposeTransfer` returned any approval link). The URL is
+ * relative (both stdio and remote transports resolve against the app origin);
+ * it only ever contains the confirmation id and the proposing MCP session id --
+ * no bearer material.
+ */
+export function withApprovalPath<T>(result: T, ctx: McpAuthContext): T {
+  if (!isProposalResult(result)) return result;
+  return {
+    ...result,
+    status: "pending",
+    approvalPath:
+      `/settings/mcp/approve?confirmation=${encodeURIComponent(result.confirmationId)}` +
+      `&session=${encodeURIComponent(ctx.mcpSessionId)}`,
+  } as T;
+}
+
 export async function runScopedTool<T>(ctx: McpAuthContext, toolName: string, requiredScope: McpScope, body: (privacyMode: boolean) => Promise<T>): Promise<{ content: { type: "text"; text: string }[]; isError?: boolean }> {
   // Privacy is resolved exactly once per tool call and reused for the success
   // and error envelopes. Fail closed on any lookup problem (see
@@ -50,7 +87,7 @@ export async function runScopedTool<T>(ctx: McpAuthContext, toolName: string, re
       await logMcpScopeDenial(ctx, { toolName, requiredScope, sessionScopes: ctx.mcpScopes });
       requireScope(ctx, requiredScope); // throws McpScopeError with the standard message
     }
-    const result = await body(privacyMode);
+    const result = withApprovalPath(await body(privacyMode), ctx);
     return envelope(result, undefined, privacyMode);
   } catch (err) {
     const safe = toSafeToolError(err);

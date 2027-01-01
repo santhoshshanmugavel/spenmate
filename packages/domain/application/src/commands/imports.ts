@@ -130,7 +130,7 @@ export const createImportBatch: Command<CreateImportBatchCommandInput, ImportBat
       return ok(confirmedBatch);
     } catch (e) {
       await updateImportBatchRow(ctx.supabase, ctx.userId, batch.id, { status: "failed" }).catch(() => undefined);
-      return err({ code: "processing_failed", message: extractErrorMessage(e) });
+      return err({ code: "processing_failed", message: sanitizePdfError(extractErrorMessage(e)) });
     }
   },
 };
@@ -217,6 +217,28 @@ function extractErrorMessage(e: unknown): string {
     return (e as { message: string }).message;
   }
   return String(e);
+}
+
+/**
+ * Sanitizes PDF/worker processing errors before they reach the user.
+ * Raw pdfjs-dist errors contain absolute serverless bundle paths
+ * (/var/task/node_modules/...) that are not meaningful to customers and
+ * expose internal infrastructure layout. Map these to actionable messages.
+ */
+function sanitizePdfError(raw: string): string {
+  if (/fake worker/i.test(raw) || /pdf\.worker/i.test(raw)) {
+    return "We couldn't process this PDF. Please try again. If the problem continues, check that the file is a valid bank statement PDF.";
+  }
+  if (/password/i.test(raw) || /encrypted/i.test(raw)) {
+    return "This PDF is password-protected. Please remove the password and try again.";
+  }
+  if (/corrupt/i.test(raw) || /invalid pdf/i.test(raw)) {
+    return "This file doesn't appear to be a valid PDF. Please check the file and try again.";
+  }
+  // Strip any absolute /var/task or node_modules paths from other messages.
+  return raw
+    .replace(/\/var\/task[^\s"']*|node_modules[^\s"']*/g, "[internal]")
+    .slice(0, 200);
 }
 
 function mapImportError(e: unknown, fallback: string): string {

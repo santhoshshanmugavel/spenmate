@@ -28,7 +28,7 @@ import { registerWriteTools } from "./tools/writeTools.js";
 async function main() {
   const ctx = await authenticateFromEnv();
 
-  const server = new McpServer({ name: "spencare", version: "0.0.1" });
+  const server = new McpServer({ name: "spencare", version: "0.1.0" });
 
   registerReadTools(server, ctx);
   registerWriteTools(server, ctx);

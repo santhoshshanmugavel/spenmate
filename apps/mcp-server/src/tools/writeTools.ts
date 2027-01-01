@@ -124,7 +124,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
 
   server.registerTool(
     "proposeAddExpense",
-    { description: "Propose recording a new expense. This does NOT create the transaction -- it only creates a proposal; the user must approve it in Spenmate (MCP cannot confirm) before anything is recorded. occurredAt: use a full ISO 8601 timestamp with timezone offset when the user gives a specific time, e.g. '2026-09-12T20:20:00+05:30' for 8:20 PM IST. Use YYYY-MM-DD date-only when no time was mentioned.", inputSchema: proposeAddExpenseSchema.shape },
+    { description: "Propose recording a new expense. This does NOT create the transaction -- it only creates a pending proposal (status:\"pending\") and returns an approvalPath where the user approves it in Spenmate; nothing is recorded before that. occurredAt: use a full ISO 8601 timestamp with timezone offset when the user gives a specific time, e.g. '2026-09-12T20:20:00+05:30' for 8:20 PM IST. Use YYYY-MM-DD date-only when no time was mentioned.", inputSchema: proposeAddExpenseSchema.shape },
     async (rawInput: unknown) =>
       runScopedTool(ctx, "proposeAddExpense", "write", async () => {
         const input = proposeAddExpenseSchema.parse(rawInput);
@@ -139,7 +139,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
     "proposeAddItemizedExpense",
     {
       description:
-        "Propose ONE expense transaction containing multiple products. Each item needs its own name, amountMinor, and categoryId; item amounts must sum to amountMinor. This only creates a pending proposal. The user must review and confirm it before any account balance changes.",
+        "Propose ONE expense transaction containing multiple products. Each item needs its own name, amountMinor, and categoryId; item amounts must sum to amountMinor. This only creates a pending proposal (status:\"pending\") and returns an approvalPath where the user approves it in Spenmate; no account balance changes before that.",
       inputSchema: proposeAddItemizedExpenseSchema.shape,
     },
     async (rawInput: unknown) =>
@@ -179,7 +179,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
 
   server.registerTool(
     "proposeAddIncome",
-    { description: "Propose recording new income. This does NOT create the transaction -- it only creates a proposal; the user must approve it in Spenmate (MCP cannot confirm). occurredAt: use a full ISO 8601 timestamp with timezone offset when the user gives a specific time, e.g. '2026-09-12T20:20:00+05:30' for 8:20 PM IST. Use YYYY-MM-DD date-only when no time was mentioned.", inputSchema: proposeAddIncomeSchema.shape },
+    { description: "Propose recording new income. This does NOT create the transaction -- it only creates a pending proposal (status:\"pending\") and returns an approvalPath where the user approves it in Spenmate; nothing is recorded before that. occurredAt: use a full ISO 8601 timestamp with timezone offset when the user gives a specific time, e.g. '2026-09-12T20:20:00+05:30' for 8:20 PM IST. Use YYYY-MM-DD date-only when no time was mentioned.", inputSchema: proposeAddIncomeSchema.shape },
     async (rawInput: unknown) =>
       runScopedTool(ctx, "proposeAddIncome", "write", async () => {
         const input = proposeAddIncomeSchema.parse(rawInput);
@@ -274,7 +274,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
     "proposeUpdateTransaction",
     {
       description:
-        "Propose editing an existing income or expense transaction, including multi-item purchases. For an itemized purchase, omit items to preserve all products; when supplying items, provide the complete replacement list with existing item IDs retained. Item amounts must sum to the total. PATCH semantics: only supply the fields you want to change — everything else is preserved from the existing transaction. Only transactionId is required. Transfers cannot be edited; delete and recreate them. occurredAt: use a full ISO 8601 timestamp with timezone offset to preserve time-of-day, e.g. '2026-09-12T20:20:00+05:30'. Never default to the current time; omit occurredAt entirely if the user did not mention a new time.",
+        "Propose editing an existing income or expense transaction, including multi-item purchases. Returns a pending proposal (status:\"pending\") with an approvalPath where the user approves it in Spenmate; nothing changes before that. For an itemized purchase, omit items to preserve all products; when supplying items, provide the complete replacement list with existing item IDs retained. Item amounts must sum to the total. PATCH semantics: only supply the fields you want to change — everything else is preserved from the existing transaction. Only transactionId is required. Transfers cannot be edited; delete and recreate them. occurredAt: use a full ISO 8601 timestamp with timezone offset to preserve time-of-day, e.g. '2026-09-12T20:20:00+05:30'. Never default to the current time; omit occurredAt entirely if the user did not mention a new time.",
       inputSchema: proposeUpdateTransactionSchema.shape,
     },
     async (rawInput: unknown) =>
@@ -368,7 +368,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeDeleteTransaction",
     {
-      description: "Propose soft-deleting a transaction. Does NOT delete it -- creates a proposal; the user must approve it in Spenmate (MCP cannot confirm).",
+      description: "Propose soft-deleting a transaction. Does NOT delete it -- returns a pending proposal (status:\"pending\") with an approvalPath where the user approves it in Spenmate; nothing changes before that.",
       inputSchema: proposeDeleteTransactionSchema.shape,
     },
     async (rawInput: unknown) =>
@@ -398,7 +398,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeTransfer",
     {
-      description: "Propose a transfer without moving money. The user must review and approve the exact transfer in Spenmate at the returned approvalPath; only the authenticated user can approve it in Spenmate, and MCP cannot confirm it. occurredAt may be a full ISO timestamp or YYYY-MM-DD.",
+      description: "Propose a transfer without moving money. The user must review and approve the exact transfer in Spenmate at the returned approvalPath (the dedicated MCP transfer approval page); only the authenticated user can approve it in Spenmate, and MCP cannot confirm it. occurredAt may be a full ISO timestamp or YYYY-MM-DD.",
       inputSchema: proposeTransferSchema.shape,
     },
     async (rawInput: unknown) =>
@@ -407,7 +407,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
         const privacyModeEnabled = await isPrivacyModeEnabled(ctx);
         const [fromName, toName] = await Promise.all([accountName(ctx, input.fromAccountId), accountName(ctx, input.toAccountId)]);
         const amountText = describeAmountForProvider(input.amountMinor, "INR", privacyModeEnabled);
-        const proposal = await proposeCommand(ctx, "mcp", "transfer", input, {
+        return proposeCommand(ctx, "mcp", "transfer", input, {
           summary: `Transfer ${amountText} from ${fromName} to ${toName}.`,
           fields: [
             { label: "From", value: fromName },
@@ -416,10 +416,6 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
             { label: "Date", value: input.occurredAt },
           ],
         });
-        return {
-          ...proposal,
-          approvalPath: `/settings/mcp/approve?confirmation=${encodeURIComponent(proposal.confirmationId)}&session=${encodeURIComponent(ctx.mcpSessionId)}`,
-        };
       }),
   );
 

@@ -601,6 +601,60 @@ describe("confirmCommand — SECURITY FIX: MCP restrictions key off the proposal
     expect(result).toEqual({ ok: true, result: { id: "txn-1", type: "expense" } });
     expect(callConfirmCommand).toHaveBeenCalledWith(ctx.supabase, "u1", "conf-mcp-txn", "spensa");
   });
+
+  it("allows the P0 incident command type -- MCP-sourced createItemizedTransaction -- to be confirmed through the canonical web path (generic approval page)", async () => {
+    const { callConfirmCommand, getPendingConfirmation } = await import("@spencare/domain-infra");
+    vi.mocked(getPendingConfirmation).mockResolvedValue({
+      id: "conf-mcp-itemized",
+      user_id: "u1",
+      source: "mcp",
+      command_type: "createItemizedTransaction",
+      payload: {
+        accountId: "a1",
+        type: "expense",
+        amountMinor: 25569,
+        merchant: "Setron Retail Pvt Ltd Alandur",
+        occurredAt: "2026-12-27T20:20:00+05:30",
+        items: [{ name: "Snacks", amountMinor: 25569, categoryId: "c1" }],
+      },
+      preview: {},
+      status: "pending",
+      created_at: "",
+      expires_at: "",
+      confirmed_at: null,
+      cancelled_at: null,
+    } as never);
+    vi.mocked(callConfirmCommand).mockResolvedValue({ id: "txn-itemized", type: "expense", is_itemized: true, amount_minor: 25569 } as never);
+
+    const { confirmCommand } = await import("./confirmation.js");
+    const result = await confirmCommand(ctx, "conf-mcp-itemized", "spensa");
+
+    expect(result).toEqual({ ok: true, result: { id: "txn-itemized", type: "expense", is_itemized: true, amount_minor: 25569 } });
+    expect(callConfirmCommand).toHaveBeenCalledWith(ctx.supabase, "u1", "conf-mcp-itemized", "spensa");
+  });
+
+  it("routes MCP-sourced updateTransaction and deleteTransaction through the canonical path too (no spurious gate)", async () => {
+    const { callConfirmCommand, getPendingConfirmation } = await import("@spencare/domain-infra");
+    vi.mocked(getPendingConfirmation).mockResolvedValue({
+      id: "conf-mcp-upd",
+      user_id: "u1",
+      source: "mcp",
+      command_type: "updateTransaction",
+      payload: { transactionId: "t1", merchant: "Changed" },
+      preview: {},
+      status: "pending",
+      created_at: "",
+      expires_at: "",
+      confirmed_at: null,
+      cancelled_at: null,
+    } as never);
+    vi.mocked(callConfirmCommand).mockResolvedValue({ id: "t1", merchant: "Changed" } as never);
+
+    const { confirmCommand } = await import("./confirmation.js");
+    const updateResult = await confirmCommand(ctx, "conf-mcp-upd", "spensa");
+    expect(updateResult).toEqual({ ok: true, result: { id: "t1", merchant: "Changed" } });
+    expect(callConfirmCommand).toHaveBeenCalledWith(ctx.supabase, "u1", "conf-mcp-upd", "spensa");
+  });
 });
 
 describe("describeAmountForProvider (re-exported)", () => {

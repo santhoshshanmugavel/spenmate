@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { getProfile, listMcpSessions, type AuthContext, getProfileForDisplay,
 } from "@spencare/domain-application";
 import { AppShell } from "@/components/spencare/app-shell";
@@ -6,6 +7,7 @@ import { PRIMARY_NAV_ITEMS } from "@/lib/nav-items";
 import { PrivacyModeToggle } from "@/components/spencare/privacy-mode-toggle";
 import { NotificationBell } from "@/components/spencare/notification-bell";
 import { SettingsShell } from "@/components/spencare/settings-nav";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
@@ -59,8 +61,10 @@ export default async function McpSettingsPage() {
         <p className="text-sm text-muted-foreground">
           Generate a token to let an MCP client (like Claude Desktop) read your finances or
           propose changes. An MCP client can never confirm or execute a proposal: financial
-          confirmation happens only in Spenmate.
+          confirmation happens only in Spenmate, at the approval link every proposal returns.
         </p>
+
+        <PendingMcpProposals userId={user.id} supabase={supabase} />
 
         <Card>
           <CardHeader>
@@ -72,5 +76,52 @@ export default async function McpSettingsPage() {
         </Card>
       </SettingsShell>
     </AppShell>
+  );
+}
+
+/**
+ * Pending MCP proposals awaiting the user's confirmation -- the in-app
+ * discoverability net behind every `approvalPath`. Each row links to the
+ * generic approval page (`session` is optional there; only the transfer branch
+ * requires it). Renders through the user's own RLS-scoped client.
+ */
+async function PendingMcpProposals({ userId, supabase }: { userId: string; supabase: Awaited<ReturnType<typeof createServerSupabaseClient>> }) {
+  const { data: rows, error } = await supabase
+    .from("pending_confirmations")
+    .select("id, command_type, preview, status, expires_at, created_at")
+    .eq("user_id", userId)
+    .eq("source", "mcp")
+    .eq("status", "pending")
+    .gt("expires_at", new Date().toISOString())
+    .order("created_at", { ascending: false })
+    .limit(10);
+  if (error || !rows || rows.length === 0) return null;
+
+  return (
+    <Card className="mt-4">
+      <CardHeader>
+        <CardTitle className="text-base">Pending actions from MCP</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {rows.map((row) => {
+          const preview = (row.preview ?? {}) as { summary?: unknown };
+          return (
+            <div key={row.id} className="flex items-center justify-between gap-4" data-pending-proposal={row.id}>
+              <div className="min-w-0">
+                <p className="truncate text-sm text-foreground">
+                  {typeof preview.summary === "string" ? preview.summary : "Pending proposal"}
+                </p>
+                <p className="text-xs text-muted-foreground">{row.command_type}</p>
+              </div>
+              <Button asChild variant="outline" size="touch">
+                <Link href={`/settings/mcp/approve?confirmation=${encodeURIComponent(row.id)}`}>
+                  Review &amp; confirm
+                </Link>
+              </Button>
+            </div>
+          );
+        })}
+      </CardContent>
+    </Card>
   );
 }
