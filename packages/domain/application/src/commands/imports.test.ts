@@ -87,6 +87,7 @@ vi.mock("@spencare/domain-infra", () => ({
     return row;
   }),
   uploadStatementFile: vi.fn(async (_c: unknown, userId: string, batchId: string, fileName: string) => `${userId}/${batchId}/${fileName}`),
+  deleteStatementFile: vi.fn(async () => undefined),
   insertStagedTransactions: vi.fn(async (_svc: unknown, userId: string, batchId: string, rows: Record<string, unknown>[]) => {
     return rows.map((r) => {
       const id = `staged-${nextId++}`;

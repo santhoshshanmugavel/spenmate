@@ -77,10 +77,12 @@ export type McpAuthResult = { ok: true; ctx: McpAuthContext } | { ok: false; rea
  * the fact (verified directly against the repository during Phase 18
  * reconnaissance) that every single repository function already scopes
  * its query with an explicit `.eq("user_id", userId)`, independent of RLS.
- * RLS on every one of these tables remains enabled and would still reject
- * an unscoped cross-user read/write if a future query ever forgot its own
- * explicit filter -- it is a backstop that stays active, not a guarantee
- * this function relies on being the ONLY thing enforcing ownership.
+ * IMPORTANT: ctx.supabase is the service-role client. Service-role BYPASSES
+ * RLS entirely. The ONLY ownership enforcement for every query issued through
+ * this context is the explicit .eq("user_id", userId) filter in each
+ * repository function. RLS provides NO backstop here. Every new or modified
+ * repository function called from MCP must include that filter -- there is
+ * nothing to catch it if it is missing.
  *
  * `userId` is resolved EXCLUSIVELY from the `mcp_sessions` row matched by
  * the hashed incoming token -- never from anything the MCP client

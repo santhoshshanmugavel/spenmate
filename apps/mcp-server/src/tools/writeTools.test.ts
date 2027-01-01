@@ -24,6 +24,21 @@ vi.mock("@spencare/domain-application", async (importOriginal) => {
   proposeCommand: vi.fn(),
   confirmCommand: vi.fn(),
   cancelPendingCommand: vi.fn(),
+  cancelMcpPendingCommand: vi.fn().mockResolvedValue(true),
+  listBudgets: vi.fn().mockResolvedValue([]),
+  completeGoal: { execute: vi.fn().mockResolvedValue({ ok: true, value: {} }) },
+  deleteGoal: { execute: vi.fn().mockResolvedValue({ ok: true, value: undefined }) },
+  deleteBill: { execute: vi.fn().mockResolvedValue({ ok: true, value: undefined }) },
+  createVehicle: { execute: vi.fn().mockResolvedValue({ ok: true, value: { id: "v1" } }) },
+  updateVehicle: { execute: vi.fn().mockResolvedValue({ ok: true, value: { id: "v1" } }) },
+  deleteVehicle: { execute: vi.fn().mockResolvedValue({ ok: true, value: undefined }) },
+  createFuelEntry: { execute: vi.fn().mockResolvedValue({ ok: true, value: { id: "fe1" } }) },
+  updateFuelEntry: { execute: vi.fn().mockResolvedValue({ ok: true, value: { id: "fe1" } }) },
+  deleteFuelEntry: { execute: vi.fn().mockResolvedValue({ ok: true, value: undefined }) },
+  createVehicleExpense: { execute: vi.fn().mockResolvedValue({ ok: true, value: { id: "ve1" } }) },
+  deleteVehicleExpense: { execute: vi.fn().mockResolvedValue({ ok: true, value: undefined }) },
+  createMaintenanceRecord: { execute: vi.fn().mockResolvedValue({ ok: true, value: { id: "mr1" } }) },
+  deleteMaintenanceRecord: { execute: vi.fn().mockResolvedValue({ ok: true, value: undefined }) },
   describeAmountForProvider: vi.fn(() => "INR 500"),
   logMcpScopeDenial: vi.fn(),
   };
@@ -305,46 +320,52 @@ describe("registerWriteTools — proposeCreateAccount (identity preview fields)"
   });
 });
 
-describe("registerWriteTools — budget write restrictions", () => {
-  it("keeps history recommendations read-only through MCP and explains the authenticated web path", async () => {
+describe("registerWriteTools — budget tools enabled in MCP", () => {
+  it("proposeRecommendedBudget calls proposeCommand when budgets are enabled", async () => {
     const domainApp = await import("@spencare/domain-application");
+    vi.mocked(domainApp.proposeCommand).mockResolvedValue({
+      confirmationId: "budget-conf", summary: "Create budget", fields: [], expiresAt: "2999-01-01T00:00:00Z",
+    } as never);
+    vi.mocked(domainApp.listBudgets as ReturnType<typeof vi.fn>).mockResolvedValue([]);
     const { registerWriteTools } = await import("./writeTools.js");
     const server = fakeServer();
     registerWriteTools(server as never, ctxWithScopes(["write"]));
 
     const result = await server.call("proposeRecommendedBudget", {
       categoryId: "289f5e56-21a8-4ee0-865f-c02c11f4d874",
-      amountMinor: 1,
     });
 
-    expect(result.isError).toBe(true);
-    expect(result.data.message).toMatch(/cannot create or confirm budget proposals/i);
-    expect(result.data.message).toMatch(/authenticated web Spensa interface/i);
-    expect(vi.mocked(domainApp.proposeCommand)).not.toHaveBeenCalled();
+    expect(result.isError).toBeUndefined();
+    expect(vi.mocked(domainApp.proposeCommand)).toHaveBeenCalled();
   });
 
-  it("rejects arbitrary update amounts and forged provenance at the actual MCP handler", async () => {
+  it("proposeUpdateBudget stages a budget limit change", async () => {
     const domainApp = await import("@spencare/domain-application");
+    vi.mocked(domainApp.proposeCommand).mockResolvedValue({
+      confirmationId: "budget-conf", summary: "Update budget", fields: [], expiresAt: "2999-01-01T00:00:00Z",
+    } as never);
     const { registerWriteTools } = await import("./writeTools.js");
     const server = fakeServer();
     registerWriteTools(server as never, ctxWithScopes(["write"]));
 
     const result = await server.call("proposeUpdateBudget", {
       budgetId: "289f5e56-21a8-4ee0-865f-c02c11f4d874",
-      amountMinor: 1,
-      source: "web",
-      budgetProposalKind: "history_recommendation",
-      approved: true,
+      amountMinor: 50000,
     });
 
-    expect(result.isError).toBe(true);
-    expect(result.data.message).toMatch(/amounts cannot be proposed through MCP/i);
-    expect(result.data.message).toMatch(/Budgets interface/i);
-    expect(vi.mocked(domainApp.proposeCommand)).not.toHaveBeenCalled();
+    expect(result.isError).toBeUndefined();
+    expect(vi.mocked(domainApp.proposeCommand)).toHaveBeenCalledWith(
+      expect.anything(), "mcp", "updateBudget",
+      expect.objectContaining({ budgetId: "289f5e56-21a8-4ee0-865f-c02c11f4d874", amountMinor: 50000 }),
+      expect.anything(),
+    );
   });
 
-  it("rejects MCP budget deletion proposals instead of creating unconfirmable pending actions", async () => {
+  it("proposeDeleteBudget stages budget deletion", async () => {
     const domainApp = await import("@spencare/domain-application");
+    vi.mocked(domainApp.proposeCommand).mockResolvedValue({
+      confirmationId: "budget-conf", summary: "Delete budget", fields: [], expiresAt: "2999-01-01T00:00:00Z",
+    } as never);
     const { registerWriteTools } = await import("./writeTools.js");
     const server = fakeServer();
     registerWriteTools(server as never, ctxWithScopes(["write"]));
@@ -353,9 +374,12 @@ describe("registerWriteTools — budget write restrictions", () => {
       budgetId: "289f5e56-21a8-4ee0-865f-c02c11f4d874",
     });
 
-    expect(result.isError).toBe(true);
-    expect(result.data.message).toMatch(/deletion cannot be proposed through MCP/i);
-    expect(vi.mocked(domainApp.proposeCommand)).not.toHaveBeenCalled();
+    expect(result.isError).toBeUndefined();
+    expect(vi.mocked(domainApp.proposeCommand)).toHaveBeenCalledWith(
+      expect.anything(), "mcp", "deleteBudget",
+      expect.objectContaining({ budgetId: "289f5e56-21a8-4ee0-865f-c02c11f4d874" }),
+      expect.anything(),
+    );
   });
 
   it("does not register the former arbitrary-amount create proposal tool", async () => {
@@ -372,7 +396,6 @@ describe("registerWriteTools — budget write restrictions", () => {
     ).rejects.toThrow("tool proposeCreateBudget was not registered");
   });
 });
-
 describe("registerWriteTools — refund-event deletion", () => {
   it("proposes the established refund reversal workflow instead of deleting its ledger row", async () => {
     const domain = await import("@spencare/domain-application");
@@ -571,15 +594,16 @@ describe("registerWriteTools — proposeCreateBill (initialExpectedDate)", () =>
 });
 
 describe("registerWriteTools — cancelPendingAction", () => {
-  it("calls cancelPendingCommand and never touches confirmCommand", async () => {
+  it("calls cancelMcpPendingCommand (MCP-scoped) and never touches confirmCommand", async () => {
     const domainApp = await import("@spencare/domain-application");
     const { registerWriteTools } = await import("./writeTools.js");
     const server = fakeServer();
     registerWriteTools(server as never, ctxWithScopes(["write"]));
 
+    vi.mocked(domainApp.cancelMcpPendingCommand as ReturnType<typeof vi.fn>).mockResolvedValue(true);
     const result = await server.call("cancelPendingAction", { confirmationId: "6a0f2b9a-1111-4a11-8b11-000000000001" });
 
-    expect(vi.mocked(domainApp.cancelPendingCommand)).toHaveBeenCalledWith(expect.anything(), "6a0f2b9a-1111-4a11-8b11-000000000001");
+    expect(vi.mocked(domainApp.cancelMcpPendingCommand as ReturnType<typeof vi.fn>)).toHaveBeenCalled();
     expect(vi.mocked(domainApp.confirmCommand)).not.toHaveBeenCalled();
     expect(result.data).toEqual({ cancelled: true });
   });

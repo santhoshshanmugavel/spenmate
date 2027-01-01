@@ -49,6 +49,8 @@ import {
   // Financial Plans (Gate 11)
   listPlansWithSummaries,
   getPlanDetail,
+  listVehicles,
+  getVehicle,
   type McpAuthContext,
 } from "@spencare/domain-application";
 import { getBudgetRecommendationsSchema } from "@spencare/validation";
@@ -984,4 +986,26 @@ export function registerReadTools(server: McpServer, ctx: McpAuthContext): void 
         };
       }),
   );
+
+  // ── Vehicles ──
+
+  server.registerTool(
+    "listVehicles",
+    { description: "List all vehicles registered in Spenmate. Returns vehicle IDs, names, types, odometer, and status.", inputSchema: {} },
+    async () =>
+      runScopedTool(ctx, "listVehicles", "read", async () => {
+        return await listVehicles(ctx);
+      }),
+  );
+
+  server.registerTool(
+    "getVehicleDashboard",
+    { description: "Get detailed summary for a specific vehicle: fuel efficiency, recent fill-ups, maintenance records, upcoming reminders, and related expenses. Supply vehicleId from listVehicles.", inputSchema: { vehicleId: z.string().uuid() } },
+    async (rawInput: unknown) =>
+      runScopedTool(ctx, "getVehicleDashboard", "read", async () => {
+        const { vehicleId } = (rawInput as { vehicleId: string });
+        return await getVehicle(ctx, vehicleId);
+      }),
+  );
+
 }

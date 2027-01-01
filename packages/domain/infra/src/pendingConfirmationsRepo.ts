@@ -163,6 +163,34 @@ export async function callConfirmCommand(client: TypedSupabaseClient, userId: st
   return result;
 }
 
+/**
+ * Calls `confirm_mcp_command_service` — the service-role-only executor for
+ * in-chat MCP proposal confirmation.  The DB function validates session
+ * ownership, injects auth.uid(), and routes to the correct downstream
+ * executor (confirm_command_pre_refund / confirm_itemized_transaction /
+ * confirm_refund_transaction_delete).
+ */
+export async function callConfirmMcpCommand(
+  client: TypedSupabaseClient,
+  userId: string,
+  sessionId: string,
+  confirmationId: string,
+  actor: ConfirmationSource = "spensa",
+): Promise<Record<string, unknown>> {
+  const { data, error } = await client.rpc("confirm_mcp_command_service" as never, {
+    p_user_id: userId,
+    p_session_id: sessionId,
+    p_confirmation_id: confirmationId,
+    p_actor: actor,
+  } as never);
+  if (error) throw error;
+  const result = data as Record<string, unknown>;
+  if (result && typeof result === "object" && typeof result.error === "string") {
+    throw new Error(result.error);
+  }
+  return result;
+}
+
 /** MCP transfer execution is bound to a verified session and a human approval. */
 export async function callConfirmApprovedMcpTransfer(
   client: TypedSupabaseClient,
@@ -179,4 +207,21 @@ export async function callConfirmApprovedMcpTransfer(
     throw new Error(result.error);
   }
   return result;
+}
+
+/** List recent pending MCP confirmations for a user (for recovery/listing). */
+export async function listMcpPendingConfirmations(
+  client: TypedSupabaseClient,
+  userId: string,
+): Promise<PendingConfirmationRow[]> {
+  const { data, error } = await client
+    .from("pending_confirmations")
+    .select()
+    .eq("user_id", userId)
+    .eq("source", "mcp")
+    .eq("status", "pending")
+    .order("created_at", { ascending: false })
+    .limit(50);
+  if (error) throw error;
+  return (data ?? []) as PendingConfirmationRow[];
 }

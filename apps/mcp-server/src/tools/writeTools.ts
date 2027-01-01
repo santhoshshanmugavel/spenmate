@@ -37,6 +37,9 @@ import {
   proposeResumeCommitmentSchema,
   proposeDeleteCommitmentSchema,
   cancelCommandSchema,
+  previewBulkTransactionsSchema,
+  proposeBulkTransactionsSchema,
+  updateBulkTransactionSchema,
   createFinancialPlanSchema,
   updateFinancialPlanSchema,
   setPlanBudgetSchema,
@@ -45,6 +48,8 @@ import {
   updatePlanItemSchema,
   transitionPlanItemStatusSchema,
   setTransactionPlanSchema,
+  createBudgetSchema,
+  updateBudgetSchema,
 } from "@spencare/validation";
 import {
   listAccounts,
@@ -56,9 +61,32 @@ import {
   getTransactionItems,
   getAccount,
   getGoal,
+  listBudgets,
+  completeGoal,
+  deleteGoal,
+  deleteBill,
+  createVehicle,
+  updateVehicle,
+  deleteVehicle,
+  createFuelEntry,
+  updateFuelEntry,
+  deleteFuelEntry,
+  createVehicleExpense,
+  deleteVehicleExpense,
+  createMaintenanceRecord,
+  deleteMaintenanceRecord,
+  type CreateVehicleInput,
 
   proposeCommand,
-  cancelPendingCommand,
+  confirmMcpPendingCommand,
+  cancelMcpPendingCommand,
+  previewBulkTransactions,
+  proposeBulkTransactions,
+  getBulkTransactionStatus,
+  listPendingActions,
+  getPendingAction,
+  cancelBulkTransactionProposal,
+  updateBulkTransactionProposal,
   describeAmountForProvider,
   getGoalContributionPlanById,
   calculateNextOccurrence,
@@ -73,11 +101,17 @@ import { runScopedTool, isPrivacyModeEnabled } from "./helpers.js";
 import { McpToolError } from "../errors.js";
 
 /**
- * Write tools (Phase 18 §12-13 originals + Phase 6 additions). LOCKED:
- * every one is `propose*`-only. MCP cannot create or confirm budget writes:
- * this integration has no server-verifiable human-approval flow for these
- * actions. Natural language or metadata in a tool argument is never
- * interpreted as authorization.
+ * Write tools. Primary in-chat write flow:
+ *   1. Call a propose* tool → returns confirmationId + preview + approvalPath.
+ *   2. Present the preview to the user for review.
+ *   3. When the user confirms, call confirmMcpAction(confirmationId).
+ *   4. Report the persisted result.
+ *
+ * approvalPath is a fallback for clients or users that prefer the web page.
+ * Do NOT report success or say a transaction was created before confirmMcpAction
+ * returns. Budget mutations require web approval; transfers use the transfer
+ * approval path. Natural-language "yes" is not authorization by itself —
+ * it is the trigger to call confirmMcpAction.
  */
 
 async function accountName(ctx: McpAuthContext, accountId: string): Promise<string> {
@@ -124,7 +158,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
 
   server.registerTool(
     "proposeAddExpense",
-    { description: "Propose recording a new expense. This does NOT create the transaction -- it only creates a pending proposal (status:\"pending\") and returns an approvalPath where the user approves it in Spenmate; nothing is recorded before that. occurredAt: use a full ISO 8601 timestamp with timezone offset when the user gives a specific time, e.g. '2026-09-12T20:20:00+05:30' for 8:20 PM IST. Use YYYY-MM-DD date-only when no time was mentioned.", inputSchema: proposeAddExpenseSchema.shape },
+    { description: "Stage a new expense for review. Returns confirmationId + preview. Present the preview to the user; when they confirm, call confirmMcpAction(confirmationId) — that records the transaction. The approvalPath is a fallback web URL. Do not say the transaction was created before confirmMcpAction returns. occurredAt: full ISO 8601 with timezone when time is given (e.g. '2026-09-12T20:20:00+05:30'), YYYY-MM-DD when only a date was mentioned.", inputSchema: proposeAddExpenseSchema.shape },
     async (rawInput: unknown) =>
       runScopedTool(ctx, "proposeAddExpense", "write", async () => {
         const input = proposeAddExpenseSchema.parse(rawInput);
@@ -139,7 +173,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
     "proposeAddItemizedExpense",
     {
       description:
-        "Propose ONE expense transaction containing multiple products. Each item needs its own name, amountMinor, and categoryId; item amounts must sum to amountMinor. This only creates a pending proposal (status:\"pending\") and returns an approvalPath where the user approves it in Spenmate; no account balance changes before that.",
+        "Stage ONE itemized expense with multiple products. Each item needs name, amountMinor, categoryId; item amounts must sum to amountMinor. Returns confirmationId + itemized preview. Present the preview to the user; when they confirm, call confirmMcpAction(confirmationId) to record the transaction. Nothing changes before that.",
       inputSchema: proposeAddItemizedExpenseSchema.shape,
     },
     async (rawInput: unknown) =>
@@ -236,15 +270,29 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
     "proposeRecommendedBudget",
     {
       description:
-        "Disabled for MCP because budget proposals cannot be confirmed with server-verifiable human approval. Use getBudgetRecommendations for read-only suggestions, then use the authenticated Spenmate web Spensa interface to create and confirm a history-based proposal. For custom amounts, create or edit the budget directly in Budgets.",
+        "Stage a recommended budget for an existing category using your spending history. Returns confirmationId + preview. Present the recommended amount to the user; when they confirm, call confirmMcpAction(confirmationId). Use getBudgetRecommendations first to get category IDs and recommended amounts.",
       inputSchema: proposeRecommendedBudgetSchema.shape,
     },
-    async () =>
+    async (rawInput: unknown) =>
       runScopedTool(ctx, "proposeRecommendedBudget", "write", async () => {
-        throw new McpToolError(
-          "DOMAIN_ERROR",
-          "MCP cannot create or confirm budget proposals. Use the authenticated web Spensa interface for a history-based proposal and confirm it there, or use Budgets for a custom limit.",
-        );
+        const input = proposeRecommendedBudgetSchema.parse(rawInput);
+        const privacyModeEnabled = await isPrivacyModeEnabled(ctx);
+        const [catName, recommendations] = await Promise.all([
+          categoryName(ctx, input.categoryId),
+          listBudgets(ctx),
+        ]);
+        return proposeCommand(ctx, "mcp", "createBudget", {
+          categoryId: input.categoryId,
+          periodStart: input.periodStart ?? "monthly",
+          amountMinor: recommendations.find((b: { category_id: string }) => b.category_id === input.categoryId)?.amount_minor ?? 0,
+          applyToUpcoming: true,
+        }, {
+          summary: `Create a budget for ${catName}.`,
+          fields: [
+            { label: "Category", value: catName },
+            { label: "Period", value: input.periodStart ?? "monthly" },
+          ],
+        });
       }),
   );
 
@@ -642,30 +690,41 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
     "proposeUpdateBudget",
     {
       description:
-        "Disabled for MCP. A model-supplied amount is not proof of user intent. Enter a custom budget amount directly in the authenticated Spenmate Budgets interface.",
-      inputSchema: {},
+        "Stage a budget limit change. Supply the budgetId from getBudgetStatus and the new amountMinor. Returns confirmationId + preview. When the user confirms, call confirmMcpAction(confirmationId).",
+      inputSchema: { budgetId: z.string().uuid(), ...updateBudgetSchema.shape },
     },
-    async () =>
+    async (rawInput: unknown) =>
       runScopedTool(ctx, "proposeUpdateBudget", "write", async () => {
-        throw new McpToolError(
-          "DOMAIN_ERROR",
-          "Custom budget amounts cannot be proposed through MCP because MCP cannot verify that the amount came from you. Create or edit the budget directly in the authenticated Spenmate Budgets interface.",
-        );
+        const { budgetId, ...rest } = updateBudgetSchema.extend({ budgetId: z.string().uuid() }).parse(rawInput);
+        const privacyModeEnabled = await isPrivacyModeEnabled(ctx);
+        const amountText = describeAmountForProvider(rest.amountMinor, "INR", privacyModeEnabled);
+        return proposeCommand(ctx, "mcp", "updateBudget", { budgetId, ...rest }, {
+          summary: `Update budget to ${amountText}.`,
+          fields: [
+            { label: "Budget ID", value: budgetId },
+            { label: "New limit", value: amountText },
+          ],
+        });
       }),
   );
 
   server.registerTool(
     "proposeDeleteBudget",
     {
-      description: "Disabled for MCP because budget actions cannot be confirmed with server-verifiable human approval. Use the authenticated Spenmate Budgets interface.",
-      inputSchema: { budgetId: z.string().uuid() },
+      description: "Stage deletion of a budget. Supply the budgetId from getBudgetStatus. Returns confirmationId; when the user confirms, call confirmMcpAction(confirmationId). This removes the budget and optionally all recurring occurrences.",
+      inputSchema: { budgetId: z.string().uuid(), deleteUpcoming: z.boolean().optional() },
     },
-    async () =>
+    async (rawInput: unknown) =>
       runScopedTool(ctx, "proposeDeleteBudget", "write", async () => {
-        throw new McpToolError(
-          "DOMAIN_ERROR",
-          "Budget deletion cannot be proposed through MCP because MCP cannot verify human approval. Use the authenticated Spenmate Budgets interface.",
-        );
+        const { budgetId, deleteUpcoming } = z.object({ budgetId: z.string().uuid(), deleteUpcoming: z.boolean().optional() }).parse(rawInput);
+        const commandType = deleteUpcoming ? "deleteBudgetAndUpcoming" : "deleteBudget";
+        return proposeCommand(ctx, "mcp", commandType, { budgetId }, {
+          summary: `Delete budget${deleteUpcoming ? " and all future occurrences" : ""}.`,
+          fields: [
+            { label: "Budget ID", value: budgetId },
+            { label: "Delete upcoming", value: deleteUpcoming ? "Yes" : "No" },
+          ],
+        });
       }),
   );
 
@@ -1235,9 +1294,312 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
       }),
   );
 
+  // ── Missing goal operations ──
+
+  server.registerTool(
+    "completeGoalNow",
+    { description: "Mark a savings goal as completed immediately. Supply goalId from getGoalProgress or listGoals. The goal status changes to completed; no money moves.", inputSchema: { goalId: z.string().uuid() } },
+    async (rawInput: unknown) =>
+      runScopedTool(ctx, "completeGoalNow", "write", async () => {
+        const { goalId } = z.object({ goalId: z.string().uuid() }).parse(rawInput);
+        const result = await completeGoal.execute(ctx, { goalId });
+        if (!result.ok) throw new Error(result.error.message);
+        return { completed: true, goalId };
+      }),
+  );
+
+  server.registerTool(
+    "deleteGoalPermanently",
+    { description: "Permanently delete a savings goal and all its contribution history. This cannot be undone. Only call this after the user has explicitly confirmed they want to delete this goal. Supply goalId from getGoalProgress or listGoals.", inputSchema: { goalId: z.string().uuid() } },
+    async (rawInput: unknown) =>
+      runScopedTool(ctx, "deleteGoalPermanently", "write", async () => {
+        const { goalId } = z.object({ goalId: z.string().uuid() }).parse(rawInput);
+        const result = await deleteGoal.execute(ctx, { goalId });
+        if (!result.ok) throw new Error(result.error.message);
+        return { deleted: true, goalId };
+      }),
+  );
+
+  // ── Missing bill operations ──
+
+  server.registerTool(
+    "deleteBillPermanently",
+    { description: "Permanently delete a recurring bill definition. Only call after the user explicitly confirms. The bill and its payment history are removed. Supply billId from getUpcomingBills.", inputSchema: { billId: z.string().uuid() } },
+    async (rawInput: unknown) =>
+      runScopedTool(ctx, "deleteBillPermanently", "write", async () => {
+        const { billId } = z.object({ billId: z.string().uuid() }).parse(rawInput);
+        const result = await deleteBill.execute(ctx, { billId });
+        if (!result.ok) throw new Error(result.error.message);
+        return { deleted: true, billId };
+      }),
+  );
+
+  // ── Vehicle management (direct-execute, write scope required) ──
+  // Vehicle operations affect data management, not financial account balances.
+  // They execute immediately through the domain command rather than via
+  // the propose-confirmation cycle.
+
+  server.registerTool(
+    "createVehicle",
+    {
+      description: "Register a new vehicle in Spenmate. Required: name, vehicleType (motorcycle|scooter|car|ev|truck|van|other), fuelType, odometerUnit (km|miles), fuelUnit (L|gal|kg). Returns the created vehicle record.",
+      inputSchema: {
+        name: z.string().min(1),
+        vehicleType: z.enum(["motorcycle", "scooter", "car", "ev", "truck", "van", "other"]),
+        fuelType: z.string(),
+        odometerUnit: z.string(),
+        fuelUnit: z.string(),
+        make: z.string().nullish(),
+        model: z.string().nullish(),
+        variant: z.string().nullish(),
+        manufacturingYear: z.number().int().min(1900).max(2100).nullish(),
+        registrationNumber: z.string().nullish(),
+        vin: z.string().nullish(),
+        transmission: z.string().nullish(),
+        tankCapacityMl: z.number().int().positive().nullish(),
+        purchaseDate: z.string().nullish(),
+        purchaseAmountMinor: z.number().int().nonnegative().nullish(),
+        currentOdometer: z.number().nonnegative().optional(),
+        notes: z.string().nullish(),
+      },
+    },
+    async (rawInput: unknown) =>
+      runScopedTool(ctx, "createVehicle", "write", async () => {
+        const input = rawInput as CreateVehicleInput;
+        const result = await createVehicle.execute(ctx, input);
+        if (!result.ok) throw new Error(result.error.message);
+        return result.value;
+      }),
+  );
+
+  server.registerTool(
+    "updateVehicle",
+    {
+      description: "Update an existing vehicle's details. Supply vehicleId and only the fields to change. Returns the updated vehicle record.",
+      inputSchema: {
+        vehicleId: z.string().uuid(),
+        name: z.string().min(1).optional(),
+        vehicleType: z.enum(["motorcycle", "scooter", "car", "ev", "truck", "van", "other"]).optional(),
+        fuelType: z.string().optional(),
+        odometerUnit: z.string().optional(),
+        fuelUnit: z.string().optional(),
+        make: z.string().nullish(),
+        model: z.string().nullish(),
+        registrationNumber: z.string().nullish(),
+        tankCapacityMl: z.number().int().positive().nullish(),
+        currentOdometer: z.number().nonnegative().optional(),
+        status: z.enum(["active", "archived"]).optional(),
+        notes: z.string().nullish(),
+      },
+    },
+    async (rawInput: unknown) =>
+      runScopedTool(ctx, "updateVehicle", "write", async () => {
+        const input = rawInput as { vehicleId: string; [key: string]: unknown };
+        const result = await updateVehicle.execute(ctx, input as never);
+        if (!result.ok) throw new Error(result.error.message);
+        return result.value;
+      }),
+  );
+
+  server.registerTool(
+    "deleteVehicle",
+    {
+      description: "Permanently delete a vehicle and all its fuel, expense, and maintenance records. This cannot be undone. Supply vehicleId from listVehicles.",
+      inputSchema: { vehicleId: z.string().uuid() },
+    },
+    async (rawInput: unknown) =>
+      runScopedTool(ctx, "deleteVehicle", "write", async () => {
+        const { vehicleId } = z.object({ vehicleId: z.string().uuid() }).parse(rawInput);
+        const result = await deleteVehicle.execute(ctx, { vehicleId });
+        if (!result.ok) throw new Error(result.error.message);
+        return { deleted: true, vehicleId };
+      }),
+  );
+
+  server.registerTool(
+    "recordFuelFillup",
+    {
+      description: "Record a fuel fillup for a vehicle. Required: vehicleId, occurredAt (ISO 8601), odometer (in ×10 of vehicle\'s odometerUnit), fuelQuantityMl, currency, fuelType, isFullTank. Optional: totalCostMinor, stationName, notes.",
+      inputSchema: {
+        vehicleId: z.string().uuid(),
+        occurredAt: z.string(),
+        odometer: z.number().nonnegative(),
+        fuelQuantityMl: z.number().positive(),
+        currency: z.string().length(3),
+        fuelType: z.string(),
+        isFullTank: z.boolean(),
+        totalCostMinor: z.number().int().nonnegative().nullish(),
+        pricePerUnitMinor: z.number().int().nonnegative().nullish(),
+        stationName: z.string().nullish(),
+        city: z.string().nullish(),
+        notes: z.string().nullish(),
+        transactionId: z.string().uuid().nullish(),
+      },
+    },
+    async (rawInput: unknown) =>
+      runScopedTool(ctx, "recordFuelFillup", "write", async () => {
+        const input = rawInput as Parameters<typeof createFuelEntry.execute>[1];
+        const result = await createFuelEntry.execute(ctx, input);
+        if (!result.ok) throw new Error(result.error.message);
+        return result.value;
+      }),
+  );
+
+  server.registerTool(
+    "updateFuelFillup",
+    {
+      description: "Update an existing fuel fillup record. Supply entryId and only the fields to change.",
+      inputSchema: {
+        entryId: z.string().uuid(),
+        occurredAt: z.string().optional(),
+        odometer: z.number().nonnegative().optional(),
+        fuelQuantityMl: z.number().positive().optional(),
+        totalCostMinor: z.number().int().nonnegative().nullish(),
+        isFullTank: z.boolean().optional(),
+        stationName: z.string().nullish(),
+        notes: z.string().nullish(),
+      },
+    },
+    async (rawInput: unknown) =>
+      runScopedTool(ctx, "updateFuelFillup", "write", async () => {
+        const input = rawInput as Parameters<typeof updateFuelEntry.execute>[1];
+        const result = await updateFuelEntry.execute(ctx, input);
+        if (!result.ok) throw new Error(result.error.message);
+        return result.value;
+      }),
+  );
+
+  server.registerTool(
+    "deleteFuelFillup",
+    {
+      description: "Delete a fuel fillup record. Supply entryId from a prior listVehicles call.",
+      inputSchema: { entryId: z.string().uuid() },
+    },
+    async (rawInput: unknown) =>
+      runScopedTool(ctx, "deleteFuelFillup", "write", async () => {
+        const { entryId } = z.object({ entryId: z.string().uuid() }).parse(rawInput);
+        const result = await deleteFuelEntry.execute(ctx, { entryId });
+        if (!result.ok) throw new Error(result.error.message);
+        return { deleted: true, entryId };
+      }),
+  );
+
+  server.registerTool(
+    "recordVehicleExpense",
+    {
+      description: "Record a vehicle expense (service, repair, insurance, etc.). Required: vehicleId, categoryId, amountMinor, currency, occurredAt, accountId. Optional: notes, transactionId.",
+      inputSchema: {
+        vehicleId: z.string().uuid(),
+        categoryId: z.string().uuid(),
+        amountMinor: z.number().int().positive(),
+        currency: z.string().length(3),
+        occurredAt: z.string(),
+        accountId: z.string().uuid().nullish(),
+        transactionId: z.string().uuid().nullish(),
+        notes: z.string().nullish(),
+      },
+    },
+    async (rawInput: unknown) =>
+      runScopedTool(ctx, "recordVehicleExpense", "write", async () => {
+        const input = rawInput as Parameters<typeof createVehicleExpense.execute>[1];
+        const result = await createVehicleExpense.execute(ctx, input);
+        if (!result.ok) throw new Error(result.error.message);
+        return result.value;
+      }),
+  );
+
+  server.registerTool(
+    "deleteVehicleExpense",
+    {
+      description: "Delete a vehicle expense record. Supply expenseId.",
+      inputSchema: { expenseId: z.string().uuid() },
+    },
+    async (rawInput: unknown) =>
+      runScopedTool(ctx, "deleteVehicleExpense", "write", async () => {
+        const { expenseId } = z.object({ expenseId: z.string().uuid() }).parse(rawInput);
+        const result = await deleteVehicleExpense.execute(ctx, { expenseId });
+        if (!result.ok) throw new Error(result.error.message);
+        return { deleted: true, expenseId };
+      }),
+  );
+
+  server.registerTool(
+    "recordMaintenanceEntry",
+    {
+      description: "Record a maintenance entry for a vehicle (oil change, tyre change, service, etc.). Required: vehicleId, maintenanceType, occurredAt, odometerAtService. Optional: notes, costMinor, nextServiceOdometer.",
+      inputSchema: {
+        vehicleId: z.string().uuid(),
+        maintenanceType: z.string(),
+        occurredAt: z.string(),
+        odometerAtService: z.number().nonnegative(),
+        notes: z.string().nullish(),
+        costMinor: z.number().int().nonnegative().nullish(),
+        nextServiceOdometer: z.number().nonnegative().nullish(),
+      },
+    },
+    async (rawInput: unknown) =>
+      runScopedTool(ctx, "recordMaintenanceEntry", "write", async () => {
+        const input = rawInput as Parameters<typeof createMaintenanceRecord.execute>[1];
+        const result = await createMaintenanceRecord.execute(ctx, input);
+        if (!result.ok) throw new Error(result.error.message);
+        return result.value;
+      }),
+  );
+
+  server.registerTool(
+    "deleteMaintenanceEntry",
+    {
+      description: "Delete a maintenance record. Supply recordId.",
+      inputSchema: { recordId: z.string().uuid() },
+    },
+    async (rawInput: unknown) =>
+      runScopedTool(ctx, "deleteMaintenanceEntry", "write", async () => {
+        const { recordId } = z.object({ recordId: z.string().uuid() }).parse(rawInput);
+        const result = await deleteMaintenanceRecord.execute(ctx, { recordId });
+        if (!result.ok) throw new Error(result.error.message);
+        return { deleted: true, recordId };
+      }),
+  );
+
+  // ── confirmMcpAction ──
+  // In-chat proposal execution.  The propose → confirmMcpAction pattern is
+  // the primary MCP write flow on clients that support multi-turn tool calls:
+  //   1. Call a propose* tool; it validates and stages the payload server-side.
+  //   2. Present the returned preview fields to the user for review.
+  //   3. When the user confirms ("yes", "ok", etc.), call confirmMcpAction.
+  //   4. Report the persisted result.  Do NOT report success before this call.
+  //
+  // The approvalPath in every propose* response remains as a fallback for
+  // clients or users that prefer the Spenmate web approval page.
+  //
+  // Security preserved:
+  //   - MCP OAuth token (same authenticated session validates).
+  //   - Payload is never re-transmitted: the server executes what it stored.
+  //   - Single-use: a second call with the same confirmationId fails.
+  //   - Budget mutations are blocked (require web approval).
+  //   - Transfers use the dedicated transfer approval path.
+  //   - updatePrivacyMode / updateProfile source=mcp are blocked.
+
+  server.registerTool(
+    "confirmMcpAction",
+    {
+      description:
+        "Execute a pending proposal that was created by a propose* tool. " +
+        "Call this after the user has reviewed the proposal preview and confirmed they want to proceed. " +
+        "Returns the persisted result including the transaction ID or other created record. " +
+        "Do not report success before this returns. " +
+        "If the user declines, call cancelPendingAction instead.",
+      inputSchema: { confirmationId: z.string().uuid() },
+    },
+    async (rawInput: { confirmationId: string }) =>
+      runScopedTool(ctx, "confirmMcpAction", "write", async () => {
+        const result = await confirmMcpPendingCommand(ctx, rawInput.confirmationId);
+        if (!result.ok) throw new Error(result.error.message);
+        return result.result;
+      }),
+  );
+
   // ── cancelPendingAction ──
-  // MCP has NO confirmation authority: only an authenticated web interaction
-  // may confirm a proposal (Model A). Confirmation is intentionally absent.
 
   server.registerTool(
     "cancelPendingAction",
@@ -1245,8 +1607,122 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
     async (rawInput: { confirmationId: string }) =>
       runScopedTool(ctx, "cancelPendingAction", "write", async () => {
         const input = cancelCommandSchema.parse(rawInput);
-        await cancelPendingCommand(ctx, input.confirmationId);
+        const cancelled = await cancelMcpPendingCommand(ctx, input.confirmationId);
+        if (!cancelled) throw new Error("That proposal was not found, was not created by an MCP client, or is not pending.");
         return { cancelled: true };
+      }),
+  );
+
+  // ── Bulk transaction import tools ──
+
+  server.registerTool(
+    "previewBulkTransactions",
+    {
+      description:
+        "Preview a bulk transaction import without creating any proposals. Returns validation summary, duplicate detection, and expected financial impact. Use this BEFORE proposeBulkTransactions to check for issues.",
+      inputSchema: previewBulkTransactionsSchema.shape,
+    },
+    async (rawInput: unknown) =>
+      runScopedTool(ctx, "previewBulkTransactions", "write", async () => {
+        const input = previewBulkTransactionsSchema.parse(rawInput);
+        const result = await previewBulkTransactions.execute(ctx, input);
+        if (!result.ok) throw new Error(result.error.message);
+        return result.value;
+      }),
+  );
+
+  server.registerTool(
+    "proposeBulkTransactions",
+    {
+      description:
+        "Create a bulk import proposal for up to 100 transactions in one call. Returns a batchId and approvalPath where the user reviews and confirms all transactions at once. Use this INSTEAD of calling proposeAddExpense/proposeAddIncome repeatedly. Supports idempotencyKey to safely retry interrupted operations without creating duplicate proposals.",
+      inputSchema: proposeBulkTransactionsSchema.shape,
+    },
+    async (rawInput: unknown) =>
+      runScopedTool(ctx, "proposeBulkTransactions", "write", async () => {
+        const input = proposeBulkTransactionsSchema.parse(rawInput);
+        const result = await proposeBulkTransactions.execute(ctx, input);
+        if (!result.ok) throw new Error(result.error.message);
+        return result.value;
+      }),
+  );
+
+  server.registerTool(
+    "getBulkTransactionStatus",
+    {
+      description:
+        "Get the current status of a bulk transaction import batch, including which transactions were accepted, rejected, or flagged as duplicates. Use this to check progress or resume an interrupted import.",
+      inputSchema: { batchId: z.string().uuid() },
+    },
+    async (rawInput: unknown) =>
+      runScopedTool(ctx, "getBulkTransactionStatus", "write", async () => {
+        const { batchId } = rawInput as { batchId: string };
+        const result = await getBulkTransactionStatus.execute(ctx, { batchId });
+        if (!result.ok) throw new Error(result.error.message);
+        return result.value;
+      }),
+  );
+
+  server.registerTool(
+    "listPendingActions",
+    {
+      description:
+        "List all pending actions for the authenticated user: both individual proposals awaiting confirmation AND bulk import batches awaiting review. Use this to recover after an interrupted session or to check what's outstanding before starting a new import.",
+      inputSchema: {},
+    },
+    async (_rawInput: unknown) =>
+      runScopedTool(ctx, "listPendingActions", "write", async () => {
+        const result = await listPendingActions.execute(ctx, {});
+        if (!result.ok) throw new Error(result.error.message);
+        return result.value;
+      }),
+  );
+
+  server.registerTool(
+    "getPendingAction",
+    {
+      description:
+        "Get details of a specific pending action by ID. Works for both individual proposals (confirmationId) and bulk import batches (batchId).",
+      inputSchema: { actionId: z.string(), actionType: z.enum(["confirmation", "bulk_import"]) },
+    },
+    async (rawInput: unknown) =>
+      runScopedTool(ctx, "getPendingAction", "write", async () => {
+        const { actionId } = rawInput as { actionId: string; actionType?: string };
+        const result = await getPendingAction.execute(ctx, { id: actionId });
+        if (!result.ok) throw new Error(result.error.message);
+        return result.value;
+      }),
+  );
+
+  server.registerTool(
+    "cancelBulkTransactionProposal",
+    {
+      description:
+        "Cancel a bulk transaction import batch without confirming it. Use this to discard an interrupted or incorrect import before starting fresh.",
+      inputSchema: { batchId: z.string().uuid() },
+    },
+    async (rawInput: unknown) =>
+      runScopedTool(ctx, "cancelBulkTransactionProposal", "write", async () => {
+        const { batchId } = rawInput as { batchId: string };
+        const result = await cancelBulkTransactionProposal.execute(ctx, { batchId });
+        if (!result.ok) throw new Error(result.error.message);
+        return result.value;
+      }),
+  );
+
+  server.registerTool(
+    "updateBulkTransactionProposal",
+    {
+      description:
+        "Update one or more staged transactions within a bulk import batch. Use this to correct category assignments, account assignments, or to exclude specific transactions before approving.",
+      inputSchema: updateBulkTransactionSchema.shape,
+    },
+    async (rawInput: unknown) =>
+      runScopedTool(ctx, "updateBulkTransactionProposal", "write", async () => {
+        const input = updateBulkTransactionSchema.parse(rawInput);
+        const result = await updateBulkTransactionProposal.execute(ctx, input);
+        if (!result.ok) throw new Error(result.error.message);
+        return result.value;
       }),
   );
 }
