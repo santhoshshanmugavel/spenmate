@@ -1,3 +1,4 @@
+import path from "node:path";
 import type { NextConfig } from "next";
 import { STRICT_TRANSPORT_SECURITY } from "./lib/hsts";
 
@@ -79,6 +80,34 @@ const nextConfig: NextConfig = {
   // (try/catch around @napi-rs/canvas) then run in their original context
   // and degrade gracefully with warnings rather than crashing the Lambda.
   serverExternalPackages: ["pdf-parse", "pdfjs-dist"],
+
+  // Root of the monorepo — necessary for output-file tracing to include
+  // files from the shared pnpm virtual store (node_modules/.pnpm/) at the
+  // workspace root rather than only from apps/web.
+  outputFileTracingRoot: path.join(__dirname, "../../"),
+
+  // pdfjs-dist@5.x dynamically imports pdf.worker.mjs at runtime using a
+  // URL relative to pdf.mjs's own import.meta.url. Static output-file
+  // tracing cannot follow dynamic imports, so the worker file is excluded
+  // from the Vercel serverless bundle even though pdf.mjs is included (via
+  // its static import from pdf-parse). Without the worker, every PDF upload
+  // fails with "Setting up fake worker failed: Cannot find module …pdf.worker.mjs".
+  // Explicitly including both the full and minified builds here ensures
+  // Vercel deploys the worker alongside pdf.mjs so the relative import
+  // succeeds in the Lambda runtime.
+  // outputFileTracingIncludes globs resolve from the Next.js project root
+  // (apps/web/), NOT from outputFileTracingRoot. Since pdfjs-dist lives in the
+  // monorepo-root pnpm virtual store (../../node_modules/.pnpm/), the patterns
+  // must traverse two levels up. The "/*" key matches every server-rendered
+  // route; picomatch does not recognise "/**" as a valid all-routes glob here.
+  outputFileTracingIncludes: {
+    "/*": [
+      "../../node_modules/.pnpm/**/pdfjs-dist*/build/pdf.worker.mjs",
+      "../../node_modules/.pnpm/**/pdfjs-dist*/build/pdf.worker.min.mjs",
+      "../../node_modules/.pnpm/**/pdfjs-dist*/legacy/build/pdf.worker.mjs",
+      "../../node_modules/.pnpm/**/pdfjs-dist*/legacy/build/pdf.worker.min.mjs",
+    ],
+  },
 };
 
 export default nextConfig;
