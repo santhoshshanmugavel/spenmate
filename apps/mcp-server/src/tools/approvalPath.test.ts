@@ -27,6 +27,21 @@ vi.mock("@spencare/domain-application", async (importOriginal) => {
     getGoalContributionPlanById: vi.fn(),
     proposeCommand: vi.fn(),
     cancelPendingCommand: vi.fn(),
+    cancelMcpPendingCommand: vi.fn().mockResolvedValue(true),
+    listBudgets: vi.fn(),
+    completeGoal: { execute: vi.fn() },
+    deleteGoal: { execute: vi.fn() },
+    deleteBill: { execute: vi.fn() },
+    createVehicle: { execute: vi.fn() },
+    updateVehicle: { execute: vi.fn() },
+    deleteVehicle: { execute: vi.fn() },
+    createFuelEntry: { execute: vi.fn() },
+    updateFuelEntry: { execute: vi.fn() },
+    deleteFuelEntry: { execute: vi.fn() },
+    createVehicleExpense: { execute: vi.fn() },
+    deleteVehicleExpense: { execute: vi.fn() },
+    createMaintenanceRecord: { execute: vi.fn() },
+    deleteMaintenanceRecord: { execute: vi.fn() },
     describeAmountForProvider: vi.fn((minorUnits: number) => `INR ${minorUnits}`),
     calculateNextOccurrence: vi.fn(() => new Date("2026-12-27T00:00:00Z")),
     predictNextOccurrence: vi.fn(() => "2026-12-27"),
@@ -109,10 +124,14 @@ const TOOL_INPUTS: Record<string, Record<string, unknown>> = {
   proposeUpdatePlanItem: { planItemId: "ffffffff-ffff-4fff-8fff-ffffffffffff" },
   proposeUpdatePlanItemStatus: { planItemId: "ffffffff-ffff-4fff-8fff-ffffffffffff", targetStatus: "planned" },
   proposeUpdateTransactionPlan: { transactionId: TXN, planId: null },
+  proposeRecommendedBudget: { categoryId: CAT },
+  proposeUpdateBudget: { budgetId: "ffffffff-ffff-4fff-8fff-ffffffffffff", amountMinor: 50000 },
+  proposeDeleteBudget: { budgetId: "ffffffff-ffff-4fff-8fff-ffffffffffff" },
+
 };
 
 /** Tools that intentionally cannot be proposed through MCP (disabled stubs). */
-const DISABLED_TOOLS = ["proposeRecommendedBudget", "proposeUpdateBudget", "proposeDeleteBudget"];
+const DISABLED_TOOLS: string[] = []; // all budget tools are now enabled
 
 const BULK_TOOLS = [
   "cancelBulkTransactionProposal",
@@ -142,7 +161,22 @@ beforeEach(() => {
   vi.mocked(domain.listMcpSessions).mockResolvedValue([{ id: OTHER_SESSION, clientName: "Other", createdAt: "2026-01-01" }] as never);
   vi.mocked(domain.listCommitments).mockResolvedValue([{ id: "ffffffff-ffff-4fff-8fff-ffffffffffff", name: "Commitment" }] as never);
   vi.mocked(domain.listBillPredictions).mockResolvedValue([] as never);
+  vi.mocked(domain.listBudgets).mockResolvedValue([] as never);
+  vi.mocked(domain.cancelMcpPendingCommand).mockResolvedValue(true as never);
   vi.mocked(domain.getPlan).mockResolvedValue({ id: "ffffffff-ffff-4fff-8fff-ffffffffffff", name: "Plan" } as never);
+  vi.mocked(domain.createVehicle.execute as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, value: { id: "v1" } } as never);
+  vi.mocked(domain.updateVehicle.execute as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, value: { id: "v1" } } as never);
+  vi.mocked(domain.deleteVehicle.execute as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, value: undefined } as never);
+  vi.mocked(domain.createFuelEntry.execute as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, value: { id: "fe1" } } as never);
+  vi.mocked(domain.updateFuelEntry.execute as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, value: { id: "fe1" } } as never);
+  vi.mocked(domain.deleteFuelEntry.execute as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, value: undefined } as never);
+  vi.mocked(domain.createVehicleExpense.execute as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, value: { id: "ve1" } } as never);
+  vi.mocked(domain.deleteVehicleExpense.execute as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, value: undefined } as never);
+  vi.mocked(domain.createMaintenanceRecord.execute as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, value: { id: "mr1" } } as never);
+  vi.mocked(domain.deleteMaintenanceRecord.execute as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, value: undefined } as never);
+  vi.mocked(domain.completeGoal.execute as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, value: { id: GOAL } } as never);
+  vi.mocked(domain.deleteGoal.execute as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, value: undefined } as never);
+  vi.mocked(domain.deleteBill.execute as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, value: undefined } as never);
   vi.mocked(domain.getGoalContributionPlanById).mockResolvedValue({ id: "gp1", frequency: "monthly", anchor_day: null, amount_minor: 5000 } as never);
   vi.mocked(domain.proposeCommand).mockResolvedValue({ confirmationId: "conf-item", summary: "x", fields: [], expiresAt: "2999-01-01T00:00:00Z" } as never);
 });
@@ -153,7 +187,8 @@ describe("P0 — every MCP propose tool returns an approvalPath + pending marker
     const server = fakeServer();
     registerWriteTools(server as never, ctxWithScopes(["write"]));
     const registered = [...server.tools.keys()];
-    expect([...Object.keys(TOOL_INPUTS), ...DISABLED_TOOLS, ...BULK_TOOLS, "cancelPendingAction", "confirmMcpAction"].sort())
+    const VEHICLE_TOOLS = ["createVehicle", "updateVehicle", "deleteVehicle", "recordFuelFillup", "updateFuelFillup", "deleteFuelFillup", "recordVehicleExpense", "deleteVehicleExpense", "recordMaintenanceEntry", "deleteMaintenanceEntry", "completeGoalNow", "deleteGoalPermanently", "deleteBillPermanently"];
+    expect([...Object.keys(TOOL_INPUTS), ...DISABLED_TOOLS, ...BULK_TOOLS, ...VEHICLE_TOOLS, "cancelPendingAction", "confirmMcpAction"].sort())
       .toEqual(registered.sort());
   });
 

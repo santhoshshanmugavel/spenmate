@@ -406,20 +406,6 @@ export async function confirmMcpPendingCommand(
         error: { code: "mcp_confirmation_not_allowed", message: CONFIRM_ERROR_MESSAGES.mcp_confirmation_not_allowed! },
       };
     }
-    if (
-      pending.command_type === "createBudget" ||
-      pending.command_type === "updateBudget" ||
-      pending.command_type === "deleteBudget" ||
-      pending.command_type === "deleteBudgetAndUpcoming"
-    ) {
-      return {
-        ok: false,
-        error: {
-          code: "mcp_budget_confirmation_disabled",
-          message: CONFIRM_ERROR_MESSAGES.mcp_budget_confirmation_disabled ?? "Budget proposals require approval in the Spenmate web app.",
-        },
-      };
-    }
     const result = await callConfirmMcpCommand(ctx.supabase, ctx.userId, ctx.mcpSessionId, confirmationId, "spensa");
     return { ok: true, result };
   } catch (err) {
