@@ -114,6 +114,16 @@ const TOOL_INPUTS: Record<string, Record<string, unknown>> = {
 /** Tools that intentionally cannot be proposed through MCP (disabled stubs). */
 const DISABLED_TOOLS = ["proposeRecommendedBudget", "proposeUpdateBudget", "proposeDeleteBudget"];
 
+const BULK_TOOLS = [
+  "cancelBulkTransactionProposal",
+  "getBulkTransactionStatus",
+  "getPendingAction",
+  "listPendingActions",
+  "previewBulkTransactions",
+  "proposeBulkTransactions",
+  "updateBulkTransactionProposal",
+];
+
 const domain = domainModule as Mocked<typeof domainModule>;
 
 beforeEach(() => {
@@ -143,7 +153,7 @@ describe("P0 — every MCP propose tool returns an approvalPath + pending marker
     const server = fakeServer();
     registerWriteTools(server as never, ctxWithScopes(["write"]));
     const registered = [...server.tools.keys()];
-    expect([...Object.keys(TOOL_INPUTS), ...DISABLED_TOOLS, "cancelPendingAction"].sort())
+    expect([...Object.keys(TOOL_INPUTS), ...DISABLED_TOOLS, ...BULK_TOOLS, "cancelPendingAction", "confirmMcpAction"].sort())
       .toEqual(registered.sort());
   });
 

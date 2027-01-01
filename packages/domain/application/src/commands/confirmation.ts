@@ -1,5 +1,6 @@
 import {
   callConfirmCommand,
+  callConfirmMcpCommand,
   cancelConfirmation,
   cancelMcpConfirmation,
   getPendingConfirmation,
@@ -15,6 +16,7 @@ import type { BudgetRecommendation } from "../queries/budgetRecommendations.js";
 import { currentBudgetPeriodStart, getBudgetRecommendations } from "../queries/budgetRecommendations.js";
 import { listBudgets } from "../queries/budgets.js";
 import type { AuthContext } from "../types.js";
+import type { McpAuthContext } from "./mcpSessions.js";
 import { resolveCommitmentMerchant } from "../queries/commitmentMerchant.js";
 
 /**
@@ -372,6 +374,59 @@ function rawErrorMessage(err: unknown): string | undefined {
   }
   if (err instanceof Error) return err.message || undefined;
   return undefined;
+}
+
+/**
+ * Execute a pending MCP proposal in-chat.
+ *
+ * This is the in-chat alternative to the web approval page.  The MCP server
+ * supplies its session ID so ownership can be validated server-side without
+ * auth.uid() (which is unavailable in service-role context).
+ *
+ * Preserves all existing restrictions from confirmCommand:
+ *  - Budget mutations are blocked (budget proposals require web approval).
+ *  - updatePrivacyMode/updateProfile source=mcp is blocked (enforced in DB).
+ *  - Transfers source=mcp use the dedicated transfer approval path (DB).
+ */
+export async function confirmMcpPendingCommand(
+  ctx: McpAuthContext,
+  confirmationId: string,
+): Promise<ConfirmResult | ConfirmError> {
+  try {
+    const pending = await getPendingConfirmation(ctx.supabase, ctx.userId, confirmationId);
+    if (!pending || pending.user_id !== ctx.userId) {
+      return {
+        ok: false,
+        error: { code: "confirmation_not_found", message: CONFIRM_ERROR_MESSAGES.confirmation_not_found! },
+      };
+    }
+    if (pending.source !== "mcp") {
+      return {
+        ok: false,
+        error: { code: "mcp_confirmation_not_allowed", message: CONFIRM_ERROR_MESSAGES.mcp_confirmation_not_allowed! },
+      };
+    }
+    if (
+      pending.command_type === "createBudget" ||
+      pending.command_type === "updateBudget" ||
+      pending.command_type === "deleteBudget" ||
+      pending.command_type === "deleteBudgetAndUpcoming"
+    ) {
+      return {
+        ok: false,
+        error: {
+          code: "mcp_budget_confirmation_disabled",
+          message: CONFIRM_ERROR_MESSAGES.mcp_budget_confirmation_disabled ?? "Budget proposals require approval in the Spenmate web app.",
+        },
+      };
+    }
+    const result = await callConfirmMcpCommand(ctx.supabase, ctx.userId, ctx.mcpSessionId, confirmationId, "spensa");
+    return { ok: true, result };
+  } catch (err) {
+    const code = extractErrorCode(err);
+    const message = CONFIRM_ERROR_MESSAGES[code] ?? "Could not confirm that action.";
+    return { ok: false, error: { code, message } };
+  }
 }
 
 export { describeAmountForProvider };
