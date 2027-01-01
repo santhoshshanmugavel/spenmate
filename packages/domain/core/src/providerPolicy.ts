@@ -123,6 +123,11 @@ export const PROVIDER_FIELD_POLICY = {
   description: "text",
   label: "text",
   status: "text",
+  // MCP propose results carry this navigational pointer (relative path with two
+  // UUID query params, both identifier-declared). If it stayed undeclared it
+  // would classify opaque and be masked under Privacy ON, hiding the one
+  // confirmation surface this field exists to advertise.
+  approvalPath: "text",
   type: "text",
   kind: "text",
   code: "text",

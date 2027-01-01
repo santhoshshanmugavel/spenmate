@@ -130,7 +130,7 @@ async function handleMcpRequest(request: Request): Promise<Response> {
     return Response.json({ error: reason, message }, { status: 401, headers: { "WWW-Authenticate": wwwAuthenticateHeader(request) } });
   }
 
-  const server = new McpServer({ name: "spencare", version: "0.0.1" });
+  const server = new McpServer({ name: "spencare", version: "0.1.0" });
   registerReadTools(server, ctx);
   registerWriteTools(server, ctx);
 

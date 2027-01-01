@@ -362,8 +362,11 @@ All propose tools except `cancelPendingAction` return `ProposalResult`
 - Masked/opaque: `fields[].value` is unannotated → opaque string → content-redacted under
   ON. No `ProposalResult` field is wiped by role masking.
 - OFF: everything verbatim.
-- `proposeTransfer` additionally returns `approvalPath[o]` (`writeTools.ts:420-423`):
-  content-redacted under ON (a URL with UUIDs, normally unchanged), visible under OFF.
+- Every propose tool now returns `status[p] = "pending"` (declared `text`) and an
+  `approvalPath[o]` (declared `text`; safe URL with two UUID query params) added centrally
+  by `runScopedTool` → `withApprovalPath` (`apps/mcp-server/src/tools/helpers.ts`) — the
+  P0 fix (previously only `proposeTransfer` returned a link). Both pass through under ON
+  (declared safe text); `approvalPath` is content-redacted normally, visible under OFF.
 - Error envelope: any thrown error (Zod parse → `VALIDATION_FAILED`, domain errors →
   `DOMAIN_ERROR`, etc.) is mapped by `toSafeToolError` and serialized as `{ code[t],
   message[t] }` with `isError: true`; the same classifier and secret scan apply.
