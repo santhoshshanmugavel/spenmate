@@ -117,7 +117,7 @@ export async function executeMcpAction(ctx: AuthContext, pending: PendingConfirm
     entity_type: pending.command_type,
     entity_id: pending.id,
     before: null,
-    after: { approvedIn: "web" },
+    after: { approvedIn: "mcp" },
   });
   return result;
 }

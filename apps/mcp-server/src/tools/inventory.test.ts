@@ -11,12 +11,12 @@ import { createSpenmateMcpServer, SERVER_INFO } from "../server.js";
  */
 
 const LIFECYCLE: Record<string, string> = {
-  confirmMcpAction: "Asks for approval. Executes only through an opted-in stdio client prompt; otherwise returns the web approval link.",
+  confirmMcpAction: "Executes a pending proposal immediately. A small set of operations (transfers, privacy settings, profile) return the web approval link instead.",
   cancelPendingAction: "Cancels a pending proposal made by the same connection.",
   getActionStatus: "Reports whether a proposal is waiting, confirmed, declined, failed or expired.",
 };
 
-/** Proposals that can only be approved on the web page, besides every registry action. */
+/** Proposals that always require the Spenmate web approval page (cannot execute in-chat). */
 const WEB_ONLY_PROPOSALS = new Set(["proposeTransfer"]);
 
 const NOTES = `## Related tools that are not aliases
@@ -113,13 +113,13 @@ describe("MCP tool inventory", () => {
       "",
       "## Propose",
       "",
-      "\"Web\" means the signed-in approval page only. \"Web or prompt\" also allows the client's own prompt on an opted-in stdio connection.",
+      "\"Direct\" means confirmMcpAction executes the action immediately in any MCP client. \"Web\" means the Spenmate web approval page is required (transfers, privacy/security settings).",
       "",
       "| Tool | Approval | Executes through | Removes or is permanent |",
       "| --- | --- | --- | --- |",
       ...writes.map((tool) => {
         const isRegistry = registry.has(tool.name);
-        const approval = isRegistry || WEB_ONLY_PROPOSALS.has(tool.name) ? "Web" : "Web or prompt";
+        const approval = WEB_ONLY_PROPOSALS.has(tool.name) ? "Web" : "Direct";
         const removes = destructive.has(tool.name) || /^propose(Delete|Remove)/.test(tool.name) ? "Yes" : "";
         return `| \`${tool.name}\` | ${approval} | ${isRegistry ? "Application command" : "Confirmation function"} | ${removes} |`;
       }),

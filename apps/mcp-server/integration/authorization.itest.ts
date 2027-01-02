@@ -142,4 +142,16 @@ describe("session and customer isolation", () => {
     expect((await aliceMcp.call("confirmMcpAction", { confirmationId: id })).isError).toBe(true);
     expect(await recorded("expired")).toHaveLength(0);
   });
+
+  it("confirmMcpAction rejects a Spensa-sourced proposal (source !== 'mcp')", async () => {
+    // Simulate a Spensa (non-MCP) proposal inserted into pending_confirmations. The MCP
+    // direct-action gate must refuse it — an MCP client cannot confirm Spensa proposals.
+    const id = await aliceMcp.propose("proposeAddExpense", expense("spensa-source-reject"));
+    await alice.web.serviceRoleSupabase
+      .from("pending_confirmations")
+      .update({ source: "spensa" })
+      .eq("id", id);
+    expect((await aliceMcp.call("confirmMcpAction", { confirmationId: id })).isError).toBe(true);
+    expect(await recorded("spensa-source-reject")).toHaveLength(0);
+  });
 });

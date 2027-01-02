@@ -362,14 +362,15 @@ Two separate MCP deployments:
 
 ### Write and consent rules (both transports)
 - Every MCP write tool is `propose*`. It stores a pending proposal bound to the proposing session.
-- **A tool call is never consent.** Execution requires either (a) the user approving on `/settings/mcp/approve`,
-  or (b) the user responding to an MCP elicitation prompt in the conversation. Elicitation is
-  auto-enabled when the connected client negotiates `elicitation.form` during initialization — this
-  is typical for stdio clients (Claude Desktop). A model's `confirmMcpAction` call, a "yes" typed
-  in chat, or a tool annotation does not approve anything.
-- The remote transport never executes in chat: it is stateless (new server per HTTP request,
-  no `initialize` round-trip), so `getClientCapabilities()` returns undefined and elicitation
-  is never triggered. Remote connections always receive a web approval link.
+- **The write-scoped MCP session the user creates in Settings → MCP is the authorization.**
+  Calling `confirmMcpAction` immediately after a proposal executes it on all transports — no
+  additional elicitation prompt or web approval step is required for supported operations.
+- A small set of operations (`WEB_ONLY_COMMAND_TYPES`: transfer, reverseRefund, updatePrivacyMode,
+  revokeMcpSession, updateProfile) always return an approval link and require the user to visit
+  `/settings/mcp/approve`. These are high-consequence or irreversible actions where explicit
+  per-action web confirmation is preserved.
+- Only the session that proposed an action can confirm it (`mcp_session_id` binding enforced at
+  TypeScript and SQL layers). Session revocation immediately blocks all outstanding proposals.
 - New operations are added to the action registry (`packages/domain/application/src/mcpActions`).
   They call the canonical application command and run only with the user's own web session
   (RLS applies), never with the service-role key.

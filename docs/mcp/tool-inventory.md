@@ -11,7 +11,7 @@ Read tools need the `read` scope. Propose tools need `write`. Nothing a propose 
 | Tool | Behaviour |
 | --- | --- |
 | `cancelPendingAction` | Cancels a pending proposal made by the same connection. |
-| `confirmMcpAction` | Asks for approval. Executes only through an opted-in stdio client prompt; otherwise returns the web approval link. |
+| `confirmMcpAction` | Executes a pending proposal immediately. A small set of operations (transfers, privacy settings, profile) return the web approval link instead. |
 | `getActionStatus` | Reports whether a proposal is waiting, confirmed, declined, failed or expired. |
 
 ## Read
@@ -66,108 +66,108 @@ Read tools need the `read` scope. Propose tools need `write`. Nothing a propose 
 
 ## Propose
 
-"Web" means the signed-in approval page only. "Web or prompt" also allows the client's own prompt on an opted-in stdio connection.
+"Direct" means confirmMcpAction executes the action immediately in any MCP client. "Web" means the Spenmate web approval page is required (transfers, privacy/security settings).
 
 | Tool | Approval | Executes through | Removes or is permanent |
 | --- | --- | --- | --- |
-| `proposeActivateSmartSave` | Web | Application command |  |
-| `proposeAddCardToRelationship` | Web | Application command |  |
-| `proposeAddEpfoEmployment` | Web | Application command |  |
-| `proposeAddExpense` | Web or prompt | Confirmation function |  |
-| `proposeAddIncome` | Web or prompt | Confirmation function |  |
-| `proposeAddItemizedExpense` | Web or prompt | Confirmation function |  |
-| `proposeArchiveAccount` | Web or prompt | Confirmation function |  |
-| `proposeArchiveGoal` | Web or prompt | Confirmation function |  |
-| `proposeCloseCreditRelationship` | Web | Application command | Yes |
-| `proposeCompleteGoal` | Web | Application command |  |
-| `proposeCorrectAccountBalance` | Web | Application command | Yes |
-| `proposeCorrectEpfoBalance` | Web | Application command |  |
-| `proposeCreateAccount` | Web or prompt | Confirmation function |  |
-| `proposeCreateBill` | Web or prompt | Confirmation function |  |
-| `proposeCreateCategory` | Web or prompt | Confirmation function |  |
-| `proposeCreateCommitment` | Web or prompt | Confirmation function |  |
-| `proposeCreateCreditRelationship` | Web | Application command |  |
-| `proposeCreateCreditRelationshipWithNewCards` | Web | Application command |  |
-| `proposeCreateEpfoAccount` | Web | Application command |  |
-| `proposeCreateGoal` | Web or prompt | Confirmation function |  |
-| `proposeCreateGoalContributionPlan` | Web or prompt | Confirmation function |  |
-| `proposeCreatePlan` | Web or prompt | Confirmation function |  |
-| `proposeCreatePlanItem` | Web or prompt | Confirmation function |  |
-| `proposeCreateVehicle` | Web | Application command |  |
-| `proposeDeleteBill` | Web | Application command | Yes |
-| `proposeDeleteBudget` | Web | Application command | Yes |
-| `proposeDeleteCategory` | Web or prompt | Confirmation function | Yes |
-| `proposeDeleteCommitment` | Web or prompt | Confirmation function | Yes |
-| `proposeDeleteFuelFillup` | Web | Application command | Yes |
-| `proposeDeleteGoal` | Web | Application command | Yes |
-| `proposeDeleteGoalContributionPlan` | Web or prompt | Confirmation function | Yes |
-| `proposeDeleteMaintenance` | Web | Application command | Yes |
-| `proposeDeletePlan` | Web or prompt | Confirmation function | Yes |
-| `proposeDeleteRefund` | Web | Application command | Yes |
-| `proposeDeleteTransaction` | Web or prompt | Confirmation function | Yes |
-| `proposeDeleteVehicle` | Web | Application command | Yes |
-| `proposeDeleteVehicleDocument` | Web | Application command | Yes |
-| `proposeDeleteVehicleExpense` | Web | Application command | Yes |
-| `proposeDismissVehicleReminder` | Web | Application command |  |
-| `proposeEndEpfoEmployment` | Web | Application command |  |
-| `proposeGoalContribution` | Web or prompt | Confirmation function |  |
-| `proposeMarkAllNotificationsRead` | Web | Application command |  |
-| `proposeMarkBillPaid` | Web or prompt | Confirmation function |  |
-| `proposeMarkCommitmentPaid` | Web or prompt | Confirmation function |  |
-| `proposeMarkNotificationRead` | Web | Application command |  |
-| `proposeMarkObligationPaidExternally` | Web | Application command | Yes |
-| `proposeMatchBillPayment` | Web | Application command |  |
-| `proposeMatchCreditCardPayment` | Web | Application command |  |
-| `proposePauseCommitment` | Web or prompt | Confirmation function |  |
-| `proposePauseGoalContributionPlan` | Web or prompt | Confirmation function |  |
-| `proposePauseSmartSave` | Web | Application command |  |
-| `proposePayCommitmentOccurrence` | Web | Application command |  |
-| `proposeRecommendedBudget` | Web | Application command |  |
-| `proposeRecordEpfoContribution` | Web | Application command |  |
-| `proposeRecordFuelFillup` | Web | Application command |  |
-| `proposeRecordMaintenance` | Web | Application command |  |
-| `proposeRecordRefund` | Web | Application command |  |
-| `proposeRecordVehicleExpense` | Web | Application command |  |
-| `proposeRemoveCardFromRelationship` | Web | Application command | Yes |
-| `proposeRemoveCardPaymentSource` | Web | Application command | Yes |
-| `proposeReserveCommitment` | Web or prompt | Confirmation function |  |
-| `proposeRestoreBill` | Web | Application command |  |
-| `proposeRestoreGoal` | Web | Application command |  |
-| `proposeResumeCommitment` | Web or prompt | Confirmation function |  |
-| `proposeResumeGoalContributionPlan` | Web or prompt | Confirmation function |  |
-| `proposeReverseRefund` | Web | Application command | Yes |
-| `proposeSaveNotificationPreference` | Web | Application command |  |
-| `proposeSetCardPaymentSource` | Web | Application command | Yes |
-| `proposeSetObligationMinimumDue` | Web | Application command | Yes |
-| `proposeSetRelationshipPaymentSource` | Web | Application command | Yes |
-| `proposeSkipCommitmentOccurrence` | Web or prompt | Confirmation function |  |
+| `proposeActivateSmartSave` | Direct | Application command |  |
+| `proposeAddCardToRelationship` | Direct | Application command |  |
+| `proposeAddEpfoEmployment` | Direct | Application command |  |
+| `proposeAddExpense` | Direct | Confirmation function |  |
+| `proposeAddIncome` | Direct | Confirmation function |  |
+| `proposeAddItemizedExpense` | Direct | Confirmation function |  |
+| `proposeArchiveAccount` | Direct | Confirmation function |  |
+| `proposeArchiveGoal` | Direct | Confirmation function |  |
+| `proposeCloseCreditRelationship` | Direct | Application command | Yes |
+| `proposeCompleteGoal` | Direct | Application command |  |
+| `proposeCorrectAccountBalance` | Direct | Application command | Yes |
+| `proposeCorrectEpfoBalance` | Direct | Application command |  |
+| `proposeCreateAccount` | Direct | Confirmation function |  |
+| `proposeCreateBill` | Direct | Confirmation function |  |
+| `proposeCreateCategory` | Direct | Confirmation function |  |
+| `proposeCreateCommitment` | Direct | Confirmation function |  |
+| `proposeCreateCreditRelationship` | Direct | Application command |  |
+| `proposeCreateCreditRelationshipWithNewCards` | Direct | Application command |  |
+| `proposeCreateEpfoAccount` | Direct | Application command |  |
+| `proposeCreateGoal` | Direct | Confirmation function |  |
+| `proposeCreateGoalContributionPlan` | Direct | Confirmation function |  |
+| `proposeCreatePlan` | Direct | Confirmation function |  |
+| `proposeCreatePlanItem` | Direct | Confirmation function |  |
+| `proposeCreateVehicle` | Direct | Application command |  |
+| `proposeDeleteBill` | Direct | Application command | Yes |
+| `proposeDeleteBudget` | Direct | Application command | Yes |
+| `proposeDeleteCategory` | Direct | Confirmation function | Yes |
+| `proposeDeleteCommitment` | Direct | Confirmation function | Yes |
+| `proposeDeleteFuelFillup` | Direct | Application command | Yes |
+| `proposeDeleteGoal` | Direct | Application command | Yes |
+| `proposeDeleteGoalContributionPlan` | Direct | Confirmation function | Yes |
+| `proposeDeleteMaintenance` | Direct | Application command | Yes |
+| `proposeDeletePlan` | Direct | Confirmation function | Yes |
+| `proposeDeleteRefund` | Direct | Application command | Yes |
+| `proposeDeleteTransaction` | Direct | Confirmation function | Yes |
+| `proposeDeleteVehicle` | Direct | Application command | Yes |
+| `proposeDeleteVehicleDocument` | Direct | Application command | Yes |
+| `proposeDeleteVehicleExpense` | Direct | Application command | Yes |
+| `proposeDismissVehicleReminder` | Direct | Application command |  |
+| `proposeEndEpfoEmployment` | Direct | Application command |  |
+| `proposeGoalContribution` | Direct | Confirmation function |  |
+| `proposeMarkAllNotificationsRead` | Direct | Application command |  |
+| `proposeMarkBillPaid` | Direct | Confirmation function |  |
+| `proposeMarkCommitmentPaid` | Direct | Confirmation function |  |
+| `proposeMarkNotificationRead` | Direct | Application command |  |
+| `proposeMarkObligationPaidExternally` | Direct | Application command | Yes |
+| `proposeMatchBillPayment` | Direct | Application command |  |
+| `proposeMatchCreditCardPayment` | Direct | Application command |  |
+| `proposePauseCommitment` | Direct | Confirmation function |  |
+| `proposePauseGoalContributionPlan` | Direct | Confirmation function |  |
+| `proposePauseSmartSave` | Direct | Application command |  |
+| `proposePayCommitmentOccurrence` | Direct | Application command |  |
+| `proposeRecommendedBudget` | Direct | Application command |  |
+| `proposeRecordEpfoContribution` | Direct | Application command |  |
+| `proposeRecordFuelFillup` | Direct | Application command |  |
+| `proposeRecordMaintenance` | Direct | Application command |  |
+| `proposeRecordRefund` | Direct | Application command |  |
+| `proposeRecordVehicleExpense` | Direct | Application command |  |
+| `proposeRemoveCardFromRelationship` | Direct | Application command | Yes |
+| `proposeRemoveCardPaymentSource` | Direct | Application command | Yes |
+| `proposeReserveCommitment` | Direct | Confirmation function |  |
+| `proposeRestoreBill` | Direct | Application command |  |
+| `proposeRestoreGoal` | Direct | Application command |  |
+| `proposeResumeCommitment` | Direct | Confirmation function |  |
+| `proposeResumeGoalContributionPlan` | Direct | Confirmation function |  |
+| `proposeReverseRefund` | Direct | Application command | Yes |
+| `proposeSaveNotificationPreference` | Direct | Application command |  |
+| `proposeSetCardPaymentSource` | Direct | Application command | Yes |
+| `proposeSetObligationMinimumDue` | Direct | Application command | Yes |
+| `proposeSetRelationshipPaymentSource` | Direct | Application command | Yes |
+| `proposeSkipCommitmentOccurrence` | Direct | Confirmation function |  |
 | `proposeTransfer` | Web | Confirmation function |  |
-| `proposeTransitionRefund` | Web | Application command | Yes |
-| `proposeUndoBillPayment` | Web | Application command | Yes |
-| `proposeUpdateAccount` | Web or prompt | Confirmation function |  |
-| `proposeUpdateBill` | Web or prompt | Confirmation function |  |
-| `proposeUpdateBudget` | Web | Application command |  |
-| `proposeUpdateCategory` | Web or prompt | Confirmation function |  |
-| `proposeUpdateCommitment` | Web or prompt | Confirmation function |  |
-| `proposeUpdateCreditRelationship` | Web | Application command | Yes |
-| `proposeUpdateCreditUsed` | Web | Application command | Yes |
-| `proposeUpdateFuelFillup` | Web | Application command |  |
-| `proposeUpdateGoal` | Web or prompt | Confirmation function |  |
-| `proposeUpdateGoalContributionPlan` | Web or prompt | Confirmation function |  |
-| `proposeUpdateInvestmentValue` | Web | Application command | Yes |
-| `proposeUpdatePlan` | Web or prompt | Confirmation function |  |
-| `proposeUpdatePlanBudget` | Web or prompt | Confirmation function |  |
-| `proposeUpdatePlanItem` | Web or prompt | Confirmation function |  |
-| `proposeUpdatePlanItemStatus` | Web or prompt | Confirmation function |  |
-| `proposeUpdatePlanStatus` | Web or prompt | Confirmation function |  |
-| `proposeUpdateProfile` | Web | Application command |  |
-| `proposeUpdateRefund` | Web | Application command | Yes |
-| `proposeUpdateSmartSaveTiers` | Web | Application command |  |
-| `proposeUpdateTransaction` | Web or prompt | Confirmation function |  |
-| `proposeUpdateTransactionPlan` | Web or prompt | Confirmation function |  |
-| `proposeUpdateVehicle` | Web | Application command |  |
-| `proposeUpsertEpfoContributionProfile` | Web | Application command |  |
-| `proposeWithdrawContribution` | Web or prompt | Confirmation function |  |
+| `proposeTransitionRefund` | Direct | Application command | Yes |
+| `proposeUndoBillPayment` | Direct | Application command | Yes |
+| `proposeUpdateAccount` | Direct | Confirmation function |  |
+| `proposeUpdateBill` | Direct | Confirmation function |  |
+| `proposeUpdateBudget` | Direct | Application command |  |
+| `proposeUpdateCategory` | Direct | Confirmation function |  |
+| `proposeUpdateCommitment` | Direct | Confirmation function |  |
+| `proposeUpdateCreditRelationship` | Direct | Application command | Yes |
+| `proposeUpdateCreditUsed` | Direct | Application command | Yes |
+| `proposeUpdateFuelFillup` | Direct | Application command |  |
+| `proposeUpdateGoal` | Direct | Confirmation function |  |
+| `proposeUpdateGoalContributionPlan` | Direct | Confirmation function |  |
+| `proposeUpdateInvestmentValue` | Direct | Application command | Yes |
+| `proposeUpdatePlan` | Direct | Confirmation function |  |
+| `proposeUpdatePlanBudget` | Direct | Confirmation function |  |
+| `proposeUpdatePlanItem` | Direct | Confirmation function |  |
+| `proposeUpdatePlanItemStatus` | Direct | Confirmation function |  |
+| `proposeUpdatePlanStatus` | Direct | Confirmation function |  |
+| `proposeUpdateProfile` | Direct | Application command |  |
+| `proposeUpdateRefund` | Direct | Application command | Yes |
+| `proposeUpdateSmartSaveTiers` | Direct | Application command |  |
+| `proposeUpdateTransaction` | Direct | Confirmation function |  |
+| `proposeUpdateTransactionPlan` | Direct | Confirmation function |  |
+| `proposeUpdateVehicle` | Direct | Application command |  |
+| `proposeUpsertEpfoContributionProfile` | Direct | Application command |  |
+| `proposeWithdrawContribution` | Direct | Confirmation function |  |
 
 ## Related tools that are not aliases
 

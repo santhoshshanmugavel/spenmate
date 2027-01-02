@@ -301,8 +301,9 @@ export async function confirmCommand(ctx: AuthContext, confirmationId: string, a
       return { ok: false, error: { code: "mcp_session_not_authorized", message: CONFIRM_ERROR_MESSAGES.mcp_session_not_authorized! } };
     }
     if (pending && isMcpActionCommandType(pending.command_type)) {
-      // Registry actions run only with the signed-in user's own session, never
-      // with an MCP (service-role) context.
+      // In this web/Spensa confirm path, registry actions must only execute
+      // under the user's own authenticated session. The MCP direct-action path
+      // uses confirmMcpPendingCommand → executeMcpAction instead.
       if (actor === "mcp" || "mcpSessionId" in ctx) {
         return { ok: false, error: { code: "mcp_confirmation_not_allowed", message: CONFIRM_ERROR_MESSAGES.mcp_confirmation_not_allowed! } };
       }
@@ -426,10 +427,11 @@ async function mcpSessionCanWrite(ctx: AuthContext, sessionId: string): Promise<
 }
 
 /**
- * Executes a stored MCP proposal for the in-chat path. Callers MUST already
- * hold the user's approval from the MCP client (elicitation); a tool call alone
- * is not approval. Only the proposing session can execute, and registry,
- * transfer, refund-reversal and profile types are refused by the database.
+ * Executes a stored MCP proposal. The write-scoped session the user created in
+ * Spenmate Settings → MCP is the authorization. Only the proposing session can
+ * execute its own proposals. Transfer, refund-reversal and profile types are
+ * web-only and refused here. Registry and budget types run through TypeScript;
+ * standard types use confirm_mcp_command_service.
  */
 export async function confirmMcpPendingCommand(
   ctx: McpAuthContext,
@@ -452,6 +454,12 @@ export async function confirmMcpPendingCommand(
     if (pending.mcp_session_id !== ctx.mcpSessionId) {
       return { ok: false, error: { code: "confirmation_not_found", message: CONFIRM_ERROR_MESSAGES.confirmation_not_found! } };
     }
+    // Check session liveness at execution time so revocation is immediately
+    // effective even for TypeScript-executed paths (registry actions, budgets)
+    // that don't go through confirm_mcp_command_service's SQL revocation guard.
+    if (!(await mcpSessionCanWrite(ctx, ctx.mcpSessionId))) {
+      return { ok: false, error: { code: "mcp_session_not_authorized", message: CONFIRM_ERROR_MESSAGES.mcp_session_not_authorized! } };
+    }
     await assertOwnedReferences(ctx.supabase, ctx.userId, pending.payload, referenceTables(pending.command_type));
 
     // Registry actions (vehicles, EPFO, plans, smart-save etc.) execute through
@@ -463,10 +471,14 @@ export async function confirmMcpPendingCommand(
       return { ok: true, result };
     }
 
-    // Budget proposals go through proposeRecommendedBudgetCommand so the
-    // amountMinor is always system-derived. Route through callConfirmCommand
-    // (which calls confirm_command, the same path the web app uses) — the
-    // session-binding check has already passed above.
+    // Budget registry actions (proposeRecommendedBudget, proposeUpdateBudget,
+    // proposeDeleteBudget) use the mcpAction:* prefix and are handled by the
+    // executeMcpAction branch above. The non-prefixed budget types below
+    // (createBudget etc.) are created only by proposeRecommendedBudgetCommand
+    // which enforces source:"spensa" — so this branch is currently unreachable
+    // for MCP sessions. Kept as defense-in-depth: if a future path creates a
+    // non-prefixed budget proposal with source:"mcp", it routes through
+    // callConfirmCommand rather than failing silently.
     if (
       pending.command_type === "createBudget" ||
       pending.command_type === "updateBudget" ||

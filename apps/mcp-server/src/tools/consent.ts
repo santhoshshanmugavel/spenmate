@@ -118,7 +118,9 @@ export function registerConsentTools(server: McpServer, ctx: McpAuthContext, _op
     async (rawInput: { confirmationId: string }) =>
       runScopedTool(ctx, "getActionStatus", "read", async () => {
         const row = await getProposal(ctx, rawInput.confirmationId);
-        if (!row || row.source !== "mcp") throw new McpToolError("NOT_FOUND", "That proposal wasn't found.");
+        if (!row || row.source !== "mcp" || row.mcp_session_id !== ctx.mcpSessionId) {
+          throw new McpToolError("NOT_FOUND", "That proposal wasn't found.");
+        }
         const expired = row.status === "pending" && new Date(row.expires_at).getTime() <= Date.now();
         const failed = row.execution_result?.ok === false;
         const unknown = !failed && row.status === "confirmed" && isMcpActionCommandType(row.command_type) && row.execution_result?.ok !== true;

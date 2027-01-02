@@ -3,7 +3,8 @@ import { createExpenseSchema, createIncomeSchema, createItemizedExpenseSchema, t
 import { addContributionSchema, withdrawContributionSchema, createGoalSchema, updateGoalSchema } from "./goals.js";
 import { markPaidSchema, createBillSchema, updateBillSchema } from "./bills.js";
 import { createBudgetSchema, updateBudgetSchema } from "./budgets.js";
-import { updateAccountSchema, cardNetworkSchema } from "./accounts.js";
+
+import { updateAccountSchema, cardNetworkSchema, creditCardDueDateRelationshipSchema } from "./accounts.js";
 import { createCategorySchema } from "./categories.js";
 import { profileUpdateSchema, updatePrivacyModeSchema } from "./auth.js";
 
@@ -42,6 +43,10 @@ export type ProposeCreateGoalInput = z.infer<typeof proposeCreateGoalSchema>;
 export const proposeUpdateTransactionSchema = updateTransactionSchema.partial().extend({
   transactionId: z.string().uuid(),
   items: z.array(transactionItemSchema).min(1).max(50).optional(),
+  // Nullable overrides so users can clear optional text fields (pass null to clear, omit to keep).
+  merchant: z.string().trim().max(120).nullable().optional(),
+  itemName: z.string().trim().max(200).nullable().optional(),
+  description: z.string().trim().max(500).nullable().optional(),
 });
 export type ProposeUpdateTransactionInput = z.infer<typeof proposeUpdateTransactionSchema>;
 
@@ -88,6 +93,10 @@ export const proposeCreateAccountSchema = z
     last4: z.string().optional(),
     // Required for credit_card; not applicable to other types.
     cardNetwork: cardNetworkSchema.optional(),
+    // Optional billing-cycle fields for credit_card (day 1-31 = specific day, 32 = last day of month).
+    statementCloseDay: z.number().int().min(1).max(32).nullable().optional(),
+    paymentDueDay: z.number().int().min(1).max(32).nullable().optional(),
+    dueDateRelationship: creditCardDueDateRelationshipSchema.nullable().optional(),
   })
   .superRefine((data, ctx) => {
     if (data.type === "bank" || data.type === "credit_card") {

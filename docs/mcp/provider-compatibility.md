@@ -12,7 +12,7 @@ Several of these files were uncommitted and changing during the review, so reche
 - `apps/web/app/api/mcp/route.ts`: Streamable HTTP, `sessionIdGenerator: undefined`, `enableJsonResponse`, new server per request. `@modelcontextprotocol/sdk` 1.32.3 (latest protocol 2025-11-25).
 - OAuth: authorization code + PKCE S256, Dynamic Client Registration (DCR), public client. Also manual bearer tokens.
 - `server.ts` / `instructions.ts`: tool annotations (no `title`) and server `instructions`. No resources, prompts or `outputSchema` found.
-- `tools/consent.ts`: `confirmMcpAction` uses 2025-11-25 form elicitation when the client declared it, else returns a web approval link.
+- `tools/consent.ts`: `confirmMcpAction` executes the proposal immediately on all transports. A small set of web-only operations (transfers, privacy settings, profile) return a web approval link instead.
 - `apps/mcp-server` (stdio) needs the service-role key. **Customers cannot use it**, so only remote HTTP counts below.
 
 ## Matrix: ChatGPT and Claude
@@ -56,8 +56,8 @@ Availability limits (D):
 
 ## What this means for this server
 
-1. **No reviewed client gives the server proof that a person approved.** An elicitation answer is data the client sends. Claude Code hooks can answer elicitation with no dialog (D [C4]). `consent.ts` calls it proof; treat it as client-asserted.
-2. **Invariant conflict to decide.** Root `AGENTS.md` says MCP clients can never confirm or execute a proposal. In-chat execution changes that and needs an owner decision.
+1. **No reviewed client gives the server proof that a person approved.** The write-scoped MCP session creation in Settings → MCP is the authorization. The direct-action model accepts this by design; `AGENTS.md §11` documents the decision.
+2. **Invariant resolved.** `AGENTS.md` now reflects the direct-action model: the MCP session is authorization; `confirmMcpAction` executes immediately for non-web-only operations.
 3. **Remote elicitation is not reachable today** (inference from code): a fresh server never saw `initialize` and has no stream to send a request on, so remote calls should end at the web approval link.
 4. **Instructions:** 2,040 characters; the approval rule starts around character 813, outside the 512 ChatGPT guidance asks to be self-contained [O1]. Move it to the top.
 5. **Rate limit:** 30 requests/min keyed by IP. Hosted clients connect from vendor addresses [C6][O3], so users may share a bucket (inference).
@@ -95,10 +95,11 @@ Availability limits (D):
 
 ## Owner decisions, 2027-01-02
 
-- **SDK "v2" does not exist.** The MCP SDK is a single 1.x series. "v2" in earlier planning notes was an error. The actual migration is `@modelcontextprotocol/sdk` 1.30.0 → 1.32.3, which is now complete. Elicitation support has been in the 1.x SDK since v1.6+.
-- **In-chat authorization is now automatic for stdio clients** that negotiate the `elicitation.form` capability (e.g. Claude Desktop). No env var is required. The server auto-detects the capability at connect time.
-- **Remote HTTP connections (ChatGPT, Claude.ai)** cannot use in-chat authorization: the stateless transport creates a new server per HTTP request with no `initialize` round-trip, so `getClientCapabilities()` returns undefined and elicitation is never triggered. These connections always receive a web approval link. This is a documented transport limitation, not a missing feature.
-- **Registry actions (mcpAction command types)** remain web-only for approval. The MCP auth context uses service-role for both Supabase clients; running `executeMcpAction` with service-role would bypass RLS. The web approval flow uses the user's own authenticated session (RLS applies). SQL-routed command types (expenses, income, bills, goals, commitments) CAN use in-chat elicitation on stdio clients.
+- **SDK "v2" does not exist.** The MCP SDK is a single 1.x series. Earlier planning notes that referenced "v2" were an error. The actual migration is `@modelcontextprotocol/sdk` 1.30.0 → 1.32.3, which is now complete.
+- **Direct-action model adopted.** `confirmMcpAction` now executes proposals immediately on all transports — no elicitation prompt, no web approval page required for standard operations. The write-scoped MCP session the user creates in Settings → MCP is the authorization. See `AGENTS.md §11` for the full consent model.
+- **All clients (stdio and remote HTTP) behave identically** for the direct-action path. The former distinction between "stdio clients can use elicitation, remote gets a web link" no longer applies. Both transports execute immediately for supported operations.
+- **Web-only operations** (`WEB_ONLY_COMMAND_TYPES`: transfer, reverseRefund, updatePrivacyMode, revokeMcpSession, updateProfile) still return an approval link on every transport. These require explicit per-action web confirmation.
+- **Session binding enforced at TypeScript and SQL layers.** Only the proposing session can confirm its own proposals. Revocation immediately blocks all outstanding proposals from that session.
 - The identity-guard migration (`20270102100002`) ships as part of this MCP release, not on its own.
 
 ## Sources

@@ -41,7 +41,7 @@ async function requireBudget(ctx: AuthContext, budgetId: string) {
 const proposeRecommendedBudget = defineMcpAction({
   name: "proposeRecommendedBudget",
   description:
-    "Propose a new monthly budget for a category. The limit is calculated from the 3 completed months of recorded spending; you cannot choose it. Nothing changes until the user approves in Spenmate. Get categoryId from listCategories or getBudgetRecommendations; periodStart is the first day of the month.",
+    "Propose a new monthly budget for a category. The limit is calculated from the 3 completed months of recorded spending; you cannot choose it. Get categoryId from listCategories or getBudgetRecommendations; periodStart is the first day of the month.",
   shape: proposeRecommendedBudgetSchema.shape,
   pinned: { reviewedLimitMinor: z.number().int() },
   pin: async (ctx, input) => {
@@ -85,7 +85,7 @@ const proposeRecommendedBudget = defineMcpAction({
 const proposeUpdateBudget = defineMcpAction({
   name: "proposeUpdateBudget",
   description:
-    "Propose changing a budget's limit. With applyToUpcoming the new limit also applies to following months (months edited individually stay as they are); without it only that month changes and stops repeating. Nothing changes until the user approves in Spenmate. Get budgetId from listBudgets.",
+    "Propose changing a budget's limit. With applyToUpcoming the new limit also applies to following months (months edited individually stay as they are); without it only that month changes and stops repeating. Get budgetId from listBudgets.",
   shape: { budgetId: uuid, ...updateBudgetSchema.shape },
   preview: async (ctx, input, { money }) => {
     const { budget, categoryName } = await requireBudget(ctx, input.budgetId);
@@ -106,7 +106,7 @@ const proposeUpdateBudget = defineMcpAction({
 const proposeDeleteBudget = defineMcpAction({
   name: "proposeDeleteBudget",
   description:
-    "Propose deleting a budget. With deleteUpcoming every later month for that category is deleted too, including ones edited individually. Transactions are not affected. Nothing changes until the user approves in Spenmate. Get budgetId from listBudgets.",
+    "Propose deleting a budget. With deleteUpcoming every later month for that category is deleted too, including ones edited individually. Transactions are not affected. Get budgetId from listBudgets.",
   shape: { budgetId: uuid, deleteUpcoming: z.boolean().optional() },
   destructive: true,
   preview: async (ctx, input, { money }) => {
