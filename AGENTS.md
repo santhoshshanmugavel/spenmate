@@ -618,6 +618,14 @@ git config --local user.email "hello@santhoshdesign.com"
 5. Apply via Supabase MCP `apply_migration` tool or `supabase db push`
 6. Never embed real secrets in migration SQL — use `vault.decrypted_secrets` lookups at runtime
 7. Include rollback comments where practical
+8. Never mark a migration applied after a partial failure without verifying every effect
+   (columns, constraints, grants, policies, and functions), not just the ledger entry.
+   Prefer a reviewed forward-repair migration over manual schema changes. A hand-added
+   `accounts.card_network` without its column UPDATE grant caused credit-card edit failures
+   on 2027-01-01; see `docs/credit-card-edit-save-recovery.md`.
+9. Authenticated account metadata updates use column-level grants. Every newly editable
+   account column needs its own narrow UPDATE grant; financial and ownership columns
+   must remain inaccessible to direct client UPDATE.
 
 ---
 

@@ -1,8 +1,10 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AccountRow } from "@spencare/domain-application";
+import { toastConfirmed, toastError } from "@/lib/toast";
+import * as actions from "./actions";
 import { EditAccountSheet } from "./edit-account-sheet";
 
 vi.mock("./actions", () => ({
@@ -14,10 +16,26 @@ vi.mock("./actions", () => ({
   removeCardPaymentAccountAction: vi.fn(async () => ({ ok: true, value: {} })),
 }));
 
-beforeEach(async () => {
-  const actions = await import("./actions");
-  vi.mocked(actions.updateAccountAction).mockReset();
-  vi.mocked(actions.updateAccountAction).mockResolvedValue({ ok: true, value: {} as never });
+vi.mock("@/lib/toast", () => ({
+  toastConfirmed: vi.fn(),
+  toastError: vi.fn(),
+}));
+
+const saveActions = [
+  actions.updateAccountAction,
+  actions.correctAccountBalanceAction,
+  actions.updateCreditUsedAction,
+  actions.updateInvestmentMarketValueAction,
+  actions.setCardPaymentAccountAction,
+  actions.removeCardPaymentAccountAction,
+];
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  for (const action of saveActions) {
+    vi.mocked(action).mockReset();
+    vi.mocked(action).mockResolvedValue({ ok: true, value: {} as never });
+  }
 });
 
 const bank: AccountRow = {
@@ -47,6 +65,11 @@ const creditCard: AccountRow = {
   type: "credit_card",
   credit_limit_minor: 20000000,
   credit_used_minor: 4500000,
+  card_debt_minor: 4500000,
+  issuer_credit_balance_minor: 0,
+  cash_advance_pool_minor: 0,
+  available_credit_minor: 15500000,
+  utilization_percent: 22.5,
 };
 
 const investment: AccountRow = {
@@ -56,12 +79,44 @@ const investment: AccountRow = {
   market_value_minor: 7500000,
 };
 
+function setupCreditCard(overrides: Partial<Parameters<typeof EditAccountSheet>[0]> = {}) {
+  const onSaved = vi.fn();
+  return {
+    user: userEvent.setup(),
+    onSaved,
+    ...render(
+      <EditAccountSheet
+        account={creditCard}
+        open
+        onOpenChange={() => {}}
+        onSaved={onSaved}
+        {...overrides}
+      />,
+    ),
+  };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
 describe("<EditAccountSheet> — accessibility", () => {
-  it("has no axe violations", async () => {
-    const { container } = render(
+  it("has no axe violations in the portalled bank edit dialog", async () => {
+    const { baseElement } = render(
       <EditAccountSheet account={bank} open onOpenChange={() => {}} onSaved={() => {}} />,
     );
-    expect(await axe(container)).toHaveNoViolations();
+    expect(baseElement).toContainElement(screen.getByRole("dialog", { name: "Edit account" }));
+    expect(await axe(baseElement)).toHaveNoViolations();
+  });
+
+  it("has no axe violations in the portalled credit card edit dialog", async () => {
+    const { baseElement } = render(
+      <EditAccountSheet account={creditCard} open onOpenChange={() => {}} onSaved={() => {}} bankAccounts={[bank]} />,
+    );
+    expect(baseElement).toContainElement(screen.getByRole("dialog", { name: "Edit account" }));
+    expect(await axe(baseElement)).toHaveNoViolations();
   });
 
   it("save button is touch-sized (44px minimum target)", () => {
@@ -614,5 +669,308 @@ describe("<EditAccountSheet> — pay from account picker", () => {
     );
     await user.click(screen.getByLabelText("Pay from account"));
     expect(await screen.findByRole("option", { name: "Legacy Account" })).toBeInTheDocument();
+  });
+});
+
+describe("<EditAccountSheet> — credit card outstanding safety", () => {
+  it("prefills from the accounting debt projection, not the legacy credit_used column", () => {
+    setupCreditCard({ account: { ...creditCard, card_debt_minor: 1234567, credit_used_minor: 9999999 } });
+    expect(screen.getByLabelText("Current outstanding balance")).toHaveValue("12345.67");
+  });
+
+  it("does not correct debt when only metadata changes and projected debt differs from credit_used", async () => {
+    const { user, onSaved } = setupCreditCard({
+      account: { ...creditCard, card_debt_minor: 1234567, credit_used_minor: 9999999 },
+    });
+    await user.clear(screen.getByLabelText("Account or card name"));
+    await user.type(screen.getByLabelText("Account or card name"), "Renamed card");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(actions.updateAccountAction).toHaveBeenCalledExactlyOnceWith(
+      creditCard.id,
+      expect.objectContaining({ name: "Renamed card" }),
+    );
+    expect(actions.updateCreditUsedAction).not.toHaveBeenCalled();
+    expect(actions.correctAccountBalanceAction).not.toHaveBeenCalled();
+    expect(actions.updateInvestmentMarketValueAction).not.toHaveBeenCalled();
+    expect(onSaved).toHaveBeenCalledOnce();
+  });
+
+  it("omits untouched legacy institution, last4, and network from a rename patch", async () => {
+    const { user } = setupCreditCard({
+      account: { ...creditCard, institution: null, last4: null, card_network: null },
+    });
+    await user.clear(screen.getByLabelText("Account or card name"));
+    await user.type(screen.getByLabelText("Account or card name"), "Legacy card renamed");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    const patch = vi.mocked(actions.updateAccountAction).mock.calls[0]?.[1];
+    expect(patch).toHaveProperty("name", "Legacy card renamed");
+    for (const field of ["institution", "last4", "cardNetwork", "creditUsedMinor", "balanceMinor", "marketValueMinor"]) {
+      expect(patch).not.toHaveProperty(field);
+    }
+    expect(actions.updateCreditUsedAction).not.toHaveBeenCalled();
+    expect(actions.setCardPaymentAccountAction).not.toHaveBeenCalled();
+    expect(actions.removeCardPaymentAccountAction).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["0", 0],
+    ["0.00", 0],
+    ["123.45", 12345],
+  ])("accepts %s as an exact outstanding correction of %i minor units", async (display, minor) => {
+    const { user, onSaved } = setupCreditCard();
+    const field = screen.getByLabelText("Current outstanding balance");
+    await user.clear(field);
+    await user.type(field, display);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(field).toHaveAttribute("aria-invalid", "false");
+    expect(actions.updateAccountAction).toHaveBeenCalledOnce();
+    expect(actions.updateCreditUsedAction).toHaveBeenCalledExactlyOnceWith(creditCard.id, minor);
+    expect(actions.correctAccountBalanceAction).not.toHaveBeenCalled();
+    expect(actions.updateInvestmentMarketValueAction).not.toHaveBeenCalled();
+    expect(onSaved).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["123.456", "INR amounts support at most 2 decimal places."],
+    ["90071992547409.92", "Invalid amount."],
+  ])("blocks every save for invalid outstanding %s and associates the inline error", async (display, message) => {
+    const { user, onSaved, baseElement } = setupCreditCard({ bankAccounts: [bank] });
+    await user.clear(screen.getByLabelText("Account or card name"));
+    await user.type(screen.getByLabelText("Account or card name"), "Must not be saved");
+    await user.click(screen.getByLabelText("Pay from account"));
+    await user.click(await screen.findByRole("option", { name: bank.name }));
+    const field = screen.getByLabelText("Current outstanding balance");
+    await user.clear(field);
+    await user.type(field, display);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(field).toHaveValue(display);
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(field).toHaveAttribute("aria-describedby", "edit-value-error");
+    expect(screen.getByRole("alert")).toHaveTextContent(message);
+    expect(screen.getByRole("alert")).toHaveAttribute("id", "edit-value-error");
+    expect(field).toHaveFocus();
+    for (const action of saveActions) expect(action).not.toHaveBeenCalled();
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(toastConfirmed).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+    expect(await axe(baseElement)).toHaveNoViolations();
+  });
+
+  it("clears the parse error when corrected and saves the valid amount, not the parser's zero fallback", async () => {
+    const { user, onSaved } = setupCreditCard();
+    const field = screen.getByLabelText("Current outstanding balance");
+    await user.clear(field);
+    await user.type(field, "1.234");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    for (const action of saveActions) expect(action).not.toHaveBeenCalled();
+
+    await user.clear(field);
+    await user.type(field, "1.23");
+    expect(field).toHaveAttribute("aria-invalid", "false");
+    expect(field).not.toHaveAttribute("aria-describedby");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(actions.updateAccountAction).toHaveBeenCalledOnce();
+    expect(actions.updateCreditUsedAction).toHaveBeenCalledExactlyOnceWith(creditCard.id, 123);
+    expect(onSaved).toHaveBeenCalledOnce();
+  });
+});
+
+describe("<EditAccountSheet> — sequential saves and partial failures", () => {
+  it("awaits metadata, then debt, then payment source, keeping Saving disabled until all succeed", async () => {
+    const metadata = deferred<Awaited<ReturnType<typeof actions.updateAccountAction>>>();
+    const financial = deferred<Awaited<ReturnType<typeof actions.updateCreditUsedAction>>>();
+    const payment = deferred<Awaited<ReturnType<typeof actions.setCardPaymentAccountAction>>>();
+    vi.mocked(actions.updateAccountAction).mockReturnValueOnce(metadata.promise);
+    vi.mocked(actions.updateCreditUsedAction).mockReturnValueOnce(financial.promise);
+    vi.mocked(actions.setCardPaymentAccountAction).mockReturnValueOnce(payment.promise);
+    const { user, onSaved } = setupCreditCard({ bankAccounts: [bank] });
+    await user.clear(screen.getByLabelText("Current outstanding balance"));
+    await user.type(screen.getByLabelText("Current outstanding balance"), "123.45");
+    await user.click(screen.getByLabelText("Pay from account"));
+    await user.click(await screen.findByRole("option", { name: bank.name }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(actions.updateAccountAction).toHaveBeenCalledOnce();
+    expect(actions.updateCreditUsedAction).not.toHaveBeenCalled();
+    expect(actions.setCardPaymentAccountAction).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
+
+    await act(async () => { metadata.resolve({ ok: true, value: creditCard }); });
+    expect(actions.updateCreditUsedAction).toHaveBeenCalledExactlyOnceWith(creditCard.id, 12345);
+    expect(actions.setCardPaymentAccountAction).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(toastConfirmed).not.toHaveBeenCalled();
+
+    await act(async () => { financial.resolve({ ok: true, value: creditCard }); });
+    expect(actions.setCardPaymentAccountAction).toHaveBeenCalledExactlyOnceWith(creditCard.id, bank.id);
+    expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(toastConfirmed).not.toHaveBeenCalled();
+
+    await act(async () => { payment.resolve({ ok: true, value: {} as never }); });
+    expect(onSaved).toHaveBeenCalledOnce();
+    expect(toastConfirmed).toHaveBeenCalledExactlyOnceWith("Account updated.");
+    expect(toastError).not.toHaveBeenCalled();
+    expect(actions.removeCardPaymentAccountAction).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+  });
+
+  it("stops after metadata failure without correcting debt or changing the payment source", async () => {
+    vi.mocked(actions.updateAccountAction).mockResolvedValueOnce({
+      ok: false, error: { code: "update_failed", message: "Metadata rejected." },
+    });
+    const { user, onSaved } = setupCreditCard({ bankAccounts: [bank] });
+    await user.clear(screen.getByLabelText("Current outstanding balance"));
+    await user.type(screen.getByLabelText("Current outstanding balance"), "123.45");
+    await user.click(screen.getByLabelText("Pay from account"));
+    await user.click(await screen.findByRole("option", { name: bank.name }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(actions.updateAccountAction).toHaveBeenCalledOnce();
+    expect(actions.updateCreditUsedAction).not.toHaveBeenCalled();
+    expect(actions.setCardPaymentAccountAction).not.toHaveBeenCalled();
+    expect(actions.removeCardPaymentAccountAction).not.toHaveBeenCalled();
+    expect(toastError).toHaveBeenCalledExactlyOnceWith("Metadata rejected.");
+    expect(toastConfirmed).not.toHaveBeenCalled();
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "Edit account" })).toBeInTheDocument();
+  });
+
+  it("retains the partial metadata save on debt failure, skips payment, and retries sequentially", async () => {
+    vi.mocked(actions.updateCreditUsedAction).mockResolvedValueOnce({
+      ok: false, error: { code: "update_failed", message: "Outstanding rejected." },
+    });
+    const { user, onSaved } = setupCreditCard({ bankAccounts: [bank] });
+    await user.clear(screen.getByLabelText("Account or card name"));
+    await user.type(screen.getByLabelText("Account or card name"), "Renamed before correction");
+    await user.clear(screen.getByLabelText("Current outstanding balance"));
+    await user.type(screen.getByLabelText("Current outstanding balance"), "123.45");
+    await user.click(screen.getByLabelText("Pay from account"));
+    await user.click(await screen.findByRole("option", { name: bank.name }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(actions.updateAccountAction).toHaveBeenCalledExactlyOnceWith(
+      creditCard.id, expect.objectContaining({ name: "Renamed before correction" }),
+    );
+    expect(actions.updateCreditUsedAction).toHaveBeenCalledExactlyOnceWith(creditCard.id, 12345);
+    expect(actions.setCardPaymentAccountAction).not.toHaveBeenCalled();
+    expect(actions.removeCardPaymentAccountAction).not.toHaveBeenCalled();
+    expect(toastError).toHaveBeenCalledExactlyOnceWith("Outstanding rejected.");
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(toastConfirmed).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Account or card name")).toHaveValue("Renamed before correction");
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(actions.updateAccountAction).toHaveBeenCalledTimes(2);
+    expect(actions.updateCreditUsedAction).toHaveBeenCalledTimes(2);
+    expect(actions.setCardPaymentAccountAction).toHaveBeenCalledExactlyOnceWith(creditCard.id, bank.id);
+    expect(onSaved).toHaveBeenCalledOnce();
+    expect(toastConfirmed).toHaveBeenCalledExactlyOnceWith("Account updated.");
+  });
+
+  it("does not report success after payment-source failure, although metadata and debt already succeeded", async () => {
+    vi.mocked(actions.setCardPaymentAccountAction).mockResolvedValueOnce({
+      ok: false, error: { code: "upsert_failed", message: "Payment source rejected." },
+    });
+    const { user, onSaved } = setupCreditCard({ bankAccounts: [bank] });
+    await user.clear(screen.getByLabelText("Current outstanding balance"));
+    await user.type(screen.getByLabelText("Current outstanding balance"), "123.45");
+    await user.click(screen.getByLabelText("Pay from account"));
+    await user.click(await screen.findByRole("option", { name: bank.name }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(actions.updateAccountAction).toHaveBeenCalledOnce();
+    expect(actions.updateCreditUsedAction).toHaveBeenCalledExactlyOnceWith(creditCard.id, 12345);
+    expect(actions.setCardPaymentAccountAction).toHaveBeenCalledExactlyOnceWith(creditCard.id, bank.id);
+    expect(actions.removeCardPaymentAccountAction).not.toHaveBeenCalled();
+    expect(toastError).toHaveBeenCalledExactlyOnceWith("Payment source rejected.");
+    expect(toastConfirmed).not.toHaveBeenCalled();
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "Edit account" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+  });
+
+  it("leaves an unchanged payment source alone during a metadata-only save", async () => {
+    const { user, onSaved } = setupCreditCard({ bankAccounts: [bank], currentPaymentAccountId: bank.id });
+    expect(screen.getByLabelText("Pay from account")).toHaveTextContent(bank.name);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(actions.updateAccountAction).toHaveBeenCalledOnce();
+    expect(actions.updateCreditUsedAction).not.toHaveBeenCalled();
+    expect(actions.setCardPaymentAccountAction).not.toHaveBeenCalled();
+    expect(actions.removeCardPaymentAccountAction).not.toHaveBeenCalled();
+    expect(onSaved).toHaveBeenCalledOnce();
+  });
+
+  it("replaces the payment source without making a financial correction", async () => {
+    const otherBank = { ...bank, id: "other-bank", name: "Other bank" };
+    const { user, onSaved } = setupCreditCard({
+      bankAccounts: [bank, otherBank], currentPaymentAccountId: bank.id,
+    });
+    await user.click(screen.getByLabelText("Pay from account"));
+    await user.click(await screen.findByRole("option", { name: otherBank.name }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(actions.updateAccountAction).toHaveBeenCalledOnce();
+    expect(actions.setCardPaymentAccountAction).toHaveBeenCalledExactlyOnceWith(creditCard.id, otherBank.id);
+    expect(actions.updateCreditUsedAction).not.toHaveBeenCalled();
+    expect(actions.removeCardPaymentAccountAction).not.toHaveBeenCalled();
+    expect(onSaved).toHaveBeenCalledOnce();
+  });
+
+  it.each([true, false])("removes the payment source after metadata (success=%s), with no debt correction", async (success) => {
+    if (!success) {
+      vi.mocked(actions.removeCardPaymentAccountAction).mockResolvedValueOnce({
+        ok: false, error: { code: "delete_failed", message: "Removal rejected." },
+      });
+    }
+    const { user, onSaved } = setupCreditCard({ bankAccounts: [bank], currentPaymentAccountId: bank.id });
+    await user.click(screen.getByLabelText("Pay from account"));
+    await user.click(await screen.findByRole("option", { name: "Not configured" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(actions.updateAccountAction).toHaveBeenCalledOnce();
+    expect(actions.removeCardPaymentAccountAction).toHaveBeenCalledExactlyOnceWith(creditCard.id);
+    expect(actions.updateCreditUsedAction).not.toHaveBeenCalled();
+    expect(actions.setCardPaymentAccountAction).not.toHaveBeenCalled();
+    expect(vi.mocked(actions.updateAccountAction).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(actions.removeCardPaymentAccountAction).mock.invocationCallOrder[0]!,
+    );
+    if (success) {
+      expect(onSaved).toHaveBeenCalledOnce();
+      expect(toastConfirmed).toHaveBeenCalledExactlyOnceWith("Account updated.");
+    } else {
+      expect(toastError).toHaveBeenCalledExactlyOnceWith("Removal rejected.");
+      expect(onSaved).not.toHaveBeenCalled();
+      expect(toastConfirmed).not.toHaveBeenCalled();
+      expect(screen.getByRole("dialog", { name: "Edit account" })).toBeInTheDocument();
+    }
+  });
+
+  it.each([
+    [bank, "Available balance", "123.45", actions.correctAccountBalanceAction],
+    [investment, "Current value", "123.45", actions.updateInvestmentMarketValueAction],
+  ])("keeps the dedicated non-card correction path for $type accounts", async (account, label, display, correction) => {
+    const user = userEvent.setup();
+    const onSaved = vi.fn();
+    render(<EditAccountSheet account={account} open onOpenChange={() => {}} onSaved={onSaved} />);
+    await user.clear(screen.getByLabelText(label));
+    await user.type(screen.getByLabelText(label), display);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+    expect(correction).toHaveBeenCalledExactlyOnceWith(account.id, 12345);
+    expect(actions.updateAccountAction).toHaveBeenCalledOnce();
+    expect(actions.updateCreditUsedAction).not.toHaveBeenCalled();
+    expect(actions.setCardPaymentAccountAction).not.toHaveBeenCalled();
+    expect(actions.removeCardPaymentAccountAction).not.toHaveBeenCalled();
   });
 });

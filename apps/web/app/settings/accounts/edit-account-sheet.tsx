@@ -201,6 +201,8 @@ export function EditAccountSheet({
   const valueField = valueFieldFor(account);
   const [financialMinor, setFinancialMinor] = useState<number>(valueField?.initial ?? 0);
   const [display, setDisplay] = useState(minorUnitsToDisplay(valueField?.initial ?? 0, account.currency));
+  const [financialError, setFinancialError] = useState("");
+  const financialRef = useRef<HTMLInputElement>(null);
   const [selectedPaymentAccountId, setSelectedPaymentAccountId] = useState<string>(
     currentPaymentAccountId ?? "__none__",
   );
@@ -264,6 +266,18 @@ export function EditAccountSheet({
     }
     setInstitutionError("");
     setLast4Error("");
+
+    // A parse failure returns minor: 0 as a fallback, not a valid correction.
+    // Validate before even the metadata write so an invalid card outstanding
+    // cannot partially save the form or silently zero the card's debt.
+    if (account.type === "credit_card") {
+      const { error } = parseMoneyInput(display, account.currency);
+      if (error) {
+        setFinancialError(error);
+        financialRef.current?.focus();
+        return;
+      }
+    }
 
     // Build identity patch: only include fields the user actually changed.
     // Sending undefined omits the field from the SQL UPDATE (DB column untouched).
@@ -429,10 +443,13 @@ export function EditAccountSheet({
               </>
             ) : null}
             {valueField !== null && (
-              <FormField id="edit-value" label={valueField.label}>
+              <FormField id="edit-value" label={valueField.label} error={financialError || undefined}>
                 <Input
                   id="edit-value"
+                  ref={financialRef}
                   inputMode="decimal"
+                  aria-invalid={account.type === "credit_card" ? !!financialError : undefined}
+                  aria-describedby={financialError ? errorId("edit-value") : undefined}
                   value={display}
                   onChange={(e) => {
                     const raw = e.target.value;
@@ -440,6 +457,12 @@ export function EditAccountSheet({
                     const parts = cleaned.split(".");
                     const normalized = parts.length > 2 ? parts[0] + "." + parts.slice(1).join("") : cleaned;
                     setDisplay(normalized);
+                    if (account.type === "credit_card") {
+                      const { minor, error } = parseMoneyInput(normalized, account.currency);
+                      setFinancialError(error ?? "");
+                      if (!error) setFinancialMinor(minor);
+                      return;
+                    }
                     if (normalized === "" || normalized === ".") { setFinancialMinor(0); return; }
                     const { minor } = parseMoneyInput(normalized, account.currency);
                     setFinancialMinor(minor);

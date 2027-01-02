@@ -1,23 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { AccountRow } from "@spencare/domain-infra";
+import type { UpdateAccountInput } from "@spencare/validation";
 import type { AuthContext } from "../types.js";
 
-interface FakeAccount {
-  id: string;
-  user_id: string;
-  type: "bank" | "cash" | "credit_card" | "investment" | "epfo";
-  name: string;
-  currency: string;
-  balance_minor: number;
-  credit_limit_minor: number | null;
-  credit_used_minor: number | null;
-  market_value_minor: number | null;
-  is_archived: boolean;
-  created_at: string;
-  updated_at: string;
-  institution: string | null;
-  last4: string | null;
-  card_network: string | null;
-}
+type FakeAccount = AccountRow;
 
 interface FakeGoal {
   id: string;
@@ -32,6 +18,7 @@ let goals: FakeGoal[];
 let nextId = 1;
 
 function reset() {
+  vi.clearAllMocks();
   accounts = new Map();
   goals = [];
   nextId = 1;
@@ -67,6 +54,9 @@ vi.mock("@spencare/domain-infra", () => ({
       institution: (patch.institution as string) ?? null,
       last4: (patch.last4 as string) ?? null,
       card_network: (patch.cardNetwork as string) ?? null,
+      statement_close_day: (patch.statementCloseDay as number | null) ?? null,
+      payment_due_day: (patch.paymentDueDay as number | null) ?? null,
+      due_date_relationship: (patch.dueDateRelationship as FakeAccount["due_date_relationship"]) ?? null,
     };
     accounts.set(id, row);
     return { ...row };
@@ -76,12 +66,12 @@ vi.mock("@spencare/domain-infra", () => ({
       const row = accounts.get(accountId);
       if (!row || row.user_id !== userId) throw new Error("not found");
       if (patch.name !== undefined) row.name = patch.name as string;
-      if (patch.balanceMinor !== undefined) row.balance_minor = patch.balanceMinor as number;
-      if (patch.creditLimitMinor !== undefined) row.credit_limit_minor = patch.creditLimitMinor as number;
-      if (patch.creditUsedMinor !== undefined) row.credit_used_minor = patch.creditUsedMinor as number;
-      if (patch.marketValueMinor !== undefined) row.market_value_minor = patch.marketValueMinor as number;
       if (patch.institution !== undefined) row.institution = patch.institution as string | null;
       if (patch.last4 !== undefined) row.last4 = patch.last4 as string | null;
+      if (patch.cardNetwork !== undefined) row.card_network = patch.cardNetwork as string | null;
+      if (patch.statementCloseDay !== undefined) row.statement_close_day = patch.statementCloseDay as number | null;
+      if (patch.paymentDueDay !== undefined) row.payment_due_day = patch.paymentDueDay as number | null;
+      if (patch.dueDateRelationship !== undefined) row.due_date_relationship = patch.dueDateRelationship as FakeAccount["due_date_relationship"];
       return { ...row };
     },
   ),
@@ -98,18 +88,41 @@ vi.mock("@spencare/domain-infra", () => ({
     return { ...row };
   }),
   listGoals: vi.fn(async (_client: unknown, userId: string) => goals.filter((g) => g.user_id === userId)),
-  correctAccountBalance: vi.fn(async (_client: unknown, _userId: string, accountId: string, _balance: number) => {
+  correctAccountBalance: vi.fn(async (_client: unknown, userId: string, accountId: string, balance: number) => {
     const row = accounts.get(accountId);
-    if (!row) throw new Error("account_not_found");
+    if (!row || row.user_id !== userId) throw new Error("account_not_found");
     if (!["bank", "cash"].includes(row.type)) throw new Error("account_type_not_eligible — balance correction is only valid for bank and cash accounts");
-    row.balance_minor = _balance;
+    row.balance_minor = balance;
+    return { ...row };
+  }),
+  updateCreditUsed: vi.fn(async (_client: unknown, userId: string, accountId: string, amount: number) => {
+    const row = accounts.get(accountId);
+    if (!row || row.user_id !== userId) throw pgError("account_not_found");
+    if (row.type !== "credit_card") throw new Error("account_type_not_eligible");
+    row.credit_used_minor = amount;
+    return { ...row };
+  }),
+  updateInvestmentMarketValue: vi.fn(async (_client: unknown, userId: string, accountId: string, amount: number) => {
+    const row = accounts.get(accountId);
+    if (!row || row.user_id !== userId) throw pgError("account_not_found");
+    if (row.type !== "investment") throw new Error("account_type_not_eligible");
+    row.market_value_minor = amount;
     return { ...row };
   }),
 }));
 
-const { createAccount, updateAccount, archiveAccount, correctAccountBalance } = await import("./accounts.js");
+const {
+  createAccount, updateAccount, archiveAccount, correctAccountBalance,
+  updateCreditUsed, updateInvestmentMarketValue,
+} = await import("./accounts.js");
 /** The mocked infra function itself, so specific tests can override its default implementation with a one-time rejection. */
-const { updateAccount: updateAccountInfra } = await import("@spencare/domain-infra");
+const {
+  createAccount: createAccountInfra,
+  updateAccount: updateAccountInfra,
+  correctAccountBalance: correctAccountBalanceInfra,
+  updateCreditUsed: updateCreditUsedInfra,
+  updateInvestmentMarketValue: updateInvestmentMarketValueInfra,
+} = await import("@spencare/domain-infra");
 
 function makeCtx(userId = "user-a"): AuthContext {
   return {
@@ -510,7 +523,8 @@ describe("updateAccount — legacy null-identity records (grandfathered)", () =>
       balance_minor: 300000, credit_limit_minor: null, credit_used_minor: null,
       market_value_minor: null, is_archived: false,
       created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
-      institution: null, card_network: "visa", last4: null,
+      institution: null, card_network: null, last4: null,
+      statement_close_day: null, payment_due_day: null, due_date_relationship: null,
     });
   });
 
@@ -745,21 +759,24 @@ describe("correctAccountBalance — account-type guard (C5)", () => {
       balance_minor: 500000, credit_limit_minor: null, credit_used_minor: null,
       market_value_minor: null, is_archived: false,
       created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
-      institution: "HDFC Bank", card_network: "visa", last4: "8584",
+      institution: "HDFC Bank", card_network: null, last4: "8584",
+      statement_close_day: null, payment_due_day: null, due_date_relationship: null,
     });
     accounts.set(CASH_ID, {
       id: CASH_ID, user_id: "user-a", type: "cash", name: "Cash", currency: "INR",
       balance_minor: 100000, credit_limit_minor: null, credit_used_minor: null,
       market_value_minor: null, is_archived: false,
       created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
-      institution: null, card_network: "visa", last4: null,
+      institution: null, card_network: null, last4: null,
+      statement_close_day: null, payment_due_day: null, due_date_relationship: null,
     });
     accounts.set(EPFO_ID, {
       id: EPFO_ID, user_id: "user-a", type: "epfo", name: "EPFO", currency: "INR",
       balance_minor: 0, credit_limit_minor: null, credit_used_minor: null,
       market_value_minor: null, is_archived: false,
       created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
-      institution: null, card_network: "visa", last4: null,
+      institution: null, card_network: null, last4: null,
+      statement_close_day: null, payment_due_day: null, due_date_relationship: null,
     });
   });
 
@@ -799,4 +816,323 @@ describe("correctAccountBalance — account-type guard (C5)", () => {
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.code).toBe("not_found");
   });
+});
+
+// These tests verify command validation, patch forwarding and result handling.
+// The in-memory infra fake deliberately does not recreate SQL constraints,
+// triggers, grants or RLS; those need the database specialist's real-role tests.
+const CARD_ID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+
+function seedEditableAccount(overrides: Partial<AccountRow> = {}): AccountRow {
+  const row: AccountRow = {
+    id: CARD_ID, user_id: "user-a", type: "credit_card", name: "Legacy card",
+    currency: "INR", balance_minor: 0, credit_limit_minor: 5_000_000,
+    credit_used_minor: 120_000, market_value_minor: null, is_archived: false,
+    created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z",
+    statement_close_day: null, payment_due_day: null, due_date_relationship: null,
+    institution: null, last4: null, card_network: null,
+    ...overrides,
+  };
+  accounts.set(row.id, { ...row });
+  return row;
+}
+
+const INDEPENDENT_METADATA = [
+  { title: "name", patch: { name: "Travel card" }, changes: { name: "Travel card" } },
+  { title: "institution only", patch: { institution: "  Example Bank  " }, changes: { institution: "Example Bank" } },
+  { title: "last4 only, with leading zeroes", patch: { last4: "0034" }, changes: { last4: "0034" } },
+  { title: "network only", patch: { cardNetwork: "rupay" }, changes: { card_network: "rupay" } },
+  { title: "statement day only", patch: { statementCloseDay: 32 }, changes: { statement_close_day: 32 } },
+  { title: "payment day only", patch: { paymentDueDay: 32 }, changes: { payment_due_day: 32 } },
+] satisfies Array<{ title: string; patch: UpdateAccountInput; changes: Partial<AccountRow> }>;
+
+describe("updateAccount — credit-card save compatibility", () => {
+  const shapes: Array<{ title: string; row: Partial<AccountRow> }> = [
+    { title: "legacy all-NULL", row: {} },
+    { title: "legacy issuer-only", row: { institution: "Example Bank" } },
+    { title: "legacy number-only", row: { last4: "0012" } },
+    {
+      title: "complete",
+      row: {
+        institution: "Example Bank", last4: "1234", card_network: "visa",
+        statement_close_day: 12, payment_due_day: 28, due_date_relationship: "following_month",
+      },
+    },
+    {
+      title: "shared-facility member",
+      row: {
+        institution: "Example Bank", last4: "5678", credit_limit_minor: null,
+        credit_relationship_id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+      },
+    },
+  ];
+
+  for (const shape of shapes) {
+    describe(shape.title, () => {
+      it.each(INDEPENDENT_METADATA)("changes $title without requiring unrelated identity or billing fields", async ({ patch, changes }) => {
+        const before = seedEditableAccount(shape.row);
+        const ctx = makeCtx();
+        const result = await updateAccount.execute(ctx, { accountId: before.id, ...patch });
+
+        expect(result).toEqual({ ok: true, value: { ...before, ...changes } });
+        expect(accounts.get(before.id)).toEqual({ ...before, ...changes });
+        expect(updateAccountInfra).toHaveBeenCalledTimes(1);
+        expect(updateAccountInfra).toHaveBeenCalledWith(
+          ctx.supabase, ctx.userId, before.id,
+          { ...patch, ...(patch.institution !== undefined ? { institution: patch.institution.trim() } : {}) },
+        );
+        expect(correctAccountBalanceInfra).not.toHaveBeenCalled();
+        expect(updateCreditUsedInfra).not.toHaveBeenCalled();
+        expect(updateInvestmentMarketValueInfra).not.toHaveBeenCalled();
+      });
+
+      it("preserves every omitted field on an empty patch and repeated assignment", async () => {
+        const before = seedEditableAccount(shape.row);
+        expect(await updateAccount.execute(makeCtx(), { accountId: before.id })).toEqual({ ok: true, value: before });
+        for (let i = 0; i < 2; i++) {
+          expect(await updateAccount.execute(makeCtx(), { accountId: before.id, name: before.name })).toEqual({
+            ok: true, value: before,
+          });
+        }
+        expect(accounts.get(before.id)).toEqual(before);
+        // Repeatable assignment, not a deduplicated command: all three reach infra.
+        expect(updateAccountInfra).toHaveBeenCalledTimes(3);
+      });
+    });
+  }
+
+  it("edits a newly created card with all metadata together without changing money or ownership", async () => {
+    const ctx = makeCtx();
+    const created = await createAccount.execute(ctx, {
+      type: "credit_card", name: "New card", currency: "INR",
+      creditLimitMinor: 5_000_000, creditUsedMinor: 50_000,
+      institution: "Example Bank", last4: "0001", cardNetwork: "visa",
+    });
+    if (!created.ok) throw new Error("setup failed");
+    const patch: Required<UpdateAccountInput> = {
+      name: "Renamed card", institution: "Other Bank", last4: "0099", cardNetwork: "mastercard",
+      statementCloseDay: 10, paymentDueDay: 28, dueDateRelationship: "same_month",
+    };
+    const result = await updateAccount.execute(ctx, { accountId: created.value.id, ...patch });
+    expect(result).toEqual({
+      ok: true,
+      value: {
+        ...created.value, name: "Renamed card", institution: "Other Bank", last4: "0099",
+        card_network: "mastercard", statement_close_day: 10, payment_due_day: 28,
+        due_date_relationship: "same_month",
+      },
+    });
+    expect(updateAccountInfra).toHaveBeenLastCalledWith(ctx.supabase, ctx.userId, created.value.id, patch);
+  });
+
+  it.each([
+    { title: "institution", patch: { institution: null }, changes: { institution: null } },
+    { title: "last4", patch: { last4: null }, changes: { last4: null } },
+    { title: "network", patch: { cardNetwork: null }, changes: { card_network: null } },
+    { title: "statement day", patch: { statementCloseDay: null }, changes: { statement_close_day: null } },
+    { title: "payment day", patch: { paymentDueDay: null }, changes: { payment_due_day: null } },
+    { title: "relationship", patch: { dueDateRelationship: null }, changes: { due_date_relationship: null } },
+  ] satisfies Array<{ title: string; patch: UpdateAccountInput; changes: Partial<AccountRow> }>)(
+    "forwards explicit NULL $title on an incomplete legacy identity, without clearing omitted fields",
+    async ({ patch, changes }) => {
+      const before = seedEditableAccount({
+        institution: "Example Bank", card_network: "visa",
+        statement_close_day: 10, payment_due_day: 28, due_date_relationship: "following_month",
+      });
+      const ctx = makeCtx();
+      expect(await updateAccount.execute(ctx, { accountId: before.id, ...patch })).toEqual({
+        ok: true, value: { ...before, ...changes },
+      });
+      expect(updateAccountInfra).toHaveBeenCalledTimes(1);
+      expect(updateAccountInfra).toHaveBeenCalledWith(ctx.supabase, ctx.userId, before.id, patch);
+    },
+  );
+
+  it.each(["visa", "mastercard", "amex", "discover", "diners", "jcb", "unionpay", "rupay",
+    "interac", "eftpos", "cartes_bancaires", "elo", "nets", "other", null] as const)(
+    "accepts network %s independently of legacy identity completeness", async (cardNetwork) => {
+      const before = seedEditableAccount();
+      const result = await updateAccount.execute(makeCtx(), { accountId: before.id, cardNetwork });
+      expect(result).toEqual({ ok: true, value: { ...before, card_network: cardNetwork } });
+    },
+  );
+
+  it("merges an independently supplied relationship with existing billing days", async () => {
+    const before = seedEditableAccount({
+      statement_close_day: 10, payment_due_day: 28, due_date_relationship: "following_month",
+    });
+    expect(await updateAccount.execute(makeCtx(), { accountId: before.id, dueDateRelationship: "same_month" })).toEqual({
+      ok: true, value: { ...before, due_date_relationship: "same_month" },
+    });
+  });
+
+  it.each([
+    { statement_close_day: null, payment_due_day: null },
+    { statement_close_day: 10, payment_due_day: null },
+    { statement_close_day: null, payment_due_day: 28 },
+  ])("normalizes an explicitly supplied relationship to NULL with incomplete days: %j", async (days) => {
+    const before = seedEditableAccount(days);
+    const ctx = makeCtx();
+    expect(await updateAccount.execute(ctx, { accountId: before.id, dueDateRelationship: "following_month" })).toEqual({
+      ok: true, value: before,
+    });
+    expect(updateAccountInfra).toHaveBeenCalledTimes(1);
+    expect(updateAccountInfra).toHaveBeenCalledWith(
+      ctx.supabase, ctx.userId, before.id, { dueDateRelationship: null },
+    );
+  });
+
+  it.each([
+    { statementCloseDay: 28 },
+    { paymentDueDay: 10 },
+    { statementCloseDay: 28, paymentDueDay: 32 },
+  ])("rejects an impossible merged same-month schedule: %j", async (patch) => {
+    const before = seedEditableAccount({
+      statement_close_day: 10, payment_due_day: 28, due_date_relationship: "same_month",
+    });
+    expect(await updateAccount.execute(makeCtx(), { accountId: before.id, ...patch })).toEqual({
+      ok: false,
+      error: {
+        code: "validation_error",
+        message: "These days cannot produce a payment date after statement close in every month. Choose following month.",
+      },
+    });
+    expect(updateAccountInfra).not.toHaveBeenCalled();
+    expect(accounts.get(before.id)).toEqual(before);
+  });
+
+  it.each([
+    { name: "" }, { name: " ".repeat(3) }, { name: "x".repeat(81) },
+    { institution: "" }, { institution: "x".repeat(101) },
+    { last4: "123" }, { last4: "１２３４" }, { last4: "12ab" },
+    { cardNetwork: "maestro" }, { cardNetwork: "" }, { cardNetwork: "<script>" },
+    { statementCloseDay: 0 }, { statementCloseDay: 33 }, { statementCloseDay: 1.5 },
+    { paymentDueDay: 0 }, { paymentDueDay: 33 }, { dueDateRelationship: "weekly" },
+  ])("rejects malformed metadata before writing: %j", async (patch) => {
+    const before = seedEditableAccount();
+    const result = await updateAccount.execute(makeCtx(), { accountId: before.id, ...patch } as never);
+    expect(result).toMatchObject({ ok: false, error: { code: "validation_error" } });
+    expect(updateAccountInfra).not.toHaveBeenCalled();
+    expect(accounts.get(before.id)).toEqual(before);
+  });
+
+  it.each([
+    { patch: { name: "Taken" }, code: "update_failed" },
+    { patch: { cardNetwork: "visa" }, code: "update_failed" },
+    { patch: { institution: "Other Bank" }, code: "not_found" },
+    { patch: { statementCloseDay: 10 }, code: "not_found" },
+  ] satisfies Array<{ patch: UpdateAccountInput; code: string }>)(
+    "refuses an actual non-owner command attempt: $patch", async ({ patch, code }) => {
+      const before = seedEditableAccount();
+      const result = await updateAccount.execute(makeCtx("user-b"), { accountId: before.id, ...patch });
+      expect(result).toMatchObject({ ok: false, error: { code } });
+      expect(accounts.get(before.id)).toEqual(before);
+      // This tests application scoping against the established infra fake, not live RLS.
+      if (code === "not_found") expect(updateAccountInfra).not.toHaveBeenCalled();
+      else expect(updateAccountInfra).toHaveBeenCalledWith(expect.anything(), "user-b", before.id, patch);
+    },
+  );
+
+  it("keeps a plain-object permission failure curated and leaves the row unchanged", async () => {
+    const before = seedEditableAccount();
+    vi.mocked(updateAccountInfra).mockRejectedValueOnce({
+      code: "42501", message: "permission denied: private account text",
+      details: "private row details", hint: "private hint",
+    });
+    const result = await updateAccount.execute(makeCtx(), { accountId: before.id, cardNetwork: "visa" });
+    expect(result).toEqual({
+      ok: false, error: { code: "update_failed", message: "Couldn't save your changes. Try again." },
+    });
+    expect(accounts.get(before.id)).toEqual(before);
+  });
+});
+
+describe("account edit — financial command boundaries", () => {
+  it("strips money, ownership and fundamental fields from a metadata patch", async () => {
+    const before = seedEditableAccount();
+    const ctx = makeCtx();
+    const result = await updateAccount.execute(ctx, {
+      accountId: before.id, name: "Safe rename",
+      balanceMinor: 1, creditUsedMinor: 2, creditLimitMinor: 3, marketValueMinor: 4,
+      balance_minor: 1, credit_used_minor: 2, credit_limit_minor: 3, market_value_minor: 4,
+      userId: "user-b", user_id: "user-b", type: "cash", currency: "USD", is_archived: true,
+    } as never);
+    expect(result).toEqual({ ok: true, value: { ...before, name: "Safe rename" } });
+    expect(updateAccountInfra).toHaveBeenCalledTimes(1);
+    expect(updateAccountInfra).toHaveBeenCalledWith(
+      ctx.supabase, ctx.userId, before.id, { name: "Safe rename" },
+    );
+    expect(correctAccountBalanceInfra).not.toHaveBeenCalled();
+    expect(updateCreditUsedInfra).not.toHaveBeenCalled();
+    expect(updateInvestmentMarketValueInfra).not.toHaveBeenCalled();
+  });
+
+  it.each([0, 50_000, 250_050, 1_000_000_000_000])(
+    "sends integer outstanding %s only through the dedicated caller-scoped correction", async (creditUsedMinor) => {
+      const before = seedEditableAccount();
+      const ctx = makeCtx();
+      expect(await updateCreditUsed.execute(ctx, { accountId: before.id, creditUsedMinor })).toEqual({
+        ok: true, value: { ...before, credit_used_minor: creditUsedMinor },
+      });
+      expect(Number.isInteger(accounts.get(before.id)!.credit_used_minor)).toBe(true);
+      expect(updateCreditUsedInfra).toHaveBeenCalledTimes(1);
+      expect(updateCreditUsedInfra).toHaveBeenCalledWith(ctx.supabase, ctx.userId, before.id, creditUsedMinor);
+      expect(updateAccountInfra).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([-1, 0.5, 1_000_000_000_001, Number.NaN, Number.POSITIVE_INFINITY])(
+    "rejects invalid outstanding %s before reaching its RPC", async (creditUsedMinor) => {
+      const before = seedEditableAccount();
+      expect(await updateCreditUsed.execute(makeCtx(), { accountId: before.id, creditUsedMinor })).toMatchObject({
+        ok: false, error: { code: "validation_error" },
+      });
+      expect(updateCreditUsedInfra).not.toHaveBeenCalled();
+      expect(accounts.get(before.id)).toEqual(before);
+    },
+  );
+
+  it("rejects an invalid correction account id before reaching its RPC", async () => {
+    expect(await updateCreditUsed.execute(makeCtx(), { accountId: "not-a-uuid", creditUsedMinor: 0 })).toMatchObject({
+      ok: false, error: { code: "validation_error" },
+    });
+    expect(updateCreditUsedInfra).not.toHaveBeenCalled();
+  });
+
+  it("does not let a non-owner change outstanding through the correction command", async () => {
+    const before = seedEditableAccount();
+    expect(await updateCreditUsed.execute(makeCtx("user-b"), { accountId: before.id, creditUsedMinor: 0 })).toEqual({
+      ok: false, error: { code: "update_failed", message: "Couldn't save your changes. Try again." },
+    });
+    expect(updateCreditUsedInfra).toHaveBeenCalledWith(expect.anything(), "user-b", before.id, 0);
+    expect(accounts.get(before.id)).toEqual(before);
+  });
+
+  it("routes a market-value correction only through its dedicated repository function", async () => {
+    const before = seedEditableAccount({
+      type: "investment", credit_limit_minor: null, credit_used_minor: null, market_value_minor: 100_000,
+    });
+    const ctx = makeCtx();
+    expect(await updateInvestmentMarketValue.execute(ctx, { accountId: before.id, marketValueMinor: 50_000 })).toEqual({
+      ok: true, value: { ...before, market_value_minor: 50_000 },
+    });
+    expect(updateInvestmentMarketValueInfra).toHaveBeenCalledTimes(1);
+    expect(updateInvestmentMarketValueInfra).toHaveBeenCalledWith(ctx.supabase, ctx.userId, before.id, 50_000);
+    expect(updateAccountInfra).not.toHaveBeenCalled();
+  });
+
+  it.each(["institution", "last4", "cardNetwork"] as const)(
+    "still requires %s for a new credit card, unlike legacy edits", async (field) => {
+      const input: Record<string, unknown> = {
+        type: "credit_card", name: "New card", currency: "INR",
+        creditLimitMinor: 100_000, creditUsedMinor: 0,
+        institution: "Example Bank", last4: "0001", cardNetwork: "visa",
+      };
+      delete input[field];
+      expect(await createAccount.execute(makeCtx(), input as never)).toMatchObject({
+        ok: false, error: { code: "validation_error" },
+      });
+      expect(createAccountInfra).not.toHaveBeenCalled();
+    },
+  );
 });
