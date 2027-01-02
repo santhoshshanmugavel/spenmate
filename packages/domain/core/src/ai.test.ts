@@ -356,6 +356,18 @@ describe("redactFinancialText -- SEC-14 R1 residual closure (markers, grouping, 
     expect(redactFinancialText(text, true)).toBe(text);
   });
 
+  it("never corrupts UUID-shaped confirmation or record IDs", () => {
+    // 'BD' in the currency prefix marker (Bahraini Dinar, case-insensitive)
+    // would otherwise corrupt hex UUID segments like -bd86- into -bd*-.
+    const id = "ce3ad1d0-fdf8-485e-bd86-8ec3499bf109";
+    expect(redactFinancialText(id, true)).toBe(id);
+    // Approval links embed two UUIDs; both must survive.
+    const link = `/settings/mcp/approve?confirmation=${id}&session=4bb43d2e-1234-4bb4-bd6f-aabbccddeeff`;
+    expect(redactFinancialText(link, true)).toBe(link);
+    // UUIDs in prose alongside real currency must leave the UUID intact.
+    expect(redactFinancialText(`Transaction ${id} was ₹500.`, true)).toBe(`Transaction ${id} was ₹*.`);
+  });
+
   it("is a no-op when Privacy Mode is OFF", () => {
     const text = "Paid $73,421 and 73,421 USD and ₹1,00,000";
     expect(redactFinancialText(text, false)).toBe(text);

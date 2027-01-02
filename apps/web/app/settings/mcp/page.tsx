@@ -64,7 +64,7 @@ export default async function McpSettingsPage() {
           confirmation happens only in Spenmate, at the approval link every proposal returns.
         </p>
 
-        <PendingMcpProposals userId={user.id} supabase={supabase} />
+        <PendingMcpProposals userId={user.id} supabase={supabase} privacyMode={profile?.privacy_mode_enabled ?? false} />
 
         <Card>
           <CardHeader>
@@ -85,7 +85,7 @@ export default async function McpSettingsPage() {
  * generic approval page (`session` is optional there; only the transfer branch
  * requires it). Renders through the user's own RLS-scoped client.
  */
-async function PendingMcpProposals({ userId, supabase }: { userId: string; supabase: Awaited<ReturnType<typeof createServerSupabaseClient>> }) {
+async function PendingMcpProposals({ userId, supabase, privacyMode }: { userId: string; supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>; privacyMode: boolean }) {
   const { data: rows, error } = await supabase
     .from("pending_confirmations")
     .select("id, command_type, preview, status, expires_at, created_at")
@@ -109,7 +109,8 @@ async function PendingMcpProposals({ userId, supabase }: { userId: string; supab
             <div key={row.id} className="flex items-center justify-between gap-4" data-pending-proposal={row.id}>
               <div className="min-w-0">
                 <p className="truncate text-sm text-foreground">
-                  {typeof preview.summary === "string" ? preview.summary : "Pending proposal"}
+                  {/* Stored summaries can hold real amounts. */}
+                  {!privacyMode && typeof preview.summary === "string" ? preview.summary : "Pending proposal"}
                 </p>
                 <p className="text-xs text-muted-foreground">{row.command_type}</p>
               </div>

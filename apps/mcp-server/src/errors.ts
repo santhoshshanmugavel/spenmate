@@ -47,6 +47,11 @@ export function toSafeToolError(err: unknown): McpToolError {
     const code: McpErrorCode = err.reason === "session_expired" ? "SESSION_EXPIRED" : err.reason === "session_revoked" ? "SESSION_REVOKED" : "AUTHENTICATION_FAILED";
     return new McpToolError(code, err.message);
   }
+  // Action-registry errors carry messages written to be shown to the user.
+  if (err instanceof Error && err.name === "McpActionError") {
+    const code = (err as Error & { code?: string }).code;
+    return new McpToolError(code === "record_not_found" ? "NOT_FOUND" : code === "validation_error" ? "VALIDATION_FAILED" : "DOMAIN_ERROR", err.message);
+  }
   if (err instanceof McpScopeError) return new McpToolError("INSUFFICIENT_SCOPE", err.message);
   if (err && typeof err === "object" && "issues" in err) {
     // Zod validation error shape -- safe to summarize (field paths/expected

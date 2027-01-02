@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 /**
  * Remote-transport discovery: unlike route.test.ts, this keeps the REAL
- * registerReadTools/registerWriteTools and only fakes auth + rate limiting,
+ * server and tool registration and only fakes auth + rate limiting,
  * so it proves what /api/mcp actually lists to a client.
  */
 vi.mock("@spencare/mcp-server", async (importOriginal) => {
@@ -60,27 +60,31 @@ const INITIALIZE = {
 const LIST_TOOLS = { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} };
 
 describe("POST /api/mcp tool discovery", () => {
-  it("lists the MCP propose tools alongside the read tools, but never a confirm tool", async () => {
+  it("lists every tool with annotations and instructions, and nothing for privacy or sessions", async () => {
     const { POST } = await import("./route.js");
 
     const initialized = await POST(mcpRequest(INITIALIZE));
     expect(initialized.status).toBe(200);
+    const init = (await initialized.json()) as { result?: { instructions?: string } };
+    expect(init.result?.instructions).toContain("propose* tools only stage a change");
 
     const response = await POST(mcpRequest(LIST_TOOLS));
     expect(response.status).toBe(200);
     const body = (await response.json()) as {
-      result?: { tools?: { name: string }[] };
+      result?: { tools?: { name: string; annotations?: { readOnlyHint?: boolean } }[] };
       error?: unknown;
     };
     expect(body.error).toBeUndefined();
     const names = (body.result?.tools ?? []).map((tool) => tool.name);
 
-    expect(names).toContain("proposeTransfer");
-    expect(names).toContain("cancelPendingAction");
-    expect(names).toContain("proposeAddExpense");
-    expect(names).toContain("proposeUpdatePrivacyMode");
-    expect(names).toContain("proposeRevokeMcpSession");
-    // MCP can propose but never confirm or execute a proposal.
-    expect(names).not.toContain("confirmPendingAction");
+    for (const expected of ["proposeTransfer", "cancelPendingAction", "proposeAddExpense", "proposeCreateVehicle", "proposeRecordRefund", "getActionStatus", "confirmMcpAction"]) {
+      expect(names).toContain(expected);
+    }
+    // No direct writes, and nothing that changes privacy, sessions or security.
+    for (const gone of ["confirmPendingAction", "createVehicle", "deleteGoalPermanently", "proposeUpdatePrivacyMode", "proposeRevokeMcpSession"]) {
+      expect(names).not.toContain(gone);
+    }
+    expect(body.result?.tools?.every((tool) => typeof tool.annotations?.readOnlyHint === "boolean")).toBe(true);
+    expect(new Set(names).size).toBe(names.length);
   });
 });

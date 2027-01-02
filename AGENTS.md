@@ -358,8 +358,28 @@ Two separate MCP deployments:
 - Authenticated via per-user Bearer token (from Settings → MCP)
 - OAuth 2.1 PKCE flow for external clients (Codex Desktop, etc.)
 - Token stored in `mcp_sessions` table
-- Proposal scope is minimal: MCP exposes `proposeTransfer` only (the one proposal type with an authenticated web confirmation lifecycle), plus the non-executing `cancelPendingAction`, which can only cancel MCP-created proposals. MCP clients can never confirm or execute a proposal.
-- Exposes the MCP read tools plus `proposeTransfer` and `cancelPendingAction`
+- Both transports serve the same tools through `createSpenmateMcpServer` (`apps/mcp-server/src/server.ts`)
+
+### Write and consent rules (both transports)
+- Every MCP write tool is `propose*`. It stores a pending proposal bound to the proposing session.
+- **A tool call is never consent.** Execution requires either (a) the user approving on `/settings/mcp/approve`,
+  or (b) the user responding to an MCP elicitation prompt in the conversation. Elicitation is
+  auto-enabled when the connected client negotiates `elicitation.form` during initialization — this
+  is typical for stdio clients (Claude Desktop). A model's `confirmMcpAction` call, a "yes" typed
+  in chat, or a tool annotation does not approve anything.
+- The remote transport never executes in chat: it is stateless (new server per HTTP request,
+  no `initialize` round-trip), so `getClientCapabilities()` returns undefined and elicitation
+  is never triggered. Remote connections always receive a web approval link.
+- New operations are added to the action registry (`packages/domain/application/src/mcpActions`).
+  They call the canonical application command and run only with the user's own web session
+  (RLS applies), never with the service-role key.
+- Every id in a proposal payload is ownership-checked (`mcpActions/ownership.ts`).
+- Not exposed over MCP: Privacy Mode, security, 2FA, connected accounts, AI keys, consent,
+  session management, user deletion, file uploads and loans.
+- Server instructions (`apps/mcp-server/src/instructions.ts`) are the only guidance a remote
+  client is sure to receive; keep them in step with the tools.
+- Integration tests: `pnpm --filter @spencare/mcp-server test:integration` against a disposable
+  local Supabase (`SPENMATE_IT_API_URL`, `SPENMATE_IT_ANON_KEY`, `SPENMATE_IT_SERVICE_ROLE_KEY`).
 
 ### 2. stdio MCP server (`apps/mcp-server/`)
 - Standalone Node.js process for local Codex Desktop integration

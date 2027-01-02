@@ -87,6 +87,8 @@ export async function confirmMcpProposalAction(confirmationId: string) {
     revalidatePath("/home");
     revalidatePath("/plans");
     revalidatePath("/settings/mcp");
+    // Registry actions reach further (vehicles, EPFO, preferences, Smart Save).
+    revalidatePath("/", "layout");
     redirect("/settings/mcp/approve/complete");
   }
   return result;

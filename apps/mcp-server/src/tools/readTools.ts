@@ -67,6 +67,12 @@ const CURRENCY = "INR";
  * tools use -- an external MCP client is exactly the kind of third-party
  * boundary that redaction was built for.
  */
+/** An external assistant has no use for the chassis number or internal storage paths. */
+function vehicleForClient<T extends { vin?: unknown; photo_storage_path?: unknown; user_id?: unknown }>(vehicle: T) {
+  const { vin: _vin, photo_storage_path: _photo, user_id: _user, ...rest } = vehicle;
+  return rest;
+}
+
 export function registerReadTools(server: McpServer, ctx: McpAuthContext): void {
   // ── Existing 9 read tools (Phase 18, UNCHANGED) ───────────────────────
 
@@ -994,17 +1000,18 @@ export function registerReadTools(server: McpServer, ctx: McpAuthContext): void 
     { description: "List all vehicles registered in Spenmate. Returns vehicle IDs, names, types, odometer, and status.", inputSchema: {} },
     async () =>
       runScopedTool(ctx, "listVehicles", "read", async () => {
-        return await listVehicles(ctx);
+        return (await listVehicles(ctx)).map(vehicleForClient);
       }),
   );
 
   server.registerTool(
     "getVehicleDashboard",
-    { description: "Get detailed summary for a specific vehicle: fuel efficiency, recent fill-ups, maintenance records, upcoming reminders, and related expenses. Supply vehicleId from listVehicles.", inputSchema: { vehicleId: z.string().uuid() } },
+    { description: "Get one vehicle's basic record. For fill-ups, maintenance, documents, reminders and expenses use getVehicleDetails. Supply vehicleId from listVehicles.", inputSchema: { vehicleId: z.string().uuid() } },
     async (rawInput: unknown) =>
       runScopedTool(ctx, "getVehicleDashboard", "read", async () => {
         const { vehicleId } = (rawInput as { vehicleId: string });
-        return await getVehicle(ctx, vehicleId);
+        const vehicle = await getVehicle(ctx, vehicleId);
+        return vehicle ? vehicleForClient(vehicle) : null;
       }),
   );
 

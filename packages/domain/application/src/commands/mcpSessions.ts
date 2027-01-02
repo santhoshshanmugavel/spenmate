@@ -60,6 +60,8 @@ export type McpAuthContext = AuthContext & {
   mcpSessionId: string;
   mcpClientName: string;
   mcpScopes: McpScope[];
+  /** Origin of the Spenmate web app, for absolute approval links. Set by the transport. */
+  appOrigin?: string;
 };
 
 export type McpAuthFailureReason = "invalid_token" | "session_revoked" | "session_expired";

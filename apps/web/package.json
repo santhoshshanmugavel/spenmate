@@ -17,7 +17,7 @@
   "dependencies": {
     "@hookform/resolvers": "^5.9.1",
     "@microsoft/clarity": "^1.0.2",
-    "@modelcontextprotocol/sdk": "^1.30.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@slack/web-api": "^8.4.0",
     "@spencare/ai": "workspace:*",
     "@spencare/domain-application": "workspace:*",

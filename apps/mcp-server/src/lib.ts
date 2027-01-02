@@ -14,3 +14,4 @@ export { registerReadTools } from "./tools/readTools.js";
 export { registerWriteTools } from "./tools/writeTools.js";
 export { resolveMcpAuthContextFromToken, authenticateFromToken, McpAuthenticationError, McpScopeError } from "./auth.js";
 export { toSafeToolError } from "./errors.js";
+export { createSpenmateMcpServer, registerSpenmateTools, SERVER_INFO } from "./server.js";

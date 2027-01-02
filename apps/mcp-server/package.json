@@ -9,15 +9,17 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit",
     "start": "node dist/index.js",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:integration": "vitest run --config vitest.integration.config.ts"
   },
   "devDependencies": {
+    "@supabase/supabase-js": "^2.112.4",
     "@types/node": "^20.19.43",
     "typescript": "^5.6.3",
     "vitest": "^2.1.4"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.30.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@spencare/domain-application": "workspace:*",
     "@spencare/validation": "workspace:*",
     "zod": "^4.4.3"

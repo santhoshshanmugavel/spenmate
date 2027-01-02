@@ -18,6 +18,9 @@ import { listBudgets } from "../queries/budgets.js";
 import type { AuthContext } from "../types.js";
 import type { McpAuthContext } from "./mcpSessions.js";
 import { resolveCommitmentMerchant } from "../queries/commitmentMerchant.js";
+import { assertOwnedReferences } from "../mcpActions/ownership.js";
+import { executeMcpAction, isMcpActionCommandType } from "../mcpActions/lifecycle.js";
+import { McpActionError } from "../mcpActions/types.js";
 
 /**
  * The canonical propose/confirm confirmation cascade (api-architecture.md
@@ -182,6 +185,11 @@ export async function proposeRecommendedBudgetCommand(
   );
 }
 
+/** Payload ids whose table differs from the usual meaning of the field name. */
+function referenceTables(commandType: string): Record<string, string> {
+  return commandType.endsWith("GoalContributionPlan") ? { planId: "goal_contribution_plans" } : {};
+}
+
 async function persistProposal(
   ctx: AuthContext,
   source: ConfirmationSource,
@@ -189,7 +197,12 @@ async function persistProposal(
   payload: Record<string, unknown>,
   preview: { summary: string; fields: ProposalPreviewField[] },
 ): Promise<ProposalResult> {
+  // MCP proposals are bound to the proposing session, and may only reference
+  // records the authenticated user owns (the MCP client bypasses RLS).
+  const mcpSessionId = source === "mcp" ? (ctx as McpAuthContext).mcpSessionId : undefined;
+  if (source === "mcp") await assertOwnedReferences(ctx.supabase, ctx.userId, payload, referenceTables(commandType));
   const row = await proposeConfirmation(ctx.supabase, ctx.userId, {
+    ...(mcpSessionId ? { mcpSessionId } : {}),
     source,
     commandType,
     payload,
@@ -222,7 +235,7 @@ const CONFIRM_ERROR_MESSAGES: Record<string, string> = {
   human_approval_required: "Review and approve this transfer in the authenticated Spenmate MCP settings before confirming it.",
   human_approval_expired: "The transfer approval expired. Review it again in Spenmate.",
   proposal_changed: "The proposed transfer changed after approval. Review it again in Spenmate.",
-  mcp_session_not_authorized: "This MCP session is no longer authorized to confirm the transfer.",
+  mcp_session_not_authorized: "The connection that proposed this is no longer authorized. Reconnect your assistant and ask again.",
   // MCP-sourced proposals confirmed via the generic path (keyed off the proposal's
   // own stored `source`, never the caller-supplied `actor` -- see confirmCommand).
   // Proposed names pending reconciliation with the SQL-layer exception codes
@@ -233,6 +246,9 @@ const CONFIRM_ERROR_MESSAGES: Record<string, string> = {
   account_not_eligible: "That account can't be used for this transaction — it may be archived or the wrong type.",
   category_not_found: "That category wasn't found.",
   category_required: "A category is required.",
+  account_linked_to_goals: "This account funds an active goal. Change the goal's funding account before archiving it.",
+  goal_not_eligible: "Contribution plans can only be added to an active goal.",
+  invalid_account_identity: "Enter the institution name and its 4-digit number ending.",
   // create_bill / bill_definitions ownership trigger
   merchant_identity_not_found: "That merchant wasn't found.",
   unsupported_transaction_type: "That transaction type isn't supported.",
@@ -278,6 +294,22 @@ export async function confirmCommand(ctx: AuthContext, confirmationId: string, a
         ok: false,
         error: { code: "confirmation_not_found", message: CONFIRM_ERROR_MESSAGES.confirmation_not_found! },
       };
+    }
+    // Revocation applies at execution time: a proposal from a session that has
+    // since been revoked, expired or lost write access can't be approved.
+    if (pending?.source === "mcp" && pending.mcp_session_id && !(await mcpSessionCanWrite(ctx, pending.mcp_session_id))) {
+      return { ok: false, error: { code: "mcp_session_not_authorized", message: CONFIRM_ERROR_MESSAGES.mcp_session_not_authorized! } };
+    }
+    if (pending && isMcpActionCommandType(pending.command_type)) {
+      // Registry actions run only with the signed-in user's own session, never
+      // with an MCP (service-role) context.
+      if (actor === "mcp" || "mcpSessionId" in ctx) {
+        return { ok: false, error: { code: "mcp_confirmation_not_allowed", message: CONFIRM_ERROR_MESSAGES.mcp_confirmation_not_allowed! } };
+      }
+      if (pending.status !== "pending") {
+        return { ok: false, error: { code: "confirmation_not_pending", message: CONFIRM_ERROR_MESSAGES.confirmation_not_pending! } };
+      }
+      return { ok: true, result: await executeMcpAction(ctx, pending) };
     }
     if (actor === "mcp") {
       // MCP sessions do not carry a server-verifiable human-approval signal.
@@ -332,6 +364,7 @@ export async function confirmCommand(ctx: AuthContext, confirmationId: string, a
     const result = await callConfirmCommand(ctx.supabase, ctx.userId, confirmationId, actor);
     return { ok: true, result };
   } catch (err) {
+    if (err instanceof McpActionError) return { ok: false, error: { code: err.code, message: err.message } };
     const code = extractErrorCode(err);
     const message = CONFIRM_ERROR_MESSAGES[code]
       ?? (actor === "mcp" ? "Could not confirm that action." : rawErrorMessage(err) ?? "Could not confirm that action.");
@@ -345,7 +378,10 @@ export async function cancelPendingCommand(ctx: AuthContext, confirmationId: str
 
 /** MCP cancellation is limited to MCP-created proposals; returns whether one changed. */
 export async function cancelMcpPendingCommand(ctx: AuthContext, confirmationId: string): Promise<boolean> {
-  return cancelMcpConfirmation(ctx.supabase, ctx.userId, confirmationId);
+  const sessionId = (ctx as Partial<McpAuthContext>).mcpSessionId;
+  return sessionId
+    ? cancelMcpConfirmation(ctx.supabase, ctx.userId, confirmationId, sessionId)
+    : cancelMcpConfirmation(ctx.supabase, ctx.userId, confirmationId);
 }
 
 export async function getProposal(ctx: AuthContext, confirmationId: string) {
@@ -376,17 +412,24 @@ function rawErrorMessage(err: unknown): string | undefined {
   return undefined;
 }
 
+/** Live, unexpired and write-scoped. Any lookup problem counts as no. */
+async function mcpSessionCanWrite(ctx: AuthContext, sessionId: string): Promise<boolean> {
+  const { data, error } = await ctx.supabase
+    .from("mcp_sessions")
+    .select("revoked_at, expires_at, scopes")
+    .eq("id", sessionId)
+    .eq("user_id", ctx.userId)
+    .maybeSingle();
+  if (error || !data || data.revoked_at) return false;
+  if (data.expires_at && new Date(data.expires_at).getTime() <= Date.now()) return false;
+  return Array.isArray(data.scopes) && (data.scopes as string[]).includes("write");
+}
+
 /**
- * Execute a pending MCP proposal in-chat.
- *
- * This is the in-chat alternative to the web approval page.  The MCP server
- * supplies its session ID so ownership can be validated server-side without
- * auth.uid() (which is unavailable in service-role context).
- *
- * Preserves all existing restrictions from confirmCommand:
- *  - Budget mutations are blocked (budget proposals require web approval).
- *  - updatePrivacyMode/updateProfile source=mcp is blocked (enforced in DB).
- *  - Transfers source=mcp use the dedicated transfer approval path (DB).
+ * Executes a stored MCP proposal for the in-chat path. Callers MUST already
+ * hold the user's approval from the MCP client (elicitation); a tool call alone
+ * is not approval. Only the proposing session can execute, and registry,
+ * transfer, refund-reversal and profile types are refused by the database.
  */
 export async function confirmMcpPendingCommand(
   ctx: McpAuthContext,
@@ -406,7 +449,11 @@ export async function confirmMcpPendingCommand(
         error: { code: "mcp_confirmation_not_allowed", message: CONFIRM_ERROR_MESSAGES.mcp_confirmation_not_allowed! },
       };
     }
-    const result = await callConfirmMcpCommand(ctx.supabase, ctx.userId, ctx.mcpSessionId, confirmationId, "spensa");
+    if (pending.mcp_session_id !== ctx.mcpSessionId) {
+      return { ok: false, error: { code: "confirmation_not_found", message: CONFIRM_ERROR_MESSAGES.confirmation_not_found! } };
+    }
+    await assertOwnedReferences(ctx.supabase, ctx.userId, pending.payload, referenceTables(pending.command_type));
+    const result = await callConfirmMcpCommand(ctx.supabase, ctx.userId, ctx.mcpSessionId, confirmationId, "mcp");
     return { ok: true, result };
   } catch (err) {
     const code = extractErrorCode(err);

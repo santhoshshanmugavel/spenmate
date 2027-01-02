@@ -41,6 +41,13 @@ vi.mock("../queries/budgets.js", () => ({
   listBudgets: budgetMocks.listBudgets,
 }));
 
+// These tests use readable fake ids. Ownership of referenced records is proven
+// against a real database in apps/mcp-server/integration/authorization.itest.ts.
+vi.mock("../mcpActions/ownership.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../mcpActions/ownership.js")>()),
+  assertOwnedReferences: vi.fn(),
+}));
+
 const ctx = { userId: "u1", email: "a@b.com", supabase: {} as never, serviceRoleSupabase: {} as never };
 
 beforeEach(() => {

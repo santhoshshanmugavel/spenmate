@@ -16,7 +16,6 @@ vi.mock("@spencare/domain-application", async (importOriginal) => {
     listAccounts: vi.fn(),
     listCategories: vi.fn(),
     listGoals: vi.fn(),
-    listMcpSessions: vi.fn(),
     listCommitments: vi.fn(),
     listBillPredictions: vi.fn(),
     getTransaction: vi.fn(),
@@ -28,20 +27,6 @@ vi.mock("@spencare/domain-application", async (importOriginal) => {
     proposeCommand: vi.fn(),
     cancelPendingCommand: vi.fn(),
     cancelMcpPendingCommand: vi.fn().mockResolvedValue(true),
-    listBudgets: vi.fn(),
-    completeGoal: { execute: vi.fn() },
-    deleteGoal: { execute: vi.fn() },
-    deleteBill: { execute: vi.fn() },
-    createVehicle: { execute: vi.fn() },
-    updateVehicle: { execute: vi.fn() },
-    deleteVehicle: { execute: vi.fn() },
-    createFuelEntry: { execute: vi.fn() },
-    updateFuelEntry: { execute: vi.fn() },
-    deleteFuelEntry: { execute: vi.fn() },
-    createVehicleExpense: { execute: vi.fn() },
-    deleteVehicleExpense: { execute: vi.fn() },
-    createMaintenanceRecord: { execute: vi.fn() },
-    deleteMaintenanceRecord: { execute: vi.fn() },
     describeAmountForProvider: vi.fn((minorUnits: number) => `INR ${minorUnits}`),
     calculateNextOccurrence: vi.fn(() => new Date("2026-12-27T00:00:00Z")),
     predictNextOccurrence: vi.fn(() => "2026-12-27"),
@@ -75,7 +60,6 @@ const ACC = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const CAT = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const GOAL = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const TXN = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
-const OTHER_SESSION = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
 
 /** Minimal-but-valid input per write tool (zod objects strip unknown keys). */
 const TOOL_INPUTS: Record<string, Record<string, unknown>> = {
@@ -99,9 +83,6 @@ const TOOL_INPUTS: Record<string, Record<string, unknown>> = {
   proposeUpdateGoal: { goalId: GOAL },
   proposeArchiveGoal: { goalId: GOAL },
   proposeWithdrawContribution: { goalId: GOAL, accountId: ACC, amountMinor: 5000 },
-  proposeUpdateProfile: { preferredCurrency: "INR", timezone: "Asia/Kolkata" },
-  proposeUpdatePrivacyMode: { enabled: true },
-  proposeRevokeMcpSession: { sessionId: OTHER_SESSION },
   proposeCreateGoalContributionPlan: { goalId: GOAL, frequency: "monthly", amountMinor: 5000 },
   proposeUpdateGoalContributionPlan: { planId: "ffffffff-ffff-4fff-8fff-ffffffffffff" },
   proposePauseGoalContributionPlan: { planId: "ffffffff-ffff-4fff-8fff-ffffffffffff" },
@@ -124,24 +105,8 @@ const TOOL_INPUTS: Record<string, Record<string, unknown>> = {
   proposeUpdatePlanItem: { planItemId: "ffffffff-ffff-4fff-8fff-ffffffffffff" },
   proposeUpdatePlanItemStatus: { planItemId: "ffffffff-ffff-4fff-8fff-ffffffffffff", targetStatus: "planned" },
   proposeUpdateTransactionPlan: { transactionId: TXN, planId: null },
-  proposeRecommendedBudget: { categoryId: CAT },
-  proposeUpdateBudget: { budgetId: "ffffffff-ffff-4fff-8fff-ffffffffffff", amountMinor: 50000 },
-  proposeDeleteBudget: { budgetId: "ffffffff-ffff-4fff-8fff-ffffffffffff" },
 
 };
-
-/** Tools that intentionally cannot be proposed through MCP (disabled stubs). */
-const DISABLED_TOOLS: string[] = []; // all budget tools are now enabled
-
-const BULK_TOOLS = [
-  "cancelBulkTransactionProposal",
-  "getBulkTransactionStatus",
-  "getPendingAction",
-  "listPendingActions",
-  "previewBulkTransactions",
-  "proposeBulkTransactions",
-  "updateBulkTransactionProposal",
-];
 
 const domain = domainModule as Mocked<typeof domainModule>;
 
@@ -158,25 +123,10 @@ beforeEach(() => {
   vi.mocked(domain.getTransactionItems).mockResolvedValue([] as never);
   vi.mocked(domain.getAccount).mockResolvedValue({ id: ACC, name: "Test Account" } as never);
   vi.mocked(domain.getGoal).mockResolvedValue({ id: GOAL, name: "Goal" } as never);
-  vi.mocked(domain.listMcpSessions).mockResolvedValue([{ id: OTHER_SESSION, clientName: "Other", createdAt: "2026-01-01" }] as never);
   vi.mocked(domain.listCommitments).mockResolvedValue([{ id: "ffffffff-ffff-4fff-8fff-ffffffffffff", name: "Commitment" }] as never);
   vi.mocked(domain.listBillPredictions).mockResolvedValue([] as never);
-  vi.mocked(domain.listBudgets).mockResolvedValue([] as never);
   vi.mocked(domain.cancelMcpPendingCommand).mockResolvedValue(true as never);
   vi.mocked(domain.getPlan).mockResolvedValue({ id: "ffffffff-ffff-4fff-8fff-ffffffffffff", name: "Plan" } as never);
-  vi.mocked(domain.createVehicle.execute as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, value: { id: "v1" } } as never);
-  vi.mocked(domain.updateVehicle.execute as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, value: { id: "v1" } } as never);
-  vi.mocked(domain.deleteVehicle.execute as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, value: undefined } as never);
-  vi.mocked(domain.createFuelEntry.execute as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, value: { id: "fe1" } } as never);
-  vi.mocked(domain.updateFuelEntry.execute as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, value: { id: "fe1" } } as never);
-  vi.mocked(domain.deleteFuelEntry.execute as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, value: undefined } as never);
-  vi.mocked(domain.createVehicleExpense.execute as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, value: { id: "ve1" } } as never);
-  vi.mocked(domain.deleteVehicleExpense.execute as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, value: undefined } as never);
-  vi.mocked(domain.createMaintenanceRecord.execute as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, value: { id: "mr1" } } as never);
-  vi.mocked(domain.deleteMaintenanceRecord.execute as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, value: undefined } as never);
-  vi.mocked(domain.completeGoal.execute as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, value: { id: GOAL } } as never);
-  vi.mocked(domain.deleteGoal.execute as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, value: undefined } as never);
-  vi.mocked(domain.deleteBill.execute as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, value: undefined } as never);
   vi.mocked(domain.getGoalContributionPlanById).mockResolvedValue({ id: "gp1", frequency: "monthly", anchor_day: null, amount_minor: 5000 } as never);
   vi.mocked(domain.proposeCommand).mockResolvedValue({ confirmationId: "conf-item", summary: "x", fields: [], expiresAt: "2999-01-01T00:00:00Z" } as never);
 });
@@ -187,9 +137,8 @@ describe("P0 — every MCP propose tool returns an approvalPath + pending marker
     const server = fakeServer();
     registerWriteTools(server as never, ctxWithScopes(["write"]));
     const registered = [...server.tools.keys()];
-    const VEHICLE_TOOLS = ["createVehicle", "updateVehicle", "deleteVehicle", "recordFuelFillup", "updateFuelFillup", "deleteFuelFillup", "recordVehicleExpense", "deleteVehicleExpense", "recordMaintenanceEntry", "deleteMaintenanceEntry", "completeGoalNow", "deleteGoalPermanently", "deleteBillPermanently"];
-    expect([...Object.keys(TOOL_INPUTS), ...DISABLED_TOOLS, ...BULK_TOOLS, ...VEHICLE_TOOLS, "cancelPendingAction", "confirmMcpAction"].sort())
-      .toEqual(registered.sort());
+    // Exactly the propose tools plus cancel: nothing that executes on its own.
+    expect([...Object.keys(TOOL_INPUTS), "cancelPendingAction"].sort()).toEqual(registered.sort());
   });
 
   it.each(Object.keys(TOOL_INPUTS))("propose tool %s returns approvalPath (encoded) + status pending", async (toolName) => {
@@ -204,18 +153,6 @@ describe("P0 — every MCP propose tool returns an approvalPath + pending marker
     expect(result.data.status).toBe("pending");
     expect(result.data.approvalPath).toBe("/settings/mcp/approve?confirmation=conf-item&session=s1");
   }, 30000);
-
-  it.each(DISABLED_TOOLS)("disabled stub %s errors without any approvalPath", async (toolName) => {
-    const { registerWriteTools } = await import("./writeTools.js");
-    const server = fakeServer();
-    registerWriteTools(server as never, ctxWithScopes(["write"]));
-
-    const result = await server.call(toolName, {});
-
-    expect(result.isError).toBe(true);
-    expect(result.data.approvalPath).toBeUndefined();
-    expect(vi.mocked(domain.proposeCommand)).not.toHaveBeenCalled();
-  });
 
   it("cancelPendingAction returns a plain {cancelled:true} result, never a confirmation link", async () => {
     const { registerWriteTools } = await import("./writeTools.js");

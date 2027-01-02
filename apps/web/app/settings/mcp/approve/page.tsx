@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { proposeTransferSchema } from "@spencare/validation";
+import { describeProposalPayload, isMcpActionCommandType, renderMcpActionPreview, type PayloadDetail } from "@spencare/domain-application";
 import type { ActionPreview } from "@/components/spencare/consequential-action-preview";
 import { ConsequentialActionPreview } from "@/components/spencare/consequential-action-preview";
 import { Button } from "@/components/ui/button";
@@ -22,6 +23,7 @@ interface ProposalRow {
   preview: unknown;
   status: string;
   expires_at: string;
+  mcp_session_id: string | null;
 }
 
 interface SessionRow {
@@ -71,18 +73,24 @@ export default async function ApproveMcpProposalPage({
     return <Unavailable>Sign in and open a valid approval link.</Unavailable>;
   }
 
-  const [proposalResult, sessionResult, profileResult] = await Promise.all([
+  const [proposalResult, profileResult] = await Promise.all([
     supabase.from("pending_confirmations")
-      .select("id,source,command_type,payload,preview,status,expires_at")
+      .select("id,source,command_type,payload,preview,status,expires_at,mcp_session_id")
       .eq("id", confirmation).eq("user_id", user.id).maybeSingle(),
-    session
-      ? supabase.from("mcp_sessions")
-          .select("id,client_name,scopes,expires_at,revoked_at")
-          .eq("id", session).eq("user_id", user.id).maybeSingle()
-      : Promise.resolve({ data: null as null | SessionRow, error: null }),
     supabase.from("profiles").select("privacy_mode_enabled").eq("user_id", user.id).maybeSingle(),
   ]);
   const proposal = proposalResult.data as ProposalRow | null;
+  // Who asked comes from the proposal, never from the link. A link naming a
+  // different session is refused. Older proposals have no stored session.
+  if (proposal?.mcp_session_id && session && session !== proposal.mcp_session_id) {
+    return <Unavailable>This proposal is unavailable. Ask your assistant for a new one.</Unavailable>;
+  }
+  const sessionId = proposal?.mcp_session_id ?? session;
+  const sessionResult = sessionId
+    ? await supabase.from("mcp_sessions")
+        .select("id,client_name,scopes,expires_at,revoked_at")
+        .eq("id", sessionId).eq("user_id", user.id).maybeSingle()
+    : { data: null as null | SessionRow, error: null };
   const mcpSession = sessionResult.data as SessionRow | null;
   if (proposalResult.error || sessionResult.error || profileResult.error || !proposal) {
     return <Unavailable>This proposal is unavailable. Ask your assistant for a new one.</Unavailable>;
@@ -109,7 +117,36 @@ export default async function ApproveMcpProposalPage({
   const staleState = stale && effectiveStatus === "confirmed" ? ("confirmed" as const)
     : stale && effectiveStatus === "cancelled" ? ("cancelled" as const)
     : stale ? ("expired" as const) : ("proposed" as const);
-  const preview = storedPreview(proposal);
+  let preview = storedPreview(proposal);
+  // Registry actions are re-rendered from the stored payload, so the user sees
+  // exactly what will run, with current names.
+  if (!stale && isMcpActionCommandType(proposal.command_type)) {
+    try {
+      const fresh = await renderMcpActionPreview(
+        { userId: user.id, email: user.email ?? "", supabase, serviceRoleSupabase: supabase },
+        proposal.command_type,
+        proposal.payload,
+      );
+      preview = { commandType: proposal.command_type, summary: fresh.summary, fields: fresh.fields, undoable: false };
+    } catch {
+      return <Unavailable>This proposal refers to something that has changed or no longer exists. Ask your assistant for a new one.</Unavailable>;
+    }
+  }
+
+  // The previews above are summaries. List every value that will be saved, and
+  // refuse to offer approval if that list can't be built.
+  let details: PayloadDetail[] = [];
+  if (!stale && proposal.command_type !== "transfer") {
+    try {
+      details = await describeProposalPayload(
+        { userId: user.id, email: user.email ?? "", supabase, serviceRoleSupabase: supabase },
+        proposal.command_type,
+        proposal.payload,
+      );
+    } catch {
+      return <Unavailable>This proposal couldn't be shown in full. Ask your assistant for a new one.</Unavailable>;
+    }
+  }
 
   // MCP-created privacy/profile proposals can never be confirmed here (or
   // anywhere) -- they are user-settings-only. `confirmCommand` rejects them
@@ -208,6 +245,21 @@ export default async function ApproveMcpProposalPage({
               ? `Review this proposal from ${mcpSession.client_name}. Confirming records it in Spenmate; nothing happens in your assistant.`
               : "Review this proposal from your MCP assistant. Confirming records it in Spenmate; nothing happens in your assistant."}
           </p>
+          {details.length > 0 && (
+            <Card>
+              <CardHeader><CardTitle className="text-base">Everything this will save</CardTitle></CardHeader>
+              <CardContent>
+                <dl className="space-y-2 text-sm" data-testid="mcp-payload-details">
+                  {details.map((detail, index) => (
+                    <div key={`${detail.label}-${index}`}>
+                      <dt className="font-medium">{detail.label}</dt>
+                      <dd className="break-words text-muted-foreground">{detail.value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </CardContent>
+            </Card>
+          )}
           <McpProposalApprovalCard confirmationId={proposal.id} preview={preview} expiresAt={proposal.expires_at} />
         </div>
       )}

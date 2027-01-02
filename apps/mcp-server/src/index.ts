@@ -1,9 +1,7 @@
 #!/usr/bin/env node
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { authenticateFromEnv } from "./auth.js";
-import { registerReadTools } from "./tools/readTools.js";
-import { registerWriteTools } from "./tools/writeTools.js";
+import { createSpenmateMcpServer } from "./server.js";
 
 /**
  * Spenmate MCP server entrypoint (Phase 18).
@@ -28,10 +26,11 @@ import { registerWriteTools } from "./tools/writeTools.js";
 async function main() {
   const ctx = await authenticateFromEnv();
 
-  const server = new McpServer({ name: "spencare", version: "0.1.0" });
-
-  registerReadTools(server, ctx);
-  registerWriteTools(server, ctx);
+  // In-chat approval is automatic: the server checks the negotiated client
+  // capabilities after connect. Clients that advertise `elicitation.form` get
+  // an in-conversation prompt; others receive a web approval link. No env var
+  // is needed — the SDK's own capability negotiation is the gate.
+  const server = createSpenmateMcpServer({ ...ctx, appOrigin: process.env.SPENCARE_APP_URL });
 
   const transport = new StdioServerTransport();
   await server.connect(transport);

@@ -432,11 +432,19 @@ const PREFIXED_AMOUNT = new RegExp(`-?(${PREFIX_MARKER_SOURCE})\\s{0,2}-?${AMOUN
 // long digit string is scanned once rather than once per start position.
 const POSTFIXED_AMOUNT = new RegExp(`(?<![\\d.,'’])-?${AMOUNT_SOURCE}(\\s{0,3})(${POSTFIX_MARKER_SOURCE})`, "gi");
 
+// UUIDs must survive currency redaction. "BD" and "bd" in PREFIX_MARKER_SOURCE
+// (Bahraini Dinar, case-insensitive) would otherwise corrupt hex UUID segments
+// like -bd86- into -bd*-. Replace UUIDs with stable placeholders first.
+const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+
 export function redactFinancialText(text: string, privacyModeEnabled: boolean): string {
   if (!privacyModeEnabled) return text;
-  return text
+  const saved: string[] = [];
+  const guarded = text.replace(UUID_RE, (m) => { saved.push(m); return `\x00${saved.length - 1}\x00`; });
+  const redacted = guarded
     .replace(PREFIXED_AMOUNT, (_match, marker: string) => `${marker}*`)
     .replace(POSTFIXED_AMOUNT, (_match, gap: string, marker: string) => `*${gap}${marker}`);
+  return redacted.replace(/\x00(\d+)\x00/g, (_, i) => saved[Number(i)]!);
 }
 
 /**

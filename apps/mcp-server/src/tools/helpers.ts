@@ -66,14 +66,23 @@ export function isProposalResult(value: unknown): value is { confirmationId: str
  * it only ever contains the confirmation id and the proposing MCP session id --
  * no bearer material.
  */
+/**
+ * `approvalPath` is relative to the Spenmate app; `approvalUrl` is added when
+ * the transport knows the app's origin, so a chat client can show a real link.
+ */
+export function approvalLinks(ctx: McpAuthContext, confirmationId: string): { approvalPath: string; approvalUrl?: string } {
+  const approvalPath =
+    `/settings/mcp/approve?confirmation=${encodeURIComponent(confirmationId)}` +
+    `&session=${encodeURIComponent(ctx.mcpSessionId)}`;
+  return { approvalPath, ...(ctx.appOrigin ? { approvalUrl: new URL(approvalPath, ctx.appOrigin).toString() } : {}) };
+}
+
 export function withApprovalPath<T>(result: T, ctx: McpAuthContext): T {
   if (!isProposalResult(result)) return result;
   return {
     ...result,
     status: "pending",
-    approvalPath:
-      `/settings/mcp/approve?confirmation=${encodeURIComponent(result.confirmationId)}` +
-      `&session=${encodeURIComponent(ctx.mcpSessionId)}`,
+    ...approvalLinks(ctx, result.confirmationId),
   } as T;
 }
 

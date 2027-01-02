@@ -6,19 +6,23 @@ class FakeMcpAuthenticationError extends Error {
   }
 }
 
-const registerReadToolsSpy = vi.fn();
-const registerWriteToolsSpy = vi.fn();
+const createServerSpy = vi.fn();
 const resolveMcpAuthContextFromTokenSpy = vi.fn(async (...args: [string, { url?: string; serviceRoleKey?: string }]) => {
   if (args[0] !== "valid-test-token") throw new FakeMcpAuthenticationError("invalid_token");
   return { userId: "user-1", mcpScopes: ["read"] } as never;
 });
 
-vi.mock("@spencare/mcp-server", () => ({
-  registerReadTools: registerReadToolsSpy,
-  registerWriteTools: registerWriteToolsSpy,
+vi.mock("@spencare/mcp-server", async () => {
+  const { McpServer } = await import("@modelcontextprotocol/sdk/server/mcp.js");
+  return {
+  createSpenmateMcpServer: (ctx: unknown, options?: unknown) => {
+    createServerSpy(ctx, options);
+    return new McpServer({ name: "spencare", version: "0.2.0" });
+  },
   resolveMcpAuthContextFromToken: resolveMcpAuthContextFromTokenSpy,
   McpAuthenticationError: FakeMcpAuthenticationError,
-}));
+  };
+});
 
 const checkRateLimitSpy = vi.fn(async () => true);
 vi.mock("@spencare/domain-application", () => ({
@@ -57,7 +61,7 @@ describe("POST /api/mcp (Phase 22 remote MCP transport)", () => {
     const body = await response.json();
     expect(body.error).toBe("missing_token");
     expect(resolveMcpAuthContextFromTokenSpy).not.toHaveBeenCalled();
-    expect(registerReadToolsSpy).not.toHaveBeenCalled();
+    expect(createServerSpy).not.toHaveBeenCalled();
   });
 
   it("rejects a non-Bearer Authorization header the same way as a missing one", async () => {
@@ -75,25 +79,24 @@ describe("POST /api/mcp (Phase 22 remote MCP transport)", () => {
     const body = await response.json();
     expect(body.error).toBe("invalid_token");
     expect(resolveMcpAuthContextFromTokenSpy).toHaveBeenCalledWith("wrong-token", expect.anything());
-    expect(registerReadToolsSpy).not.toHaveBeenCalled();
-    expect(registerWriteToolsSpy).not.toHaveBeenCalled();
+    expect(createServerSpy).not.toHaveBeenCalled();
   });
 
-  it("authenticates a valid bearer token, registers both tool sets, and completes a real MCP initialize handshake", async () => {
+  it("authenticates a valid bearer token, builds the server, and completes a real MCP initialize handshake", async () => {
     const { POST } = await import("./route.js");
     const response = await POST(mcpRequest(INITIALIZE_BODY, "Bearer valid-test-token"));
 
     expect(resolveMcpAuthContextFromTokenSpy).toHaveBeenCalledWith("valid-test-token", expect.anything());
-    expect(registerReadToolsSpy).toHaveBeenCalledTimes(1);
-    expect(registerWriteToolsSpy).toHaveBeenCalledTimes(1);
-    // The resolved ctx (never a client-supplied identity) is what both
-    // registration calls receive.
-    expect(registerReadToolsSpy.mock.calls[0]?.[1]).toEqual({ userId: "user-1", mcpScopes: ["read"] });
+    expect(createServerSpy).toHaveBeenCalledTimes(1);
+    // The resolved ctx (never a client-supplied identity) is what the server is
+    // built with, and the remote transport never turns on in-chat approval.
+    expect(createServerSpy.mock.calls[0]?.[0]).toMatchObject({ userId: "user-1", mcpScopes: ["read"] });
+    expect(createServerSpy.mock.calls[0]?.[1]).toBeUndefined();
 
     expect(response.status).toBe(200);
     const body = await response.json();
     expect(body.jsonrpc).toBe("2.0");
-    expect(body.result.serverInfo).toEqual({ name: "spencare", version: "0.0.1" });
+    expect(body.result.serverInfo).toEqual({ name: "spencare", version: "0.2.0" });
   });
 
   it("GET and DELETE go through the exact same auth gate as POST", async () => {
@@ -116,7 +119,7 @@ describe("POST /api/mcp -- rate limiting (Phase 24)", () => {
     const body = await response.json();
     expect(body.error).toBe("rate_limited");
     expect(resolveMcpAuthContextFromTokenSpy).not.toHaveBeenCalled();
-    expect(registerReadToolsSpy).not.toHaveBeenCalled();
+    expect(createServerSpy).not.toHaveBeenCalled();
   });
 
   it("keys the rate limit by the request's x-forwarded-for header", async () => {

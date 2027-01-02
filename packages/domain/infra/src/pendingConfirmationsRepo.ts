@@ -24,6 +24,10 @@ export interface PendingConfirmationRow {
   expires_at: string;
   confirmed_at: string | null;
   cancelled_at: string | null;
+  /** MCP session that created the proposal; null for web, Spensa and Gmail. */
+  mcp_session_id?: string | null;
+  /** Outcome of a registry-executed MCP action. */
+  execution_result?: { ok: boolean; code?: string; message?: string } | null;
 }
 
 export interface ProposeConfirmationInput {
@@ -32,6 +36,7 @@ export interface ProposeConfirmationInput {
   payload: Record<string, unknown>;
   preview: Record<string, unknown>;
   expiresInMs: number;
+  mcpSessionId?: string;
 }
 
 export async function proposeConfirmation(
@@ -49,7 +54,8 @@ export async function proposeConfirmation(
       payload: input.payload as NonNullable<Json>,
       preview: input.preview as NonNullable<Json>,
       expires_at: expiresAt,
-    })
+      ...(input.mcpSessionId ? { mcp_session_id: input.mcpSessionId } : {}),
+    } as never)
     .select()
     .single();
   if (error) throw error;
@@ -86,15 +92,17 @@ export async function cancelConfirmation(client: TypedSupabaseClient, userId: st
  * status='pending', it cannot overwrite a row that web confirmation already
  * executed (confirm_command locks and flips the status in one transaction).
  */
-export async function cancelMcpConfirmation(client: TypedSupabaseClient, userId: string, confirmationId: string): Promise<boolean> {
-  const { data, error } = await client
+export async function cancelMcpConfirmation(client: TypedSupabaseClient, userId: string, confirmationId: string, sessionId?: string): Promise<boolean> {
+  let query = client
     .from("pending_confirmations")
     .update({ status: "cancelled", cancelled_at: new Date().toISOString() })
     .eq("id", confirmationId)
     .eq("user_id", userId)
     .eq("source", "mcp")
-    .eq("status", "pending")
-    .select("id");
+    .eq("status", "pending");
+  // An MCP session may only cancel its own proposals; the web user may cancel any.
+  if (sessionId) query = query.eq("mcp_session_id" as never, sessionId as never);
+  const { data, error } = await query.select("id");
   if (error) throw error;
   return (data?.length ?? 0) > 0;
 }

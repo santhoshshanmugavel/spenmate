@@ -66,16 +66,6 @@ export {
   transfer,
   updateTransaction,
   updateItemizedTransaction,
-} from "./commands/transactions.js";
-
-export {
-  updateTransactionPatch,
-  updateItemizedTransactionPatch,
-  type UpdateTransactionPatchCommandInput,
-  type UpdateItemizedTransactionPatchCommandInput,
-} from "./commands/transactionPatch.js";
-
-export {
   recordItemRefund,
   deleteTransaction,
   type TransferCommandInput,
@@ -191,20 +181,6 @@ export {
 } from "./commands/bills.js";
 
 export {
-  proposeBulkTransactions,
-  previewBulkTransactions,
-  getBulkTransactionStatus,
-  listPendingActions,
-  getPendingAction,
-  cancelBulkTransactionProposal,
-  updateBulkTransactionProposal,
-  type ProposeBulkTransactionsResult,
-  type PreviewBulkTransactionsResult,
-  type BulkTransactionStatusResult,
-  type PendingActionsResult,
-  type PendingActionResult,
-} from "./commands/bulkImport.js";
-export {
   createImportBatch,
   updateStagedTransaction,
   confirmImport,
@@ -224,7 +200,7 @@ export {
 } from "./commands/statementProcessing.js";
 export { getImportBatch, listStagedTransactions } from "./queries/imports.js";
 
-export { getProfile, getPrivacyModeEnabled } from "./queries/getProfile.js";
+export { getProfile } from "./queries/getProfile.js";
 export { getProfileForDisplay, type ProfileForDisplay } from "./queries/getProfileForDisplay.js";
 export { getSecurityStatus } from "./queries/getSecurityStatus.js";
 export {
@@ -244,11 +220,7 @@ export {
   getTransactionItems,
   listTransactionItemSummaries,
   type TransactionItemDetail,
-  type TransactionItemMetadata,
-  type TransactionEditAmountSnapshot,
   type TransactionItemSummary,
-  getTransactionItemMetadata,
-  getTransactionEditAmountSnapshot,
   listCategories,
   searchTransactions,
   searchTransactionsForPlanAttachment,
@@ -342,7 +314,6 @@ export type {
   ImportSourceType,
   ImportStatus,
   StagedTransactionRow,
-  McpStagedTransactionRow,
   FinancialPlanRow,
   PlanItemRow,
   ListFinancialPlansOptions,
@@ -771,39 +742,12 @@ export {
 } from "./commands/gmailConnection.js";
 
 export {
-  revokeGmailConnectionAndNotify,
-  type RevokeGmailConnectionResult,
-} from "./commands/gmailRevoke.js";
-
-export {
   syncGmailMessages,
   getGmailConnectionForSync,
   type SyncGmailResult,
-  type SyncGmailOptions,
   type SyncGmailStatus,
-  type GmailSyncErrorCode,
   type GmailConnectionWithHistoryId,
 } from "./commands/gmailSync.js";
-export {
-  preserveCursorForDeferredMessages,
-  type ScanContinuationInput,
-  type ScanContinuationResult,
-} from "./commands/gmailScanContinuation.js";
-export {
-  evaluateGmailSyncCadence,
-  GMAIL_SYNC_CADENCE_INTERVAL_MS,
-  type GmailSyncCadenceInput,
-  type GmailSyncCadenceDecision,
-  type GmailSyncCadenceReason,
-} from "./policies/gmailSyncCadence.js";
-export type { GmailSyncProvider } from "./ports/gmailSyncProvider.js";
-export {
-  createFakeGmailSyncProvider,
-  FakeGmailSyncProvider,
-  FAKE_GMAIL_FIXTURE_KEYS,
-  FAKE_GMAIL_REFRESH_TOKEN_PREFIX,
-  type FakeGmailFixtureKey,
-} from "./testing/fakeGmailSyncProvider.js";
 
 export {
   persistGmailCandidate,
@@ -820,8 +764,6 @@ export {
   type AcceptGmailCandidateResult,
   type ReferenceMatchResult,
   type ReferenceMatchStrength,
-  acceptGmailCandidateAndPayOccurrence,
-  type AcceptGmailCandidateAndPayOccurrenceResult,
   recordIdentifierSeparation,
   type RecordIdentifierSeparationInput,
   type RecordIdentifierSeparationResult,
@@ -837,3 +779,16 @@ export {
   type GmailCandidateType,
   type MatchingCandidateSummary,
 } from "@spencare/domain-infra";
+
+export { MCP_ACTIONS, findMcpAction } from "./mcpActions/registry.js";
+export {
+  proposeMcpAction,
+  renderMcpActionPreview,
+  isMcpActionCommandType,
+  mcpActionForCommandType,
+} from "./mcpActions/lifecycle.js";
+export { assertOwnedReferences } from "./mcpActions/ownership.js";
+export { describeProposalPayload, type PayloadDetail } from "./mcpActions/payloadDetails.js";
+export { McpActionError, type AnyMcpAction, type McpActionPreview } from "./mcpActions/types.js";
+export { listBillDefinitionsForMcp, type McpBillDefinitionSummary } from "./mcpActions/modules/goalsBills.js";
+export { getSmartSaveSettings } from "./mcpActions/modules/preferences.js";

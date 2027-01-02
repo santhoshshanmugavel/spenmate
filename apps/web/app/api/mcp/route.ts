@@ -1,6 +1,5 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { registerReadTools, registerWriteTools, resolveMcpAuthContextFromToken, McpAuthenticationError } from "@spencare/mcp-server";
+import { createSpenmateMcpServer, resolveMcpAuthContextFromToken, McpAuthenticationError } from "@spencare/mcp-server";
 import { checkRateLimit, RATE_LIMITS } from "@spencare/domain-application";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/service";
 
@@ -130,9 +129,9 @@ async function handleMcpRequest(request: Request): Promise<Response> {
     return Response.json({ error: reason, message }, { status: 401, headers: { "WWW-Authenticate": wwwAuthenticateHeader(request) } });
   }
 
-  const server = new McpServer({ name: "spencare", version: "0.1.0" });
-  registerReadTools(server, ctx);
-  registerWriteTools(server, ctx);
+  // The configured app origin wins over the request host when building links.
+  const appOrigin = process.env.NEXT_PUBLIC_APP_URL || new URL(request.url).origin;
+  const server = createSpenmateMcpServer({ ...ctx, appOrigin });
 
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,

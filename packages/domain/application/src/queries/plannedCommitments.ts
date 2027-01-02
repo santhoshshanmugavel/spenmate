@@ -135,9 +135,18 @@ export async function reserveForOccurrence(
   // Uses reserve_commitment_occurrence RPC (migration 20261122000005) which
   // acquires pg_advisory_xact_lock on the reserve_account_id, serializing
   // with Smart Save and CC RPCs.
-  await callReserveCommitmentOccurrence(
-    ctx.supabase, ctx.userId, occurrenceId, additionalMinor,
-  );
+  try {
+    await callReserveCommitmentOccurrence(
+      ctx.supabase, ctx.userId, occurrenceId, additionalMinor,
+    );
+  } catch (e) {
+    // PostgREST errors are plain objects, not Errors, so the web actions'
+    // `instanceof Error` check would replace the reason with a generic one.
+    if ((e as { code?: unknown } | null)?.code === "P0007") {
+      throw new Error("There isn't enough available balance in the reserve account to protect that amount.");
+    }
+    throw e;
+  }
   // Fetch the full row so callers receive the same shape as before.
   const updated = await getOccurrence(ctx.supabase, ctx.userId, occurrenceId);
   if (!updated) throw new Error("occurrence_not_found");

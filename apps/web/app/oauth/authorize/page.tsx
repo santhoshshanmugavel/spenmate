@@ -25,7 +25,7 @@ import { allowAuthorizationAction, denyAuthorizationAction } from "./actions";
  */
 const SCOPE_DESCRIPTIONS: Record<McpScope, string> = {
   read: "Balances, budgets, goals, bills, transactions, and cash flow.",
-  write: "Propose expenses, income, contributions, and budgets -- every write still needs your explicit confirmation inside the AI assistant before anything is recorded.",
+  write: "Propose changes to your records, including adding, editing and deleting transactions, accounts, budgets, bills, goals, vehicles and EPFO entries. Nothing is saved until you approve it in Spenmate.",
 };
 
 export default async function OAuthAuthorizePage(props: PageProps<"/oauth/authorize">) {
