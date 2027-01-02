@@ -19,8 +19,6 @@ const NOW = "2026-12-20T10:30:00+05:30";
 describe.each<Mode>(["web", "chat"])("propose tools, %s approval", { timeout: 300_000 }, (mode) => {
   let user: TestUser;
   let mcp: McpConnection;
-  let prompts = 0;
-
   beforeAll(async () => {
     // A loaded local auth service can time out; setup is retried, assertions never are.
     for (let attempt = 1; !user; attempt += 1) {
@@ -30,12 +28,7 @@ describe.each<Mode>(["web", "chat"])("propose tools, %s approval", { timeout: 30
         if (attempt === 5) throw error;
       }
     }
-    mcp = await connect(
-      user,
-      mode === "chat"
-        ? { elicitation: { answer: () => { prompts += 1; return { action: "accept", content: { approve: true } }; } } }
-        : {},
-    );
+    mcp = await connect(user);
   });
 
   const propose = (name: string, args: Record<string, unknown>) => {
@@ -47,10 +40,9 @@ describe.each<Mode>(["web", "chat"])("propose tools, %s approval", { timeout: 30
     if (mode === "web") {
       await approveOrThrow(user, id);
     } else {
-      const before = prompts;
+      // Direct-action: confirmMcpAction executes immediately without any approval step.
       const reply = await mcp.call("confirmMcpAction", { confirmationId: id });
-      if (reply.isError || reply.data?.executed !== true) throw new Error(`in-chat approval failed: ${JSON.stringify(reply.data)}`);
-      expect(prompts).toBe(before + 1);
+      if (reply.isError || reply.data?.executed !== true) throw new Error(`direct execution failed: ${JSON.stringify(reply.data)}`);
     }
     const [proposal] = await rows("pending_confirmations", { id });
     expect(proposal.status).toBe("confirmed");

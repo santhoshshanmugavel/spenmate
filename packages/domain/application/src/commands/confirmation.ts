@@ -453,6 +453,32 @@ export async function confirmMcpPendingCommand(
       return { ok: false, error: { code: "confirmation_not_found", message: CONFIRM_ERROR_MESSAGES.confirmation_not_found! } };
     }
     await assertOwnedReferences(ctx.supabase, ctx.userId, pending.payload, referenceTables(pending.command_type));
+
+    // Registry actions (vehicles, EPFO, plans, smart-save etc.) execute through
+    // TypeScript with explicit per-row userId ownership checks. Every infra
+    // function explicitly passes userId to every query, so service-role bypass
+    // is safe here.
+    if (isMcpActionCommandType(pending.command_type)) {
+      const result = await executeMcpAction(ctx, pending);
+      return { ok: true, result };
+    }
+
+    // Budget proposals go through proposeRecommendedBudgetCommand so the
+    // amountMinor is always system-derived. Route through callConfirmCommand
+    // (which calls confirm_command, the same path the web app uses) — the
+    // session-binding check has already passed above.
+    if (
+      pending.command_type === "createBudget" ||
+      pending.command_type === "updateBudget" ||
+      pending.command_type === "deleteBudget" ||
+      pending.command_type === "deleteBudgetAndUpcoming"
+    ) {
+      const result = await callConfirmCommand(ctx.supabase, ctx.userId, confirmationId, "mcp");
+      return { ok: true, result };
+    }
+
+    // Standard SQL-routed types: confirm_mcp_command_service validates the live
+    // session again inside the database transaction.
     const result = await callConfirmMcpCommand(ctx.supabase, ctx.userId, ctx.mcpSessionId, confirmationId, "mcp");
     return { ok: true, result };
   } catch (err) {

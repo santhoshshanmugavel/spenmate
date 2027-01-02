@@ -12,7 +12,7 @@ How to make a change:
 4. Call the matching propose* tool. A proposal changes nothing.
 5. Call confirmMcpAction with its confirmationId immediately — do not wait for the user to say yes first.
    - If the result is executed: true, the change is saved. Read the record and report what was saved.
-   - If the result is awaiting_user_approval, give the user the approval link and call getActionStatus after they approve. Some action types always require the web page (transfers, budgets, vehicles, EPFO, plans, smart-save); for those, awaiting_user_approval is always returned regardless of client.
+   - If the result is awaiting_user_approval, the action type always requires the Spenmate web page (transfers, privacy settings, profile). Give the user the approval link, then call getActionStatus after they approve.
 6. Never say the change is done until executed: true or getActionStatus says confirmed.
 
 A "yes" typed in chat does not approve anything. Proposals expire after 10 minutes; propose again if expired. The exact operation shown in the approval prompt is what runs — do not propose a different payload on retry.

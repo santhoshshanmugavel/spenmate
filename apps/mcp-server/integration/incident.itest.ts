@@ -9,9 +9,9 @@ import { createCard, createCategory } from "./fixtures.js";
 const ITEM_AMOUNTS = [2900, 2500, 2000, 4500, 2000, 4971, 5500, 1198];
 const TOTAL = 25569;
 
-async function scenario(elicit: boolean) {
+async function scenario() {
   const user = await createTestUser();
-  const mcp = await connect(user, elicit ? { elicitation: { answer: () => ({ action: "accept", content: { approve: true } }) } } : {});
+  const mcp = await connect(user);
   const cardId = await createCard(user, mcp);
   const categoryId = await createCategory(user, mcp, "Snacks");
   const id = await mcp.propose("proposeAddItemizedExpense", {
@@ -43,17 +43,17 @@ async function verify(userId: string, cardId: string, categoryId: string) {
 }
 
 describe("customer incident", () => {
-  it("web approval records one itemized purchase, then updates it in place, with no duplicate on replay", async () => {
+  it("direct execution records one itemized purchase, updates it in place, no duplicate on replay", async () => {
     expect(ITEM_AMOUNTS.reduce((a, b) => a + b, 0)).toBe(TOTAL);
-    const { user, mcp, cardId, categoryId, id } = await scenario(false);
+    const { user, mcp, cardId, categoryId, id } = await scenario();
 
-    const asked = await mcp.call("confirmMcpAction", { confirmationId: id });
-    expect(asked.data).toMatchObject({ executed: false, status: "awaiting_user_approval" });
-    expect(await rows("transactions", { user_id: user.userId })).toHaveLength(0);
-
-    await approveOrThrow(user, id);
+    // Direct-action: confirmMcpAction executes immediately without a web approval page.
+    const reply = await mcp.call("confirmMcpAction", { confirmationId: id });
+    expect(reply.data).toMatchObject({ executed: true });
     const parent = await verify(user.userId, cardId, categoryId);
-    expect((await approveInWeb(user, id)).ok).toBe(false);
+
+    // Replay is rejected — the proposal is already confirmed.
+    expect((await mcp.call("confirmMcpAction", { confirmationId: id })).isError).toBe(true);
     await verify(user.userId, cardId, categoryId);
 
     const persisted = await mcp.call("getTransaction", { transactionId: parent.id });
@@ -61,7 +61,8 @@ describe("customer incident", () => {
     expect(JSON.stringify(persisted.data)).toContain("Instamart");
 
     const update = await mcp.propose("proposeUpdateTransaction", { transactionId: parent.id, merchant: "Swiggy Instamart" });
-    await approveOrThrow(user, update);
+    const updateReply = await mcp.call("confirmMcpAction", { confirmationId: update });
+    expect(updateReply.data).toMatchObject({ executed: true });
     const after = await rows("transactions", { user_id: user.userId });
     expect(after).toHaveLength(1);
     expect(after[0]).toMatchObject({ id: parent.id, amount_minor: TOTAL, merchant: "Swiggy Instamart" });
@@ -71,12 +72,13 @@ describe("customer incident", () => {
     expect(Number(card.credit_used_minor)).toBe(TOTAL);
   });
 
-  it("in-chat approval through client elicitation records the same result", async () => {
-    const { user, mcp, cardId, categoryId, id } = await scenario(true);
-    const reply = await mcp.call("confirmMcpAction", { confirmationId: id });
-    expect(reply.data).toMatchObject({ executed: true });
+  it("web approval path still works for non-MCP Spensa confirmation (regression guard)", async () => {
+    const { user, mcp, cardId, categoryId, id } = await scenario();
+    await approveOrThrow(user, id);
+    const parent = await verify(user.userId, cardId, categoryId);
+    expect((await approveInWeb(user, id)).ok).toBe(false);
     await verify(user.userId, cardId, categoryId);
-    expect((await mcp.call("confirmMcpAction", { confirmationId: id })).isError).toBe(true);
-    await verify(user.userId, cardId, categoryId);
+    const persisted = await mcp.call("getTransaction", { transactionId: parent.id });
+    expect(persisted.isError).toBe(false);
   });
 });
