@@ -34,7 +34,6 @@ import { McpToolError } from "../errors.js";
  */
 const WEB_ONLY_COMMAND_TYPES = new Set([
   "transfer",          // dedicated SQL approval path; requires web page
-  "reverseRefund",     // complex financial reversal; requires Spenmate UI context
   "updatePrivacyMode", // privacy toggle is user-controlled in Settings only
   "revokeMcpSession",  // revoking the active session through itself is disallowed
   "updateProfile",     // profile/privacy fields require authenticated Settings UI

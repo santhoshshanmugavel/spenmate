@@ -489,6 +489,15 @@ export async function confirmMcpPendingCommand(
       return { ok: true, result };
     }
 
+    // proposeDeleteTransaction stores bare "reverseRefund" when the deleted
+    // transaction is linked to a refund event. The registry action
+    // proposeReverseRefund handles the same operation; route through
+    // executeMcpAction so both paths share identical authorization.
+    if (pending.command_type === "reverseRefund") {
+      const result = await executeMcpAction(ctx, { ...pending, command_type: "mcpAction:proposeReverseRefund" });
+      return { ok: true, result };
+    }
+
     // Standard SQL-routed types: confirm_mcp_command_service validates the live
     // session again inside the database transaction.
     const result = await callConfirmMcpCommand(ctx.supabase, ctx.userId, ctx.mcpSessionId, confirmationId, "mcp");

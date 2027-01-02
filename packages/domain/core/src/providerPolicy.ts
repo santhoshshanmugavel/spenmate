@@ -83,6 +83,7 @@ export const PROVIDER_FIELD_POLICY = {
   // ── identifiers (safe) ──────────────────────────────────────────────────
   id: "identifier",
   accountId: "identifier",
+  obligationId: "identifier",
   transactionId: "identifier",
   userId: "identifier",
   conversationId: "identifier",

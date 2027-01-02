@@ -97,7 +97,7 @@ describe("MCP tool inventory", () => {
       `Server \`${SERVER_INFO.name}\` ${SERVER_INFO.version}. Both transports serve the same ${tools.length} tools: ` +
         `${reads.length} read, ${writes.length} propose, ${lifecycle.length} lifecycle.`,
       "",
-      "Read tools need the `read` scope. Propose tools need `write`. Nothing a propose tool stages is saved until the user approves it.",
+      "Read tools need the `read` scope. Propose tools need `write`. Call confirmMcpAction with the returned confirmationId to execute immediately; a small set (transfers, privacy/security settings) return an approval link instead.",
       "",
       "## Lifecycle",
       "",
@@ -128,5 +128,27 @@ describe("MCP tool inventory", () => {
     ].join("\n");
 
     await expect(doc).toMatchFileSnapshot("../../../../docs/mcp/tool-inventory.md");
+  });
+
+  it("no tool description contains stale pre-direct-action approval language", async () => {
+    const tools = await listTools();
+    // These are the exact stale strings removed from actionTools.ts and writeTools.ts.
+    // Domain module action.description fields may still contain "Nothing changes until
+    // the user approves in Spenmate" (without "it") as embedded prose — that is tracked
+    // separately. This test guards against re-introducing the tool-layer strings.
+    const stalePatterns = [
+      "MCP cannot confirm",
+      "Returns a pending proposal with an approval link; nothing changes until the user approves it in Spenmate",
+      "approvalPath where the user approves it in Spenmate",
+    ];
+    const violations: string[] = [];
+    for (const tool of tools) {
+      for (const pattern of stalePatterns) {
+        if (tool.description?.toLowerCase().includes(pattern.toLowerCase())) {
+          violations.push(`${tool.name}: contains "${pattern}"`);
+        }
+      }
+    }
+    expect(violations).toEqual([]);
   });
 });

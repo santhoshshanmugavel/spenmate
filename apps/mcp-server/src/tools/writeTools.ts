@@ -149,7 +149,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
     "proposeAddItemizedExpense",
     {
       description:
-        "Stage ONE itemized expense with multiple products. Each item needs name, amountMinor, categoryId; item amounts must sum to amountMinor. Returns confirmationId + itemized preview. Then call confirmMcpAction(confirmationId) to get the user's approval. Nothing changes before the user approves.",
+        "Stage ONE itemized expense with multiple products. Each item needs name, amountMinor, categoryId; item amounts must sum to amountMinor. Returns confirmationId + itemized preview. Call confirmMcpAction(confirmationId) to execute immediately.",
       inputSchema: proposeAddItemizedExpenseSchema.shape,
     },
     async (rawInput: unknown) =>
@@ -189,7 +189,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
 
   server.registerTool(
     "proposeAddIncome",
-    { description: "Propose recording new income. This does NOT create the transaction -- it only creates a pending proposal (status:\"pending\") and returns an approvalPath where the user approves it in Spenmate; nothing is recorded before that. occurredAt: use a full ISO 8601 timestamp with timezone offset when the user gives a specific time, e.g. '2026-09-12T20:20:00+05:30' for 8:20 PM IST. Use YYYY-MM-DD date-only when no time was mentioned.", inputSchema: proposeAddIncomeSchema.shape },
+    { description: "Propose recording new income. This does NOT create the transaction -- it only creates a pending proposal (status:\"pending\") and call confirmMcpAction with the returned confirmationId to execute immediately. occurredAt: use a full ISO 8601 timestamp with timezone offset when the user gives a specific time, e.g. '2026-09-12T20:20:00+05:30' for 8:20 PM IST. Use YYYY-MM-DD date-only when no time was mentioned.", inputSchema: proposeAddIncomeSchema.shape },
     async (rawInput: unknown) =>
       runScopedTool(ctx, "proposeAddIncome", "write", async () => {
         const input = proposeAddIncomeSchema.parse(rawInput);
@@ -202,7 +202,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
 
   server.registerTool(
     "proposeGoalContribution",
-    { description: "Propose contributing money toward a savings goal. This does NOT move any money -- it only creates a proposal; the user must approve it in Spenmate (MCP cannot confirm).", inputSchema: proposeGoalContributionSchema.shape },
+    { description: "Propose contributing money toward a savings goal. This does NOT move any money -- it only creates a proposal; call confirmMcpAction with the returned confirmationId to execute immediately.", inputSchema: proposeGoalContributionSchema.shape },
     async (rawInput: unknown) =>
       runScopedTool(ctx, "proposeGoalContribution", "write", async () => {
         const input = proposeGoalContributionSchema.parse(rawInput);
@@ -222,7 +222,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
 
   server.registerTool(
     "proposeMarkBillPaid",
-    { description: "Propose marking a predicted bill as paid, linking it to a real transaction. This does NOT create the transaction -- it only creates a proposal; the user must approve it in Spenmate (MCP cannot confirm).", inputSchema: proposeMarkBillPaidSchema.shape },
+    { description: "Propose marking a predicted bill as paid, linking it to a real transaction. This does NOT create the transaction -- it only creates a proposal; call confirmMcpAction with the returned confirmationId to execute immediately.", inputSchema: proposeMarkBillPaidSchema.shape },
     async (rawInput: unknown) =>
       runScopedTool(ctx, "proposeMarkBillPaid", "write", async () => {
         const input = proposeMarkBillPaidSchema.parse(rawInput);
@@ -244,7 +244,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
 
   server.registerTool(
     "proposeCreateGoal",
-    { description: "Propose creating a new savings goal. This does NOT create the goal -- it only creates a proposal; the user must approve it in Spenmate (MCP cannot confirm).", inputSchema: proposeCreateGoalSchema.shape },
+    { description: "Propose creating a new savings goal. This does NOT create the goal -- it only creates a proposal; call confirmMcpAction with the returned confirmationId to execute immediately.", inputSchema: proposeCreateGoalSchema.shape },
     async (rawInput: unknown) =>
       runScopedTool(ctx, "proposeCreateGoal", "write", async () => {
         const input = proposeCreateGoalSchema.parse(rawInput);
@@ -268,7 +268,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
     "proposeUpdateTransaction",
     {
       description:
-        "Propose editing an existing income or expense transaction, including multi-item purchases. Returns a pending proposal (status:\"pending\") with an approvalPath where the user approves it in Spenmate; nothing changes before that. For an itemized purchase, omit items to preserve all products; when supplying items, provide the complete replacement list with existing item IDs retained. Item amounts must sum to the total. PATCH semantics: only supply the fields you want to change — everything else is preserved from the existing transaction. Only transactionId is required. Transfers cannot be edited; delete and recreate them. occurredAt: use a full ISO 8601 timestamp with timezone offset to preserve time-of-day, e.g. '2026-09-12T20:20:00+05:30'. Never default to the current time; omit occurredAt entirely if the user did not mention a new time.",
+        "Propose editing an existing income or expense transaction, including multi-item purchases. Returns a pending proposal (status:\"pending\") with a confirmationId; call confirmMcpAction(confirmationId) to execute immediately. For an itemized purchase, omit items to preserve all products; when supplying items, provide the complete replacement list with existing item IDs retained. Item amounts must sum to the total. PATCH semantics: only supply the fields you want to change — everything else is preserved from the existing transaction. Only transactionId is required. Transfers cannot be edited; delete and recreate them. occurredAt: use a full ISO 8601 timestamp with timezone offset to preserve time-of-day, e.g. '2026-09-12T20:20:00+05:30'. Never default to the current time; omit occurredAt entirely if the user did not mention a new time.",
       inputSchema: proposeUpdateTransactionSchema.shape,
     },
     async (rawInput: unknown) =>
@@ -362,7 +362,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeDeleteTransaction",
     {
-      description: "Propose soft-deleting a transaction. Does NOT delete it -- returns a pending proposal (status:\"pending\") with an approvalPath where the user approves it in Spenmate; nothing changes before that.",
+      description: "Propose soft-deleting a transaction. Does NOT delete it -- returns a pending proposal (status:\"pending\") with a confirmationId; call confirmMcpAction(confirmationId) to execute immediately.",
       inputSchema: proposeDeleteTransactionSchema.shape,
     },
     async (rawInput: unknown) =>
@@ -392,7 +392,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeTransfer",
     {
-      description: "Propose a transfer without moving money. The user must review and approve the exact transfer in Spenmate at the returned approvalPath (the dedicated MCP transfer approval page); only the authenticated user can approve it in Spenmate, and MCP cannot confirm it. occurredAt may be a full ISO timestamp or YYYY-MM-DD.",
+      description: "Propose a transfer without moving money. Call confirmMcpAction with the returned confirmationId; transfers always return awaiting_user_approval with an approval link that must be visited in Spenmate to complete. occurredAt may be a full ISO timestamp or YYYY-MM-DD.",
       inputSchema: proposeTransferSchema.shape,
     },
     async (rawInput: unknown) =>
@@ -416,7 +416,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeCreateAccount",
     {
-      description: "Propose creating a new account (bank, cash, credit card, or investment). Bank and credit card accounts also require institution and a 4-digit identifying suffix (last4). Does NOT create the account -- creates a proposal; the user must approve it in Spenmate (MCP cannot confirm).",
+      description: "Propose creating a new account (bank, cash, credit card, or investment). Bank and credit card accounts also require institution and a 4-digit identifying suffix (last4). Does NOT create the account -- creates a proposal; call confirmMcpAction with the returned confirmationId to execute immediately.",
       inputSchema: { ...proposeCreateAccountSchema.shape, type: z.enum(["bank", "cash", "credit_card", "investment"]) },
     },
     async (rawInput: unknown) =>
@@ -461,7 +461,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
     "proposeUpdateAccount",
     {
       description:
-        "Propose updating an account's name or balance fields. NOTE: balance fields (balanceMinor, creditLimitMinor, creditUsedMinor, marketValueMinor) represent manual corrections to the stored value only -- do NOT use this to record a transaction or contribution. Does NOT update -- creates a proposal; the user must approve it in Spenmate (MCP cannot confirm).",
+        "Propose updating an account's name or balance fields. NOTE: balance fields (balanceMinor, creditLimitMinor, creditUsedMinor, marketValueMinor) represent manual corrections to the stored value only -- do NOT use this to record a transaction or contribution. Does NOT update -- creates a proposal; call confirmMcpAction with the returned confirmationId to execute immediately.",
       inputSchema: proposeUpdateAccountSchema.shape,
     },
     async (rawInput: unknown) =>
@@ -482,7 +482,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeArchiveAccount",
     {
-      description: "Propose archiving an account. The account must have no active savings goals referencing it. Does NOT archive -- creates a proposal; the user must approve it in Spenmate (MCP cannot confirm).",
+      description: "Propose archiving an account. The account must have no active savings goals referencing it. Does NOT archive -- creates a proposal; call confirmMcpAction with the returned confirmationId to execute immediately.",
       inputSchema: proposeArchiveAccountSchema.shape,
     },
     async (rawInput: unknown) =>
@@ -500,7 +500,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeCreateBill",
     {
-      description: "Propose creating a new recurring bill definition. Does NOT create the bill -- creates a proposal; the user must approve it in Spenmate (MCP cannot confirm).",
+      description: "Propose creating a new recurring bill definition. Does NOT create the bill -- creates a proposal; call confirmMcpAction with the returned confirmationId to execute immediately.",
       inputSchema: proposeCreateBillSchema.shape,
     },
     async (rawInput: unknown) =>
@@ -524,7 +524,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeUpdateBill",
     {
-      description: "Propose updating a recurring bill definition. Does NOT update -- creates a proposal; the user must approve it in Spenmate (MCP cannot confirm).",
+      description: "Propose updating a recurring bill definition. Does NOT update -- creates a proposal; call confirmMcpAction with the returned confirmationId to execute immediately.",
       inputSchema: proposeUpdateBillSchema.shape,
     },
     async (rawInput: unknown) =>
@@ -540,7 +540,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeCreateCategory",
     {
-      description: "Propose creating a new transaction category. Does NOT create the category -- creates a proposal; the user must approve it in Spenmate (MCP cannot confirm).",
+      description: "Propose creating a new transaction category. Does NOT create the category -- creates a proposal; call confirmMcpAction with the returned confirmationId to execute immediately.",
       inputSchema: proposeCreateCategorySchema.shape,
     },
     async (rawInput: unknown) =>
@@ -556,7 +556,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeUpdateCategory",
     {
-      description: "Propose renaming or changing the icon of a transaction category. Does NOT update -- creates a proposal; the user must approve it in Spenmate (MCP cannot confirm).",
+      description: "Propose renaming or changing the icon of a transaction category. Does NOT update -- creates a proposal; call confirmMcpAction with the returned confirmationId to execute immediately.",
       inputSchema: proposeUpdateCategorySchema.shape,
     },
     async (rawInput: unknown) =>
@@ -574,7 +574,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
     "proposeDeleteCategory",
     {
       description:
-        "Propose deleting a category and reassigning its transactions to a replacement category. Both categoryId and reassignToCategoryId are required. Does NOT delete -- creates a proposal; the user must approve it in Spenmate (MCP cannot confirm).",
+        "Propose deleting a category and reassigning its transactions to a replacement category. Both categoryId and reassignToCategoryId are required. Does NOT delete -- creates a proposal; call confirmMcpAction with the returned confirmationId to execute immediately.",
       inputSchema: proposeDeleteCategorySchema.shape,
     },
     async (rawInput: unknown) =>
@@ -594,7 +594,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeUpdateGoal",
     {
-      description: "Propose updating a savings goal's name, target, target date, funding account, or term. Does NOT update -- creates a proposal; the user must approve it in Spenmate (MCP cannot confirm).",
+      description: "Propose updating a savings goal's name, target, target date, funding account, or term. Does NOT update -- creates a proposal; call confirmMcpAction with the returned confirmationId to execute immediately.",
       inputSchema: proposeUpdateGoalSchema.shape,
     },
     async (rawInput: unknown) =>
@@ -611,7 +611,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeArchiveGoal",
     {
-      description: "Propose archiving a savings goal. The goal is hidden but its history is retained. Does NOT archive -- creates a proposal; the user must approve it in Spenmate (MCP cannot confirm).",
+      description: "Propose archiving a savings goal. The goal is hidden but its history is retained. Does NOT archive -- creates a proposal; call confirmMcpAction with the returned confirmationId to execute immediately.",
       inputSchema: proposeArchiveGoalSchema.shape,
     },
     async (rawInput: unknown) =>
@@ -628,7 +628,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeWithdrawContribution",
     {
-      description: "Propose withdrawing money from a savings goal back into an account. Does NOT move any money -- creates a proposal; the user must approve it in Spenmate (MCP cannot confirm).",
+      description: "Propose withdrawing money from a savings goal back into an account. Does NOT move any money -- creates a proposal; call confirmMcpAction with the returned confirmationId to execute immediately.",
       inputSchema: proposeWithdrawContributionSchema.shape,
     },
     async (rawInput: unknown) =>
@@ -657,7 +657,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
     "proposeCreateGoalContributionPlan",
     {
       description:
-        "Create a contribution plan (reminder schedule) for a savings goal. PLANNING ONLY — does NOT move money or make automatic transfers. Sets up a reminder schedule so the user is notified when it is time to make a contribution. Returns a proposal the user must approve it in Spenmate (MCP cannot confirm).",
+        "Create a contribution plan (reminder schedule) for a savings goal. PLANNING ONLY — does NOT move money or make automatic transfers. Sets up a reminder schedule so the user is notified when it is time to make a contribution. Returns a proposal call confirmMcpAction with the returned confirmationId to execute immediately.",
       inputSchema: {
         goalId: z.string().uuid(),
         frequency: z.enum(["daily", "weekly", "monthly", "quarterly", "half_yearly", "yearly"]),
@@ -699,7 +699,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeUpdateGoalContributionPlan",
     {
-      description: "Update an existing contribution plan (reminder schedule). Only changes the reminder schedule — no money moves. Returns a proposal the user must approve it in Spenmate (MCP cannot confirm).",
+      description: "Update an existing contribution plan (reminder schedule). Only changes the reminder schedule — no money moves. Returns a proposal call confirmMcpAction with the returned confirmationId to execute immediately.",
       inputSchema: {
         planId: z.string().uuid(),
         frequency: z.enum(["daily", "weekly", "monthly", "quarterly", "half_yearly", "yearly"]).optional(),
@@ -740,7 +740,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposePauseGoalContributionPlan",
     {
-      description: "Pause a contribution plan so reminders stop temporarily. The plan can be resumed later. No money is affected. Returns a proposal the user must approve it in Spenmate (MCP cannot confirm).",
+      description: "Pause a contribution plan so reminders stop temporarily. The plan can be resumed later. No money is affected. Returns a proposal call confirmMcpAction with the returned confirmationId to execute immediately.",
       inputSchema: { planId: z.string().uuid() },
     },
     async (rawInput: unknown) =>
@@ -756,7 +756,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeResumeGoalContributionPlan",
     {
-      description: "Resume a paused contribution plan so reminders start again. No money is affected. Returns a proposal the user must approve it in Spenmate (MCP cannot confirm).",
+      description: "Resume a paused contribution plan so reminders start again. No money is affected. Returns a proposal call confirmMcpAction with the returned confirmationId to execute immediately.",
       inputSchema: { planId: z.string().uuid() },
     },
     async (rawInput: unknown) =>
@@ -779,7 +779,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeDeleteGoalContributionPlan",
     {
-      description: "Delete a contribution plan entirely. Removes the reminder schedule but does NOT affect the goal's saved balance or past contributions. Returns a proposal the user must approve it in Spenmate (MCP cannot confirm).",
+      description: "Delete a contribution plan entirely. Removes the reminder schedule but does NOT affect the goal's saved balance or past contributions. Returns a proposal call confirmMcpAction with the returned confirmationId to execute immediately.",
       inputSchema: { planId: z.string().uuid() },
     },
     async (rawInput: unknown) =>
@@ -797,7 +797,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeCreateCommitment",
     {
-      description: "Propose adding a new planned commitment (insurance, rent, subscription, etc.) with an optional saving schedule. This is a PLANNING + REMINDER system only. No money is moved automatically. Returns a proposal the user must approve it in Spenmate (MCP cannot confirm).",
+      description: "Propose adding a new planned commitment (insurance, rent, subscription, etc.) with an optional saving schedule. This is a PLANNING + REMINDER system only. No money is moved automatically. Returns a proposal call confirmMcpAction with the returned confirmationId to execute immediately.",
       inputSchema: proposeCreateCommitmentSchema.shape,
     },
     async (rawInput: unknown) =>
@@ -838,7 +838,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeUpdateCommitment",
     {
-      description: "Propose updating a planned commitment. Returns a proposal the user must approve it in Spenmate (MCP cannot confirm).",
+      description: "Propose updating a planned commitment. Returns a proposal call confirmMcpAction with the returned confirmationId to execute immediately.",
       inputSchema: { commitmentId: z.string().uuid(), ...proposeUpdateCommitmentSchema.shape },
     },
     async (rawInput: unknown) =>
@@ -857,7 +857,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeDeleteCommitment",
     {
-      description: "Propose deleting a planned commitment and all its future occurrences. Returns a proposal the user must approve it in Spenmate (MCP cannot confirm).",
+      description: "Propose deleting a planned commitment and all its future occurrences. Returns a proposal call confirmMcpAction with the returned confirmationId to execute immediately.",
       inputSchema: proposeDeleteCommitmentSchema.shape,
     },
     async (rawInput: unknown) =>
@@ -875,7 +875,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposePauseCommitment",
     {
-      description: "Propose pausing a planned commitment so future occurrences stop generating. Returns a proposal the user must approve it in Spenmate (MCP cannot confirm).",
+      description: "Propose pausing a planned commitment so future occurrences stop generating. Returns a proposal call confirmMcpAction with the returned confirmationId to execute immediately.",
       inputSchema: proposePauseCommitmentSchema.shape,
     },
     async (rawInput: unknown) =>
@@ -893,7 +893,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeResumeCommitment",
     {
-      description: "Propose resuming a paused planned commitment. Returns a proposal the user must approve it in Spenmate (MCP cannot confirm).",
+      description: "Propose resuming a paused planned commitment. Returns a proposal call confirmMcpAction with the returned confirmationId to execute immediately.",
       inputSchema: proposeResumeCommitmentSchema.shape,
     },
     async (rawInput: unknown) =>
@@ -911,7 +911,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeReserveCommitment",
     {
-      description: "Propose marking a portion of an account's balance as logically reserved for an upcoming commitment occurrence. This is a LOGICAL protection only. No money moves. Returns a proposal the user must approve it in Spenmate (MCP cannot confirm).",
+      description: "Propose marking a portion of an account's balance as logically reserved for an upcoming commitment occurrence. This is a LOGICAL protection only. No money moves. Returns a proposal call confirmMcpAction with the returned confirmationId to execute immediately.",
       inputSchema: proposeReserveCommitmentSchema.shape,
     },
     async (rawInput: unknown) =>
@@ -932,7 +932,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeSkipCommitmentOccurrence",
     {
-      description: "Propose skipping one upcoming occurrence of a planned commitment. The occurrence will be marked as skipped. Returns a proposal the user must approve it in Spenmate (MCP cannot confirm).",
+      description: "Propose skipping one upcoming occurrence of a planned commitment. The occurrence will be marked as skipped. Returns a proposal call confirmMcpAction with the returned confirmationId to execute immediately.",
       inputSchema: proposeSkipCommitmentOccurrenceSchema.shape,
     },
     async (rawInput: unknown) =>
@@ -948,7 +948,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeMarkCommitmentPaid",
     {
-      description: "Propose marking a commitment occurrence as paid WITHOUT recording any expense or changing a balance. If the user paid it and it isn't recorded yet, use proposePayCommitmentOccurrence instead. Nothing changes until the user approves in Spenmate.",
+      description: "Propose marking a commitment occurrence as paid WITHOUT recording any expense or changing a balance. If the user paid it and it isn't recorded yet, use proposePayCommitmentOccurrence instead. Call confirmMcpAction with the returned confirmationId to execute immediately.",
       inputSchema: { occurrenceId: proposeMarkCommitmentPaidSchema.shape.occurrenceId },
     },
     async (rawInput: unknown) =>
@@ -975,7 +975,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeCreatePlan",
     {
-      description: "Propose creating a new financial Plan -- a real-life purpose container such as a trip, wedding, or renovation. Different from a Budget (a spending limit), a Goal (a savings target), or a Commitment (an obligated future payment). Returns a proposal the user must approve it in Spenmate (MCP cannot confirm).",
+      description: "Propose creating a new financial Plan -- a real-life purpose container such as a trip, wedding, or renovation. Different from a Budget (a spending limit), a Goal (a savings target), or a Commitment (an obligated future payment). Returns a proposal call confirmMcpAction with the returned confirmationId to execute immediately.",
       inputSchema: createFinancialPlanSchema.shape,
     },
     async (rawInput: unknown) =>
@@ -996,7 +996,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeUpdatePlan",
     {
-      description: "Propose updating a Plan's name, description, or dates. Does not touch budget or status -- use proposeUpdatePlanBudget or proposeUpdatePlanStatus for those. Returns a proposal the user must approve it in Spenmate (MCP cannot confirm).",
+      description: "Propose updating a Plan's name, description, or dates. Does not touch budget or status -- use proposeUpdatePlanBudget or proposeUpdatePlanStatus for those. Returns a proposal call confirmMcpAction with the returned confirmationId to execute immediately.",
       inputSchema: { planId: z.string().uuid(), ...updateFinancialPlanSchema.shape },
     },
     async (rawInput: unknown) =>
@@ -1014,7 +1014,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeUpdatePlanBudget",
     {
-      description: "Propose setting or clearing a Plan's budget. Pass null to remove the budget. This never touches actual spend, account balances, or transactions -- it only sets the target the Plan is measured against. Returns a proposal the user must approve it in Spenmate (MCP cannot confirm).",
+      description: "Propose setting or clearing a Plan's budget. Pass null to remove the budget. This never touches actual spend, account balances, or transactions -- it only sets the target the Plan is measured against. Returns a proposal call confirmMcpAction with the returned confirmationId to execute immediately.",
       inputSchema: { planId: z.string().uuid(), ...setPlanBudgetSchema.shape },
     },
     async (rawInput: unknown) =>
@@ -1037,7 +1037,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeUpdatePlanStatus",
     {
-      description: "Propose moving a Plan to a new lifecycle status (active, paused, postponed, completed, archived). A completed or archived Plan can be reopened back to active. Returns a proposal the user must approve it in Spenmate (MCP cannot confirm).",
+      description: "Propose moving a Plan to a new lifecycle status (active, paused, postponed, completed, archived). A completed or archived Plan can be reopened back to active. Returns a proposal call confirmMcpAction with the returned confirmationId to execute immediately.",
       inputSchema: { planId: z.string().uuid(), ...transitionPlanStatusSchema.shape },
     },
     async (rawInput: unknown) =>
@@ -1058,7 +1058,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeDeletePlan",
     {
-      description: "Propose permanently deleting a Plan. Only an empty draft Plan (no items, no linked Goal/Commitment/Account, no transactions) can be deleted -- archive a Plan with content instead using proposeUpdatePlanStatus. Never deletes a transaction, Goal, Commitment, or Account. Returns a proposal the user must approve it in Spenmate (MCP cannot confirm).",
+      description: "Propose permanently deleting a Plan. Only an empty draft Plan (no items, no linked Goal/Commitment/Account, no transactions) can be deleted -- archive a Plan with content instead using proposeUpdatePlanStatus. Never deletes a transaction, Goal, Commitment, or Account. Returns a proposal call confirmMcpAction with the returned confirmationId to execute immediately.",
       inputSchema: { planId: z.string().uuid() },
     },
     async (rawInput: unknown) =>
@@ -1075,7 +1075,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeCreatePlanItem",
     {
-      description: "Propose adding a Plan Item (a line in a Plan such as a flight, hotel, or activity) with an optional estimated amount. This does NOT create a transaction and does NOT change any account balance -- it is a planning line only. An item with no price is a valid, uncategorized state. Returns a proposal the user must approve it in Spenmate (MCP cannot confirm).",
+      description: "Propose adding a Plan Item (a line in a Plan such as a flight, hotel, or activity) with an optional estimated amount. This does NOT create a transaction and does NOT change any account balance -- it is a planning line only. An item with no price is a valid, uncategorized state. Returns a proposal call confirmMcpAction with the returned confirmationId to execute immediately.",
       inputSchema: { planId: z.string().uuid(), ...createPlanItemSchema.shape },
     },
     async (rawInput: unknown) =>
@@ -1099,7 +1099,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeUpdatePlanItem",
     {
-      description: "Propose updating a Plan Item's name, amount, category, date, or notes. Does not create a transaction, does not change any account balance, and never touches an existing transaction's own amount. Returns a proposal the user must approve it in Spenmate (MCP cannot confirm).",
+      description: "Propose updating a Plan Item's name, amount, category, date, or notes. Does not create a transaction, does not change any account balance, and never touches an existing transaction's own amount. Returns a proposal call confirmMcpAction with the returned confirmationId to execute immediately.",
       inputSchema: { planItemId: z.string().uuid(), ...updatePlanItemSchema.shape },
     },
     async (rawInput: unknown) =>
@@ -1116,7 +1116,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeUpdatePlanItemStatus",
     {
-      description: "Propose moving a Plan Item to a new status (planned, booked, committed, partially_paid, paid, cancelled, skipped). This only changes the item's own status label -- it never creates, verifies, or implies a transaction. A status of 'paid' here is the user's own planning label, not evidence that a transaction exists. Returns a proposal the user must approve it in Spenmate (MCP cannot confirm).",
+      description: "Propose moving a Plan Item to a new status (planned, booked, committed, partially_paid, paid, cancelled, skipped). This only changes the item's own status label -- it never creates, verifies, or implies a transaction. A status of 'paid' here is the user's own planning label, not evidence that a transaction exists. Returns a proposal call confirmMcpAction with the returned confirmationId to execute immediately.",
       inputSchema: { planItemId: z.string().uuid(), ...transitionPlanItemStatusSchema.shape },
     },
     async (rawInput: unknown) =>
@@ -1137,7 +1137,7 @@ export function registerWriteTools(server: McpServer, ctx: McpAuthContext): void
   server.registerTool(
     "proposeUpdateTransactionPlan",
     {
-      description: "Propose attaching a transaction to a Plan (and optionally to one specific Plan Item), moving it to a different Plan, or detaching it entirely (pass planId null). This is the ONLY way a transaction ever counts as Plan actual spend -- it never creates a transaction, and never changes the transaction's own amount, currency, type, account, category, or date. Returns a proposal the user must approve it in Spenmate (MCP cannot confirm).",
+      description: "Propose attaching a transaction to a Plan (and optionally to one specific Plan Item), moving it to a different Plan, or detaching it entirely (pass planId null). This is the ONLY way a transaction ever counts as Plan actual spend -- it never creates a transaction, and never changes the transaction's own amount, currency, type, account, category, or date. Returns a proposal call confirmMcpAction with the returned confirmationId to execute immediately.",
       inputSchema: { transactionId: z.string().uuid(), ...setTransactionPlanSchema.shape },
     },
     async (rawInput: unknown) =>

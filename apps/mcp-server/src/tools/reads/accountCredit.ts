@@ -118,7 +118,7 @@ export function registerAccountCreditReadTools(server: McpServer, ctx: McpAuthCo
     "listCreditCardObligations",
     {
       description:
-        "List closed credit card statement obligations, newest first, for one card or all cards, including the issuer's minimum amount due. Each id is the obligationId for proposeSetObligationMinimumDue.",
+        "List closed credit card statement obligations, newest first, for one card or all cards, including the issuer's minimum amount due. Each obligationId is used by proposeSetObligationMinimumDue.",
       inputSchema: { accountId: z.string().uuid().optional() },
     },
     async (rawInput: { accountId?: string }) =>
@@ -133,7 +133,7 @@ export function registerAccountCreditReadTools(server: McpServer, ctx: McpAuthCo
           name: card.name,
           currency: card.currency,
           obligations: (statements.get(card.id) ?? []).map((s) => ({
-            id: s.id,
+            obligationId: s.id,
             date: s.statementDate,
             dueDate: s.dueDate,
             status: s.status,
